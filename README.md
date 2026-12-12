@@ -18,12 +18,6 @@ SolverForge model next to it, checks every decision with a real HiGHS solve, and
 recounts the answer against the business rules with an independent judge. The
 judge cannot see either solver, which is the point.
 
-The people Studio is built for write mathematics and design metaheuristics for a
-living. When an agent hands them a fast implementation they cannot read, they
-have no way to tell whether it actually solves the problem they wrote down. So
-the validated model stays in the language the practitioner trusts, a benchmark
-gets established, and the fast implementation has to prove itself against both.
-
 Because matching optima prove less than they seem to. A benchmark can pass while
 the implementation quietly lets one more crate onto a truck.
 
