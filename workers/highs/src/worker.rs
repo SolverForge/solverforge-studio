@@ -2,7 +2,7 @@
 //! once, no shared mutable handles (PLAN §6). API return codes are checked
 //! separately from model status.
 
-use crate::ffi::{self, ret};
+use highs_sys as ffi;
 use std::ffi::{CStr, CString, c_double, c_int};
 use std::path::Path;
 use thiserror::Error;
@@ -32,6 +32,7 @@ pub enum Outcome {
     Unbounded,
     InfeasibleOrUnbounded,
     Limit {
+        native_status: i32,
         incumbent: Option<(f64, Vec<f64>)>,
         bound: Option<f64>,
     },
@@ -41,7 +42,7 @@ pub enum Outcome {
 }
 
 pub struct HighsJob {
-    handle: ffi::H,
+    handle: *mut std::ffi::c_void,
 }
 
 impl HighsJob {
@@ -54,9 +55,14 @@ impl HighsJob {
                 return Err(HighsError::Model("Highs_create returned null".into()));
             }
             let job = Self { handle };
-            job.check("sizeofInt", ffi::Highs_getSizeofHighsInt(handle))?;
+            let version = job.version()?;
+            if version != "1.12.0" {
+                return Err(HighsError::Model(format!(
+                    "expected HiGHS 1.12.0, loaded {version}"
+                )));
+            }
             let width = ffi::Highs_getSizeofHighsInt(handle);
-            if width != 4 {
+            if width as usize != size_of::<ffi::HighsInt>() || width != 4 {
                 return Err(HighsError::Model(format!(
                     "expected 32-bit HighsInt, got {width}"
                 )));
@@ -77,7 +83,7 @@ impl HighsJob {
     }
 
     fn check(&self, op: &'static str, code: i32) -> Result<()> {
-        if code == ret::ERROR {
+        if code == ffi::STATUS_ERROR {
             Err(HighsError::Api { op, code })
         } else {
             Ok(())
@@ -234,80 +240,97 @@ impl HighsJob {
         self.change_row_bounds(row, -self.infinity(), upper)
     }
 
-    /// Solve and classify. API return codes checked separately from model
-    /// status; every HiGHS status maps to a distinct outcome.
+    fn incumbent(&self) -> Result<Option<(f64, Vec<f64>)>> {
+        let mut status = ffi::SOLUTION_STATUS_NONE;
+        // SAFETY: the handle owns this job and the buffer has one slot per column.
+        unsafe {
+            self.check(
+                "primal_solution_status",
+                ffi::Highs_getIntInfoValue(
+                    self.handle,
+                    c"primal_solution_status".as_ptr(),
+                    &mut status,
+                ),
+            )?;
+            if status != ffi::SOLUTION_STATUS_FEASIBLE {
+                return Ok(None);
+            }
+            let mut values = vec![f64::NAN; self.num_col()];
+            self.check(
+                "get_solution",
+                ffi::Highs_getSolution(
+                    self.handle,
+                    values.as_mut_ptr(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                ),
+            )?;
+            let objective = ffi::Highs_getObjectiveValue(self.handle);
+            if !objective.is_finite() || !values.iter().all(|v| v.is_finite()) {
+                return Err(HighsError::Model("non-finite primal solution".into()));
+            }
+            Ok(Some((objective, values)))
+        }
+    }
+
+    fn mip_bound(&self) -> Option<f64> {
+        let mut bound = f64::NAN;
+        // SAFETY: the double info query writes one value into bound.
+        let result = unsafe {
+            ffi::Highs_getDoubleInfoValue(self.handle, c"mip_dual_bound".as_ptr(), &mut bound)
+        };
+        (result == ffi::STATUS_OK && bound.is_finite()).then_some(bound)
+    }
+
+    /// Check the API result separately from model termination and primal status.
     pub fn run(&mut self) -> Result<Outcome> {
         // SAFETY: handle valid; solution buffer sized from checked counts.
         unsafe {
             self.check("run", ffi::Highs_run(self.handle))?;
             let native = ffi::Highs_getModelStatus(self.handle);
-            use ffi::model_status as ms;
+
             match native {
-                ms::OPTIMAL => {
-                    let n = self.num_col();
-                    let mut values = vec![0f64; n];
-                    self.check(
-                        "get_solution",
-                        ffi::Highs_getSolution(
-                            self.handle,
-                            values.as_mut_ptr(),
-                            std::ptr::null_mut(),
-                            std::ptr::null_mut(),
-                            std::ptr::null_mut(),
-                        ),
-                    )?;
-                    let objective = ffi::Highs_getObjectiveValue(self.handle);
-                    let mut bound = 0f64;
-                    let bound_key =
-                        CString::new("mip_dual_bound").map_err(|_| HighsError::InvalidUtf8)?;
-                    self.check(
-                        "get_double_info",
-                        ffi::Highs_getDoubleInfoValue(self.handle, bound_key.as_ptr(), &mut bound),
-                    )?;
+                ffi::MODEL_STATUS_OPTIMAL => {
+                    let Some((objective, values)) = self.incumbent()? else {
+                        return Ok(Outcome::NumericFailure);
+                    };
+                    let mip = (0..self.num_col()).try_fold(false, |found, i| -> Result<_> {
+                        Ok(found || self.col_is_integral(i)?)
+                    })?;
+                    let bound = if mip {
+                        self.mip_bound()
+                            .ok_or_else(|| HighsError::Model("missing MIP bound".into()))?
+                    } else {
+                        objective
+                    };
                     Ok(Outcome::Optimal {
                         objective,
                         bound,
                         values,
                     })
                 }
-                ms::INFEASIBLE => Ok(Outcome::Infeasible),
-                ms::UNBOUNDED => Ok(Outcome::Unbounded),
-                ms::UNBOUNDED_OR_INFEASIBLE => Ok(Outcome::InfeasibleOrUnbounded),
-                ms::TIME_LIMIT
-                | ms::ITERATION_LIMIT
-                | ms::OBJECTIVE_BOUND
-                | ms::OBJECTIVE_TARGET
-                | ms::SOLUTION_LIMIT => {
-                    let n = self.num_col();
-                    let mut values = vec![0f64; n];
-                    let has_solution = n > 0
-                        && ffi::Highs_getSolution(
-                            self.handle,
-                            values.as_mut_ptr(),
-                            std::ptr::null_mut(),
-                            std::ptr::null_mut(),
-                            std::ptr::null_mut(),
-                        ) == ret::OK;
-                    let incumbent = has_solution
-                        .then(|| (ffi::Highs_getObjectiveValue(self.handle), values.clone()));
-                    let mut bound = 0f64;
-                    let bound_key =
-                        CString::new("mip_dual_bound").map_err(|_| HighsError::InvalidUtf8)?;
-                    let bound_ok =
-                        ffi::Highs_getDoubleInfoValue(self.handle, bound_key.as_ptr(), &mut bound)
-                            == ret::OK;
-                    Ok(Outcome::Limit {
-                        incumbent,
-                        bound: bound_ok.then_some(bound),
-                    })
+                ffi::MODEL_STATUS_INFEASIBLE => Ok(Outcome::Infeasible),
+                ffi::MODEL_STATUS_UNBOUNDED => Ok(Outcome::Unbounded),
+                ffi::MODEL_STATUS_UNBOUNDED_OR_INFEASIBLE => Ok(Outcome::InfeasibleOrUnbounded),
+                ffi::MODEL_STATUS_REACHED_TIME_LIMIT
+                | ffi::MODEL_STATUS_REACHED_ITERATION_LIMIT
+                | ffi::MODEL_STATUS_OBJECTIVE_BOUND
+                | ffi::MODEL_STATUS_OBJECTIVE_TARGET
+                | ffi::MODEL_STATUS_REACHED_SOLUTION_LIMIT => Ok(Outcome::Limit {
+                    native_status: native,
+                    incumbent: self.incumbent()?,
+                    bound: self.mip_bound(),
+                }),
+                ffi::MODEL_STATUS_REACHED_INTERRUPT => Ok(Outcome::Interrupted),
+                ffi::MODEL_STATUS_LOAD_ERROR
+                | ffi::MODEL_STATUS_MODEL_ERROR
+                | ffi::MODEL_STATUS_PRESOLVE_ERROR
+                | ffi::MODEL_STATUS_SOLVE_ERROR
+                | ffi::MODEL_STATUS_POSTSOLVE_ERROR
+                | ffi::MODEL_STATUS_MODEL_EMPTY => {
+                    Err(HighsError::Model(format!("HiGHS model status {native}")))
                 }
-                ms::INTERRUPT | ms::HIGHS_INTERRUPT => Ok(Outcome::Interrupted),
-                ms::LOAD_ERROR
-                | ms::MODEL_ERROR
-                | ms::PRESOLVE_ERROR
-                | ms::SOLVE_ERROR
-                | ms::POSTSOLVE_ERROR
-                | ms::MODEL_EMPTY => Err(HighsError::Model(format!("HiGHS model status {native}"))),
                 _ => Ok(Outcome::Unknown),
             }
         }
@@ -350,7 +373,32 @@ mod tests {
     }
 
     #[test]
-    fn infeasible_and_mutant_bounds_are_distinct_outcomes() {
+    fn time_limit_cannot_promote_an_empty_solution_buffer() {
+        let mut job = HighsJob::new().unwrap();
+        job.read_model(&lp_path()).unwrap();
+        // Presolve alone can prove this tiny model optimal before the clock is checked.
+        // SAFETY: both option strings have static storage and the handle is live.
+        job.check("presolve", unsafe {
+            ffi::Highs_setStringOptionValue(job.handle, c"presolve".as_ptr(), c"off".as_ptr())
+        })
+        .unwrap();
+        job.set_double_option("time_limit", 0.0).unwrap();
+        let result = job.run().unwrap();
+        assert!(
+            matches!(
+                result,
+                Outcome::Limit {
+                    native_status: ffi::MODEL_STATUS_REACHED_TIME_LIMIT,
+                    incumbent: None,
+                    ..
+                }
+            ),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn original_rejects_both_crates_on_van_three() {
         let mut job = HighsJob::new().unwrap();
         job.read_model(&lp_path()).unwrap();
         // Pin C-100 and C-101 to van 3: capacity row van3 makes it infeasible.

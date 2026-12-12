@@ -6,7 +6,10 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
 
-HIGHS_LIB ?= /srv/lab/dev/solverforge/solverforge-bench/build/ortools/or-tools_x86_64_openSUSE-15.6_cpp_v9.15.6755/lib64
+HIGHS_LIB ?= $(CURDIR)/target/highs/lib
+export HIGHS_LIB_DIR := $(HIGHS_LIB)
+export PKG_CONFIG_PATH := $(HIGHS_LIB)/pkgconfig:$(PKG_CONFIG_PATH)
+export LD_LIBRARY_PATH := $(HIGHS_LIB):$(LD_LIBRARY_PATH)
 QMLLINT ?= qmllint6
 QML_STAGE := target/qmllint
 VERSION := $(shell cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[] | select(.name == "studio") | .version')
@@ -19,11 +22,13 @@ check: fmt clippy test qmllint case
 fmt:
 	cargo fmt --all -- --check
 
-clippy:
+clippy: $(HIGHS_LIB)/pkgconfig/highs.pc
 	cargo clippy --locked --workspace --all-targets -- -D warnings
 
-test:
+test: $(HIGHS_LIB)/pkgconfig/highs.pc
 	cargo test --locked --workspace
+	cargo test --locked -p studio-validation --features seed-capacity-fault --test scenario_a
+	cargo test --locked -p dispatch --features seed-capacity-fault --test benchmark
 
 # Lint the QML against the module the build generated: its qmldir and
 # qmltypes, with the sources it names.
@@ -35,7 +40,10 @@ qmllint:
 	ln -s "$(CURDIR)/apps/studio/qml" $(QML_STAGE)/ai/solverforge/studio/qml; \
 	$(QMLLINT) --max-warnings 0 -I $(QML_STAGE) apps/studio/qml/*.qml
 
-case:
+$(CURDIR)/target/highs/lib/pkgconfig/highs.pc: ci/highs.sh
+	bash ci/highs.sh
+
+case: $(HIGHS_LIB)/pkgconfig/highs.pc
 	RUSTFLAGS="-L native=$(HIGHS_LIB)" LD_LIBRARY_PATH="$(HIGHS_LIB)" \
 	  cargo run --locked --release -q -p studio-capacity-check -- docs/studio/case/load.lp \
 	  | diff - docs/studio/case/observed.txt
@@ -72,14 +80,20 @@ target/win-qmake: target/win-target_qt.conf
 	@printf '#!/bin/sh\nexec /usr/bin/qmake6 -qtconf $(CURDIR)/target/win-target_qt.conf "$$@"\n' > $@
 	@chmod +x $@
 
-target/win-target_qt.conf:
+target/win-target_qt.conf: Makefile
+	@mkdir -p target
 	@printf '[Paths]\nPrefix=%s\nHostPrefix=/\nHostBinaries=lib64/qt6/bin\nHostLibraryExecutables=%s\nHostData=lib64/qt6\nSysroot=\nTargetSpec=win32-clang-g++\nHostSpec=linux-g++\n' \
 	  "$(WIN_QT)" "$(CURDIR)/target/win-libexec" > $@
 
 win-test: windows
+	cp $(WIN_QT)/bin/libunwind.dll target/x86_64-pc-windows-gnullvm/debug/deps/
 	PATH="$(WIN_TOOLS):$(PATH)" QMAKE="$(CURDIR)/target/win-qmake" \
 	  CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUNNER="$(WINE)" \
 	  cargo test --locked --target x86_64-pc-windows-gnullvm -p studio-service --test ipc
+
+.PHONY: msi
+msi:
+	bash packaging/windows/msi.sh "$(WIN_STAGE)"
 
 package:
 	cargo build --locked --release -p studio -p studio-service

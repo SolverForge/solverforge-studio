@@ -1,0 +1,54 @@
+scalar_groups = []
+conflict_repairs = []
+
+[app]
+name = "dispatch"
+starter = "neutral-shell"
+shell = "cli"
+cli_version = "4.3.0"
+
+[runtime]
+target = "solverforge 0.32.1"
+runtime_source = "crates.io: solverforge 0.32.1"
+
+[demo]
+default_size = "standard"
+available_sizes = [
+    "standard",
+]
+
+[solution]
+name = "Plan"
+score = "HardSoftScore"
+scalar_groups_path = ""
+conflict_repairs_path = ""
+
+[[facts]]
+name = "van"
+plural = "vans"
+kind = "problem_fact"
+
+[[entities]]
+name = "crate_item"
+plural = "crate_items"
+kind = "planning_entity"
+
+[[variables]]
+entity = "crate_item"
+entity_plural = "crate_items"
+field = "van_idx"
+kind = "scalar"
+range = "vans"
+elements = ""
+allows_unassigned = false
+enabled = true
+
+[[constraints]]
+name = "dispatch_minutes"
+module = "dispatch_minutes"
+enabled = true
+
+[[constraints]]
+name = "van_capacity"
+module = "van_capacity"
+enabled = true

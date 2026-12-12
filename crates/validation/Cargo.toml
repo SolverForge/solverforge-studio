@@ -9,3 +9,9 @@ studio-project = { path = "../project" }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 worker-highs = { path = "../../workers/highs" }
+
+sha2.workspace = true
+dispatch = { path = "../../workers/solverforge/dispatch" }
+
+[features]
+seed-capacity-fault = ["dispatch/seed-capacity-fault"]

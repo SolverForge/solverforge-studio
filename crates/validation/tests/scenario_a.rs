@@ -1,4 +1,4 @@
-//! Trusted LP and domain controls only. Candidate agreement needs SolverForge.
+//! Differential fixture: real SolverForge, untouched HiGHS formulation and independent recount.
 use studio_project::{Assignment, DecisionId, Verdict};
 use studio_validation::{Candidate, Instance, judge};
 use worker_highs::{HighsJob, Outcome};
@@ -68,20 +68,49 @@ fn rejects_missing_unknown_and_broken_pins() {
 #[test]
 fn pinned_lp_and_business_contract() {
     let instance = Instance::load_case();
+    let mut mismatches = 0;
     for (pins, cost) in [
         ([true, true], Some(15.)),
         ([true, false], Some(9.)),
         ([false, true], Some(6.)),
         ([false, false], None),
     ] {
-        let report = judge(&instance, &candidate(pins));
+        let plan = candidate(pins);
+        let report = judge(&instance, &plan);
+        let assignments: Vec<_> = plan
+            .assignments
+            .iter()
+            .map(|(id, assignment)| (id.0.as_str(), assignment.normalized.as_str().unwrap()))
+            .collect();
+        let score = dispatch::assignment::evaluate(&assignments).unwrap();
+        let accepted = score.hard() == 0;
+        let agrees = accepted == (report.domain_feasibility == Verdict::Pass);
+        eprintln!(
+            "{assignments:?}: SolverForge {score}; judge {:?}",
+            report.domain_feasibility
+        );
+        if !agrees {
+            mismatches += 1;
+            assert!(accepted && pins == [false, false]);
+        }
         match (solve_pinned(pins).unwrap(), cost) {
             (Outcome::Optimal { objective, .. }, Some(expected)) => {
                 assert_eq!(report.domain_feasibility, Verdict::Pass);
+                assert_eq!(score.hard(), 0);
+                assert_eq!(-score.soft() as f64, objective);
                 assert!((objective - expected).abs() < 1e-8);
             }
             (Outcome::Infeasible, None) => {
                 assert_eq!(report.domain_feasibility, Verdict::Fail);
+                assert_eq!(score.soft(), 0);
+                assert_eq!(
+                    score.hard(),
+                    if cfg!(feature = "seed-capacity-fault") {
+                        0
+                    } else {
+                        -1
+                    }
+                );
                 assert_eq!(report.violations.len(), 1);
                 assert!(report.violations[0].constraint.contains("101 > 100"));
                 assert_eq!(report.violations[0].implicated.len(), 2);
@@ -89,6 +118,10 @@ fn pinned_lp_and_business_contract() {
             other => panic!("{pins:?}: {other:?}"),
         }
     }
+    assert_eq!(
+        mismatches,
+        usize::from(cfg!(feature = "seed-capacity-fault"))
+    );
 }
 
 #[test]

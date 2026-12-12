@@ -1,8 +1,5 @@
-# Dev-host link configuration for the pinned HiGHS library: every Linux test
-# and binary carries an rpath so no LD_LIBRARY_PATH ceremony is needed.
-# Packaging (S12) bundles the library and switches to $ORIGIN-relative lookup.
-[target.x86_64-unknown-linux-gnu]
-rustflags = ["-C", "link-arg=-Wl,-rpath,/srv/lab/dev/solverforge/solverforge-bench/build/ortools/or-tools_x86_64_openSUSE-15.6_cpp_v9.15.6755/lib64"]
+[env]
+PKG_CONFIG_PATH = { value = "target/highs/lib/pkgconfig", relative = true }
 
 # Windows build from Linux (make windows): the llvm-mingw toolchain matches the
 # Qt win64_llvm_mingw binaries (libc++, UCRT). The Makefile puts its bin/ first
