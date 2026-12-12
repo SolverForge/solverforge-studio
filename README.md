@@ -18,13 +18,11 @@ SolverForge model next to it, checks every decision with a real HiGHS solve, and
 recounts the answer against the business rules with an independent judge. The
 judge cannot see either solver, which is the point.
 
-At Optimization4All on 11 December 2026, Siva Visvesvaran described the problem
-this addresses. His colleagues write mathematics and design metaheuristics for a
-living. When an agent hands them a fast implementation they cannot read, they have
-no way to tell whether it actually solves the problem they wrote down. His
-suggestion: keep the validated model in the language the practitioner trusts,
-establish a benchmark, and test the fast implementation against it. Studio is that
-suggestion, built out.
+The people Studio is built for write mathematics and design metaheuristics for a
+living. When an agent hands them a fast implementation they cannot read, they
+have no way to tell whether it actually solves the problem they wrote down. So
+the validated model stays in the language the practitioner trusts, a benchmark
+gets established, and the fast implementation has to prove itself against both.
 
 Because matching optima prove less than they seem to. A benchmark can pass while
 the implementation quietly lets one more crate onto a truck.
@@ -153,6 +151,19 @@ runner, opens the fixture project there, and uninstalls it again.
 The four stock Workbench models and the pinned Workbench host are consumed
 unchanged from `/srv/lab/tools/hermes-solverforge-workbench` at revision
 `e8510a2`. Studio ports their behavior; it does not fork their engine.
+
+## Architecture
+
+<p align="center">
+  <img src="assets/studio-architecture.svg" alt="Studio architecture: the Qt Quick desktop and gateway client above the project service, which owns the SQLite history and artifact store and spawns the studio-dispatch worker; the worker drives pinned HiGHS and the generated SolverForge model while the independent judge recounts the business rules without access to either solver">
+</p>
+
+One process owns the truth and everything else asks it. The desktop renders; the
+service persists, in an immutable revision graph over content-addressed
+artifacts. Verification is a separate worker process with a fixed wall clock
+that receives the exact stored formulation and answers with a dossier. The judge
+lives in the same crate as the worker but never touches solver output, and the
+diagram draws that isolation the way the code enforces it.
 
 ## For coding agents
 
