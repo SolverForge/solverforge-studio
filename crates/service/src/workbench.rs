@@ -517,52 +517,85 @@ impl Job {
     }
 }
 
-/// Pinned road networks of the stock routing demos, published with the
-/// vendored engine's release: file name and the sha256 of the gzip body.
-const DEMO_ROADS: [(&str, &str, &str); 2] = [
-    (
-        "field-service-routing/TURIN_TWO_DAYS",
-        "44.8751_7.1076_45.8869_7.9297.json",
-        "b7e25dbbc7d31363db1b33074be8d6c7d37e4340aea6762119c6993e2673a7c3",
-    ),
-    (
-        "pickup-delivery-routing/MILAN_TWO_DAYS",
-        "45.3345_9.0268_45.6008_9.3499.json",
-        "3ba120152a38e85b9c803d028ff334e6b1be519fc942ae6cd76012a6b4b57d93",
-    ),
+/// A stock routing demo's pinned road network, published with the vendored
+/// engine's release. The file name is the engine's cache key: the area's
+/// bounding box, south_west_north_east.
+struct DemoRoads {
+    demo: &'static str,
+    name: &'static str,
+    /// sha256 of the gzip body.
+    pin: &'static str,
+    /// Size of the gzip body.
+    bytes: u64,
+}
+
+const DEMO_ROADS: [DemoRoads; 2] = [
+    DemoRoads {
+        demo: "field-service-routing/TURIN_TWO_DAYS",
+        name: "44.8751_7.1076_45.8869_7.9297.json",
+        pin: "b7e25dbbc7d31363db1b33074be8d6c7d37e4340aea6762119c6993e2673a7c3",
+        bytes: 32_271_935,
+    },
+    DemoRoads {
+        demo: "pickup-delivery-routing/MILAN_TWO_DAYS",
+        name: "45.3345_9.0268_45.6008_9.3499.json",
+        pin: "3ba120152a38e85b9c803d028ff334e6b1be519fc942ae6cd76012a6b4b57d93",
+        bytes: 16_127_518,
+    },
 ];
+const MAP_ATTRIBUTION: &str = "Road data © OpenStreetMap contributors, ODbL 1.0";
+
+fn demo_roads(model: &str, demo: Option<&str>) -> Option<&'static DemoRoads> {
+    let key = format!("{model}/{}", demo?);
+    DEMO_ROADS.iter().find(|d| d.demo == key)
+}
 const ROADS_RELEASE_URL: &str =
     "https://github.com/blackopsrepl/hermes-solverforge-workbench/releases/download/engine-v0.3.0";
 const MAX_ROADS_BYTES: u64 = 512 * 1024 * 1024;
 const ROADS_TIMEOUT: Duration = Duration::from_secs(1800);
 
+fn demo_roads_url(roads: &DemoRoads) -> String {
+    format!("{ROADS_RELEASE_URL}/roads-{}.gz", roads.name)
+}
+
 /// The pinned road network a stock demo runs on, downloaded, verified and
-/// unpacked into Studio's own road cache once. Nothing for other datasets.
-/// A failed download leaves the engine to fetch the area itself; a body
-/// that does not match its pin is refused.
-fn install_demo_roads(cache_dir: &Path, model: &str, demo: &str) -> Result<(), ServiceError> {
-    let key = format!("{model}/{demo}");
-    let Some((_, name, pin)) = DEMO_ROADS.iter().find(|(k, _, _)| *k == key) else {
-        return Ok(());
-    };
+/// unpacked into Studio's own road cache once, after the user allowed it.
+/// A failed download leaves the run without roads: nothing else is
+/// contacted in its place. A body that does not match its pin is refused.
+fn install_demo_roads(cache_dir: &Path, roads: &DemoRoads) -> Result<(), ServiceError> {
+    let (name, pin) = (roads.name, roads.pin);
     let target = cache_dir.join(name);
     if target.is_file() {
         return Ok(());
     }
-    let url = format!("{ROADS_RELEASE_URL}/roads-{name}.gz");
-    let Ok(mut response) = ureq::get(&url)
-        .header("User-Agent", "solverforge-studio")
-        .call()
-    else {
-        return Ok(());
+    let url = demo_roads_url(roads);
+    let unavailable = |e: &dyn std::fmt::Display| {
+        ServiceError::new(
+            "roads_unavailable",
+            format!("the road network could not be downloaded from {url}: {e}"),
+        )
     };
-    let Ok(body) = response
-        .body_mut()
-        .with_config()
-        .limit(MAX_ROADS_BYTES)
-        .read_to_vec()
-    else {
-        return Ok(());
+    // A dropped connection or a flapping resolver is retried twice before
+    // the run reports the roads unavailable.
+    let fetch = || -> Result<Vec<u8>, ureq::Error> {
+        ureq::get(&url)
+            .header("User-Agent", "solverforge-studio")
+            .call()?
+            .body_mut()
+            .with_config()
+            .limit(MAX_ROADS_BYTES)
+            .read_to_vec()
+    };
+    let mut attempt = 0;
+    let body = loop {
+        match fetch() {
+            Ok(body) => break body,
+            Err(e) if attempt == 2 => return Err(unavailable(&e)),
+            Err(_) => {
+                attempt += 1;
+                std::thread::sleep(Duration::from_secs(2 * attempt));
+            }
+        }
     };
     let actual = hex_digest(&body);
     if actual != *pin {
@@ -880,9 +913,9 @@ fn drive_run(work: &mut RunWork, store: &RunStore, queue: &Queue) -> Result<(), 
     if let Some((cache_dir, demo)) = &work.roads {
         work.request["roads"] = json!({"cache_dir": cache_dir});
         if roads_due(&work.request["plan"]) {
-            if let Some(demo) = demo {
-                let model = work.request["model"].as_str().unwrap_or_default();
-                install_demo_roads(cache_dir, model, demo).map_err(|e| ("failed", e))?;
+            let model = work.request["model"].as_str().unwrap_or_default();
+            if let Some(roads) = demo_roads(model, demo.as_deref()) {
+                install_demo_roads(cache_dir, roads).map_err(|e| ("invalid", e))?;
             }
             let measure = json!({
                 "command": "roads",
@@ -1119,7 +1152,73 @@ fn value_in(run: &Value, field: &str, key: &str, wanted: &Value, value: &str) ->
         .map_or(Value::Null, |item| item[value].clone())
 }
 
+/// What a road-access grant covers: one pinned demo network, or the
+/// OpenStreetMap area around one dataset's places.
+fn roads_grant(dataset: &str, pinned: Option<&DemoRoads>) -> String {
+    match pinned {
+        Some(roads) => format!("demo:{}", roads.name),
+        None => format!("openstreetmap:{dataset}"),
+    }
+}
+
+/// The south-west and north-east corners a pinned network's name encodes.
+fn bbox(name: &str) -> Value {
+    let corners: Vec<f64> = name
+        .trim_end_matches(".json")
+        .split('_')
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    json!(corners)
+}
+
 impl Service {
+    /// What a dataset's road travel needs before a run, disclosed before any
+    /// network access (PLAN §5.4): whether its travel is due, where the
+    /// roads would come from, whether they are already cached, and whether
+    /// the user allowed the download.
+    fn roads_status(&mut self, dataset: &str) -> Result<Value, ServiceError> {
+        let (model, demo, _settings, digest) = self.wb_dataset(dataset)?;
+        let travels = described(self, &model)?["roads"] == true;
+        let due = travels && roads_due(&self.dataset_plan(digest.as_deref())?);
+        let pinned = demo_roads(&model, demo.as_deref());
+        let cached = match (pinned, self.roads_cache()) {
+            (Some(roads), Some(cache)) => cache.join(roads.name).is_file(),
+            _ => false,
+        };
+        let grant = roads_grant(dataset, pinned);
+        let allowed: bool = self.conn.query_row(
+            "SELECT count(*) > 0 FROM wb_road_grants WHERE key=?1",
+            params![grant],
+            |r| r.get(0),
+        )?;
+        let source = match pinned {
+            Some(roads) => json!({
+                "kind": "demo",
+                "url": demo_roads_url(roads),
+                "bytes": roads.bytes,
+                "sha256": roads.pin,
+                "bbox": bbox(roads.name),
+            }),
+            // The engine snaps the plan's own places and asks OpenStreetMap's
+            // Overpass service for the roads around them.
+            None => json!({
+                "kind": "openstreetmap",
+                "url": "https://overpass-api.de/api/interpreter",
+                "area": "the roads around the dataset's places",
+            }),
+        };
+        Ok(json!({
+            "dataset": dataset,
+            "travels": travels,
+            "due": due,
+            "cached": cached,
+            "allowed": allowed,
+            "needs_permission": due && !cached && !allowed,
+            "source": if travels { source } else { Value::Null },
+            "attribution": if travels { json!(MAP_ATTRIBUTION) } else { Value::Null },
+        }))
+    }
+
     fn wb_dataset(
         &self,
         id: &str,
@@ -1253,6 +1352,16 @@ impl Service {
     ) -> Result<Value, ServiceError> {
         let (model, _demo, own, _digest) = self.wb_dataset(dataset)?;
         let overrides = settings::check(overrides)?;
+        let roads = self.roads_status(dataset)?;
+        if roads["needs_permission"] == true {
+            return Err(ServiceError::new(
+                "roads_access_required",
+                format!(
+                    "this dataset travels on roads not yet on this computer; allow the                      download from {} first (workbench.roads_allow)",
+                    roads["source"]["url"].as_str().unwrap_or_default()
+                ),
+            ));
+        }
         let described = described(self, &model)?;
         let travels = described["roads"] == true;
         let profile = if profile.is_empty() {
@@ -1383,6 +1492,25 @@ impl Service {
                     "solving": count("solving")?,
                     "parallel_solves": self.queue.slots(),
                 }}))
+            }
+            "workbench.roads" => {
+                let dataset = args["dataset"]
+                    .as_str()
+                    .ok_or_else(|| invalid_argument("a dataset id"))?;
+                Ok(json!({"ok": true, "roads": self.roads_status(dataset)?}))
+            }
+            "workbench.roads_allow" => {
+                let dataset = args["dataset"]
+                    .as_str()
+                    .ok_or_else(|| invalid_argument("a dataset id"))?;
+                let (model, demo, _, _) = self.wb_dataset(dataset)?;
+                let grant = roads_grant(dataset, demo_roads(&model, demo.as_deref()));
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO wb_road_grants (key, dataset, granted_at)
+                     VALUES (?1, ?2, ?3)",
+                    params![grant, dataset, now()],
+                )?;
+                Ok(json!({"ok": true, "roads": self.roads_status(dataset)?}))
             }
             "workbench.models" => {
                 let describes = describes(self)?;

@@ -152,7 +152,9 @@ impl Service {
             // Workbench reads answer current state: a retried run listing
             // must show the solve that started in between.
             "workbench.status" | "workbench.models" | "workbench.model" | "workbench.run"
-            | "workbench.runs" | "workbench.compare" => return self.workbench(cmd),
+            | "workbench.runs" | "workbench.compare" | "workbench.roads" => {
+                return self.workbench(cmd);
+            }
             _ => {}
         }
         // Idempotency first: same key and body returns the original receipt.
@@ -221,7 +223,9 @@ impl Service {
             | "workbench.cancel"
             | "workbench.explain"
             | "workbench.compare"
-            | "workbench.export" => self.workbench(cmd),
+            | "workbench.export"
+            | "workbench.roads"
+            | "workbench.roads_allow" => self.workbench(cmd),
             "dispatch.inspect" | "preview_move" | "apply" | "discard" | "dispatch.capture" => {
                 self.investigate(cmd)
             }

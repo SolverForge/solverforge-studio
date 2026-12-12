@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -128,6 +128,11 @@ pub fn migrations() -> &'static [&'static str] {
          CREATE TABLE wb_run_points (
             run TEXT NOT NULL REFERENCES wb_runs(id), elapsed_ms INTEGER NOT NULL,
             score TEXT NOT NULL, PRIMARY KEY (run, elapsed_ms)
+         );",
+        // v6: road-network downloads the user allowed, disclosed first
+        // (PLAN §5.4): one pinned demo network or one dataset's area.
+        "CREATE TABLE wb_road_grants (
+            key TEXT PRIMARY KEY, dataset TEXT NOT NULL, granted_at TEXT NOT NULL
          );",
     ]
 }

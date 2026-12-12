@@ -164,6 +164,36 @@ fn every_stock_model_runs_the_full_matrix() {
         // demo: seeded as a dataset with a stored plan.
         let dataset = f.first_demo_dataset(model);
 
+        // roads: a model that travels discloses its road download before
+        // any network access, and runs only once the user allowed it.
+        let roads = f.call("rd", "workbench.roads", json!({"dataset": dataset}))["roads"].clone();
+        assert_eq!(roads["travels"], card["roads"], "{roads}");
+        if card["roads"] == true {
+            assert_eq!(roads["needs_permission"], true, "{roads}");
+            assert_eq!(roads["source"]["kind"], "demo", "{roads}");
+            assert!(
+                roads["source"]["url"]
+                    .as_str()
+                    .is_some_and(|u| u.starts_with("https://"))
+            );
+            assert!(roads["source"]["bytes"].as_u64().is_some_and(|b| b > 0));
+            assert_eq!(roads["source"]["bbox"].as_array().map(Vec::len), Some(4));
+            assert!(
+                roads["attribution"]
+                    .as_str()
+                    .is_some_and(|a| a.contains("OpenStreetMap"))
+            );
+            let refused = f.service.dispatch(&cmd(
+                "e0",
+                "workbench.evaluate",
+                json!({"dataset": dataset}),
+            ));
+            assert_eq!(code(&refused), "roads_access_required");
+            let allowed =
+                f.call("ra", "workbench.roads_allow", json!({"dataset": dataset}))["roads"].clone();
+            assert_eq!(allowed["needs_permission"], false, "{allowed}");
+        }
+
         // evaluate: the untouched plan scores without solving.
         let run = f.call("e", "workbench.evaluate", json!({"dataset": dataset}))["run"]["id"]
             .as_str()
