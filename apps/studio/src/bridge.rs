@@ -65,6 +65,11 @@ pub mod qobject {
         #[qinvokable]
         fn workbench(self: Pin<&mut Self>, tag: &QString, operation: &QString, args: &QString);
 
+        /// Ranks palette `items` (a JSON array) for `query`: every term must
+        /// match a title, group or detail. Answers `[{item, score, hits}]`.
+        #[qinvokable]
+        fn search(self: &Self, query: &QString, items: &QString) -> QString;
+
         #[qsignal]
         #[cxx_name = "workbenchReply"]
         fn workbench_reply(self: Pin<&mut Self>, tag: QString, reply: QString);
@@ -252,6 +257,14 @@ impl qobject::AppController {
                 app.workbench_reply(QString::from(tag.as_str()), QString::from(reply.as_str()));
             });
         });
+    }
+
+    pub fn search(&self, query: &QString, items: &QString) -> QString {
+        let items: Vec<serde_json::Value> =
+            serde_json::from_str(&items.to_string()).unwrap_or_default();
+        let fields = [("title", 1.0), ("group", 0.6), ("detail", 0.4)];
+        let ranked = crate::search::search(&items, &query.to_string(), &fields);
+        QString::from(serde_json::Value::from(ranked).to_string().as_str())
     }
 
     fn load(mut self: Pin<&mut Self>, path: Option<PathBuf>) {

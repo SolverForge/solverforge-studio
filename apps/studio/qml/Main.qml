@@ -66,6 +66,68 @@ ApplicationWindow {
         onAccepted: controller.openProject(selectedFolder)
     }
 
+    // Carries out a palette entry: a destination, a command, or a
+    // Workbench model, dataset or run opened in the Models view.
+    function go(action: var) {
+        switch (action.kind) {
+        case "section": root.section = action.section; break
+        case "open": folder.open(); break
+        case "dispatch": controller.tryDispatch(); break
+        case "appearance": appearance.open(); break
+        case "rail": controller.collapseRail(!controller.railCollapsed); break
+        case "model":
+        case "dataset":
+        case "run":
+        {
+            root.section = "models"
+            const view = workbench.item as WorkbenchView
+            view.openModel(action.model)
+            if (action.kind === "dataset")
+                view.openDataset(action.dataset)
+            if (action.kind === "run")
+                view.openRun(action.run)
+            break
+        }
+        }
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+K", "Ctrl+Shift+P"]
+        onActivated: palette.open()
+    }
+
+    CommandPalette {
+        id: palette
+
+        controller: controller
+        parent: Overlay.overlay
+        commands: {
+            const place = (key, title, icon) => ({title: title, group: qsTr("Go to"), detail: "", icon: icon,
+                                                  action: {kind: "section", section: key}})
+            const command = (kind, title, icon, detail) => ({title: title, group: qsTr("Command"), detail: detail ?? "",
+                                                             icon: icon, action: {kind: kind}})
+            let entries = [place("sessions", qsTr("Sessions"), "messages-square"),
+                           place("projects", qsTr("Projects"), "folder")]
+            if (controller.dispatchCase)
+                entries.push(place("dispatch", qsTr("Load analysis"), "box"))
+            if (root.hasProject)
+                entries = entries.concat([place("models", qsTr("Models"), "shapes"),
+                                          place("datasets", qsTr("Datasets"), "database"),
+                                          place("profiles", qsTr("Profiles"), "sliders-horizontal"),
+                                          place("runs", qsTr("Runs"), "activity"),
+                                          place("experiments", qsTr("Experiments"), "flask-conical"),
+                                          place("artifacts", qsTr("Artifacts"), "archive")])
+            return entries.concat([
+                command("open", qsTr("Open project…"), "folder"),
+                command("dispatch", qsTr("Try dispatch"), "box"),
+                command("appearance", qsTr("Appearance…"), "palette"),
+                command("rail", controller.railCollapsed ? qsTr("Expand sidebar") : qsTr("Collapse sidebar"),
+                        controller.railCollapsed ? "panel-left-open" : "panel-left-close", "Ctrl+B")
+            ])
+        }
+        onActivated: action => root.go(action)
+    }
+
     AppearancePopup {
         id: appearance
 
@@ -186,6 +248,15 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.margins: Theme.space(3)
                         spacing: 2
+
+                        NavItem {
+                            Layout.fillWidth: true
+                            collapsed: rail.collapsed
+                            detail: "Ctrl+K"
+                            iconName: "search"
+                            text: qsTr("Search")
+                            onClicked: palette.open()
+                        }
 
                         NavItem {
                             Layout.fillWidth: true
@@ -549,6 +620,8 @@ ApplicationWindow {
                         visible: root.section === "dispatch" && controller.dispatchCase
                     }
                     Loader {
+                        id: workbench
+
                         anchors.fill: parent
                         active: root.section === "models"
                         visible: active

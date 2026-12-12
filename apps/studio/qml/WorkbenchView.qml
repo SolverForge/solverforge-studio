@@ -64,6 +64,8 @@ Item {
     Connections {
         target: view.app
         function onWorkbenchReply(tag: string, text: string) {
+            if (tag.startsWith("palette:"))
+                return
             const reply = JSON.parse(text)
             if (reply.ok !== true) {
                 view.fail(reply)
