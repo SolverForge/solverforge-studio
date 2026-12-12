@@ -50,6 +50,18 @@ pub fn set_timeouts(stream: &Stream, timeout: Duration) -> io::Result<()> {
 }
 
 /// The peer's effective uid equals ours.
+#[cfg(target_os = "macos")]
+pub fn peer_is_owner(stream: &Stream) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: stream owns a live fd; both outputs point to writable values.
+    if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(uid == unsafe { libc::geteuid() })
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn peer_is_owner(stream: &Stream) -> io::Result<bool> {
     use std::os::fd::AsRawFd;
     let mut cred = libc::ucred {

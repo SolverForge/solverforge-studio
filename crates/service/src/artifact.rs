@@ -37,6 +37,9 @@ impl ArtifactStore {
         let sha = hex(&hasher.finalize());
         let final_path = self.path(&sha);
         if final_path.exists() {
+            if self.get_verified(&sha)?.is_none() {
+                return Err(std::io::Error::other("artifact digest mismatch").into());
+            }
             return Ok(sha);
         }
         let tmp = self.root.join(format!("{sha}.tmp"));

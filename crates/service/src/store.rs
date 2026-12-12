@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -68,6 +68,18 @@ pub fn migrations() -> &'static [&'static str] {
              updated_at TEXT NOT NULL
          );
          CREATE INDEX conversations_project ON conversations(project_id, gateway_profile);",
+        "CREATE TABLE investigations (
+            revision TEXT PRIMARY KEY REFERENCES revisions(id),
+            dossier TEXT NOT NULL REFERENCES artifacts(sha256),
+            active_digest TEXT NOT NULL,
+            child TEXT REFERENCES artifacts(sha256),
+            regression TEXT REFERENCES artifacts(sha256)
+         );
+         CREATE TABLE proposals (
+            id TEXT PRIMARY KEY, revision TEXT NOT NULL REFERENCES investigations(revision),
+            actor TEXT NOT NULL, parent TEXT NOT NULL, proposal TEXT NOT NULL REFERENCES artifacts(sha256),
+            expires INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('open','discarded','applied'))
+         );",
     ]
 }
 

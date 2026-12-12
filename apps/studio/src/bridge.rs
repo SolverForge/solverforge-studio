@@ -18,6 +18,9 @@ pub mod qobject {
         #[qproperty(QString, project_status, cxx_name = "projectStatus")]
         #[qproperty(QString, execution_host, cxx_name = "executionHost")]
         #[qproperty(i32, active_jobs, cxx_name = "activeJobs")]
+        #[qproperty(QString, investigation)]
+        #[qproperty(bool, inspecting)]
+        #[qproperty(bool, dispatch_case, cxx_name = "dispatchCase")]
         #[qproperty(QString, project_path, cxx_name = "projectPath")]
         #[qproperty(QString, project_name, cxx_name = "projectName")]
         #[qproperty(QString, project_revision, cxx_name = "projectRevision")]
@@ -48,6 +51,8 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "tryDispatch"]
         fn try_dispatch(self: Pin<&mut Self>);
+        #[qinvokable]
+        fn investigate(self: Pin<&mut Self>, operation: &QString, args: &QString);
     }
     impl cxx_qt::Threading for AppController {}
 }
@@ -65,6 +70,9 @@ pub struct AppControllerRust {
     generation: u64,
     execution_host: QString,
     active_jobs: i32,
+    investigation: QString,
+    inspecting: bool,
+    dispatch_case: bool,
     project_path: QString,
     project_name: QString,
     project_revision: QString,
@@ -126,25 +134,76 @@ impl qobject::AppController {
         self.load(None);
     }
 
+    pub fn investigate(mut self: Pin<&mut Self>, operation: &QString, args: &QString) {
+        use serde_json::{Value, json};
+        use studio_service::client;
+        if self.inspecting || !self.dispatch_case {
+            return;
+        }
+        let op = operation.to_string();
+        if !matches!(
+            op.as_str(),
+            "dispatch.inspect" | "preview_move" | "apply" | "discard" | "dispatch.capture"
+        ) {
+            return;
+        }
+        let Ok(args) = serde_json::from_str::<Value>(&args.to_string()) else {
+            return;
+        };
+        let Some(data) = self.data_path.as_deref().map(std::path::Path::to_path_buf) else {
+            return;
+        };
+        let generation = self.generation;
+        let project = self.project_id.to_string();
+        let revision = self.project_revision.to_string();
+        self.as_mut().set_inspecting(true);
+        let thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let run = || -> std::io::Result<Value> {
+                let socket = client::ensure_service(&data)?;
+                let request = |name: &str, body: &Value| {
+                    client::call(
+                        &socket,
+                        &json!({"v":1,"actor":"ui","op":name,"project":project,"expected_revision":revision,"id":studio_project::RequestId::generate(),"args":body}),
+                    )
+                };
+                let reply = request(&op, &args)?;
+                if reply["ok"] != true || op == "dispatch.inspect" {
+                    return Ok(reply);
+                }
+                let mut now = request("dispatch.current", &json!({}))?;
+                if op == "preview_move" && reply["diff"]["parent"] == now["active"] {
+                    now["proposal"] = reply;
+                }
+                Ok(now)
+            };
+            let response = run()
+                .unwrap_or_else(|e| json!({"error":e.to_string()}))
+                .to_string();
+            let _ = thread.queue(move |mut app| {
+                if generation == app.generation {
+                    app.as_mut()
+                        .set_investigation(QString::from(response.as_str()));
+                    app.set_inspecting(false);
+                }
+            });
+        });
+    }
+
     fn load(mut self: Pin<&mut Self>, path: Option<PathBuf>) {
         let Some(data) = self.data_path.as_deref().map(std::path::Path::to_path_buf) else {
             return;
         };
         let generation = self.generation + 1;
         self.as_mut().rust_mut().generation = generation;
+        self.as_mut().set_inspecting(false);
+        self.as_mut().set_dispatch_case(false);
+        self.as_mut().set_investigation(QString::default());
         self.as_mut()
             .set_project_status(QString::from("Opening project…"));
         let thread = self.qt_thread();
         std::thread::spawn(move || {
-            eprintln!(
-                "studio: opening {} ({})",
-                path.as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "dispatch example".into()),
-                data.display()
-            );
             let result = studio_service::client::open_project(&data, path);
-            eprintln!("studio: open_project returned {result:?}");
             let _ = thread.queue(move |mut app| {
                 if app.generation != generation {
                     return;
@@ -165,6 +224,13 @@ impl qobject::AppController {
                         ));
                         app.as_mut()
                             .set_project_files(reply["files"].as_i64().unwrap_or_default() as i32);
+                        if reply["dispatch_case"] == true {
+                            app.as_mut().set_dispatch_case(true);
+                            app.as_mut().investigate(
+                                &QString::from("dispatch.inspect"),
+                                &QString::from("{}"),
+                            );
+                        }
                         String::new()
                     }
                     Ok(reply) => format!("Open failed: {}", reply["error"]),

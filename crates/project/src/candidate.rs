@@ -36,24 +36,11 @@ pub struct Candidate {
 impl Candidate {
     /// Semantic signature for deduplication (PLAN §7 hybrid pools).
     pub fn signature(&self) -> String {
-        let mut out = String::new();
-        for (id, a) in &self.assignments {
-            out.push_str(&format!("{}={}\n", id.0, a.normalized));
-        }
-        for (list, ids) in &self.ordered {
-            out.push_str(&format!(
-                "list {list}: {}\n",
-                ids.iter()
-                    .map(|i| i.0.clone())
-                    .collect::<Vec<_>>()
-                    .join(",")
-            ));
-        }
-        out.push_str("unassigned:");
-        let mut un: Vec<_> = self.unassigned.iter().map(|i| i.0.clone()).collect();
-        un.sort();
-        out.push_str(&un.join(","));
-        out
+        use sha2::{Digest, Sha256};
+        // BTree maps and sets have deterministic order. JSON framing preserves IDs
+        // containing punctuation and separates units, source values and commitments.
+        let bytes = serde_json::to_vec(self).expect("candidate is JSON data");
+        format!("{:x}", Sha256::digest(bytes))
     }
 }
 
@@ -144,8 +131,12 @@ mod tests {
             },
         );
         assert_ne!(a.signature(), b.signature());
+        let before = a.signature();
         a.pins
             .insert(DecisionId("C-100".into()), serde_json::json!("van-3"));
-        assert_ne!(a.signature(), b.signature(), "pins are part of identity");
+        assert_ne!(a.signature(), before, "pins are part of identity");
+        let pinned = a.signature();
+        a.instance_digest = "different instance".into();
+        assert_ne!(a.signature(), pinned);
     }
 }

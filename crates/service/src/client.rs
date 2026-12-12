@@ -102,7 +102,6 @@ pub fn ensure_service(data: &Path) -> io::Result<PathBuf> {
         if cfg!(windows) {
             exe.set_extension("exe");
         }
-        eprintln!("studio: starting project service {}", exe.display());
         let mut command = std::process::Command::new(&exe);
         // The service inherits no environment (no credentials, no tokens);
         // Windows still needs its system root to load system libraries.
@@ -114,7 +113,6 @@ pub fn ensure_service(data: &Path) -> io::Result<PathBuf> {
                 command.env(keep, value);
             }
         }
-        eprintln!("studio: starting project service {}", exe.display());
         let mut child = command
             .arg("--data-dir")
             .arg(data)

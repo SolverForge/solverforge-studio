@@ -1,0 +1,268 @@
+//! A proposal binds a verified repair to one actor, source revision and plan.
+use super::{Command, Result, Service, ServiceError, now};
+use rusqlite::{OptionalExtension, params};
+use serde_json::{Value, json};
+use std::{
+    io::Write,
+    process::Stdio,
+    time::{Duration, Instant},
+};
+use studio_project::{Candidate, RequestId};
+
+fn storage(e: impl std::fmt::Display) -> ServiceError {
+    ServiceError::new("storage", e.to_string())
+}
+fn stale() -> ServiceError {
+    ServiceError::new(
+        "stale_preview",
+        "Plan or source changed. Inspect the current revision again.",
+    )
+}
+fn invalid() -> ServiceError {
+    ServiceError::new(
+        "invalid_argument",
+        "Expected a mapped transfer and its exact parent digest",
+    )
+}
+fn clock() -> Result<i64> {
+    now().parse().map_err(storage)
+}
+
+impl Service {
+    fn save_record(&self, record: &Value) -> Result<String> {
+        let bytes = serde_json::to_vec(record).map_err(storage)?;
+        let digest = self.artifacts.put(&bytes).map_err(storage)?;
+        self.conn.execute(
+            "INSERT OR IGNORE INTO artifacts VALUES (?1,?2,?3)",
+            params![digest, bytes.len(), now()],
+        )?;
+        Ok(digest)
+    }
+    fn verified_bytes(&self, key: &str) -> Result<Vec<u8>> {
+        self.artifacts
+            .get_verified(key)
+            .map_err(storage)?
+            .ok_or_else(|| ServiceError::new("invalid_artifact", "Missing or altered snapshot"))
+    }
+    fn record(&self, key: &str) -> Result<Value> {
+        serde_json::from_slice(&self.verified_bytes(key)?).map_err(storage)
+    }
+
+    fn compute_dossier(&self, bytes: &[u8]) -> Result<Value> {
+        let root = self
+            .conn
+            .path()
+            .and_then(|p| std::path::Path::new(p).parent())
+            .ok_or_else(invalid)?;
+        let snapshot = root.join(format!("{}.lp", RequestId::generate().as_str()));
+        let mut file = std::fs::File::create_new(&snapshot).map_err(storage)?;
+        let result = (|| -> Result<Value> {
+            file.write_all(bytes).map_err(storage)?;
+            drop(file);
+            let exe = std::env::var_os("STUDIO_DISPATCH_WORKER")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| {
+                    std::env::current_exe()
+                        .map_err(storage)
+                        .unwrap()
+                        .with_file_name(format!("studio-dispatch{}", std::env::consts::EXE_SUFFIX))
+                });
+            let mut worker = std::process::Command::new(exe);
+            worker
+                .env_clear()
+                .arg(&snapshot)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped());
+            #[cfg(windows)]
+            for k in ["SystemRoot", "WINDIR"] {
+                if let Some(v) = std::env::var_os(k) {
+                    worker.env(k, v);
+                }
+            }
+            let mut child = worker
+                .spawn()
+                .map_err(|e| ServiceError::new("worker_unavailable", e.to_string()))?;
+            let stdout = child.stdout.take().ok_or_else(invalid)?;
+            let reader = std::thread::spawn(move || {
+                use std::io::Read;
+                let mut buf = Vec::new();
+                stdout.take(1024 * 1024).read_to_end(&mut buf).map(|_| buf)
+            });
+            let start = Instant::now();
+            let status = loop {
+                if let Some(s) = child.try_wait().map_err(storage)? {
+                    break s;
+                }
+                if start.elapsed() > Duration::from_secs(3) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(ServiceError::new(
+                        "worker_timeout",
+                        "Validation did not finish",
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            let output = reader.join().map_err(|_| invalid())?.map_err(storage)?;
+            if !status.success() {
+                return Err(ServiceError::new(
+                    "validation_unknown",
+                    "Worker did not validate the dispatch model",
+                ));
+            }
+            let result: Value = serde_json::from_slice(&output).map_err(storage)?;
+            if result["seeded"] != false
+                || result["source"].as_str().map(str::as_bytes) != Some(bytes)
+            {
+                return Err(invalid());
+            }
+            Ok(result)
+        })();
+        let _ = std::fs::remove_file(snapshot);
+        result
+    }
+    pub(super) fn investigate(&self, cmd: &Command) -> Result<Value> {
+        if cmd.actor != "ui" {
+            return Err(ServiceError::new("denied", "Local project grant required"));
+        }
+        let project = cmd.project.as_ref().ok_or_else(invalid)?.as_str();
+        let rev = cmd.expected_revision.as_ref().ok_or_else(invalid)?.as_str();
+        let (head, digest): (String, String) = self
+            .conn
+            .query_row(
+                "SELECT id,digest FROM revisions WHERE project_id=?1 ORDER BY rowid DESC LIMIT 1",
+                [project],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(stale)?;
+        if rev != head {
+            return Err(stale());
+        }
+        let manifest = self.record(&digest)?;
+        let key = manifest["load.lp"].as_str().ok_or_else(invalid)?;
+        let source = self.verified_bytes(key)?;
+        if source != include_bytes!("../../../../docs/studio/case/load.lp") {
+            return Err(ServiceError::new(
+                "unmapped",
+                "The formulation differs from the dispatch example",
+            ));
+        }
+        let existing: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT dossier FROM investigations WHERE revision=?1",
+                [rev],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let dossier = match existing {
+            Some(sha) => self.record(&sha)?,
+            None if cmd.op == "dispatch.inspect" => {
+                let value = self.compute_dossier(&source)?;
+                let sha = self.save_record(&value)?;
+                self.conn.execute(
+                    "INSERT INTO investigations(revision,dossier,active_digest) VALUES(?1,?2,?3)",
+                    params![
+                        rev,
+                        sha,
+                        value["parent"]["digest"].as_str().ok_or_else(invalid)?
+                    ],
+                )?;
+                value
+            }
+            None => return Err(ServiceError::new("not_found", "Inspect the source first")),
+        };
+        let (active, child, regression): (String, Option<String>, Option<String>) =
+            self.conn.query_row(
+                "SELECT active_digest,child,regression FROM investigations WHERE revision=?1",
+                [rev],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+        let parent = &dossier["parent"];
+        match cmd.op.as_str() {
+            "dispatch.inspect" | "dispatch.current" => {
+                let applied = child.as_deref().map(|k| self.record(k)).transpose()?;
+                Ok(
+                    json!({"ok":true,"revision":rev,"active":active,"child":applied,"regression":regression,"dossier":dossier}),
+                )
+            }
+            "dispatch.capture" => {
+                let sha=self.save_record(&json!({"revision":rev,"formulation":key,"counterexample":parent,"mapping":dossier["mapping"]}))?;
+                self.conn.execute(
+                    "UPDATE investigations SET regression=?1 WHERE revision=?2",
+                    params![sha, rev],
+                )?;
+                Ok(json!({"ok":true,"regression":sha}))
+            }
+            "preview_move" => {
+                if child.is_some() || cmd.args["parent"] != active {
+                    return Err(stale());
+                }
+                let entity = cmd.args["entity"].as_str().ok_or_else(invalid)?;
+                let repair = &dossier["repairs"][entity];
+                let pins = repair["candidate"]["pins"]
+                    .as_object()
+                    .ok_or_else(invalid)?;
+                let requested = &cmd.args["pins"];
+                if cmd.args["destination"] != "van-2"
+                    || (*requested != json!([])
+                        && *requested != json!(pins.keys().collect::<Vec<_>>()))
+                {
+                    return Err(invalid());
+                }
+                let mut proposal = json!({"revision":rev,"parent":active,"cause":parent["report"]["violations"],"entity":entity,"destination":"van-2","plan":repair});
+                // A restricted optimization fixes the other crate even when the operator didn't lock it.
+                if *requested == json!([]) {
+                    proposal["plan"]["candidate"]["pins"] = json!({});
+                    let candidate: Candidate =
+                        serde_json::from_value(proposal["plan"]["candidate"].take())
+                            .map_err(storage)?;
+                    proposal["plan"]["digest"] = json!(candidate.signature());
+                    proposal["plan"]["candidate"] = json!(candidate);
+                }
+                let sha = self.save_record(&proposal)?;
+                let id = RequestId::generate();
+                let expires = clock()? + 600;
+                self.conn.execute(
+                    "INSERT INTO proposals VALUES(?1,?2,?3,?4,?5,?6,'open')",
+                    params![id.as_str(), rev, cmd.actor, active, sha, expires],
+                )?;
+                Ok(json!({"ok":true,"preview":id,"expires":expires,"digest":sha,"diff":proposal}))
+            }
+            "apply" | "discard" => {
+                let id = cmd.args["preview"].as_str().ok_or_else(invalid)?;
+                let sha:String=self.conn.query_row("SELECT proposal FROM proposals WHERE id=?1 AND revision=?2 AND actor=?3 AND parent=?4 AND expires>?5 AND state='open'",params![id,rev,cmd.actor,active,clock()?],|r|r.get(0)).optional()?.ok_or_else(stale)?;
+                if cmd.args["digest"] != sha {
+                    return Err(stale());
+                }
+                let proposal = self.record(&sha)?;
+                let apply = cmd.op == "apply";
+                if apply {
+                    let plan = &proposal["plan"];
+                    if proposal["parent"] != active
+                        || [
+                            "implementation_agreement",
+                            "domain_feasibility",
+                            "original_feasibility",
+                        ]
+                        .iter()
+                        .any(|k| plan["report"][k] != "pass")
+                    {
+                        return Err(stale());
+                    }
+                    let next = plan["digest"].as_str().ok_or_else(invalid)?;
+                    if self.conn.execute("UPDATE investigations SET active_digest=?1,child=?2 WHERE revision=?3 AND active_digest=?4 AND child IS NULL",params![next,sha,rev,active])?!=1{return Err(stale());}
+                }
+                self.conn.execute(
+                    "UPDATE proposals SET state=?1 WHERE id=?2",
+                    params![if apply { "applied" } else { "discarded" }, id],
+                )?;
+                Ok(
+                    json!({"ok":true,"applied":apply,"parent":active,"digest":if apply{&proposal["plan"]["digest"]}else{&parent["digest"]}}),
+                )
+            }
+            _ => Err(invalid()),
+        }
+    }
+}

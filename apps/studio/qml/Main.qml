@@ -40,6 +40,7 @@ ApplicationWindow {
     AppController {
         id: controller
 
+        onDispatchCaseChanged: root.section = dispatchCase ? "dispatch" : "projects"
         Component.onCompleted: controller.initialize()
     }
 
@@ -152,6 +153,13 @@ ApplicationWindow {
                             text: controller.projectName
                         }
 
+                        NavItem {
+                            Layout.fillWidth: true
+                            visible: controller.dispatchCase
+                            selected: root.section === "dispatch"
+                            text: qsTr("Load analysis")
+                            onClicked: root.section = "dispatch"
+                        }
                         Repeater {
                             model: [
                                 { key: "models", label: qsTr("Models") },
@@ -361,7 +369,7 @@ ApplicationWindow {
                         clip: true
                         model: conversation
                         spacing: Theme.space(4)
-                        visible: root.hasProject && count > 0
+                        visible: root.hasProject && count > 0 && root.section !== "dispatch"
 
                         // Follow new text only while the reader is at the end.
                         property bool following: true
@@ -431,11 +439,16 @@ ApplicationWindow {
                         }
                     }
 
+                    DispatchView {
+                        anchors.fill: parent
+                        app: controller
+                        visible: root.section === "dispatch" && controller.dispatchCase
+                    }
                     // Project open, no turns yet.
                     Column {
                         anchors.centerIn: parent
                         spacing: Theme.space(2)
-                        visible: root.hasProject && transcript.count === 0
+                        visible: root.hasProject && transcript.count === 0 && root.section !== "dispatch"
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter

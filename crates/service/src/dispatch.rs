@@ -1,6 +1,7 @@
 //! Command dispatch: one authority for every operation. The same handler
 //! serves a button and an agent; effects persist identically (PLAN §4).
 
+mod investigation;
 use crate::{artifact::ArtifactStore, store};
 use rusqlite::{Connection, OptionalExtension};
 impl From<rusqlite::Error> for ServiceError {
@@ -114,6 +115,7 @@ impl Service {
             "service.handshake" | "project.list" | "artifact.get" | "conversation.current" => {
                 return self.run(cmd);
             }
+            "dispatch.current" => return self.investigate(cmd),
             "events.replay" => return self.replay(cmd),
             _ => {}
         }
@@ -172,6 +174,9 @@ impl Service {
             "project.create" => self.project_create(cmd),
             "project.open" => self.open_folder(cmd),
             "project.list" => self.project_list(),
+            "dispatch.inspect" | "preview_move" | "apply" | "discard" | "dispatch.capture" => {
+                self.investigate(cmd)
+            }
             "revision.commit" => self.revision_commit(cmd),
             "artifact.put" => self.artifact_put(cmd),
             "artifact.get" => self.artifact_get(cmd),
@@ -399,7 +404,7 @@ impl Service {
                 .map_err(|e| ServiceError::new("storage", e.to_string()))?;
         }
         Ok(
-            json!({"ok":true,"job":job,"project":{"id":project,"name":name,"path":path},"revision":{"id":revision,"digest":digest},"files":files.len()}),
+            json!({"ok":true,"job":job,"project":{"id":project,"name":name,"path":path},"revision":{"id":revision,"digest":digest},"files":files.len(),"dispatch_case":cmd.args["files"]["load.lp"].as_str()==Some(include_str!("../../../docs/studio/case/load.lp"))}),
         )
     }
 

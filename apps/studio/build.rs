@@ -1,6 +1,9 @@
 use cxx_qt_build::{CxxQtBuilder, QmlFile, QmlModule};
 
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        windows_resources();
+    }
     CxxQtBuilder::new_qml_module(
         QmlModule::new("ai.solverforge.studio")
             // Conversation derives QAbstractListModel, declared by QtQml.Models.
@@ -8,6 +11,7 @@ fn main() {
             .qml_file(QmlFile::from("qml/Theme.qml").singleton(true))
             .qml_files([
                 "qml/Main.qml",
+                "qml/DispatchView.qml",
                 "qml/NavItem.qml",
                 "qml/StudioButton.qml",
                 "qml/StatusItem.qml",
@@ -35,4 +39,62 @@ fn main() {
     ])
     .build();
     println!("cargo::rerun-if-changed=cpp/native.h");
+}
+
+fn windows_resources() {
+    use std::{env, path::PathBuf, process::Command};
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let version = env!("CARGO_PKG_VERSION");
+    let rc = out.join("studio.rc");
+    let icon = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/brand/studio.ico");
+    println!("cargo::rerun-if-changed={}", icon.display());
+    std::fs::write(
+        &rc,
+        format!(
+            r#"1 ICON "{}"
+1 VERSIONINFO
+FILEVERSION {numbers},0
+PRODUCTVERSION {numbers},0
+FILETYPE 1
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "040904b0"
+  BEGIN
+   VALUE "ProductName", "SolverForge Studio"
+   VALUE "CompanyName", "SolverForge"
+   VALUE "FileDescription", "SolverForge Studio"
+   VALUE "FileVersion", "{version}"
+   VALUE "ProductVersion", "{version}"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x409, 1200
+ END
+END
+"#,
+            icon.to_string_lossy().replace('\\', "/"),
+            numbers = version.replace('.', ",")
+        ),
+    )
+    .unwrap();
+    let msvc = env::var("CARGO_CFG_TARGET_ENV").unwrap() == "msvc";
+    let obj = out.join(if msvc { "studio.res" } else { "studio.o" });
+    let mut compiler = if msvc {
+        let mut cmd = Command::new("rc.exe");
+        cmd.arg("/fo").arg(&obj).arg(&rc);
+        cmd
+    } else {
+        let mut cmd = Command::new("x86_64-w64-mingw32-windres");
+        cmd.arg(&rc).arg("-O").arg("coff").arg("-o").arg(&obj);
+        cmd
+    };
+    assert!(
+        compiler
+            .status()
+            .expect("Windows resource compiler")
+            .success()
+    );
+    println!("cargo::rustc-link-arg-bin=studio={}", obj.display());
 }

@@ -1,0 +1,295 @@
+//! Investigation lifecycle: inspect, preview, apply, discard, stale writes,
+//! expiry and artifact integrity. The worker is the real studio-dispatch
+//! process; these tests exercise the same path the desktop uses.
+
+use studio_project::id::ProjectId;
+use studio_service::dispatch::{Command, Service};
+
+const LP: &[u8] = include_bytes!("../../../docs/studio/case/load.lp");
+const WORKER: &str = if cfg!(windows) {
+    concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../target/debug/studio-dispatch.exe"
+    )
+} else {
+    concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../target/debug/studio-dispatch"
+    )
+};
+
+struct Fixture {
+    dir: std::path::PathBuf,
+    service: Service,
+    project: ProjectId,
+    revision: String,
+    active: String,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.dir).ok();
+    }
+}
+
+fn fixture(name: &str) -> Fixture {
+    // SAFETY: single-threaded test setup; the variable is only read by the
+    // service's worker lookup.
+    unsafe { std::env::set_var("STUDIO_DISPATCH_WORKER", WORKER) };
+    let dir = std::env::temp_dir().join(format!(
+        "studio-investigation-{name}-{}",
+        std::process::id()
+    ));
+    std::fs::remove_dir_all(&dir).ok();
+    let mut service = Service::open(&dir).unwrap();
+    let made = service.dispatch(&cmd(
+        "mk",
+        "project.create",
+        None,
+        serde_json::json!({
+            "name": name, "data_dir": dir.join("p")
+        }),
+    ));
+    assert_eq!(made["ok"], true, "{made}");
+    let opened = service.dispatch(&cmd(
+        "op",
+        "project.open",
+        None,
+        serde_json::json!({
+            "path": dir.join("src"), "files": {"load.lp": String::from_utf8_lossy(LP)}
+        }),
+    ));
+    assert_eq!(opened["ok"], true, "{opened}");
+    let project = ProjectId(opened["project"]["id"].as_str().unwrap().into());
+    let revision = studio_project::RevisionId(opened["revision"]["id"].as_str().unwrap().into());
+    let mut f = Fixture {
+        dir: dir.clone(),
+        service,
+        project,
+        revision: revision.0.clone(),
+        active: String::new(),
+    };
+    let inspected = f.call("insp", "dispatch.inspect", serde_json::json!({}));
+    assert_eq!(inspected["ok"], true, "{inspected}");
+    f.active = inspected["active"].as_str().unwrap().into();
+    f
+}
+
+fn cmd(id: &str, op: &str, project: Option<ProjectId>, args: serde_json::Value) -> Command {
+    Command {
+        v: 1,
+        id: id.into(),
+        project,
+        expected_revision: None,
+        op: op.into(),
+        args,
+        actor: "ui".into(),
+    }
+}
+
+impl Fixture {
+    fn with_revision(&self, mut c: Command) -> Command {
+        c.project = Some(self.project.clone());
+        c.expected_revision = Some(studio_project::RevisionId(self.revision.clone()));
+        c
+    }
+    fn call(&mut self, id: &str, op: &str, args: serde_json::Value) -> serde_json::Value {
+        self.service
+            .dispatch(&self.with_revision(cmd(id, op, None, args)))
+    }
+    fn preview(&mut self, id: &str, pins: serde_json::Value) -> serde_json::Value {
+        self.call(
+            id,
+            "preview_move",
+            serde_json::json!({
+                "parent": self.active,
+                "entity": "C-101",
+                "destination": "van-2",
+                "pins": pins
+            }),
+        )
+    }
+}
+
+fn code(out: &serde_json::Value) -> &str {
+    out["code"].as_str().unwrap_or("ok")
+}
+
+#[test]
+fn inspect_parent_dossier_and_restricted_repairs() {
+    let mut f = fixture("dossier");
+    let current = f.call("cur", "dispatch.current", serde_json::json!({}));
+    let parent = &current["dossier"]["parent"];
+    // The counterexample: both crates forced onto Van 3, 101 > 100.
+    assert_eq!(parent["loads"], serde_json::json!([98, 101]));
+    assert_eq!(parent["report"]["domain_feasibility"], "fail");
+    assert_eq!(parent["report"]["original_feasibility"], "fail");
+    assert_eq!(parent["report"]["implementation_agreement"], "pass");
+    // Restricted repairs against the real solvers, with and without the pin.
+    assert_eq!(current["dossier"]["repairs"]["C-101"]["minutes"], 6);
+    assert_eq!(current["dossier"]["repairs"]["C-100"]["minutes"], 9);
+    assert_eq!(
+        current["dossier"]["repairs"]["C-101"]["candidate"]["pins"]["C-100"],
+        "van-3"
+    );
+    assert_eq!(current["dossier"]["highs"], "1.12.0");
+}
+
+#[test]
+fn preview_apply_then_stale_writes_are_refused() {
+    let mut f = fixture("apply");
+    let p = f.preview("pv", serde_json::json!(["C-100"]));
+    assert_eq!(p["ok"], true, "{p}");
+    assert_eq!(p["diff"]["plan"]["minutes"], 6);
+    assert_eq!(p["diff"]["plan"]["loads"], serde_json::json!([99, 100]));
+
+    // A digest from somewhere else cannot confirm this preview.
+    let wrong = f.service.dispatch(&f.with_revision(cmd(
+        "w",
+        "apply",
+        None,
+        serde_json::json!({"preview": p["preview"], "digest": "deadbeef"}),
+    )));
+    assert_eq!(code(&wrong), "stale_preview");
+
+    // A parent that is no longer active cannot open a new preview.
+    let stale_parent = f.service.dispatch(&f.with_revision(cmd(
+        "sp",
+        "preview_move",
+        None,
+        serde_json::json!({"parent": "old", "entity": "C-101", "destination": "van-2", "pins": ["C-100"]}),
+    )));
+    assert_eq!(code(&stale_parent), "stale_preview");
+
+    let applied = f.call(
+        "ap",
+        "apply",
+        serde_json::json!({"preview": p["preview"], "digest": p["digest"]}),
+    );
+    assert_eq!(applied["applied"], true, "{applied}");
+    assert_eq!(applied["parent"], f.active);
+    assert_ne!(applied["digest"], f.active);
+
+    let current = f.call("cur", "dispatch.current", serde_json::json!({}));
+    assert_eq!(current["active"], applied["digest"]);
+    assert_eq!(current["child"]["plan"]["minutes"], 6);
+    assert_eq!(current["child"]["cause"][0]["implicated"][0], "C-100");
+
+    // The consumed preview cannot be applied or discarded twice, and no
+    // second child can replace the applied one.
+    let replay = f.call(
+        "rp",
+        "apply",
+        serde_json::json!({"preview": p["preview"], "digest": p["digest"]}),
+    );
+    assert_eq!(code(&replay), "stale_preview");
+    let second = f.preview("pv2", serde_json::json!(["C-100"]));
+    assert_eq!(code(&second), "stale_preview");
+}
+
+#[test]
+fn discard_keeps_the_active_plan_and_closes_the_proposal() {
+    let mut f = fixture("discard");
+    let p = f.preview("pv", serde_json::json!(["C-100"]));
+    assert_eq!(p["ok"], true);
+    let dropped = f.call(
+        "dr",
+        "discard",
+        serde_json::json!({"preview": p["preview"], "digest": p["digest"]}),
+    );
+    assert_eq!(dropped["applied"], false);
+    assert_eq!(dropped["digest"], f.active);
+    let current = f.call("cur", "dispatch.current", serde_json::json!({}));
+    assert_eq!(current["active"], f.active);
+    assert!(current["child"].is_null());
+    // A fresh preview on the unchanged parent succeeds after the discard.
+    let again = f.preview("pv2", serde_json::json!(["C-100"]));
+    assert_eq!(again["ok"], true, "{again}");
+}
+
+#[test]
+fn unlocked_preview_recomputes_the_restricted_optimum_without_pins() {
+    let mut f = fixture("unlocked");
+    let p = f.preview("pv", serde_json::json!([]));
+    assert_eq!(p["ok"], true, "{p}");
+    // The engine still had to move C-100 (the dossier's repair keeps it
+    // fixed); the proposal records the plan as the operator sees it: no pins.
+    assert_eq!(
+        p["diff"]["plan"]["candidate"]["pins"],
+        serde_json::json!({})
+    );
+    assert_eq!(p["diff"]["plan"]["minutes"], 6);
+    let applied = f.call(
+        "ap",
+        "apply",
+        serde_json::json!({"preview": p["preview"], "digest": p["digest"]}),
+    );
+    assert_eq!(applied["applied"], true, "{applied}");
+}
+
+#[test]
+fn stale_revision_and_foreign_actor_are_refused() {
+    let mut f = fixture("stale");
+    let mut foreign = f.with_revision(cmd("fx", "dispatch.inspect", None, serde_json::json!({})));
+    foreign.actor = "agent".into();
+    assert_eq!(code(&f.service.dispatch(&foreign)), "denied");
+    let mut old = f.with_revision(cmd("or", "dispatch.current", None, serde_json::json!({})));
+    old.expected_revision = Some(studio_project::RevisionId("rev-previous".into()));
+    assert_eq!(code(&f.service.dispatch(&old)), "stale_preview");
+    let unknown = f.call(
+        "uk",
+        "preview_move",
+        serde_json::json!({
+            "parent": f.active, "entity": "C-999",
+            "destination": "van-2", "pins": []
+        }),
+    );
+    assert_eq!(code(&unknown), "invalid_argument");
+    let wrong_dest = f.call(
+        "wd",
+        "preview_move",
+        serde_json::json!({
+            "parent": f.active, "entity": "C-101",
+            "destination": "van-3", "pins": ["C-100"]
+        }),
+    );
+    assert_eq!(code(&wrong_dest), "invalid_argument");
+}
+
+#[test]
+fn expired_proposal_and_tampered_artifact_cannot_apply() {
+    let mut f = fixture("expiry");
+    let p = f.preview("pv", serde_json::json!(["C-100"]));
+    assert_eq!(p["ok"], true);
+    let sha = p["digest"].as_str().unwrap();
+
+    // Force the proposal to expire: the clock is the service's own.
+    let db = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
+    db.execute("UPDATE proposals SET expires = expires - 3600", [])
+        .unwrap();
+    drop(db);
+    let expired = f.call(
+        "ex",
+        "apply",
+        serde_json::json!({"preview": p["preview"], "digest": sha}),
+    );
+    assert_eq!(code(&expired), "stale_preview");
+
+    // Fresh preview, then tamper with the stored proposal: the digest no
+    // longer matches the bytes, so the apply must refuse.
+    let p2 = f.preview("pv2", serde_json::json!(["C-100"]));
+    assert_eq!(p2["ok"], true);
+    let sha2 = p2["digest"].as_str().unwrap();
+    let artifact = f.dir.join("artifacts").join(sha2);
+    let mut bytes = std::fs::read(&artifact).unwrap();
+    bytes[0] ^= 0xff;
+    std::fs::write(&artifact, bytes).unwrap();
+    let tampered = f.call(
+        "tp",
+        "apply",
+        serde_json::json!({"preview": p2["preview"], "digest": sha2}),
+    );
+    assert_ne!(code(&tampered), "ok");
+    let current = f.call("cur", "dispatch.current", serde_json::json!({}));
+    assert_eq!(current["active"], f.active, "tampering must not apply");
+}

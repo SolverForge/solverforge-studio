@@ -22,6 +22,11 @@ fn main() {
         PathBuf::from("Cargo.toml"),
         PathBuf::from("../project/src"),
         PathBuf::from("../project/Cargo.toml"),
+        PathBuf::from("../validation/src"),
+        PathBuf::from("../../workers/solverforge/dispatch/src"),
+        PathBuf::from("../../workers/highs/src"),
+        PathBuf::from("../../Cargo.lock"),
+        PathBuf::from("../../docs/studio/case/load.lp"),
     ];
     let mut files = Vec::new();
     for root in &roots {
