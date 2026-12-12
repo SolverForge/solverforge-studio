@@ -205,6 +205,32 @@ fn every_stock_model_runs_the_full_matrix() {
                 .as_array()
                 .is_some_and(|a| !a.is_empty())
         );
+        assert_eq!(finished["kind"], "solve");
+        assert!(finished["initial_score"].as_str().is_some(), "{finished}");
+        assert!(finished["started_at"].as_str().is_some(), "{finished}");
+        assert!(
+            finished["points"]
+                .as_array()
+                .is_some_and(|p| !p.is_empty() && p.iter().all(|p| p["elapsed_ms"].is_i64())),
+            "{finished}"
+        );
+        // run: each constraint's matches cut to max_matches (0..=50).
+        let trimmed =
+            f.call("rm", "workbench.run", json!({"run": run, "max_matches": 1}))["run"]["analysis"]
+                .clone();
+        assert!(
+            trimmed
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|c| c["matches"].as_array().is_none_or(|m| m.len() <= 1))
+        );
+        let refused = f.service.dispatch(&cmd(
+            "rx",
+            "workbench.run",
+            json!({"run": run, "max_matches": 51}),
+        ));
+        assert_eq!(code(&refused), "invalid_max_matches");
 
         // explain: the engine's analysis, per constraint.
         let constraint = finished["analysis"][0]["name"]
@@ -315,8 +341,19 @@ fn cancel_keeps_the_best_plan_as_incomplete() {
     // cancelling a finished run is refused
     let again = f
         .service
-        .dispatch(&cmd("c2", "workbench.cancel", json!({"run": run})));
+        .dispatch(&cmd("c2", "workbench.cancel", json!({"run": &run})));
     assert_eq!(code(&again), "finished");
+    // The next solve of the dataset is measured against this one.
+    let next = f.call(
+        "s2",
+        "workbench.solve",
+        json!({"dataset": dataset, "overrides": {"termination": {"seconds": 3}}}),
+    )["run"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let next = f.wait_finished(&next, Duration::from_secs(60));
+    assert_eq!(next["previous"]["id"], *run, "{next}");
 }
 
 #[test]
@@ -339,7 +376,7 @@ fn a_dead_worker_is_reported_instead_of_solving_forever() {
         .to_string();
     let finished = f.wait_finished(&run, Duration::from_secs(30));
     assert_eq!(finished["status"], "failed", "{finished}");
-    assert_eq!(finished["issues"]["code"], "engine_died");
+    assert_eq!(finished["error"]["code"], "engine_failed", "{finished}");
 }
 
 #[test]

@@ -117,8 +117,10 @@ fn run_sync(
 ) -> Result<EngineRun, ServiceError> {
     let mut child = spawn_engine(exe, args)?;
     let mut stdin = child.stdin.take().ok_or_else(engine_missing)?;
+    // An engine that dies before reading its request is reported by its
+    // exit below, not by the closed pipe.
     if let Some(request) = request {
-        write_request(&mut stdin, request)?;
+        let _ = write_request(&mut stdin, request);
     }
     drop(stdin);
     let stdout = child.stdout.take().ok_or_else(engine_missing)?;
@@ -288,7 +290,8 @@ fn profile_settings(service: &Service, model: &str, profile: &str) -> Result<Val
         .map_err(|e| ServiceError::new("storage", format!("profile settings: {e}")))
 }
 
-fn run_row(service: &Service, id: &str) -> Result<Value, ServiceError> {
+/// Every stored field of a run, JSON columns parsed.
+fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
     let parse = |text: Option<String>| -> Value {
         text.and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or(Value::Null)
@@ -296,8 +299,9 @@ fn run_row(service: &Service, id: &str) -> Result<Value, ServiceError> {
     service
         .conn
         .query_row(
-            "SELECT id, dataset, model, profile, status, label, plan_digest, score, feasible,
-                    telemetry, analysis, kpis, issues, created_at, finished_at
+            "SELECT id, dataset, model, kind, status, priority, profile, label, plan_digest,
+                    initial_score, score, feasible, config, overrides, telemetry, analysis,
+                    kpis, issues, error, created_at, started_at, finished_at
              FROM wb_runs WHERE id = ?1",
             params![id],
             |r| {
@@ -305,18 +309,25 @@ fn run_row(service: &Service, id: &str) -> Result<Value, ServiceError> {
                     "id": r.get::<_, String>(0)?,
                     "dataset": r.get::<_, String>(1)?,
                     "model": r.get::<_, String>(2)?,
-                    "profile": r.get::<_, String>(3)?,
+                    "kind": r.get::<_, String>(3)?,
                     "status": r.get::<_, String>(4)?,
-                    "label": r.get::<_, String>(5)?,
-                    "plan_digest": r.get::<_, Option<String>>(6)?,
-                    "score": r.get::<_, Option<String>>(7)?,
-                    "feasible": r.get::<_, Option<bool>>(8)?,
-                    "telemetry": parse(r.get(9)?),
-                    "analysis": parse(r.get(10)?),
-                    "kpis": parse(r.get(11)?),
-                    "issues": parse(r.get(12)?),
-                    "created_at": r.get::<_, String>(13)?,
-                    "finished_at": r.get::<_, Option<String>>(14)?,
+                    "priority": r.get::<_, i64>(5)?,
+                    "profile": r.get::<_, String>(6)?,
+                    "label": r.get::<_, String>(7)?,
+                    "plan_digest": r.get::<_, Option<String>>(8)?,
+                    "initial_score": r.get::<_, Option<String>>(9)?,
+                    "score": r.get::<_, Option<String>>(10)?,
+                    "feasible": r.get::<_, Option<bool>>(11)?,
+                    "config": parse(r.get(12)?),
+                    "overrides": parse(r.get(13)?),
+                    "telemetry": parse(r.get(14)?),
+                    "analysis": parse(r.get(15)?),
+                    "kpis": parse(r.get(16)?),
+                    "issues": parse(r.get(17)?),
+                    "error": parse(r.get(18)?),
+                    "created_at": r.get::<_, String>(19)?,
+                    "started_at": r.get::<_, Option<String>>(20)?,
+                    "finished_at": r.get::<_, Option<String>>(21)?,
                 }))
             },
         )
@@ -324,33 +335,130 @@ fn run_row(service: &Service, id: &str) -> Result<Value, ServiceError> {
         .ok_or_else(|| ServiceError::new("unknown_run", format!("no run {id:?}")))
 }
 
+/// What a run list shows of a run: identity, state, scores and timing,
+/// without its analysis or plan.
+fn run_brief(record: &Value) -> Value {
+    let mut brief = Map::new();
+    for key in [
+        "id",
+        "dataset",
+        "model",
+        "kind",
+        "status",
+        "priority",
+        "profile",
+        "label",
+        "initial_score",
+        "score",
+        "feasible",
+        "created_at",
+        "started_at",
+        "finished_at",
+        "error",
+    ] {
+        brief.insert(key.into(), record[key].clone());
+    }
+    brief.insert(
+        "elapsed_ms".into(),
+        record["telemetry"]["elapsed_ms"].clone(),
+    );
+    brief.insert(
+        "seconds".into(),
+        record["config"]["solve"]["seconds"].clone(),
+    );
+    Value::Object(brief)
+}
+
+fn brief(service: &Service, id: &str) -> Result<Value, ServiceError> {
+    Ok(run_brief(&run_record(service, id)?))
+}
+
+/// Score history: one point per elapsed millisecond the engine reported,
+/// so a new point at an unchanged score still advances the history.
 fn run_points(service: &Service, run: &str) -> Result<Value, ServiceError> {
-    let mut stmt = service.conn.prepare(
-        "SELECT seq, best_score, current_score, telemetry FROM wb_run_points WHERE run=?1 ORDER BY seq",
-    )?;
+    let mut stmt = service
+        .conn
+        .prepare("SELECT elapsed_ms, score FROM wb_run_points WHERE run=?1 ORDER BY elapsed_ms")?;
     let rows = stmt.query_map(params![run], |r| {
-        Ok(json!({
-            "seq": r.get::<_, i64>(0)?,
-            "best_score": r.get::<_, Option<String>>(1)?,
-            "current_score": r.get::<_, Option<String>>(2)?,
-            "telemetry": serde_json::from_str::<Value>(&r.get::<_, String>(3)?).unwrap_or(Value::Null),
-        }))
+        Ok(json!({"elapsed_ms": r.get::<_, i64>(0)?, "score": r.get::<_, String>(1)?}))
     })?;
     Ok(Value::Array(rows.collect::<Result<Vec<_>, _>>()?))
 }
 
-fn full_run(service: &Service, id: &str, include_plan: bool) -> Result<Value, ServiceError> {
-    let mut run = run_row(service, id)?;
-    run["points"] = run_points(service, id)?;
+/// The latest finished solve of the same dataset made before `run`, to
+/// measure it against.
+fn previous_run(service: &Service, run: &Value) -> Result<Value, ServiceError> {
+    let id: Option<String> = service
+        .conn
+        .query_row(
+            "SELECT id FROM wb_runs
+             WHERE dataset=?1 AND id<>?2 AND kind='solve'
+               AND status IN ('completed','incomplete') AND score IS NOT NULL
+               AND created_at < ?3
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            params![
+                run["dataset"].as_str(),
+                run["id"].as_str(),
+                run["created_at"].as_str()
+            ],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(id) = id else {
+        return Ok(Value::Null);
+    };
+    let record = run_record(service, &id)?;
+    let mut previous = run_brief(&record);
+    previous["kpis"] = match &record["kpis"] {
+        Value::Null => json!([]),
+        kpis => kpis.clone(),
+    };
+    Ok(previous)
+}
+
+/// One run in full: its brief, settings, history, analysis (each
+/// constraint's matches cut to `max_matches`) and the solve before it.
+fn run_view(
+    service: &Service,
+    id: &str,
+    include_plan: bool,
+    max_matches: usize,
+) -> Result<Value, ServiceError> {
+    let record = run_record(service, id)?;
+    let mut view = run_brief(&record);
+    for key in [
+        "config",
+        "overrides",
+        "kpis",
+        "issues",
+        "telemetry",
+        "plan_digest",
+    ] {
+        view[key] = record[key].clone();
+    }
+    view["points"] = run_points(service, id)?;
+    view["analysis"] = Value::Array(
+        record["analysis"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|constraint| {
+                let mut constraint = constraint.clone();
+                if let Some(matches) = constraint["matches"].as_array_mut() {
+                    matches.truncate(max_matches);
+                }
+                constraint
+            })
+            .collect(),
+    );
+    view["previous"] = previous_run(service, &record)?;
     if include_plan {
-        let digest = run["plan_digest"].as_str().unwrap_or_default().to_string();
-        run["plan"] = if digest.is_empty() {
-            Value::Null
-        } else {
-            service.artifact_json(&digest)?
+        view["plan"] = match record["plan_digest"].as_str() {
+            Some(digest) => service.artifact_json(digest)?,
+            None => Value::Null,
         };
     }
-    Ok(run)
+    Ok(view)
 }
 
 /// A run in flight. `cancelled` is set by `workbench.cancel`; `stdin` is
@@ -560,44 +668,85 @@ impl RunStore {
         Some(sha)
     }
 
-    fn finish(&self, run_id: &str, status: &str, issues: &Value) {
+    /// Ends a run that produced no result, with the reason.
+    fn fail(&self, run_id: &str, status: &str, error: &ServiceError) {
+        let error = json!({"code": error.code, "message": error.message});
         let _ = self.conn.execute(
-            "UPDATE wb_runs SET status=?1, issues=?2, finished_at=?3 WHERE id=?4",
-            params![status, issues.to_string(), now(), run_id],
+            "UPDATE wb_runs SET status=?1, error=?2, finished_at=?3 WHERE id=?4",
+            params![status, error.to_string(), now(), run_id],
         );
     }
 }
 
+/// Engine refusals that are the dataset's fault: the run is invalid, not
+/// failed.
+const DATASET_FAULTS: [&str; 5] = [
+    "invalid_dataset",
+    "invalid_plan",
+    "unknown_constraint",
+    "weight_too_large",
+    "weights_unsupported",
+];
+
+fn refusal_status(error: &ServiceError) -> &'static str {
+    if DATASET_FAULTS.contains(&error.code.as_str()) {
+        "invalid"
+    } else {
+        "failed"
+    }
+}
+
+/// Shortest gap between two stored best plans of one solve: a solve that
+/// dies keeps a recent best plan without writing every improvement.
+const PLAN_WRITE_INTERVAL: Duration = Duration::from_secs(2);
+
 /// The background half of a solve or evaluate. Measures the dataset's
-/// travel on the roads first when it is due, then runs the engine and
-/// records its events as they arrive on its own connection (WAL keeps
-/// readers live); it never touches the service mutex. When the run ends the
-/// worker drops the run's job and reaps the engine.
+/// travel on the roads first when it is due, scores the starting plan,
+/// then runs the engine and records its events as they arrive on its own
+/// connection (WAL keeps readers live); it never touches the service
+/// mutex. When the run ends the worker drops the run's job.
 fn run_worker(mut work: RunWork) {
     if let Some(store) = RunStore::open(&work.db_path) {
-        drive_run(&mut work, &store);
+        let _ = store.conn.execute(
+            "UPDATE wb_runs SET started_at=?1 WHERE id=?2",
+            params![now(), work.run_id],
+        );
+        if let Err((status, error)) = drive_run(&mut work, &store) {
+            store.fail(&work.run_id, status, &error);
+        }
     }
     work.jobs.lock().unwrap().remove(&work.run_id);
 }
 
-fn drive_run(work: &mut RunWork, store: &RunStore) {
+type RunFailure = (&'static str, ServiceError);
+
+/// One engine answer that must carry `event`; a refusal is the error.
+fn answer(
+    exe: &Path,
+    request: &Value,
+    event: &str,
+    timeout: Duration,
+) -> Result<Value, ServiceError> {
+    let mut run = run_sync(exe, &[], Some(request), timeout)?;
+    if let Some(error) = run.refusal() {
+        return Err(error);
+    }
+    let index = run
+        .events
+        .iter()
+        .position(|e| e["event"] == *event)
+        .ok_or_else(|| ServiceError::new("engine_failed", format!("no {event} event")))?;
+    Ok(run.events.swap_remove(index))
+}
+
+fn drive_run(work: &mut RunWork, store: &RunStore) -> Result<(), RunFailure> {
     let run_id = work.run_id.as_str();
     if let Some((cache_dir, demo)) = &work.roads {
         work.request["roads"] = json!({"cache_dir": cache_dir});
         if roads_due(&work.request["plan"]) {
-            if let Some(demo) = demo
-                && let Err(error) = install_demo_roads(
-                    cache_dir,
-                    work.request["model"].as_str().unwrap_or_default(),
-                    demo,
-                )
-            {
-                store.finish(
-                    run_id,
-                    "failed",
-                    &json!({"code": error.code, "message": error.message}),
-                );
-                return;
+            if let Some(demo) = demo {
+                let model = work.request["model"].as_str().unwrap_or_default();
+                install_demo_roads(cache_dir, model, demo).map_err(|e| ("failed", e))?;
             }
             let measure = json!({
                 "command": "roads",
@@ -605,31 +754,11 @@ fn drive_run(work: &mut RunWork, store: &RunStore) {
                 "plan": work.request["plan"],
                 "roads": work.request["roads"],
             });
-            let measured = match run_sync(&work.exe, &[], Some(&measure), ROADS_TIMEOUT) {
-                Ok(mut run) => match run.refusal() {
-                    Some(error) => Err(error),
-                    None => run
-                        .events
-                        .iter_mut()
-                        .find(|e| e["event"] == "roads")
-                        .map(|e| e["plan"].take())
-                        .ok_or_else(|| ServiceError::new("engine_failed", "no roads event")),
-                },
-                Err(error) => Err(error),
-            };
-            let plan = match measured {
-                Ok(plan) => plan,
-                Err(error) => {
-                    // The dataset's travel cannot be measured: the run is
-                    // invalid with the engine's own reason.
-                    store.finish(
-                        run_id,
-                        "invalid",
-                        &json!({"code": error.code, "message": error.message}),
-                    );
-                    return;
-                }
-            };
+            // The dataset's travel cannot be measured: the run is invalid
+            // with the engine's own reason.
+            let mut measured =
+                answer(&work.exe, &measure, "roads", ROADS_TIMEOUT).map_err(|e| ("invalid", e))?;
+            let plan = measured["plan"].take();
             // Measured once and kept with the dataset, so later solves read
             // travel instead of the road network.
             work.plan_digest = store.put_plan(&plan);
@@ -640,131 +769,167 @@ fn drive_run(work: &mut RunWork, store: &RunStore) {
             work.request["plan"] = plan;
         }
     }
-    let mut child = match spawn_engine(&work.exe, &[]) {
-        Ok(child) => child,
-        Err(error) => {
-            store.finish(
-                run_id,
-                "failed",
-                &json!({"code": "engine_died", "message": error.message}),
-            );
-            return;
-        }
-    };
+    // Score the starting plan: an evaluate's whole answer, a solve's
+    // initial score and the dataset's issues.
+    let command = std::mem::replace(&mut work.request["command"], json!("evaluate"));
+    let termination = work
+        .request
+        .as_object_mut()
+        .and_then(|r| r.remove("termination"));
+    let evaluated = answer(&work.exe, &work.request, "evaluated", EVALUATE_TIMEOUT)
+        .map_err(|e| (refusal_status(&e), e))?;
+    work.request["command"] = command;
+    if let Some(termination) = termination {
+        work.request["termination"] = termination;
+    }
+    if !work.solving {
+        let _ = store.conn.execute(
+            "UPDATE wb_runs SET status='completed', initial_score=?1, score=?1, feasible=?2,
+             analysis=?3, kpis=?4, issues=?5, plan_digest=?6, finished_at=?7 WHERE id=?8",
+            params![
+                evaluated["score"].as_str(),
+                evaluated["feasible"].as_bool(),
+                evaluated["analysis"].to_string(),
+                evaluated["kpis"].to_string(),
+                evaluated["issues"].to_string(),
+                work.plan_digest,
+                now(),
+                run_id
+            ],
+        );
+        return Ok(());
+    }
+    let _ = store.conn.execute(
+        "UPDATE wb_runs SET initial_score=?1, issues=?2 WHERE id=?3",
+        params![
+            evaluated["score"].as_str(),
+            evaluated["issues"].to_string(),
+            run_id
+        ],
+    );
+    let mut child = spawn_engine(&work.exe, &[])
+        .map_err(|e| ("failed", ServiceError::new("engine_unavailable", e.message)))?;
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         let _ = child.kill();
         let _ = child.wait();
-        return;
+        return Err(("failed", engine_missing()));
     };
-    if write_request(&mut stdin, &work.request).is_err() {
-        // The engine exited before reading its request: nothing drives
-        // this run, so it fails now instead of solving forever.
-        let _ = child.wait();
-        store.finish(
-            run_id,
-            "failed",
-            &json!({"code": "engine_died", "message": "the engine stopped before reading its request"}),
-        );
-        return;
-    }
+    let written = write_request(&mut stdin, &work.request);
     {
         let mut jobs = work.jobs.lock().unwrap();
         let job = jobs.entry(work.run_id.clone()).or_default();
         job.stdin = Some(stdin);
         if job.cancelled {
-            // Cancelled while the roads were measured: the engine stops at
-            // once and still reports the plan it holds.
+            // Cancelled before the engine started: it stops at once and
+            // still reports the plan it holds.
             job.cancel();
         }
     }
-    let plan = if work.solving {
-        None
+    let outcome = if written.is_ok() {
+        record_solve(run_id, store, stdout)
     } else {
-        work.plan_digest.take()
+        None
     };
-    record_run(run_id, store, stdout, plan);
-    let _ = child.wait();
+    work.jobs.lock().unwrap().remove(&work.run_id);
+    let code = child.wait().ok().and_then(|s| s.code());
+    let Some(outcome) = outcome else {
+        return Err((
+            "failed",
+            ServiceError::new(
+                "engine_failed",
+                format!(
+                    "the engine exited with code {} and no result",
+                    code.map_or("none".into(), |c| c.to_string())
+                ),
+            ),
+        ));
+    };
+    if outcome["event"] == "error" {
+        let detail = &outcome["error"];
+        return Err((
+            "failed",
+            ServiceError::new(
+                detail["code"].as_str().unwrap_or("engine_failed"),
+                detail["message"].as_str().unwrap_or("the engine failed"),
+            ),
+        ));
+    }
+    // A cancelled solve keeps the best plan it found: upstream status
+    // "cancelled" is run status "incomplete" (PLAN §4).
+    let status = match outcome["status"].as_str() {
+        Some("cancelled") => "incomplete",
+        _ => "completed",
+    };
+    let digest = if outcome["plan"].is_object() {
+        store.put_plan(&outcome["plan"])
+    } else {
+        None
+    };
+    let _ = store.conn.execute(
+        "UPDATE wb_runs SET status=?1, score=?2, feasible=?3, telemetry=?4, analysis=?5,
+         kpis=?6, plan_digest=COALESCE(?7, plan_digest), finished_at=?8 WHERE id=?9",
+        params![
+            status,
+            outcome["score"].as_str(),
+            outcome["feasible"].as_bool(),
+            outcome["telemetry"].to_string(),
+            outcome["analysis"].to_string(),
+            outcome["kpis"].to_string(),
+            digest,
+            now(),
+            run_id
+        ],
+    );
+    Ok(())
 }
 
-fn record_run(
-    run_id: &str,
-    store: &RunStore,
-    stdout: ChildStdout,
-    mut plan_digest: Option<String>,
-) {
-    let conn = &store.conn;
-    let mut started = false;
-    let mut seq = 0i64;
-    let mut refusal = None;
+fn add_point(store: &RunStore, run_id: &str, event: &Value, score: &str) {
+    let elapsed = event["telemetry"]["elapsed_ms"].as_i64().unwrap_or(0);
+    let _ = store.conn.execute(
+        "INSERT OR REPLACE INTO wb_run_points (run, elapsed_ms, score) VALUES (?1, ?2, ?3)",
+        params![run_id, elapsed, score],
+    );
+}
+
+/// Records a solve's progress as it streams: a point per report, the
+/// current best score, and the best plan at most every two seconds.
+/// Returns the final `done` or `error` event, if the engine sent one.
+fn record_solve(run_id: &str, store: &RunStore, stdout: ChildStdout) -> Option<Value> {
+    let mut last_plan_write: Option<Instant> = None;
+    let mut outcome = None;
     for event in events(stdout) {
         match event["event"].as_str() {
-            Some("started") => started = true,
-            Some("best") | Some("progress") => {
-                seq += 1;
-                let _ = conn.execute(
-                    "INSERT OR REPLACE INTO wb_run_points
-                     (run, seq, best_score, current_score, telemetry, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![
-                        run_id,
-                        seq,
-                        event["best_score"].as_str(),
-                        event["current_score"].as_str(),
-                        event["telemetry"].to_string(),
-                        now()
-                    ],
-                );
-            }
-            Some("evaluated") | Some("done") => {
-                // A cancelled solve keeps the best plan it found: upstream
-                // status "cancelled" is run status "incomplete" (PLAN §4).
-                // An evaluate scores the dataset's plan as it stands.
-                let status = match event["status"].as_str() {
-                    None if event["event"] == "evaluated" => "completed",
-                    Some("cancelled") => "incomplete",
-                    Some("completed") => "completed",
-                    _ => "failed",
-                };
-                if event["plan"].is_object() {
-                    plan_digest = store.put_plan(&event["plan"]);
+            Some(kind @ ("progress" | "best")) => {
+                let score = event["best_score"].as_str();
+                if let Some(score) = score {
+                    add_point(store, run_id, &event, score);
                 }
-                let _ = conn.execute(
-                    "UPDATE wb_runs SET status=?1, score=?2, feasible=?3, telemetry=?4,
-                     analysis=?5, kpis=?6, issues=?7, plan_digest=?8, finished_at=?9
-                     WHERE id=?10",
-                    params![
-                        status,
-                        event["score"].as_str(),
-                        event["feasible"].as_bool(),
-                        event["telemetry"].to_string(),
-                        event["analysis"].to_string(),
-                        event["kpis"].to_string(),
-                        event["issues"].to_string(),
-                        plan_digest,
-                        now(),
-                        run_id
-                    ],
+                let due = kind == "best"
+                    && event["plan"].is_object()
+                    && last_plan_write.is_none_or(|at| at.elapsed() >= PLAN_WRITE_INTERVAL);
+                let digest = if due {
+                    last_plan_write = Some(Instant::now());
+                    store.put_plan(&event["plan"])
+                } else {
+                    None
+                };
+                let _ = store.conn.execute(
+                    "UPDATE wb_runs SET score=COALESCE(?1, score), telemetry=?2,
+                     plan_digest=COALESCE(?3, plan_digest) WHERE id=?4",
+                    params![score, event["telemetry"].to_string(), digest, run_id],
                 );
-                return;
             }
-            Some("error") => refusal = Some(event),
+            Some("done") => {
+                if let Some(score) = event["score"].as_str() {
+                    add_point(store, run_id, &event, score);
+                }
+                outcome = Some(event);
+            }
+            Some("error") => outcome = Some(event),
             _ => {}
         }
     }
-    // The engine stopped without a final event. A refusal before `started`
-    // is the dataset's fault (invalid); anything else is ours (failed).
-    let status = if refusal.is_some() && !started {
-        "invalid"
-    } else {
-        "failed"
-    };
-    let issues = match refusal {
-        Some(mut refusal) => refusal["error"].take(),
-        None => {
-            json!({"code": "engine_died", "message": "the engine stopped without a final event"})
-        }
-    };
-    store.finish(run_id, status, &issues);
+    outcome
 }
 
 /// Effective weights, later layers winning (PLAN §5.3: profile, one-off
@@ -838,20 +1003,24 @@ impl Service {
             overrides,
             Some(&settings),
         ]));
-        let mut request = json!({
-            "command": if solving { "solve" } else { "evaluate" },
-            "model": model,
-            "plan": self.dataset_plan(digest.as_deref())?,
-            "weights": weights,
-            "max_matches": if solving { 3 } else { 20 },
-        });
+        let mut config = json!({"weights": weights});
         if solving {
             let termination = settings
                 .get("termination")
                 .or_else(|| overrides.and_then(|o| o.get("termination")));
             if let Some(termination) = termination {
-                request["termination"] = termination.clone();
+                config["solve"] = termination.clone();
             }
+        }
+        let mut request = json!({
+            "command": if solving { "solve" } else { "evaluate" },
+            "model": model,
+            "plan": self.dataset_plan(digest.as_deref())?,
+            "weights": config["weights"],
+            "max_matches": 100,
+        });
+        if solving && config["solve"].is_object() {
+            request["termination"] = config["solve"].clone();
         }
         let db_path = self
             .conn
@@ -869,14 +1038,16 @@ impl Service {
         let exe = engine_path().ok_or_else(engine_missing)?;
         let run_id = studio_project::RunId::generate().0;
         self.conn.execute(
-            "INSERT INTO wb_runs (id, dataset, model, profile, weights, status, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'solving', ?6)",
+            "INSERT INTO wb_runs (id, dataset, model, kind, profile, config, overrides, status, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'solving', ?8)",
             params![
                 run_id,
                 dataset,
                 model,
+                if solving { "solve" } else { "evaluate" },
                 profile,
-                request["weights"].to_string(),
+                config.to_string(),
+                overrides.cloned().unwrap_or_else(|| json!({})).to_string(),
                 now()
             ],
         )?;
@@ -884,7 +1055,7 @@ impl Service {
             .lock()
             .unwrap()
             .insert(run_id.clone(), Job::default());
-        let response = json!({"ok": true, "run": run_row(self, &run_id)?});
+        let response = json!({"ok": true, "run": brief(self, &run_id)?});
         let work = RunWork {
             run_id,
             db_path,
@@ -1006,7 +1177,7 @@ impl Service {
                         |r| r.get(0),
                     )
                     .optional()?;
-                let latest = latest.map(|id| run_row(self, &id)).transpose()?;
+                let latest = latest.map(|id| brief(self, &id)).transpose()?;
                 Ok(json!({"ok": true, "model": json!({
                     "id": described["model"],
                     "name": described["name"],
@@ -1046,17 +1217,20 @@ impl Service {
                 let id = args["run"]
                     .as_str()
                     .ok_or_else(|| invalid_argument("a run id"))?;
-                if let Some(max) = args["max_matches"].as_u64()
-                    && max > 50
-                {
-                    return Err(ServiceError::new(
-                        "invalid_max_matches",
-                        "max_matches must be 0..=50",
-                    ));
-                }
+                let max_matches = match &args["max_matches"] {
+                    Value::Null => 3,
+                    value => value.as_u64().filter(|max| *max <= 50).ok_or_else(|| {
+                        ServiceError::new("invalid_max_matches", "max_matches must be 0..=50")
+                    })?,
+                };
                 Ok(json!({
                     "ok": true,
-                    "run": full_run(self, id, args["include_plan"].as_bool().unwrap_or(false))?
+                    "run": run_view(
+                        self,
+                        id,
+                        args["include_plan"].as_bool().unwrap_or(false),
+                        max_matches as usize,
+                    )?
                 }))
             }
             "workbench.runs" => {
@@ -1075,7 +1249,7 @@ impl Service {
                     |r| r.get::<_, String>(0),
                 )?;
                 for id in rows {
-                    runs.push(run_row(self, &id?)?);
+                    runs.push(brief(self, &id?)?);
                 }
                 Ok(json!({"ok": true, "runs": runs}))
             }
@@ -1096,7 +1270,7 @@ impl Service {
                     "UPDATE wb_runs SET label=?1 WHERE id=?2",
                     params![label, id],
                 )?;
-                Ok(json!({"ok": true, "run": run_row(self, id)?}))
+                Ok(json!({"ok": true, "run": brief(self, id)?}))
             }
             "workbench.cancel" => {
                 let id = args["run"]
@@ -1125,17 +1299,18 @@ impl Service {
                     // Nothing is driving this run anymore (a dead worker):
                     // report it failed instead of solving forever.
                     self.conn.execute(
-                        "UPDATE wb_runs SET status='failed', issues=?1, finished_at=?2
+                        "UPDATE wb_runs SET status='failed', error=?1, finished_at=?2
                          WHERE id=?3 AND status IN ('queued','solving')",
                         params![
-                            json!({"code": "engine_died", "message": "no worker holds this run"})
-                                .to_string(),
+                            json!({"code": "solve_interrupted",
+                                   "message": "the solve stopped before it finished"})
+                            .to_string(),
                             now(),
                             id
                         ],
                     )?;
                 }
-                Ok(json!({"ok": true, "run": run_row(self, id)?}))
+                Ok(json!({"ok": true, "run": brief(self, id)?}))
             }
             "workbench.explain" => {
                 let id = args["run"]
@@ -1146,17 +1321,11 @@ impl Service {
                     return Err(ServiceError::new("invalid_limit", "limit must be 1..=200"));
                 }
                 // The run's plan, scored under the weights the run used.
-                let (model, weights, digest): (String, String, Option<String>) = self
-                    .conn
-                    .query_row(
-                        "SELECT model, weights, plan_digest FROM wb_runs WHERE id=?1",
-                        params![id],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                    )
-                    .optional()?
-                    .ok_or_else(|| ServiceError::new("unknown_run", format!("no run {id:?}")))?;
-                let weights: Value = serde_json::from_str(&weights).unwrap_or_else(|_| json!({}));
-                let plan = self.dataset_plan(digest.as_deref())?;
+                let run = run_record(self, id)?;
+                let model = run["model"].as_str().unwrap_or_default();
+                let weights = &run["config"]["weights"];
+                let digest = run["plan_digest"].as_str();
+                let plan = self.dataset_plan(digest)?;
                 let exe = engine_path().ok_or_else(engine_missing)?;
                 let outcome = run_sync(
                     &exe,
@@ -1232,7 +1401,7 @@ impl Service {
                 let mut runs = Vec::new();
                 for id in ids {
                     let id = id.as_str().ok_or_else(|| invalid_argument("run ids"))?;
-                    let run = run_row(self, id)?;
+                    let run = run_record(self, id)?;
                     runs.push(json!({
                         "id": run["id"], "label": run["label"], "dataset": run["dataset"],
                         "model": run["model"], "profile": run["profile"], "status": run["status"],
@@ -1249,7 +1418,7 @@ impl Service {
                     .ok_or_else(|| invalid_argument("an export path"))?;
                 export_guard(path)?;
                 let payload = if let Some(run) = args["run"].as_str() {
-                    let run = run_row(self, run)?;
+                    let run = run_record(self, run)?;
                     let digest = run["plan_digest"].as_str().unwrap_or_default().to_string();
                     if digest.is_empty() {
                         return Err(ServiceError::new(

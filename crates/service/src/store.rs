@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -110,6 +110,24 @@ pub fn migrations() -> &'static [&'static str] {
             model TEXT NOT NULL, name TEXT NOT NULL, settings TEXT NOT NULL DEFAULT '{}',
             readonly INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL, PRIMARY KEY (model, name)
+         );",
+        // v5: runs report like Workbench runs: their kind, queue priority,
+        // effective settings and one-off overrides, starting score, failure
+        // reason apart from the dataset's issues, and score history keyed by
+        // elapsed time (a new point at an unchanged score still advances it).
+        "ALTER TABLE wb_runs RENAME COLUMN weights TO config;
+         ALTER TABLE wb_runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'solve'
+           CHECK(kind IN ('solve','evaluate'));
+         ALTER TABLE wb_runs ADD COLUMN priority INTEGER NOT NULL DEFAULT 5;
+         ALTER TABLE wb_runs ADD COLUMN overrides TEXT NOT NULL DEFAULT '{}';
+         ALTER TABLE wb_runs ADD COLUMN initial_score TEXT;
+         ALTER TABLE wb_runs ADD COLUMN error TEXT;
+         ALTER TABLE wb_runs ADD COLUMN started_at TEXT;
+         UPDATE wb_runs SET config = json_object('weights', json(config));
+         DROP TABLE wb_run_points;
+         CREATE TABLE wb_run_points (
+            run TEXT NOT NULL REFERENCES wb_runs(id), elapsed_ms INTEGER NOT NULL,
+            score TEXT NOT NULL, PRIMARY KEY (run, elapsed_ms)
          );",
     ]
 }
