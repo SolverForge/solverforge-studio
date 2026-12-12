@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 pub mod bridge;
 pub mod conversation;
 pub mod fonts;

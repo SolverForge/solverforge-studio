@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="SolverForge Studio" Language="1033" Version="$(var.Version)"
+           Manufacturer="SolverForge" UpgradeCode="9DFA2B3E-94BA-41FA-BA3B-54545C881A98">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"/>
+    <MajorUpgrade DowngradeErrorMessage="A newer SolverForge Studio is already installed."/>
+    <Media Id="1" Cabinet="studio.cab" EmbedCab="yes"/>
+    <Icon Id="Studio.ico" SourceFile="payload/studio.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="Studio.ico"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="SolverForge Studio">
+          <Component Id="DesktopApp" Guid="6F24C09B-DDFA-49BA-BF5B-E83A5C79AC24" Win64="yes">
+            <File Id="StudioExe" Source="payload/studio.exe" KeyPath="yes">
+              <Shortcut Id="StudioShortcut" Directory="ProgramMenuFolder" Name="SolverForge Studio"
+                        WorkingDirectory="INSTALLDIR" Icon="Studio.ico" Advertise="yes"/>
+            </File>
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder"/>
+    </Directory>
+    <Feature Id="Studio" Title="SolverForge Studio" Level="1">
+      <ComponentRef Id="DesktopApp"/>
+      <ComponentGroupRef Id="Runtime"/>
+    </Feature>
+  </Product>
+</Wix>

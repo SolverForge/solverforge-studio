@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+version=$(cargo metadata --locked --format-version 1 --no-deps | jq -er '.packages[] | select(.name == "studio") | .version')
+app="$PWD/target/SolverForge Studio.app"
+contents="$app/Contents"
+icons="$PWD/target/Studio.iconset"
+mkdir -p "$contents/MacOS" "$contents/Resources/licenses" "$icons" dist
+cp target/release/{studio,studio-service} "$contents/MacOS/"
+cp -R apps/studio/fonts/licenses "$contents/Resources/licenses/fonts"
+for size in 16 32 128 256 512; do
+    cp "apps/studio/assets/brand/icon-$size.png" "$icons/icon_${size}x$size.png"
+    if [[ $size != 512 ]]; then
+        cp "apps/studio/assets/brand/icon-$((size * 2)).png" "$icons/icon_${size}x$size@2x.png"
+    fi
+done
+iconutil -c icns "$icons" -o "$contents/Resources/Studio.icns"
+plist="$contents/Info.plist"
+plutil -create xml1 "$plist"
+plutil -insert CFBundleIdentifier -string ai.solverforge.studio "$plist"
+plutil -insert CFBundleName -string 'SolverForge Studio' "$plist"
+plutil -insert CFBundleExecutable -string studio "$plist"
+plutil -insert CFBundleIconFile -string Studio.icns "$plist"
+plutil -insert CFBundlePackageType -string APPL "$plist"
+plutil -insert CFBundleVersion -string "$version" "$plist"
+plutil -insert CFBundleShortVersionString -string "$version" "$plist"
+macdeployqt "$app" -qmldir="$PWD/apps/studio/qml" -always-overwrite
+codesign --force --deep --sign - "$app"
+codesign --verify --deep --strict "$app"
+unset DYLD_LIBRARY_PATH QML_IMPORT_PATH QML2_IMPORT_PATH QT_PLUGIN_PATH
+bash ci/launch.sh "$contents/MacOS/studio"
+name="solverforge-studio-$version-macos-$(uname -m).dmg"
+hdiutil create -srcfolder "$app" -volname 'SolverForge Studio' -format UDZO -ov "dist/$name"
+(cd dist && shasum -a 256 "$name" > "$name.sha256")

@@ -1,0 +1,28 @@
+name: Studio
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: rust
+    container: ubuntu:24.04
+    timeout-minutes: 45
+    steps:
+      - name: Install build and desktop dependencies
+        run: |
+          apt-get update
+          apt-get install -y cmake g++ libclang-dev pkg-config sqlite3 jq make libgl1-mesa-dev libxkbcommon-dev libfontconfig1 libdbus-1-3 libegl1 libxcb-cursor0
+          apt-get install -y git curl ca-certificates nodejs python3-venv
+      - uses: actions/checkout@v4
+      - name: Build, test and launch the Linux package
+        run: |
+          set -eu
+          curl --retry 4 -fsSL https://sh.rustup.rs -o /tmp/bootstrap-rust
+          sh /tmp/bootstrap-rust -y --profile minimal --component rustfmt,clippy
+          . "$HOME/.cargo/env"
+          python3 -m venv /opt/aqt
+          /opt/aqt/bin/pip install aqtinstall
+          /opt/aqt/bin/aqt install-qt linux desktop 6.9.1 linux_gcc_64 -O /opt/Qt
+          export PATH="/opt/Qt/6.9.1/gcc_64/bin:$PATH"
+          export LD_LIBRARY_PATH=/opt/Qt/6.9.1/gcc_64/lib
+          bash ci/linux.sh

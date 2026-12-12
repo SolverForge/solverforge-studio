@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Package the complete windeployqt tree, including dynamically loaded QML plugins.
+set -euo pipefail
+root=$(pwd)
+version=$(cargo metadata --locked --format-version 1 --no-deps | jq -er '.packages[] | select(.name == "studio") | .version')
+name=solverforge-studio-$version-windows-x86_64
+mkdir -p dist target
+stage=$(mktemp -d "$root/target/msi.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+cp -R "${1:?windeployqt directory}" "$stage/payload"
+cp apps/studio/assets/brand/studio.ico "$stage/payload/"
+mkdir -p "$stage/payload/licenses"
+cp -R apps/studio/fonts/licenses "$stage/payload/licenses/fonts"
+cp packaging/windows/Studio.wxs "$stage/"
+cd "$stage"
+find payload -depth -type d -empty -delete
+for file in studio.exe studio-service.exe Qt6Core.dll platforms/qwindows.dll qml/QtQuick/qmldir; do
+    test -s "payload/$file" || { echo "Missing $file" >&2; exit 1; }
+done
+find payload -type f ! -path payload/studio.exe | LC_ALL=C sort | wixl-heat --win64 --prefix payload/ --var var.Source --directory-ref INSTALLDIR --component-group Runtime > runtime.wxs
+wixl -a x64 -D Version="$version" -D Source=payload -D Win64=yes -o "$name.msi" Studio.wxs runtime.wxs
+msiextract -C extracted "$name.msi" >/dev/null
+installed=$(dirname "$(find extracted -name studio.exe -print -quit)")
+diff -qr payload "$installed"
+msiinfo export "$name.msi" Shortcut | grep -F 'StudioShortcut'
+(cd payload && zip -qr "../$name.zip" .)
+sha256sum "$name.msi" "$name.zip" > "$name.sha256"
+mv "$name".* "$root/dist/"

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+bash ci/highs.sh
+export HIGHS_LIB_DIR="$PWD/target/highs/lib"
+export LD_LIBRARY_PATH="$HIGHS_LIB_DIR:${LD_LIBRARY_PATH:-}"
+export QMAKE="${QMAKE:-$(command -v qmake6 || command -v qmake)}"
+test "$("$QMAKE" -query QT_VERSION)" = 6.9.1
+make check HIGHS_LIB="$HIGHS_LIB_DIR" QMLLINT="$("$QMAKE" -query QT_HOST_BINS)/qmllint"
+make package
+(cd dist && sha256sum -c ./*.tar.gz.sha256)
+d=$(mktemp -d)
+tar -xzf dist/*.tar.gz -C "$d"
+bash ci/launch.sh "$d"/*/bin/studio
