@@ -30,8 +30,11 @@ WORKBENCH_EXE := target/workbench/solverforge-workbench
 $(WORKBENCH_EXE):
 	cargo build --locked --release --manifest-path workers/workbench/engine/Cargo.toml \
 	  --target-dir target/workbench-build -p solverforge-workbench
-	mkdir -p target/workbench
+	mkdir -p target/workbench target/debug
 	cp target/workbench-build/release/solverforge-workbench $@
+	# A development studio-service finds the engine beside itself, as an
+	# installed one does.
+	cp $@ target/debug/
 
 # The vendored engine keeps its own workspace and lockfile (solverforge
 # 0.31.1 as upstream pinned it); never absorb it into this workspace.
