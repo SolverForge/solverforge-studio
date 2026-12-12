@@ -1,0 +1,167 @@
+# WIREFRAME — SolverForge Studio public API map
+
+The canonical map of every public item in the workspace. Check here before using
+or changing a public item; if you change one, change this file in the same commit.
+
+Reading order follows the dependency direction: `project` defines identity,
+`service` persists it, `validation` and the workers judge and solve it, `agent`
+connects it to a Hermes gateway, `apps/studio` presents it.
+
+## crates/project — identity, revisions, candidates
+
+Typed IDs (`id.rs`), immutable revisions (`revision.rs`), and the candidate
+contract (`candidate.rs`). No solver, no I/O beyond hashing.
+
+| Item | Kind | Notes |
+|---|---|---|
+| `IdKind`, `IdKindLabel` | trait | Marker + prefix label; `define_id!` mints the concrete types |
+| `ProjectId`, `RevisionId`, `CandidateId`, `JobId`, `RunId`, `RequestId` | struct | Random 128-bit, prefixed (`prj-`, `rev-`, `req-`, …). `RequestId::generate()` per command |
+| `Change` | enum | What a revision changed (`Formulation`, …) |
+| `Part` | struct + `bytes` / `file` | One named byte blob of a revision (file name → content) |
+| `RevisionDigest` | struct + `compute(&[Part])` | SHA-256 over the sorted parts; content-addresses a revision |
+| `Revision` | struct + `root` / `child` / `descends_from` | Immutable node: digest, parents, changes, timestamp |
+| `RevisionGraph` | struct + `add` / `get` / `head` / `stale_after` | In-memory graph; `stale_after` lists descendants of a superseded revision |
+| `DecisionId(pub String)` | struct | Business identity ("C-101"); never a row index |
+| `Assignment` | struct | `original` + `normalized` JSON values and the `unit` ("vehicle_id") |
+| `Candidate` | struct | `schema_version`, `instance_digest`, ordered maps of `assignments`/`ordered`/`unassigned`/`pins` |
+| `Candidate::signature` | method | SHA-256 over the serialized candidate. Pins and instance digest are part of identity |
+| `MappingEntry`, `SourceSpan` | struct | Business ID → source variables, spans (file + line range); missing mappings stay visible |
+| `Verdict` | enum | `Pass` / `Fail` / `Unknown`; a validator error maps to `Unknown`, never `Pass` |
+| `ValidationReport` | struct | Three layers: `implementation_agreement`, `original_feasibility`, `domain_feasibility`, plus `violations` |
+| `Violation` | struct | Constraint in the practitioner's terms, `implicated` IDs (plural when several) |
+| `Severity` | enum | `Error` / `Warning` |
+
+## crates/service — the project service
+
+Persistence and transport. Owned by the per-user service process; the desktop
+talks to it over IPC only.
+
+### store / artifact / journal
+
+| Item | Kind | Notes |
+|---|---|---|
+| `store::open(path)` | fn | Opens/creates `service.db`, WAL, `synchronous=FULL`, applies pending migrations |
+| `store::SCHEMA_VERSION` / `migrations()` | const / fn | Schema v3; migrations apply once inside one transaction |
+| `ArtifactStore::open(root)` / `put(&[u8])` | fn / method | Content-addressed files under `<data>/artifacts/<sha256>`; `put` re-verifies existing files before returning |
+| `ArtifactStore::get(sha)` / `get_verified(sha)` | method | `get_verified` re-hashes and returns `None` on mismatch |
+| `journal::Journal::new(&Connection)` / `append(...)` / `read_since(cursor, max)` | struct | Per-job event sequences `(job, attempt)`; replay starts at sequence 1 |
+
+### dispatch — commands and state
+
+| Item | Kind | Notes |
+|---|---|---|
+| `Command` | struct | Envelope `{v, id, project, expected_revision, op, args, actor}` |
+| `Service::open(data_dir)` | fn | DB + artifact store + graphs; panics never, errors as `ServiceError` |
+| `Service::dispatch(&Command)` | method | One op per command; wraps each write in one transaction |
+| `ServiceError` | struct + `new(code, message)` / `to_json` | Stable string codes (`stale_preview`, `invalid_argument`, `denied`, …) |
+
+Operations (dispatched by `op`, reads answer current state, never a stored receipt):
+
+| Op | Write? | Purpose |
+|---|---|---|
+| `service.handshake` | no | Identity: `BUILD` digest from `build.rs` source hashing |
+| `service.shutdown` | — | Exclusive-lock, ack, exit; used by the desktop's upgrade path |
+| `project.create` / `project.open` | yes | Register a data dir / ingest files into a root revision |
+| `project.list` | no | Known projects |
+| `revision.commit` / `artifact.put` / `artifact.get` | yes / yes / no | Durable revision chain over content-addressed parts |
+| `conversation.current` / `reserve` / `bind` | no / yes / yes | Gateway session ↔ project association, reservation precedes session creation |
+| `events.replay` | no | Journal replay from `(attempt, cursor)` |
+| `dispatch.inspect` / `dispatch.current` | yes / no | Run the `studio-dispatch` worker on the exact stored formulation; cached dossier per revision |
+| `dispatch.capture` | yes | Store the counterexample as a regression artifact |
+| `preview_move` | yes | Restricted repair bound to actor + revision + parent digest + expiry; returns a proposal id + digest |
+| `apply` / `discard` | yes | Consume a proposal; apply moves to a child plan, discard keeps the parent digest unchanged |
+
+### ipc / server / client
+
+| Item | Kind | Notes |
+|---|---|---|
+| `ipc::{Listener, Stream, bind, connect, exists, peer_is_owner, set_timeouts}` | module | One shape, two transports: owner-only Unix socket; Windows named pipe with a current-user DACL and `PIPE_REJECT_REMOTE_CLIENTS` |
+| `server::bind(endpoint)` | fn | Refuses an endpoint another process owns |
+| `server::serve(listener, service)` | fn | Accept loop; per-command locking; idle connections closed; `peer_denied` for foreign peers |
+| `server::BUILD` / `probe` / `probe_error` | const / fn | Build identity + one-shot handshake probe with the failure reason |
+| `client::open_project(data, path)` | fn | Writes the dispatch example when `path` is `None`, opens, verifies replay (first event sequence 1, digest = revision digest) |
+| `client::ensure_service(data)` | fn | Endpoint path, probe-and-upgrade loop (40 ms ticks, 3 s deadline); spawns the sibling binary with a cleared environment |
+| `client::request(data, op, project, args)` / `call(socket, command)` | fn | One command per fresh `RequestId`, actor `"ui"` |
+
+## crates/validation — the independent judge
+
+| Item | Kind | Notes |
+|---|---|---|
+| `Instance` / `Van` / `Instance::load_case()` | struct | The business contract as facts: start loads, capacities, crates |
+| `judge(&Instance, &Candidate)` | fn | Recounts every van; knows nothing about HiGHS or SolverForge. Names every implicated crate when a van is over |
+| `dispatch_mapping()` | fn | `MappingEntry`s for `docs/studio/case/load.lp`: business ID → LP variables → rows → evaluator rule, with source spans |
+| bin `studio-dispatch` | process | The real inspection worker: verifies it got the exact trusted LP, runs HiGHS on the original and both restricted repairs, scores all four assignments with SolverForge, refuses a seeded build, prints one JSON dossier |
+| feature `seed-capacity-fault` | cargo | The one-crate modeling error, candidate side only; default builds are correct |
+
+## workers/highs — pinned HiGHS
+
+| Item | Kind | Notes |
+|---|---|---|
+| `HighsJob::new()` | fn | Owned handle; verifies runtime version (1.12.0) and 32-bit `HighsInt`; silences solver output |
+| `read_model(&Path)` | method | LP/MPS in; returns column count |
+| `col_index` / `row_index` / `col_is_integral` | method | Name lookups are model errors, not panics |
+| `change_col_bounds` / `change_row_bounds` / `pin_col` / `set_row_upper` | method | Bounds and repair; API return codes checked separately from model status |
+| `set_int_option` / `set_double_option` | method | Passthrough options (threads, gaps, time limit) |
+| `run()` | method | Classifies every native model status into `Outcome`; refuses non-finite solutions; never promotes an empty buffer to an incumbent |
+| `Outcome` | enum | `Optimal {objective, bound, values}` (MIP bound required when the model is integral), `Infeasible`, `Unbounded`, `InfeasibleOrUnbounded`, `Limit {native_status, incumbent, bound}`, `Interrupted`, `NumericFailure`, `Unknown` |
+| `HighsError` | enum | `Api {op, code}` / `Model(String)` / `InvalidUtf8` |
+
+Linking: `highs-sys` 1.12.1, `discover` feature, against the pkg-config file at
+`target/highs/lib/pkgconfig/highs.pc` (`bash ci/highs.sh` builds it).
+
+## workers/solverforge/dispatch — the generated model
+
+CLI-generated (`solverforge new dispatch --shell cli`). Managed
+`@solverforge:begin/end` blocks are generator-owned; never rewrite them by hand.
+
+| Item | Kind | Notes |
+|---|---|---|
+| `domain::{Van, CrateItem, Plan}` | struct | `Van` is a fact (start load, capacity, slot); `CrateItem` is the planning entity (`van_idx` scalar variable, `pinned` via `#[planning_pin]`) |
+| `constraints::create_constraints()` | fn | `dispatch_minutes` (soft: extra minutes on Van 2) and `van_capacity` (hard: projected join + grouped collector over van facts) |
+| `data::{DemoData, generate}` | enum / fn | Fixed fixture matching the trusted LP: Van 2 at 98, Van 3 at 99, C-100/C-101 |
+| `assignment::fixed_plan(&[(&str,&str)])` | fn | Business IDs → planning variable; rejects unknown, duplicate and missing decisions before the engine sees them |
+| `assignment::evaluate(&[(&str,&str)])` | fn | `solverforge::analyze` on the fixed plan; the scoring entry point for differential tests |
+| `solver::SolverService` | struct | Thin retained-job wrapper over `SolverManager`: `start_job` / `subscribe` / `pause` / `resume` / `cancel` / `delete` / `get_snapshot` / `analyze_snapshot`; `solve_once(plan)` drives a job to its terminal event |
+| `api::{PlanDto, TelemetryDto}` | struct | CLI/JSON surface (`dispatch demo-data`, `dispatch solve`, `dispatch evaluate`) |
+| tests/benchmark.rs | test | Runs the real binary: pinned optimum agrees, unpinned run exposes the seeded error |
+
+## crates/agent — the Hermes gateway link
+
+| Item | Kind | Notes |
+|---|---|---|
+| `attach::locate_hermes(explicit)` / `attach(&Path)` | fn | Finds a local Hermes install and reads its gateway endpoint |
+| `Attach` / `Endpoint` | struct | Resolved socket/HTTP endpoint for the gateway |
+| `Connection::open(attach)` / `call(method, params)` / `next_frame(timeout)` / `reply` | struct | JSON-RPC framing over the gateway socket |
+| `Gateway::connect(hermes)` / `has_capability` / `create_session` / `resume` / `submit` / `respond_approval` / `interrupt` / `call` / `next_event` / `close` | struct | Session lifecycle: capabilities checked before use; approvals answered through `respond_approval`; reservation-before-session lives in the service |
+| `SessionEvent` | struct | Gateway event delivered to the conversation model |
+| `Ticket` | struct | Opaque gateway credential holder; never logged |
+| `AgentError` | enum + `code()` | Stable codes for the UI |
+
+## apps/studio — the desktop shell (CXX-Qt)
+
+Rust side; QML consumes the observed properties through the generated
+`ai.solverforge.studio` module.
+
+| Item | Kind | Notes |
+|---|---|---|
+| `bridge::AppController` | QObject | Properties: backend/session state, project identity and revision, `dispatch_case`, `inspecting`, `investigation` JSON. Invokables: `initialize`, `open_project`, `try_dispatch`, `investigate(op, args)`, `choose_font` |
+| `bridge::investigate` | method | One service round trip off the GUI thread; generation-checked result delivery; ops limited to the dispatch set |
+| `bridge::launcher_options` | fn | `--data-dir` / `--project` handling, Windows `LOCALAPPDATA` fallback |
+| `conversation::ConversationRust` | QObject | `QAbstractListModel` over gateway events: `connect_backend`, `send`, `respond` (approval choices), `disconnect_backend` |
+| `fonts::install(data_dir)` / `choose` / `families` / `saved_family` | fn | Bundled Mona Sans + JetBrains Mono registered before QML load; a user-chosen installed family replaces the interface face |
+| `cpp/native.{h,cpp}` | C++ | The necessary native bridge only (window icon, taskbar identity) |
+
+QML: `Main.qml` (shell, rail, conversation + dispatch sections), `DispatchView.qml`
+(load lanes, preview scrub, source↔inspector selection), `Theme.qml` singleton,
+`NavItem` / `StudioButton` / `StatusItem` / `AppearancePopup` controls.
+
+## Process contracts
+
+- **Desktop ↔ service**: one JSON command per line over the per-user endpoint;
+  upgrade by `BUILD` comparison; replay verified after open.
+- **Service ↔ worker**: the service snapshots the exact stored formulation to a
+  temp file, spawns `studio-dispatch` (`STUDIO_DISPATCH_WORKER` overrides the
+  path for tests), clears the environment, enforces a 3-second wall clock, and
+  rejects output whose `seeded` flag is true or whose echoed source differs.
+- **CLI (dispatch crate)**: `dispatch evaluate --c100 <van> --c101 <van>`,
+  `dispatch solve [--pin-c101]`, `dispatch demo-data [--size standard]`.

@@ -1,0 +1,93 @@
+# SolverForge Studio
+
+Native Linux/Windows/macOS desktop app (Rust + CXX-Qt 0.10, Qt 6.9.1) that pairs a
+generated SolverForge model with a native HiGHS worker and an independent judge.
+`docs/studio/PLAN.md` is the product authority — read it before changing behavior;
+`docs/agents/drift-guard.nisaba` holds settled decisions.
+
+## Session discipline
+
+```bash
+nisaba --quiet docs/agents/drift-guard.nisaba scan drift-guard/
+```
+
+Treat the returned records as binding. `docs/studio/parity/ledger.toml` rows gain
+evidence only from their owning slice and are never deleted silently.
+
+## Build & test
+
+```bash
+make check        # fmt + clippy -D warnings + tests + qmllint + capacity case
+make case         # HiGHS probe vs docs/studio/case/observed.txt (exact diff)
+make acceptance   # case + live gateway tests + service IPC tests
+make qmllint      # lint QML against the build-generated qmldir/qmltypes
+make package      # dist/solverforge-studio-$V-linux-$(uname -m).tar.gz + sha256
+make windows      # cross-build Windows exes (Qt win64_llvm_mingw + llvm-mingw)
+make win-test     # run the service IPC test under Wine
+make msi WIN_STAGE=<windeployqt dir>   # MSI + ZIP + checksums in dist/
+bash ci/linux.sh  # full Linux CI locally: builds target/highs, runs make check
+```
+
+Environment (Makefile exports these; set them for bare `cargo` commands):
+`LD_LIBRARY_PATH=$PWD/target/highs/lib`, `PKG_CONFIG_PATH=$PWD/target/highs/lib/pkgconfig`.
+If `target/highs/lib/pkgconfig/highs.pc` is missing, run `bash ci/highs.sh`.
+Native Linux builds need `unset QMAKE` if a Windows-cross `QMAKE` is still exported,
+then `export QMAKE=/usr/bin/qmake6`.
+
+## Architecture rules (user-mandated, absolute)
+
+- **Never hand-roll solver loops or scoring** — not even partially or temporarily.
+  Candidate implementations are generated SolverForge models only (`solverforge new
+  <name> --shell cli --skip-git`; generators extend it). Search runs through
+  `SolverManager`/`solverforge::analyze`.
+- HiGHS is used only through its own API for validation, bounds and restricted repair.
+  The judge (`crates/validation`) recounts business rules and never calls a score
+  function; a validator error is `Unknown`, never `Pass`.
+- Rust owns logic and persistence; QML owns presentation; C++ is confined to
+  `apps/studio/cpp/` bridges. No Python, no PyO3, no WebEngine.
+- The four Workbench stock models and the pinned host are reused unchanged — never
+  recreated. No dependency on the Workbench plugin.
+
+## Layout
+
+- `apps/studio/` — desktop (CXX-Qt bridge in `src/bridge.rs`, QML in `qml/`, theme
+  singleton `Theme.qml`; bundled fonts registered in `src/fonts.rs` before QML load).
+- `crates/service/` — per-user project service: SQLite (`store.rs`), content-addressed
+  artifacts, command dispatch, event journal, IPC (`ipc/unix.rs` | `ipc/windows.rs`).
+- `crates/project/` — typed IDs, revisions, candidates (`Candidate::signature` is a
+  SHA-256 over serialized JSON, pins included).
+- `crates/validation/` — independent judge, decision mapping, `studio-dispatch` worker
+  binary (the real HiGHS+SolverForge inspector the service spawns).
+- `workers/solverforge/dispatch/` — CLI-generated SolverForge model. Only edit inside
+  the managed blocks the generators own; never rewrite `@solverforge:begin/end` by hand.
+  Verify with `(cd workers/solverforge/dispatch && solverforge check)`.
+- `workers/highs/` — owned HiGHS wrapper over `highs-sys` (discover mode, pinned 1.12.0,
+  32-bit HighsInt verified at job creation).
+- `evidence/` — per-revision/case proof (gitignored); `dist/` — package output.
+
+## Conventions
+
+- Conventional commits, why-focused bodies; gates run once on the final tree of a
+  series, not per commit.
+- Only write operations carry idempotency receipts; reads (`service.handshake`,
+  `project.list`, `artifact.get`, `conversation.current`, `events.replay`,
+  `dispatch.*`) answer current state.
+- Service identity is a build-time source digest (`crates/service/build.rs`); the
+  desktop replaces a mismatched running service before opening a project.
+- Errors as typed `ServiceError { code, message }`; csemver lock updaters must cover
+  every workspace member (one `[[bumpFiles]]` block per crate in `csemver.toml`).
+
+## Pitfalls
+
+- After changing bridge qproperties, an incremental CXX-Qt build can crash at launch
+  (`QMetaObject::methodOffset`): `cargo clean -p studio` and rebuild.
+- `current_exe().with_file_name(x)` drops `.exe` on Windows — use `set_extension`.
+- The Windows Qt has no zstd: rcc runs with `--no-zstd` (see `make windows` wrapper).
+- Wine is a launch/IPC check only: canvas repaints stall under Wine's D3D→GL while the
+  event loop works. Don't treat a frozen Wine canvas as an app bug.
+- A refused second Unix-socket bind leaves a silent probe connection in the live
+  listener's queue; the accept loop closes idle connections on purpose.
+- Forgejo CI shares this disk with dind runners — never launch the heavy SolverForge
+  gate while a Forgejo job is running.
+- Never bare-push to `git.local` (browser OAuth prompt); use the operate-local-forgejo
+  skill's `push-branch.sh`.
