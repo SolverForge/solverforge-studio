@@ -1,12 +1,17 @@
 pub mod bridge;
+pub mod fonts;
+pub mod native;
 
 use cxx_qt::casting::Upcast;
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQmlEngine, QUrl};
 use std::pin::Pin;
 
 fn main() {
-    // Launcher options are applied once, by the controller (see initialize()).
     let mut app = QGuiApplication::new();
+    // Faces are registered and applied before any QML window exists.
+    let (data_dir, _) = bridge::launcher_options();
+    fonts::install(&data_dir);
+    native::ffi::set_application_icon();
     let mut engine = QQmlApplicationEngine::new();
 
     if let Some(engine) = engine.as_mut() {

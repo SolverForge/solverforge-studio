@@ -34,7 +34,7 @@ frozen reference for what the old views drew.
 | Rust 2024 toolchain | workspace | toolchain pin recorded in S01; no redistribution |
 | Qt 6 Quick + Quick Controls, private RHI headers | S01 | LGPL-3.0 vs commercial decision per module **before** the first signed bundle; dynamic linking assumptions verified |
 | CXX-Qt (pinned, matching Qt SDK) | S01 | MIT/Apache-2.0 — confirm exact crate version at pin time |
-| Inter, JetBrains Mono, STIX Two Math | S01/S03 | SIL OFL 1.1; verify embedding terms |
+| Mona Sans, JetBrains Mono 2.304 (bundled, `apps/studio/fonts/licenses/`); STIX Two Math | S01/S03 | SIL OFL 1.1; ship licence texts with installer notices |
 | `highs-sys` generated bindings | S02 | MIT; match the pinned 1.12.0 ABI width |
 | Map tiles / road data providers | S06 | per-provider attribution and license disclosure before any tile request (PLAN §5.4) |
 | SQLite | S01 (service) | public domain; bundled via Rust crate (MIT) |

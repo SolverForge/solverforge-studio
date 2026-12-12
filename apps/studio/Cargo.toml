@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde_json.workspace = true
 studio-service = { path = "../../crates/service" }
 cxx = "1"
 cxx-qt = "0.10"

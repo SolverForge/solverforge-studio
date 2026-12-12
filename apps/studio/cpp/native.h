@@ -1,0 +1,23 @@
+#pragma once
+
+// Qt application APIs that cxx-qt-lib does not wrap. Rust decides what is
+// applied; this file only talks to Qt.
+
+#include <QtCore/QString>
+#include <QtCore/QStringList>
+
+namespace studio {
+
+// Registers the faces compiled into the binary. Returns how many failed.
+int register_bundled_fonts();
+
+// Makes `family` the application-wide default face.
+void apply_application_font(const QString& family);
+
+// Families installed on this system, plus the bundled ones.
+QStringList font_families();
+
+// Sets the icon every window and the task bar use.
+void set_application_icon();
+
+} // namespace studio

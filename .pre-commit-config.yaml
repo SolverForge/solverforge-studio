@@ -4,7 +4,9 @@ repos:
     hooks:
     -   id: check-yaml
     -   id: end-of-file-fixer
+        exclude: ^apps/studio/fonts/licenses/
     -   id: trailing-whitespace
+        exclude: ^apps/studio/fonts/licenses/
     -   id: check-merge-conflict
     -   id: check-added-large-files
 

@@ -1,0 +1,60 @@
+#include "native.h"
+
+#include <initializer_list>
+
+#include <QtCore/QtLogging>
+#include <QtGui/QFont>
+#include <QtGui/QFontDatabase>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QIcon>
+
+namespace studio {
+
+int register_bundled_fonts()
+{
+    static const char* const files[] = {
+        ":/qt/qml/ai/solverforge/studio/fonts/MonaSans.ttf",
+        ":/qt/qml/ai/solverforge/studio/fonts/JetBrainsMono-Regular.ttf",
+        ":/qt/qml/ai/solverforge/studio/fonts/JetBrainsMono-Bold.ttf",
+        ":/qt/qml/ai/solverforge/studio/fonts/JetBrainsMono-Italic.ttf",
+        ":/qt/qml/ai/solverforge/studio/fonts/JetBrainsMono-BoldItalic.ttf",
+    };
+    int failed = 0;
+    for (const char* file : files) {
+        if (QFontDatabase::addApplicationFont(QString::fromLatin1(file)) < 0) {
+            qCritical("studio: cannot register bundled font %s", file);
+            ++failed;
+        }
+    }
+    return failed;
+}
+
+void apply_application_font(const QString& family)
+{
+    QFont font = QGuiApplication::font();
+    font.setFamily(family);
+    font.setPixelSize(14);
+    QGuiApplication::setFont(font);
+}
+
+QStringList font_families()
+{
+    QStringList families;
+    for (const QString& family : QFontDatabase::families()) {
+        if (!QFontDatabase::isPrivateFamily(family)) {
+            families.append(family);
+        }
+    }
+    return families;
+}
+
+void set_application_icon()
+{
+    QIcon icon;
+    for (int size : {16, 32, 48, 64, 128, 256, 512}) {
+        icon.addFile(QStringLiteral(":/qt/qml/ai/solverforge/studio/assets/brand/icon-%1.png").arg(size));
+    }
+    QGuiApplication::setWindowIcon(icon);
+}
+
+} // namespace studio

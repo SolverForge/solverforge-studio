@@ -6,16 +6,26 @@ pub mod qobject {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qurl.h");
+        type QUrl = cxx_qt_lib::QUrl;
+        include!("cxx-qt-lib/qstringlist.h");
+        type QStringList = cxx_qt_lib::QStringList;
     }
 
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        #[qproperty(QString, backend_state, cxx_name = "backendState")]
+        #[qproperty(QString, project_status, cxx_name = "projectStatus")]
         #[qproperty(QString, execution_host, cxx_name = "executionHost")]
         #[qproperty(i32, active_jobs, cxx_name = "activeJobs")]
         #[qproperty(QString, project_path, cxx_name = "projectPath")]
         #[qproperty(QString, project_name, cxx_name = "projectName")]
+        #[qproperty(QString, project_revision, cxx_name = "projectRevision")]
+        #[qproperty(i32, project_files, cxx_name = "projectFiles")]
+        #[qproperty(QString, font_choice, cxx_name = "fontChoice")]
+        #[qproperty(QString, body_family, cxx_name = "bodyFamily")]
+        #[qproperty(QString, mono_family, cxx_name = "monoFamily")]
+        #[qproperty(QStringList, font_families, cxx_name = "fontFamilies")]
         #[namespace = "studio"]
         type AppController = super::AppControllerRust;
 
@@ -25,82 +35,127 @@ pub mod qobject {
 
         #[qinvokable]
         #[cxx_name = "openProject"]
-        fn open_project(self: Pin<&mut Self>, path: &QString);
+        fn open_project(self: Pin<&mut Self>, path: &QUrl);
 
-        /// Gateway discovery arrives with crates/agent; until a handshake
-        /// succeeds the state stays honestly "not connected".
+        /// Use an installed family for the interface; empty restores the
+        /// bundled faces.
         #[qinvokable]
-        #[cxx_name = "connectBackend"]
-        fn connect_backend(self: Pin<&mut Self>);
+        #[cxx_name = "chooseFont"]
+        fn choose_font(self: Pin<&mut Self>, family: &QString);
 
-        /// First-launch affordance: a throwaway dispatch project in the data dir.
         #[qinvokable]
         #[cxx_name = "tryDispatch"]
         fn try_dispatch(self: Pin<&mut Self>);
     }
+    impl cxx_qt::Threading for AppController {}
 }
 
 use core::pin::Pin;
 use cxx_qt::CxxQtType;
-use cxx_qt_lib::QString;
+use cxx_qt::Threading;
+use cxx_qt_lib::{QString, QStringList};
 use std::path::PathBuf;
 
 /// Property fields live here; CXX-Qt generates getters/setters/notify.
 #[derive(Default)]
 pub struct AppControllerRust {
-    backend_state: QString,
+    project_status: QString,
+    generation: u64,
     execution_host: QString,
     active_jobs: i32,
     project_path: QString,
     project_name: QString,
+    project_revision: QString,
+    project_files: i32,
+    font_choice: QString,
+    body_family: QString,
+    mono_family: QString,
+    font_families: QStringList,
     data_dir: Option<PathBuf>,
 }
 
 impl qobject::AppController {
     pub fn initialize(mut self: Pin<&mut Self>) {
         let (data_dir, project) = launcher_options();
-        std::fs::create_dir_all(&data_dir).expect("create data dir");
+        let faces = crate::fonts::Faces::new(crate::fonts::saved_family(&data_dir));
         self.as_mut().rust_mut().data_dir = Some(data_dir);
+        self.as_mut().show_faces(faces);
         self.as_mut()
-            .set_backend_state(QString::from("not connected"));
+            .set_mono_family(QString::from(crate::fonts::MONO));
+        self.as_mut().set_font_families(crate::fonts::families());
         self.as_mut().set_execution_host(QString::from("local"));
-        self.as_mut().set_active_jobs(0);
-        self.as_mut().set_project_path(QString::from(""));
         if let Some(path) = project {
-            let path = path.to_string_lossy().into_owned();
-            self.as_mut().open_project(&QString::from(&path));
+            self.load(Some(path));
         }
     }
 
-    pub fn open_project(mut self: Pin<&mut Self>, path: &QString) {
-        let path = path.to_string();
-        if path.is_empty() {
+    pub fn open_project(mut self: Pin<&mut Self>, url: &cxx_qt_lib::QUrl) {
+        if let Some(path) = url.to_local_file() {
+            self.load(Some(PathBuf::from(path.to_string())));
+        } else {
+            self.as_mut()
+                .set_project_status(QString::from("Select a local folder"));
+        }
+    }
+
+    pub fn choose_font(self: Pin<&mut Self>, family: &QString) {
+        let Some(data) = self.data_dir.as_deref() else {
             return;
+        };
+        match crate::fonts::choose(data, &family.to_string()) {
+            Ok(faces) => self.show_faces(faces),
+            Err(err) => {
+                self.set_project_status(QString::from(format!("Font not saved: {err}").as_str()))
+            }
         }
-        let name = PathBuf::from(&path)
-            .file_name()
-            .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
-        self.as_mut().set_project_path(QString::from(&path));
-        self.as_mut().set_project_name(QString::from(&name));
     }
 
-    pub fn connect_backend(mut self: Pin<&mut Self>) {
-        let state = studio_service::client::ensure_connected();
-        self.as_mut().set_backend_state(QString::from(state));
-    }
-
-    pub fn try_dispatch(mut self: Pin<&mut Self>) {
-        let dir = self
-            .as_mut()
-            .rust_mut()
-            .data_dir
-            .get_or_insert_with(|| PathBuf::from("."))
-            .join("projects/dispatch");
-        std::fs::create_dir_all(&dir).expect("create dispatch project dir");
-        let dir = dir.to_string_lossy().into_owned();
-        self.as_mut().open_project(&QString::from(&dir));
+    fn show_faces(mut self: Pin<&mut Self>, faces: crate::fonts::Faces) {
         self.as_mut()
-            .set_project_name(QString::from("Dispatch example"));
+            .set_font_choice(QString::from(faces.chosen.as_str()));
+        self.set_body_family(QString::from(faces.body.as_str()));
+    }
+
+    pub fn try_dispatch(self: Pin<&mut Self>) {
+        self.load(None);
+    }
+
+    fn load(mut self: Pin<&mut Self>, path: Option<PathBuf>) {
+        let Some(data) = self.data_dir.as_deref().map(std::path::Path::to_path_buf) else {
+            return;
+        };
+        let generation = self.generation + 1;
+        self.as_mut().rust_mut().generation = generation;
+        self.as_mut()
+            .set_project_status(QString::from("Opening project…"));
+        let thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let result = studio_service::client::open_project(&data, path);
+            let _ = thread.queue(move |mut app| {
+                if app.generation != generation {
+                    return;
+                }
+                let message = match result {
+                    Ok(reply) if reply["ok"] == true => {
+                        app.as_mut().set_project_name(QString::from(
+                            reply["project"]["name"].as_str().unwrap_or_default(),
+                        ));
+                        app.as_mut().set_project_path(QString::from(
+                            reply["project"]["path"].as_str().unwrap_or_default(),
+                        ));
+                        app.as_mut().set_project_revision(QString::from(
+                            reply["revision"]["id"].as_str().unwrap_or_default(),
+                        ));
+                        app.as_mut()
+                            .set_project_files(reply["files"].as_i64().unwrap_or_default() as i32);
+                        String::new()
+                    }
+                    Ok(reply) => format!("Open failed: {}", reply["error"]),
+                    Err(e) => format!("Open failed: {e}"),
+                };
+                app.set_project_status(QString::from(message.as_str()));
+            });
+        });
     }
 }
 
@@ -120,9 +175,9 @@ pub fn launcher_options() -> (PathBuf, Option<PathBuf>) {
 }
 
 fn default_data_dir() -> PathBuf {
-    std::env::var_os("XDG_CACHE_HOME")
+    std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .unwrap_or_default()
         .join("solverforge-studio")
 }

@@ -1,32 +1,46 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-// PLAN §8: quiet conversation, precise instruments. Graphite canvas, square
-// structural panels, one-pixel separators, 4px spacing scale, no pills.
+// PLAN §8: quiet conversation, precise instruments. Graphite surfaces, one
+// accent, square structural panels, one-pixel separators, 4px spacing.
 ApplicationWindow {
     id: root
 
-    readonly property color canvas: "#141619"
-    readonly property color rail: "#101215"
-    readonly property color surface: "#1B1E22"
-    readonly property color separator: "#30353B"
-    readonly property color text: "#E9EDF1"
-    readonly property color muted: "#A6B0BB"
-    readonly property color mint: "#71DFBE"
+    property string section: "projects"
+    readonly property bool hasProject: controller.projectPath !== ""
 
+    color: Theme.canvas
+    font.family: controller.bodyFamily
+    font.pixelSize: Theme.sizeUi
     height: 900
-    title: qsTr("SolverForge Studio")
+    minimumHeight: 600
+    minimumWidth: 960
+    title: hasProject ? qsTr("%1 — SolverForge Studio").arg(controller.projectName)
+                      : qsTr("SolverForge Studio")
     visible: true
     width: 1440
-
-    font.pixelSize: 14
 
     AppController {
         id: controller
 
         Component.onCompleted: controller.initialize()
+    }
+
+    FolderDialog {
+        id: folder
+
+        title: qsTr("Open project")
+        onAccepted: controller.openProject(selectedFolder)
+    }
+
+    AppearancePopup {
+        id: appearance
+
+        anchors.centerIn: Overlay.overlay
+        controller: controller
     }
 
     ColumnLayout {
@@ -38,97 +52,128 @@ ApplicationWindow {
             Layout.fillWidth: true
             spacing: 0
 
-            // Left rail: Sessions and Projects (PLAN §8).
+            // Left rail: Sessions and Projects; project destinations below.
             Rectangle {
                 Layout.fillHeight: true
-                Layout.preferredWidth: 220
-                color: root.rail
+                Layout.preferredWidth: 248
+                color: Theme.rail
 
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: 16
-                    spacing: 4
-
-                    Label {
-                        Accessible.role: Accessible.Heading
-                        Accessible.name: qsTr("Studio")
-                        color: root.text
-                        font.pixelSize: 15
-                        font.weight: Font.DemiBold
-                        text: qsTr("SolverForge Studio")
-                    }
+                    spacing: 0
 
                     Item {
-                        Layout.preferredHeight: 8
-                    }
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 56
 
-                    Repeater {
-                        model: [
-                            { label: qsTr("Sessions"), section: "sessions" },
-                            { label: qsTr("Projects"), section: "projects" }
-                        ]
+                        Image {
+                            id: lockup
 
-                        delegate: Button {
-                            required property var modelData
+                            Accessible.name: qsTr("SolverForge")
+                            Accessible.role: Accessible.Graphic
+                            anchors.left: parent.left
+                            anchors.leftMargin: Theme.space(2)
+                            anchors.verticalCenter: parent.verticalCenter
+                            fillMode: Image.PreserveAspectFit
+                            height: 40
+                            mipmap: true
+                            source: "../assets/brand/horizontal-dark.svg"
+                            sourceSize.height: 80
+                            width: 160
+                        }
 
-                            Layout.fillWidth: true
-                            Accessible.name: modelData.label
-                            flat: true
-                            horizontalPadding: 8
-                            leftPadding: 8
-                            text: modelData.label
-
-                            contentItem: Label {
-                                color: root.text
-                                horizontalAlignment: Text.AlignLeft
-                                text: parent.text
-                                verticalAlignment: Text.AlignVCenter
-                            }
-
-                            background: Rectangle {
-                                color: root.surface
-                            }
+                        Text {
+                            anchors.baseline: lockup.verticalCenter
+                            anchors.baselineOffset: 5
+                            anchors.left: lockup.right
+                            anchors.leftMargin: -Theme.space(5)
+                            color: Theme.muted
+                            font.pixelSize: Theme.sizeUi
+                            text: qsTr("Studio")
                         }
                     }
 
-                    // Project sections appear once a project is open.
-                    Label {
-                        color: root.muted
-                        font.pixelSize: 12
-                        text: controller.projectPath === "" ? "" : qsTr("This project")
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 1
+                        color: Theme.separator
                     }
 
-                    Repeater {
-                        model: controller.projectPath === ""
-                               ? []
-                               : [qsTr("Models"), qsTr("Datasets"), qsTr("Profiles"),
-                                  qsTr("Runs"), qsTr("Experiments"), qsTr("Artifacts")]
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.margins: Theme.space(3)
+                        spacing: 2
 
-                        delegate: Button {
-                            required property string modelData
-
+                        NavItem {
                             Layout.fillWidth: true
-                            Accessible.name: modelData
-                            flat: true
-                            horizontalPadding: 8
-                            leftPadding: 16
-                            text: modelData
+                            selected: root.section === "sessions"
+                            text: qsTr("Sessions")
+                            onClicked: root.section = "sessions"
+                        }
 
-                            contentItem: Label {
-                                color: root.muted
-                                horizontalAlignment: Text.AlignLeft
-                                text: parent.text
-                                verticalAlignment: Text.AlignVCenter
-                            }
+                        NavItem {
+                            Layout.fillWidth: true
+                            selected: root.section === "projects"
+                            text: qsTr("Projects")
+                            onClicked: root.section = "projects"
+                        }
+                    }
 
-                            background: Rectangle {
-                                color: "transparent"
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.space(3)
+                        Layout.rightMargin: Theme.space(3)
+                        spacing: 2
+                        visible: root.hasProject
+
+                        Text {
+                            Layout.bottomMargin: Theme.space(1)
+                            Layout.fillWidth: true
+                            Layout.leftMargin: Theme.space(3)
+                            Layout.topMargin: Theme.space(3)
+                            color: Theme.faint
+                            elide: Text.ElideRight
+                            font.pixelSize: Theme.sizeMeta
+                            font.weight: Font.Medium
+                            text: controller.projectName
+                        }
+
+                        Repeater {
+                            model: [
+                                { key: "models", label: qsTr("Models") },
+                                { key: "datasets", label: qsTr("Datasets") },
+                                { key: "profiles", label: qsTr("Profiles") },
+                                { key: "runs", label: qsTr("Runs") },
+                                { key: "experiments", label: qsTr("Experiments") },
+                                { key: "artifacts", label: qsTr("Artifacts") }
+                            ]
+
+                            delegate: NavItem {
+                                required property var modelData
+
+                                Layout.fillWidth: true
+                                selected: root.section === modelData.key
+                                text: modelData.label
+                                onClicked: root.section = modelData.key
                             }
                         }
                     }
 
                     Item {
                         Layout.fillHeight: true
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 1
+                        color: Theme.separator
+                    }
+
+                    NavItem {
+                        Layout.fillWidth: true
+                        Layout.margins: Theme.space(3)
+                        text: qsTr("Appearance")
+                        onClicked: appearance.open()
                     }
                 }
             }
@@ -136,139 +181,279 @@ ApplicationWindow {
             Rectangle {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 1
-                color: root.separator
+                color: Theme.separator
             }
 
-            // Center: quiet conversation with an anchored multiline composer.
-            Rectangle {
+            // Center: header, conversation and the anchored composer.
+            ColumnLayout {
                 Layout.fillHeight: true
                 Layout.fillWidth: true
-                Accessible.name: qsTr("Conversation")
-                Accessible.role: Accessible.Pane
-                color: root.canvas
+                spacing: 0
 
-                ColumnLayout {
-                    anchors.fill: parent
-                    spacing: 0
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 56
+                    color: Theme.canvas
+                    visible: root.hasProject
 
-                    ColumnLayout {
-                        Layout.fillHeight: true
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 24
-                        Layout.rightMargin: 24
-                        Layout.topMargin: 24
-                        spacing: 8
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: Theme.space(6)
+                        anchors.rightMargin: Theme.space(6)
+                        spacing: Theme.space(3)
 
-                        Label {
+                        Text {
                             Accessible.role: Accessible.Heading
-                            Accessible.name: qsTr("Welcome")
-                            color: root.text
-                            font.pixelSize: 16
-                            text: controller.projectPath === ""
-                                  ? qsTr("Open a project, or start from an example")
-                                  : qsTr("Project: %1").arg(controller.projectName)
+                            color: Theme.text
+                            font.pixelSize: Theme.sizeTitle
+                            font.weight: Font.DemiBold
+                            text: controller.projectName
                         }
 
-                        Label {
+                        Rectangle {
+                            Layout.preferredHeight: 22
+                            Layout.preferredWidth: revision.implicitWidth + Theme.space(4)
+                            border.color: Theme.separator
+                            border.width: 1
+                            color: Theme.surface
+                            radius: Theme.radius
+                            visible: controller.projectRevision !== ""
+
+                            Text {
+                                id: revision
+
+                                Accessible.name: qsTr("Revision %1").arg(controller.projectRevision)
+                                anchors.centerIn: parent
+                                color: Theme.muted
+                                font.family: controller.monoFamily
+                                font.pixelSize: Theme.sizeMeta
+                                text: controller.projectRevision.slice(0, 12)
+                            }
+                        }
+
+                        Text {
+                            color: Theme.faint
+                            font.pixelSize: Theme.sizeMeta
+                            text: controller.projectFiles === 1 ? qsTr("1 formulation file")
+                                                                : qsTr("%1 formulation files").arg(controller.projectFiles)
+                        }
+
+                        Item {
                             Layout.fillWidth: true
-                            color: root.muted
-                            text: qsTr("Modeling, native solves, inspection and history work without a backend.")
+                        }
+
+                        StudioButton {
+                            kind: "quiet"
+                            text: qsTr("Open project…")
+                            onClicked: folder.open()
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.bottom: parent.bottom
+                        color: Theme.separator
+                        height: 1
+                        width: parent.width
+                    }
+                }
+
+                Item {
+                    Layout.fillHeight: true
+                    Layout.fillWidth: true
+
+                    // First launch: what Studio is and the three ways in.
+                    ColumnLayout {
+                        anchors.centerIn: parent
+                        spacing: Theme.space(4)
+                        visible: !root.hasProject
+                        width: Math.min(520, parent.width - Theme.space(16))
+
+                        Image {
+                            Accessible.ignored: true
+                            Layout.preferredHeight: 56
+                            Layout.preferredWidth: 56
+                            mipmap: true
+                            source: "../assets/brand/symbol-dark.svg"
+                            sourceSize.height: 112
+                            sourceSize.width: 112
+                        }
+
+                        Text {
+                            Accessible.role: Accessible.Heading
+                            Layout.fillWidth: true
+                            color: Theme.text
+                            font.pixelSize: Theme.sizeHero
+                            font.weight: Font.DemiBold
+                            text: qsTr("Bring a model. Keep it answerable.")
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            color: Theme.muted
+                            font.pixelSize: Theme.sizeBody
+                            lineHeight: 1.35
+                            text: qsTr("Open a folder with your formulation, or start from the dispatch example. Modeling, native solves and history work without a backend.")
                             wrapMode: Text.WordWrap
                         }
 
                         RowLayout {
-                            spacing: 8
+                            Layout.topMargin: Theme.space(2)
+                            spacing: Theme.space(2)
 
-                            Button {
-                                Accessible.name: qsTr("Open project")
-                                text: qsTr("Open project")
-                                onClicked: controller.openProject(controller.projectPath)
-                            }
-
-                            Button {
-                                Accessible.name: qsTr("Try dispatch example")
-                                text: qsTr("Try dispatch")
+                            StudioButton {
+                                kind: "primary"
+                                text: qsTr("Try the dispatch example")
                                 onClicked: controller.tryDispatch()
                             }
 
-                            Button {
-                                Accessible.name: qsTr("Connect backend")
-                                text: qsTr("Connect backend")
-                                onClicked: controller.connectBackend()
+                            StudioButton {
+                                kind: "secondary"
+                                text: qsTr("Open project…")
+                                onClicked: folder.open()
                             }
                         }
 
-                        Item {
-                            Layout.fillHeight: true
+                        Text {
+                            Layout.fillWidth: true
+                            color: Theme.coral
+                            font.pixelSize: Theme.sizeUi
+                            text: controller.projectStatus
+                            visible: controller.projectStatus !== ""
+                            wrapMode: Text.WordWrap
                         }
                     }
 
-                    // Anchored multiline composer; drafts persist per session later (S01).
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.margins: 16
-                        Layout.preferredHeight: 88
-                        color: root.surface
-                        border.color: root.separator
-                        border.width: 1
+                    // Project open, no conversation yet.
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: Theme.space(2)
+                        visible: root.hasProject
 
-                        TextArea {
-                            id: composer
-
-                            anchors.fill: parent
-                            anchors.margins: 8
-                            Accessible.name: qsTr("Message SolverForge")
-                            color: root.text
-                            placeholderText: qsTr("Ask about the model, a run, or a decision…")
-                            placeholderTextColor: root.muted
-                            selectionColor: root.mint
-                            wrapMode: TextArea.Wrap
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            color: Theme.muted
+                            font.pixelSize: Theme.sizeBody
+                            text: qsTr("Ask about the model, a run or a decision.")
                         }
+
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            color: controller.projectStatus === "" ? Theme.faint : Theme.coral
+                            font.pixelSize: Theme.sizeMeta
+                            text: controller.projectStatus === ""
+                                  ? qsTr("Answers cite the formulation, the run and the judge.")
+                                  : controller.projectStatus
+                        }
+                    }
+                }
+
+                // Anchored multiline composer.
+                Rectangle {
+                    Layout.bottomMargin: Theme.space(4)
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Theme.space(6)
+                    Layout.maximumWidth: 960
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredHeight: Math.max(96, composer.implicitHeight + 52)
+                    Layout.rightMargin: Theme.space(6)
+                    border.color: composer.activeFocus ? Theme.mint : Theme.separator
+                    border.width: 1
+                    color: Theme.surface
+                    radius: Theme.radius
+
+                    TextArea {
+                        id: composer
+
+                        anchors.bottom: send.top
+                        anchors.left: parent.left
+                        anchors.margins: Theme.space(3)
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        Accessible.name: qsTr("Message")
+                        background: null
+                        color: Theme.text
+                        font.pixelSize: Theme.sizeBody
+                        placeholderText: qsTr("Ask about the model, a run, or a decision…")
+                        placeholderTextColor: Theme.faint
+                        selectedTextColor: Theme.mintInk
+                        selectionColor: Theme.mint
+                        wrapMode: TextArea.Wrap
+                    }
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.space(4)
+                        anchors.verticalCenter: send.verticalCenter
+                        color: Theme.faint
+                        font.pixelSize: Theme.sizeMeta
+                        text: qsTr("Connect a Hermes backend to send messages.")
+                    }
+
+                    StudioButton {
+                        id: send
+
+                        anchors.bottom: parent.bottom
+                        anchors.margins: Theme.space(2)
+                        anchors.right: parent.right
+                        enabled: false
+                        implicitHeight: 30
+                        kind: "primary"
+                        text: qsTr("Send")
                     }
                 }
             }
         }
 
-        // Bottom bar: backend and execution host, active jobs (PLAN §8).
+        // Status bar: backend, execution host, jobs (PLAN §8).
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 28
-            color: root.rail
+            color: Theme.rail
+
+            Rectangle {
+                anchors.top: parent.top
+                color: Theme.separator
+                height: 1
+                width: parent.width
+            }
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 16
-                anchors.rightMargin: 16
-                spacing: 16
+                anchors.leftMargin: Theme.space(4)
+                anchors.rightMargin: Theme.space(4)
+                spacing: Theme.space(5)
 
-                Label {
-                    Accessible.name: qsTr("Backend state")
-                    color: root.muted
-                    font.pixelSize: 12
-                    text: qsTr("Backend: %1").arg(controller.backendState)
+                StatusItem {
+                    label: qsTr("Hermes")
+                    value: qsTr("offline")
                 }
 
-                Label {
-                    Accessible.name: qsTr("Execution host")
-                    color: root.muted
-                    font.pixelSize: 12
-                    text: qsTr("Host: %1").arg(controller.executionHost)
+                StatusItem {
+                    filled: true
+                    label: qsTr("Host")
+                    tone: Theme.mint
+                    value: controller.executionHost
                 }
 
-                Label {
-                    Accessible.name: qsTr("Active jobs")
-                    color: root.muted
-                    font.pixelSize: 12
-                    text: qsTr("Jobs: %1").arg(controller.activeJobs)
+                StatusItem {
+                    filled: controller.activeJobs > 0
+                    label: qsTr("Jobs")
+                    tone: controller.activeJobs > 0 ? Theme.amber : Theme.faint
+                    value: controller.activeJobs
                 }
 
                 Item {
                     Layout.fillWidth: true
                 }
 
-                Label {
-                    color: root.muted
-                    font.pixelSize: 12
+                Text {
+                    Accessible.name: qsTr("Project folder")
+                    Layout.maximumWidth: 640
+                    color: Theme.faint
+                    elide: Text.ElideMiddle
+                    font.family: controller.monoFamily
+                    font.pixelSize: Theme.sizeMeta
                     text: controller.projectPath
                 }
             }
