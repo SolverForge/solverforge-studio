@@ -34,7 +34,12 @@ test: $(HIGHS_LIB)/pkgconfig/highs.pc
 # qmltypes, with the sources it names.
 qmllint:
 	cargo build --locked -p studio
-	qmldir=$$(ls -t target/debug/build/studio-*/out/qt-build-utils/qml_modules/ai/solverforge/studio/qmldir | head -1); \
+	qmldir=$$( { ls -t target/qml_modules/ai/solverforge/studio/qmldir 2>/dev/null || true; } ; find target/debug/build -name qmldir -path '*ai/solverforge/studio*' 2>/dev/null | while read -r f; do printf '%s %s\n' "$$(stat -c %Y "$$f")" "$$f"; done | sort -rn | cut -d' ' -f2- | head -1); \
+	if [ -z "$$qmldir" ]; then \
+	  echo "qmldir not produced by the studio build (cxx-qt export missing)" >&2; \
+	  find target/debug/build -maxdepth 1 -type d -name 'studio-*' >&2; \
+	  exit 1; \
+	fi; \
 	rm -rf $(QML_STAGE) && mkdir -p $(QML_STAGE)/ai/solverforge/studio; \
 	cp "$$qmldir" "$$(dirname "$$qmldir")/plugin.qmltypes" $(QML_STAGE)/ai/solverforge/studio/; \
 	ln -s "$(CURDIR)/apps/studio/qml" $(QML_STAGE)/ai/solverforge/studio/qml; \
