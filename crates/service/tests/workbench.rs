@@ -251,6 +251,47 @@ fn every_stock_model_runs_the_full_matrix() {
             json!({"run": run, "constraint": "zzz"}),
         ));
         assert_eq!(code(&unknown), "unknown_constraint");
+        // No filter: every constraint that costs the plan, matches left out.
+        let costly = f.call("xa", "workbench.explain", json!({"run": run}))["constraints"].clone();
+        assert!(costly.as_array().unwrap().iter().all(|c| {
+            c["matches"].as_array().is_none_or(Vec::is_empty) && c["score"].as_str().is_some()
+        }));
+        // An entity: only the matches that name it.
+        let named = finished["analysis"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|c| c["matches"].as_array().into_iter().flatten())
+            .flat_map(|m| m["entities"].as_array().into_iter().flatten())
+            .find_map(|e| e["id"].as_str().map(str::to_string));
+        if let Some(entity) = named {
+            let hits = f.call(
+                "xn",
+                "workbench.explain",
+                json!({"run": run, "entity": entity, "limit": 2}),
+            )["constraints"]
+                .clone();
+            let hits = hits.as_array().unwrap();
+            assert!(!hits.is_empty(), "{entity} named by no match");
+            assert!(hits.iter().all(|c| {
+                let matches = c["matches"].as_array().unwrap();
+                matches.len() <= 2
+                    && matches.iter().all(|m| {
+                        m["entities"].as_array().unwrap().iter().any(|e| {
+                            e["id"].as_str() == Some(&entity)
+                                || e["label"].as_str().is_some_and(|l| {
+                                    l.to_lowercase().contains(&entity.to_lowercase())
+                                })
+                        })
+                    })
+            }));
+        }
+        let limited = f.service.dispatch(&cmd(
+            "xl",
+            "workbench.explain",
+            json!({"run": run, "limit": 0}),
+        ));
+        assert_eq!(code(&limited), "invalid_limit");
 
         // export: the solved plan lands on disk as JSON.
         let path = f.dir.join("export").join("plan.json");
@@ -302,6 +343,27 @@ fn compare_reads_two_runs_and_runs_filter() {
     }
     let compared = f.call("c", "workbench.compare", json!({"runs": ids}));
     assert_eq!(compared["runs"].as_array().unwrap().len(), 2);
+    // Different weights do not compare raw: both plans were judged again
+    // under the first run's weights.
+    assert_eq!(compared["judged_by"], ids[0], "{compared}");
+    let constraints = compared["constraints"].as_array().unwrap();
+    assert!(!constraints.is_empty());
+    assert!(
+        constraints
+            .iter()
+            .all(|c| c["scores"].as_array().unwrap().len() == 2)
+    );
+    assert!(
+        compared["kpis"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|k| k["values"].as_array().unwrap().len() == 2)
+    );
+    let too_few = f
+        .service
+        .dispatch(&cmd("c1", "workbench.compare", json!({"runs": [ids[0]]})));
+    assert_eq!(code(&too_few), "too_few");
     // runs filters by dataset and status.
     let runs = f.call(
         "r",

@@ -1065,6 +1065,57 @@ fn record_solve(run_id: &str, store: &RunStore, stdout: ChildStdout) -> Option<V
     outcome
 }
 
+/// A constraint's analysis with its matches cut to `limit`.
+fn trimmed(constraint: &Value, limit: usize) -> Value {
+    let mut constraint = constraint.clone();
+    if let Some(matches) = constraint["matches"].as_array_mut() {
+        matches.truncate(limit);
+    }
+    constraint
+}
+
+/// An entity id as text, whether the plan numbers or names it.
+fn id_text(id: &Value) -> String {
+    match id {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// Whether every level of a score is zero: "0hard/0soft".
+fn zero_score(score: &str) -> bool {
+    score.split('/').all(|part| {
+        matches!(
+            part.trim_end_matches(|c: char| c.is_ascii_lowercase()),
+            "0" | "0.0" | "-0"
+        )
+    })
+}
+
+/// Distinct values of `key` across every run's `field` list, first seen
+/// first.
+fn union_keys(runs: &[Value], field: &str, key: &str) -> Vec<Value> {
+    let mut seen: Vec<Value> = Vec::new();
+    for run in runs {
+        for item in run[field].as_array().into_iter().flatten() {
+            if !seen.contains(&item[key]) {
+                seen.push(item[key].clone());
+            }
+        }
+    }
+    seen
+}
+
+fn value_in(run: &Value, field: &str, key: &str, wanted: &Value, value: &str) -> Value {
+    run[field]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|item| item[key] == *wanted)
+        .map_or(Value::Null, |item| item[value].clone())
+}
+
 /// Effective weights, later layers winning (PLAN §5.3: profile, one-off
 /// overrides, then the dataset's own settings).
 fn merged_weights(layers: [Option<&Value>; 3]) -> Map<String, Value> {
@@ -1111,6 +1162,91 @@ impl Service {
     /// database, never the plugin's.
     fn roads_cache(&self) -> Option<PathBuf> {
         Some(Path::new(self.conn.path()?).parent()?.join("roads"))
+    }
+
+    /// Runs side by side: briefs, every constraint's score per run and every
+    /// KPI per run. Weighted scores from different weights do not compare
+    /// (PLAN §5), so runs that were not scored under the same weights are
+    /// judged again under the first run's weights, and the answer says so.
+    fn compare(&mut self, mut runs: Vec<Value>) -> Result<Value, ServiceError> {
+        let judge = runs[0]["config"]["weights"].clone();
+        let rejudged = runs.iter().any(|r| r["config"]["weights"] != judge);
+        if rejudged {
+            let exe = engine_path().ok_or_else(engine_missing)?;
+            for run in &mut runs {
+                let plan = self.dataset_plan(run["plan_digest"].as_str())?;
+                let request = json!({
+                    "command": "evaluate",
+                    "model": run["model"],
+                    "plan": plan,
+                    "weights": judge,
+                    "max_matches": 0,
+                });
+                let mut judged = run_sync(&exe, &[], Some(&request), EVALUATE_TIMEOUT)?;
+                if let Some(error) = judged.refusal() {
+                    return Err(error);
+                }
+                let index = judged
+                    .events
+                    .iter()
+                    .position(|e| e["event"] == "evaluated")
+                    .ok_or_else(|| ServiceError::new("engine_failed", "no analysis"))?;
+                let judged = judged.events.swap_remove(index);
+                run["score"] = judged["score"].clone();
+                run["feasible"] = judged["feasible"].clone();
+                run["analysis"] = judged["analysis"].clone();
+            }
+        }
+        let names = union_keys(&runs, "analysis", "name");
+        let kpi_ids = union_keys(&runs, "kpis", "id");
+        let constraints: Vec<Value> = names
+            .iter()
+            .map(|name| {
+                json!({"name": name, "scores": runs.iter()
+                    .map(|run| value_in(run, "analysis", "name", name, "score"))
+                    .collect::<Vec<_>>()})
+            })
+            .collect();
+        let kpis: Vec<Value> = kpi_ids
+            .iter()
+            .map(|kpi| {
+                let first = |field: &str, fallback: Value| {
+                    runs.iter()
+                        .map(|run| value_in(run, "kpis", "id", kpi, field))
+                        .find(|v| !v.is_null())
+                        .unwrap_or(fallback)
+                };
+                json!({
+                    "id": kpi,
+                    "values": runs.iter()
+                        .map(|run| value_in(run, "kpis", "id", kpi, "value"))
+                        .collect::<Vec<_>>(),
+                    "label": first("label", kpi.clone()),
+                    "unit": first("unit", json!("")),
+                })
+            })
+            .collect();
+        let mut briefs = Vec::new();
+        for run in &runs {
+            let mut brief = run_brief(run);
+            let dataset: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT name FROM wb_datasets WHERE id=?1",
+                    params![run["dataset"].as_str()],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            brief["dataset_name"] = json!(dataset);
+            briefs.push(brief);
+        }
+        Ok(json!({
+            "ok": true,
+            "runs": briefs,
+            "constraints": constraints,
+            "kpis": kpis,
+            "judged_by": if rejudged { runs[0]["id"].clone() } else { Value::Null },
+        }))
     }
 
     /// Records a run and starts it: an evaluate at once, a solve through the
@@ -1491,101 +1627,105 @@ impl Service {
                 let id = args["run"]
                     .as_str()
                     .ok_or_else(|| invalid_argument("a run id"))?;
-                let limit = args["limit"].as_u64().unwrap_or(20);
-                if !(1..=200).contains(&limit) {
-                    return Err(ServiceError::new("invalid_limit", "limit must be 1..=200"));
-                }
-                // The run's plan, scored under the weights the run used.
+                let limit = match &args["limit"] {
+                    Value::Null => 20,
+                    value => value
+                        .as_u64()
+                        .filter(|l| (1..=200).contains(l))
+                        .ok_or_else(|| {
+                            ServiceError::new("invalid_limit", "limit must be 1..=200")
+                        })?,
+                } as usize;
                 let run = run_record(self, id)?;
-                let model = run["model"].as_str().unwrap_or_default();
-                let weights = &run["config"]["weights"];
-                let digest = run["plan_digest"].as_str();
-                let plan = self.dataset_plan(digest)?;
-                let exe = engine_path().ok_or_else(engine_missing)?;
-                let outcome = run_sync(
-                    &exe,
-                    &[],
-                    Some(&json!({
-                        "command": "evaluate",
-                        "model": model,
-                        "plan": plan,
-                        "weights": weights,
-                        "max_matches": limit,
-                    })),
-                    EVALUATE_TIMEOUT,
-                )?;
-                if let Some(error) = outcome.refusal() {
-                    return Err(error);
-                }
-                let evaluated = outcome
-                    .event("evaluated")
-                    .ok_or_else(|| ServiceError::new("engine_failed", "no analysis"))?;
-                let constraints = evaluated["analysis"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default();
+                let analysis = run["analysis"].as_array().cloned().unwrap_or_default();
                 let constraint = args["constraint"].as_str().unwrap_or_default();
-                if !constraint.is_empty() && !constraints.iter().any(|c| c["name"] == *constraint) {
-                    return Err(ServiceError::new(
-                        "unknown_constraint",
-                        format!("the model has no constraint {constraint:?}"),
-                    ));
+                let entity = args["entity"].as_str().unwrap_or_default();
+                if !constraint.is_empty() {
+                    let found = analysis
+                        .iter()
+                        .find(|c| c["name"] == *constraint)
+                        .ok_or_else(|| {
+                            let known: Vec<&str> =
+                                analysis.iter().filter_map(|c| c["name"].as_str()).collect();
+                            ServiceError::new(
+                                "unknown_constraint",
+                                format!(
+                                    "run {id} has no constraint {constraint:?}; it has {}",
+                                    known.join(", ")
+                                ),
+                            )
+                        })?;
+                    return Ok(json!({
+                        "ok": true,
+                        "run_id": id,
+                        "constraints": [trimmed(found, limit)],
+                    }));
                 }
-                let entity = args["entity"].as_str().unwrap_or_default().to_lowercase();
-                let matched: Vec<Value> = constraints
-                    .iter()
-                    .filter(|c| constraint.is_empty() || c["name"] == *constraint)
-                    .filter(|c| {
-                        entity.is_empty()
-                            || c["matches"].as_array().is_some_and(|matches| {
-                                matches.iter().any(|m| {
-                                    m["entities"].as_array().is_some_and(|entities| {
-                                        entities.iter().any(|e| {
-                                            format!(
-                                                "{} {}",
-                                                e["id"].as_str().unwrap_or_default(),
-                                                e["name"].as_str().unwrap_or_default()
-                                            )
-                                            .to_lowercase()
-                                            .contains(&entity)
-                                        })
-                                    })
+                if !entity.is_empty() {
+                    // Matches that name the entity: by its id exactly, or
+                    // anywhere in its label.
+                    let needle = entity.to_lowercase();
+                    let names = |e: &Value| {
+                        id_text(&e["id"]).to_lowercase() == needle
+                            || e["label"]
+                                .as_str()
+                                .is_some_and(|l| l.to_lowercase().contains(&needle))
+                    };
+                    let hits: Vec<Value> = analysis
+                        .iter()
+                        .filter_map(|item| {
+                            let matches: Vec<Value> = item["matches"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter(|m| {
+                                    m["entities"]
+                                        .as_array()
+                                        .is_some_and(|es| es.iter().any(names))
                                 })
+                                .take(limit)
+                                .cloned()
+                                .collect();
+                            (!matches.is_empty()).then(|| {
+                                let mut hit = trimmed(item, 0);
+                                hit["matches"] = Value::Array(matches);
+                                hit
                             })
-                    })
-                    .cloned()
+                        })
+                        .collect();
+                    return Ok(json!({
+                        "ok": true,
+                        "run_id": id,
+                        "entity": entity,
+                        "constraints": hits,
+                    }));
+                }
+                // Every constraint that costs the plan something.
+                let costly: Vec<Value> = analysis
+                    .iter()
+                    .filter(|c| c["score"].as_str().is_some_and(|s| !zero_score(s)))
+                    .map(|c| trimmed(c, 0))
                     .collect();
-                Ok(json!({
-                    "ok": true,
-                    "score": evaluated["score"],
-                    "feasible": evaluated["feasible"],
-                    "kpis": evaluated["kpis"],
-                    "constraints": matched,
-                }))
+                Ok(json!({"ok": true, "run_id": id, "constraints": costly}))
             }
             "workbench.compare" => {
-                let ids = args["runs"]
+                let ids: Vec<&str> = args["runs"]
                     .as_array()
-                    .ok_or_else(|| invalid_argument("at least two run ids"))?;
+                    .ok_or_else(|| invalid_argument("at least two run ids"))?
+                    .iter()
+                    .map(|id| id.as_str().ok_or_else(|| invalid_argument("run ids")))
+                    .collect::<Result<_, _>>()?;
                 if ids.len() < 2 {
                     return Err(ServiceError::new(
-                        "invalid_argument",
+                        "too_few",
                         "compare needs at least two runs",
                     ));
                 }
                 let mut runs = Vec::new();
-                for id in ids {
-                    let id = id.as_str().ok_or_else(|| invalid_argument("run ids"))?;
-                    let run = run_record(self, id)?;
-                    runs.push(json!({
-                        "id": run["id"], "label": run["label"], "dataset": run["dataset"],
-                        "model": run["model"], "profile": run["profile"], "status": run["status"],
-                        "score": run["score"], "feasible": run["feasible"],
-                        "analysis": run["analysis"], "kpis": run["kpis"],
-                        "telemetry": run["telemetry"],
-                    }));
+                for id in &ids {
+                    runs.push(run_record(self, id)?);
                 }
-                Ok(json!({"ok": true, "runs": runs}))
+                self.compare(runs)
             }
             "workbench.export" => {
                 let path = args["path"]
