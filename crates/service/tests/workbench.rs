@@ -1,0 +1,386 @@
+//! S04 acceptance: the vendored engine drives the whole flow for every
+//! stock model — describe → demo → evaluate → solve → explain → export —
+//! plus the behaviors the ledger calls out: cancel keeps the best plan, a
+//! dead worker is reported instead of solving forever, unknown models and
+//! constraints are refused with their codes, runs survive a service reopen.
+
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+use studio_service::dispatch::{Command, Service};
+
+const ENGINE: &str = if cfg!(windows) {
+    concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../target/workbench/solverforge-workbench.exe"
+    )
+} else {
+    concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../target/workbench/solverforge-workbench"
+    )
+};
+
+const MODELS: [&str; 4] = [
+    "employee-scheduling",
+    "task-scheduling",
+    "pickup-delivery-routing",
+    "field-service-routing",
+];
+
+/// `STUDIO_WORKBENCH_ENGINE` is process-global: tests that point it
+/// anywhere unusual hold this lock for their whole run.
+static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct Fixture {
+    _guard: std::sync::MutexGuard<'static, ()>,
+    dir: std::path::PathBuf,
+    service: Service,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.dir).ok();
+    }
+}
+
+fn cmd(id: &str, op: &str, args: serde_json::Value) -> Command {
+    Command {
+        v: 1,
+        id: id.into(),
+        project: None,
+        expected_revision: None,
+        op: op.into(),
+        args,
+        actor: "ui".into(),
+    }
+}
+
+fn fixture(name: &str) -> Fixture {
+    let guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    // SAFETY: test setup, before any service touches the variable; the
+    // ENV_LOCK keeps tests from racing on it.
+    unsafe { std::env::set_var("STUDIO_WORKBENCH_ENGINE", ENGINE) };
+    // Cargo's per-target temp dir: exports refuse hidden directories, and
+    // the system temp dir may sit under one.
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("studio-workbench-{name}-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    let service = Service::open(&dir).unwrap();
+    Fixture {
+        _guard: guard,
+        dir,
+        service,
+    }
+}
+
+impl Fixture {
+    fn call(&mut self, id: &str, op: &str, args: serde_json::Value) -> Value {
+        let out = self.service.dispatch(&cmd(id, op, args));
+        assert_eq!(out["ok"], true, "{op} -> {out}");
+        out
+    }
+
+    fn first_demo_dataset(&mut self, model: &str) -> String {
+        let datasets =
+            self.call("m", "workbench.model", json!({"model": model}))["model"]["datasets"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+        if datasets.is_empty() {
+            panic!("no demo dataset seeded for {model}: {datasets:?}");
+        }
+        datasets[0]["id"].as_str().unwrap().to_string()
+    }
+
+    fn wait_finished(&mut self, run: &str, timeout: Duration) -> Value {
+        let start = Instant::now();
+        loop {
+            let run = self
+                .service
+                .dispatch(&cmd("r", "workbench.run", json!({"run": run})))["run"]
+                .clone();
+            if !matches!(run["status"].as_str(), Some("queued") | Some("solving")) {
+                return run;
+            }
+            assert!(start.elapsed() < timeout, "{run}: still solving");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn points(&mut self, run: &str) -> usize {
+        self.service
+            .dispatch(&cmd("p", "workbench.run", json!({"run": run})))["run"]["points"]
+            .as_array()
+            .unwrap()
+            .len()
+    }
+}
+
+fn code(out: &Value) -> &str {
+    out["code"].as_str().unwrap_or("ok")
+}
+
+#[test]
+fn status_reports_the_engine_and_unknown_models_are_refused() {
+    let mut f = fixture("status");
+    let status = f.call("s", "workbench.status", json!({}))["status"].clone();
+    assert!(status["engine"].as_str().is_some());
+    let models = f.call("m", "workbench.models", json!({}))["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(models.len(), 4, "{models:?}");
+    for expected in MODELS {
+        assert!(models.iter().any(|m| m == expected), "{models:?}");
+    }
+    let unknown = f
+        .service
+        .dispatch(&cmd("u", "workbench.model", json!({"model": "nope"})));
+    assert_eq!(code(&unknown), "unknown_model");
+}
+
+#[test]
+fn every_stock_model_runs_the_full_matrix() {
+    for model in MODELS {
+        let name = format!("matrix-{model}");
+        let mut f = fixture(&name);
+
+        // describe: the model card names its constraints and demos.
+        let card = f.call("c", "workbench.model", json!({"model": model}))["model"].clone();
+        assert!(
+            card["constraints"]
+                .as_array()
+                .is_some_and(|c| !c.is_empty())
+        );
+        assert!(card["profiles"].as_array().is_some_and(|p| {
+            p.iter()
+                .any(|p| p["name"] == "Standard" && p["readonly"] == true)
+        }));
+
+        // demo: seeded as a dataset with a stored plan.
+        let dataset = f.first_demo_dataset(model);
+
+        // evaluate: the untouched plan scores without solving.
+        let run = f.call("e", "workbench.evaluate", json!({"dataset": dataset}))["run"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // A model that travels measures the dataset's roads first: the
+        // pinned demo network downloads once, then the engine measures.
+        let finished = f.wait_finished(&run, Duration::from_secs(900));
+        assert_eq!(finished["status"], "completed", "{finished}");
+        assert!(finished["score"].as_str().is_some());
+        assert!(finished["plan_digest"].as_str().is_some(), "{finished}");
+        if card["roads"] == true {
+            let problem = f.dir.join("export").join("problem.json");
+            std::fs::create_dir_all(problem.parent().unwrap()).unwrap();
+            f.call(
+                "xd",
+                "workbench.export",
+                json!({"dataset": dataset, "path": problem.to_str().unwrap()}),
+            );
+            let stored: Value =
+                serde_json::from_str(&std::fs::read_to_string(&problem).unwrap()).unwrap();
+            assert_eq!(stored["travelMatrix"]["source"], "roads", "travel not kept");
+        }
+
+        // solve: background, history kept, final plan stored.
+        let run = f.call(
+            "s",
+            "workbench.solve",
+            json!({"dataset": dataset, "overrides": {"termination": {"seconds": 10}}}),
+        )["run"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let finished = f.wait_finished(&run, Duration::from_secs(120));
+        // "completed" means the engine finished its run; a short time limit
+        // can end on an infeasible best plan, so feasibility is not asserted.
+        assert_eq!(finished["status"], "completed", "{finished}");
+        assert!(finished["score"].as_str().is_some());
+        assert!(
+            finished["analysis"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty())
+        );
+
+        // explain: the engine's analysis, per constraint.
+        let constraint = finished["analysis"][0]["name"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let explained = f.call(
+            "x",
+            "workbench.explain",
+            json!({"run": run, "constraint": constraint, "limit": 5}),
+        );
+        assert_eq!(explained["constraints"].as_array().unwrap().len(), 1);
+        let unknown = f.service.dispatch(&cmd(
+            "xu",
+            "workbench.explain",
+            json!({"run": run, "constraint": "zzz"}),
+        ));
+        assert_eq!(code(&unknown), "unknown_constraint");
+
+        // export: the solved plan lands on disk as JSON.
+        let path = f.dir.join("export").join("plan.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let exported = f.call(
+            "xe",
+            "workbench.export",
+            json!({"run": run, "path": path.to_str().unwrap()}),
+        );
+        assert_eq!(exported["ok"], true);
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(written.is_object());
+
+        // rename survives.
+        f.call(
+            "ru",
+            "workbench.run_update",
+            json!({"run": run, "label": "matrix run"}),
+        );
+        let renamed = f
+            .service
+            .dispatch(&cmd("r", "workbench.run", json!({"run": run})))["run"]["label"]
+            .clone();
+        assert_eq!(renamed, "matrix run");
+    }
+}
+
+#[test]
+fn compare_reads_two_runs_and_runs_filter() {
+    let mut f = fixture("compare");
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let mut ids = Vec::new();
+    for (key, weights) in [
+        ("e1", json!({})),
+        ("e2", json!({"Preferred skill lacking": 0})),
+    ] {
+        let run = f.call(
+            key,
+            "workbench.evaluate",
+            json!({"dataset": dataset, "overrides": {"weights": weights}}),
+        )["run"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let finished = f.wait_finished(&run, Duration::from_secs(60));
+        assert_eq!(finished["status"], "completed", "{finished}");
+        ids.push(run);
+    }
+    let compared = f.call("c", "workbench.compare", json!({"runs": ids}));
+    assert_eq!(compared["runs"].as_array().unwrap().len(), 2);
+    // runs filters by dataset and status.
+    let runs = f.call(
+        "r",
+        "workbench.runs",
+        json!({"dataset": dataset, "status": "completed"}),
+    )["runs"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert!(runs >= 2);
+}
+
+#[test]
+fn cancel_keeps_the_best_plan_as_incomplete() {
+    let mut f = fixture("cancel");
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    // A time limit long enough that the solve is still running when we
+    // cancel it at the first score point.
+    let run = f.call(
+        "s",
+        "workbench.solve",
+        json!({"dataset": dataset, "overrides": {"termination": {"seconds": 30}}}),
+    )["run"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let start = Instant::now();
+    while f.points(&run) == 0 {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "no score history"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    f.call("c", "workbench.cancel", json!({"run": &run}));
+    let finished = f.wait_finished(&run, Duration::from_secs(30));
+    assert_eq!(finished["status"], "incomplete", "{finished}");
+    assert!(finished["plan_digest"].as_str().is_some(), "{finished}");
+    // cancelling a finished run is refused
+    let again = f
+        .service
+        .dispatch(&cmd("c2", "workbench.cancel", json!({"run": run})));
+    assert_eq!(code(&again), "finished");
+}
+
+#[test]
+fn a_dead_worker_is_reported_instead_of_solving_forever() {
+    let mut f = fixture("dead-worker");
+    // Seed the dataset with the real engine, then point the solve at a
+    // process that emits no events and exits at once. The fixture holds
+    // ENV_LOCK, so the swap stays private to this test.
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let dead = if cfg!(windows) {
+        r"C:\Windows\System32\whoami.exe"
+    } else {
+        "/bin/false"
+    };
+    // SAFETY: ENV_LOCK is held by the fixture.
+    unsafe { std::env::set_var("STUDIO_WORKBENCH_ENGINE", dead) };
+    let run = f.call("s", "workbench.solve", json!({"dataset": dataset}))["run"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let finished = f.wait_finished(&run, Duration::from_secs(30));
+    assert_eq!(finished["status"], "failed", "{finished}");
+    assert_eq!(finished["issues"]["code"], "engine_died");
+}
+
+#[test]
+fn runs_survive_a_service_reopen_and_exports_are_guarded() {
+    let mut f = fixture("reopen");
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let run = f.call("e", "workbench.evaluate", json!({"dataset": dataset}))["run"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    f.wait_finished(&run, Duration::from_secs(60));
+    let exported = f.service.dispatch(&cmd(
+        "x1",
+        "workbench.export",
+        json!({"run": run, "path": "plan"}),
+    ));
+    assert_eq!(code(&exported), "invalid_path");
+    let escaped = f.service.dispatch(&cmd(
+        "x2",
+        "workbench.export",
+        json!({"dataset": dataset, "path": f.dir.join("../escape.json").to_str().unwrap()}),
+    ));
+    assert_eq!(code(&escaped), "protected_path");
+    f.call(
+        "x3",
+        "workbench.export",
+        json!({"dataset": dataset, "path": f.dir.join("problem.json").to_str().unwrap()}),
+    );
+    // A fresh service on the same data dir: datasets, runs and history read
+    // back from the store.
+    f.service = Service::open(&f.dir).unwrap();
+    let runs = f.call("r", "workbench.runs", json!({"status": "completed"}))["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["id"] == *run)
+        .count();
+    assert_eq!(runs, 1, "run lost across reopen");
+    let models = f.call("m", "workbench.models", json!({}))["models"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(models, 4);
+}

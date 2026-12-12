@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -79,6 +79,37 @@ pub fn migrations() -> &'static [&'static str] {
             id TEXT PRIMARY KEY, revision TEXT NOT NULL REFERENCES investigations(revision),
             actor TEXT NOT NULL, parent TEXT NOT NULL, proposal TEXT NOT NULL REFERENCES artifacts(sha256),
             expires INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('open','discarded','applied'))
+         );",
+        // v4: Workbench datasets, runs and profiles (S04). Plans live in the
+        // artifact store; rows reference their digests.
+        "CREATE TABLE wb_datasets (
+            id TEXT PRIMARY KEY, model TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT '[]', settings TEXT NOT NULL DEFAULT '{}',
+            plan_digest TEXT, parent TEXT, demo TEXT, created_at TEXT NOT NULL
+         );
+         CREATE INDEX wb_datasets_model ON wb_datasets(model);
+         CREATE TABLE wb_runs (
+            id TEXT PRIMARY KEY, dataset TEXT NOT NULL REFERENCES wb_datasets(id),
+            model TEXT NOT NULL, profile TEXT NOT NULL DEFAULT 'Standard',
+            weights TEXT NOT NULL DEFAULT '{}',
+            status TEXT NOT NULL CHECK(status IN
+              ('queued','solving','completed','incomplete','failed','invalid')),
+            label TEXT NOT NULL DEFAULT '', plan_digest TEXT, score TEXT, feasible INTEGER,
+            telemetry TEXT, analysis TEXT, kpis TEXT, issues TEXT,
+            created_at TEXT NOT NULL, finished_at TEXT
+         );
+         CREATE INDEX wb_runs_model ON wb_runs(model);
+         CREATE INDEX wb_runs_dataset ON wb_runs(dataset);
+         CREATE INDEX wb_runs_status ON wb_runs(status);
+         CREATE TABLE wb_run_points (
+            run TEXT NOT NULL REFERENCES wb_runs(id), seq INTEGER NOT NULL,
+            best_score TEXT, current_score TEXT, telemetry TEXT, created_at TEXT NOT NULL,
+            PRIMARY KEY (run, seq)
+         );
+         CREATE TABLE wb_profiles (
+            model TEXT NOT NULL, name TEXT NOT NULL, settings TEXT NOT NULL DEFAULT '{}',
+            readonly INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL, PRIMARY KEY (model, name)
          );",
     ]
 }

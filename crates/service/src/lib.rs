@@ -8,3 +8,4 @@ pub mod ipc;
 pub mod journal;
 pub mod server;
 pub mod store;
+pub mod workbench;

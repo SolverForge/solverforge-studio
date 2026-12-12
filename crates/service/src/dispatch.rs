@@ -19,14 +19,14 @@ use studio_project::revision::{Change, Part, Revision, RevisionDigest, RevisionG
 #[derive(Debug, thiserror::Error)]
 #[error("{code}: {message}")]
 pub struct ServiceError {
-    pub code: &'static str,
+    pub code: String,
     pub message: String,
 }
 
 impl ServiceError {
-    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
-            code,
+            code: code.into(),
             message: message.into(),
         }
     }
@@ -62,9 +62,13 @@ fn default_actor() -> String {
 
 /// The service: owns the database, artifacts and in-memory revision graphs.
 pub struct Service {
-    conn: Connection,
-    artifacts: ArtifactStore,
+    pub(crate) conn: Connection,
+    pub(crate) artifacts: ArtifactStore,
     graphs: std::collections::HashMap<ProjectId, RevisionGraph>,
+    /// The vendored Workbench engine's model catalog (describes never change
+    /// for a pinned engine) and the solves currently in flight.
+    pub(crate) wb_describes: std::sync::Mutex<std::collections::HashMap<String, serde_json::Value>>,
+    pub(crate) jobs: crate::workbench::Jobs,
 }
 
 impl Service {
@@ -78,7 +82,23 @@ impl Service {
             conn,
             artifacts,
             graphs: std::collections::HashMap::new(),
+            wb_describes: std::sync::Mutex::new(std::collections::HashMap::new()),
+            jobs: crate::workbench::empty_jobs(),
         })
+    }
+
+    /// A stored artifact's bytes, re-verified against its digest.
+    pub(crate) fn artifact_bytes(&self, digest: &str) -> Result<Vec<u8>> {
+        self.artifacts
+            .get_verified(digest)
+            .map_err(|e| ServiceError::new("storage", e.to_string()))?
+            .ok_or_else(|| ServiceError::new("invalid_artifact", "missing artifact"))
+    }
+
+    /// A stored artifact parsed as JSON.
+    pub(crate) fn artifact_json(&self, digest: &str) -> Result<serde_json::Value> {
+        serde_json::from_slice(&self.artifact_bytes(digest)?)
+            .map_err(|e| ServiceError::new("storage", format!("artifact {digest}: {e}")))
     }
 
     /// Dispatch one command and produce the JSON receipt. Idempotent per
@@ -117,6 +137,10 @@ impl Service {
             }
             "dispatch.current" => return self.investigate(cmd),
             "events.replay" => return self.replay(cmd),
+            // Workbench reads answer current state: a retried run listing
+            // must show the solve that started in between.
+            "workbench.status" | "workbench.models" | "workbench.model" | "workbench.run"
+            | "workbench.runs" | "workbench.compare" => return self.workbench(cmd),
             _ => {}
         }
         // Idempotency first: same key and body returns the original receipt.
@@ -174,6 +198,18 @@ impl Service {
             "project.create" => self.project_create(cmd),
             "project.open" => self.open_folder(cmd),
             "project.list" => self.project_list(),
+            "workbench.status"
+            | "workbench.models"
+            | "workbench.model"
+            | "workbench.solve"
+            | "workbench.evaluate"
+            | "workbench.run"
+            | "workbench.runs"
+            | "workbench.run_update"
+            | "workbench.cancel"
+            | "workbench.explain"
+            | "workbench.compare"
+            | "workbench.export" => self.workbench(cmd),
             "dispatch.inspect" | "preview_move" | "apply" | "discard" | "dispatch.capture" => {
                 self.investigate(cmd)
             }
@@ -618,7 +654,7 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
-fn now() -> String {
+pub(crate) fn now() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
