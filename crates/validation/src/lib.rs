@@ -5,5 +5,6 @@
 pub mod dispatch;
 pub mod mapping;
 
-pub use dispatch::{Candidate, CandidateScorer, Instance, Van, judge};
+pub use dispatch::{Instance, Van, judge};
 pub use mapping::dispatch_mapping;
+pub use studio_project::Candidate;
