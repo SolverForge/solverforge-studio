@@ -16,6 +16,21 @@ ApplicationWindow {
 
     color: Theme.canvas
     font.family: controller.bodyFamily
+
+    background: Item {
+        Image {
+            anchors.fill: parent
+            asynchronous: true
+            fillMode: Image.PreserveAspectCrop
+            source: "../assets/wallpaper/serio.jpg"
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            color: Theme.canvas
+            opacity: Theme.veil
+        }
+    }
     font.pixelSize: Theme.sizeUi
     height: 900
     minimumHeight: 600
@@ -77,7 +92,30 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 Layout.preferredWidth: collapsed ? 56 : 248
                 clip: true
-                color: Theme.rail
+                color: "transparent"
+
+                // Frosted glass: a blurred copy of the wallpaper, laid out
+                // exactly as the window's, under a thin graphite wash.
+                Image {
+                    fillMode: Image.PreserveAspectCrop
+                    height: root.contentItem.height
+                    source: "../assets/wallpaper/serio-frost.jpg"
+                    width: root.contentItem.width
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    color: Theme.rail
+                    opacity: Theme.glass
+                }
+
+                // A hairline of light on the glass edge.
+                Rectangle {
+                    anchors.right: parent.right
+                    color: Qt.rgba(1, 1, 1, 0.07)
+                    height: parent.height
+                    width: 1
+                }
 
                 Behavior on Layout.preferredWidth {
                     NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
@@ -281,7 +319,7 @@ ApplicationWindow {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 56
-                    color: Theme.canvas
+                    color: "transparent"
                     visible: root.hasProject
 
                     RowLayout {
@@ -661,7 +699,7 @@ ApplicationWindow {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 28
-            color: Theme.rail
+            color: Qt.rgba(Theme.rail.r, Theme.rail.g, Theme.rail.b, 0.9)
 
             Rectangle {
                 anchors.top: parent.top

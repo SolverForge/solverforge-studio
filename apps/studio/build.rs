@@ -37,6 +37,8 @@ fn main() {
         "assets/brand/icon-128.png",
         "assets/brand/icon-256.png",
         "assets/brand/icon-512.png",
+        "assets/wallpaper/serio.jpg",
+        "assets/wallpaper/serio-frost.jpg",
         "assets/icons/activity.svg",
         "assets/icons/archive.svg",
         "assets/icons/box.svg",

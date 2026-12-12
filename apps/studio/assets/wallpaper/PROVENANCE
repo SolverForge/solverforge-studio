@@ -1,0 +1,4 @@
+serio.jpg and serio-frost.jpg come from assets/SERIO_clean.png in the
+SolverForge repository (Apache-2.0). serio.jpg is re-encoded at quality 84;
+serio-frost.jpg is the same picture at half size with a 0x18 Gaussian blur,
+drawn under the rail as frosted glass.
