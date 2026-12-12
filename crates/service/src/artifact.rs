@@ -46,6 +46,9 @@ impl ArtifactStore {
     }
 
     pub fn get(&self, sha: &str) -> Result<Option<Vec<u8>>, ArtifactError> {
+        if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
         let path = self.path(sha);
         if !path.exists() {
             return Ok(None);

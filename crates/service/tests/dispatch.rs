@@ -28,6 +28,36 @@ fn handshake_and_unknown_ops() {
 }
 
 #[test]
+fn reads_answer_current_state_not_a_stored_receipt() {
+    let dir = std::env::temp_dir().join(format!("studio-dispatch-reads-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    let mut service = Service::open(&dir).unwrap();
+    let list = |service: &mut Service| {
+        service.dispatch(&cmd("probe", "project.list", None, serde_json::json!({})))["projects"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!(list(&mut service), 0);
+    let made = service.dispatch(&cmd(
+        "make",
+        "project.create",
+        None,
+        serde_json::json!({ "name": "dispatch", "data_dir": dir.join("p") }),
+    ));
+    assert_eq!(made["ok"], true);
+    assert_eq!(list(&mut service), 1);
+    let build = service.dispatch(&cmd(
+        "probe",
+        "service.handshake",
+        None,
+        serde_json::json!({}),
+    ));
+    assert_eq!(build["build"], studio_service::server::BUILD);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn same_key_same_body_replays_receipt_changed_body_conflicts() {
     let dir = std::env::temp_dir().join(format!("studio-dispatch-idem-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();

@@ -18,7 +18,10 @@ pub fn bind(socket_path: &Path) -> std::io::Result<UnixListener> {
     if socket_path.exists() {
         // Only remove it when no live service answers; a live socket would
         // mean two writers, so probe it first.
-        if probe(socket_path) {
+        use std::os::unix::fs::FileTypeExt;
+        if !socket_path.symlink_metadata()?.file_type().is_socket()
+            || !matches!(UnixStream::connect(socket_path),Err(e) if e.kind()==std::io::ErrorKind::ConnectionRefused)
+        {
             return Err(std::io::Error::other("a service already owns this socket"));
         }
         std::fs::remove_file(socket_path)?;
@@ -38,22 +41,21 @@ fn restrict_socket(path: &Path) -> std::io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
 }
 
-/// True when something answers a handshake on this socket.
-pub fn probe(socket_path: &Path) -> bool {
+/// The build identity compiled into both the service and its clients.
+pub const BUILD: &str = env!("STUDIO_SERVICE_BUILD");
+
+/// The build answering on this socket, if a compatible service answers.
+pub fn probe(socket_path: &Path) -> Option<String> {
     if !socket_path.exists() {
-        return false;
+        return None;
     }
-    let probe = (|| -> std::io::Result<bool> {
-        let mut stream = UnixStream::connect(socket_path)?;
-        let cmd = serde_json::json!({
-            "v": 1, "id": "probe", "op": "service.handshake", "args": {}, "actor": "probe"
-        });
-        stream.write_all(format!("{cmd}\n").as_bytes())?;
-        let mut line = String::new();
-        BufReader::new(&stream).read_line(&mut line)?;
-        Ok(line.contains("\"ok\":true"))
-    })();
-    probe.unwrap_or(false)
+    let reply = crate::client::call(
+        socket_path,
+        &serde_json::json!({"v":1,"id":"probe","op":"service.handshake","args":{},"actor":"probe"}),
+    )
+    .ok()?;
+    (reply["ok"] == true && reply["service"] == "solverforge-studio")
+        .then(|| reply["build"].as_str().unwrap_or_default().to_owned())
 }
 
 /// Serve until the listener is closed. Each connection is handled to EOF;
@@ -84,7 +86,14 @@ fn handle_connection(stream: UnixStream, service: Arc<Mutex<Service>>) -> std::i
         if line.trim().is_empty() {
             continue;
         }
-        let response = match serde_json::from_str::<Command>(&line) {
+        let command = serde_json::from_str::<Command>(&line);
+        if matches!(&command, Ok(cmd) if cmd.op == "service.shutdown") {
+            // Hold the lock so no command is mid-transaction, then exit.
+            let _quiet = service.lock();
+            writer.write_all(b"{\"ok\":true}\n")?;
+            std::process::exit(0);
+        }
+        let response = match command {
             Ok(cmd) => {
                 // Locks are per-command; a busy writer never blocks a
                 // different project's reads longer than one command.
@@ -110,7 +119,7 @@ fn handle_connection(stream: UnixStream, service: Arc<Mutex<Service>>) -> std::i
 }
 
 /// Reject peers whose effective uid differs from the socket owner's.
-fn peer_is_owner(stream: &UnixStream) -> std::io::Result<bool> {
+pub(crate) fn peer_is_owner(stream: &UnixStream) -> std::io::Result<bool> {
     let peer_uid = peer_uid(stream)?;
     Ok(peer_uid == nix_uid())
 }

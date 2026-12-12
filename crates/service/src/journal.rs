@@ -39,7 +39,6 @@ impl<'a> Journal<'a> {
     }
 
     /// Append one event; the sequence is assigned per (job, attempt).
-    /// Re-appending an identical (job, attempt, sequence) is a no-op.
     pub fn append(
         &self,
         job_id: &str,
@@ -54,7 +53,7 @@ impl<'a> Journal<'a> {
         )?;
         let monotonic_ns = monotonic_now();
         self.conn.execute(
-            "INSERT OR IGNORE INTO events (job_id, attempt, sequence, monotonic_ns, kind, payload_ref)
+            "INSERT INTO events (job_id, attempt, sequence, monotonic_ns, kind, payload_ref)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             rusqlite::params![job_id, attempt, sequence, monotonic_ns, kind, payload_ref],
         )?;
@@ -84,7 +83,7 @@ impl<'a> Journal<'a> {
                 payload_ref: row.get(5)?,
             })
         })?;
-        Ok(rows.filter_map(|r| r.ok()).collect())
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 }
 

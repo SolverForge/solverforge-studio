@@ -2,7 +2,12 @@
 //! serves a button and an agent; effects persist identically (PLAN §4).
 
 use crate::{artifact::ArtifactStore, store};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
+impl From<rusqlite::Error> for ServiceError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::new("storage", e.to_string())
+    }
+}
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -78,23 +83,44 @@ impl Service {
     /// Dispatch one command and produce the JSON receipt. Idempotent per
     /// (project, actor, key); a different body under the same key conflicts.
     pub fn dispatch(&mut self, cmd: &Command) -> Value {
-        let receipt = self.dispatch_inner(cmd);
+        let receipt = self.transaction(cmd);
+        if receipt.is_err() {
+            self.graphs.clear();
+        }
         match receipt {
             Ok(value) => value,
             Err(err) => err.to_json(),
         }
     }
 
+    fn transaction(&mut self, cmd: &Command) -> Result<Value> {
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let result = self.dispatch_inner(cmd).and_then(|v| {
+            self.conn.execute_batch("COMMIT")?;
+            Ok(v)
+        });
+        if result.is_err() {
+            self.conn.execute_batch("ROLLBACK")?;
+        }
+        result
+    }
+
     fn dispatch_inner(&mut self, cmd: &Command) -> Result<Value> {
         if cmd.v != 1 {
             return Err(ServiceError::new("invalid_version", "v must be 1"));
+        }
+        // Reads answer from current state; only writes carry receipts.
+        match cmd.op.as_str() {
+            "service.handshake" | "project.list" | "artifact.get" => return self.run(cmd),
+            "events.replay" => return self.replay(cmd),
+            _ => {}
         }
         // Idempotency first: same key and body returns the original receipt.
         let body_hash = body_hash(cmd);
         let project_key = cmd
             .project
-            .clone()
-            .map(|p| p.to_string())
+            .as_ref()
+            .map(ProjectId::as_str)
             .unwrap_or_default();
         let existing: Option<(String, String)> = self
             .conn
@@ -103,7 +129,7 @@ impl Service {
                 rusqlite::params![project_key, cmd.actor, cmd.id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .ok();
+            .optional()?;
         if let Some((stored_hash, response)) = existing {
             if stored_hash == body_hash {
                 return serde_json::from_str(&response)
@@ -139,8 +165,10 @@ impl Service {
                 "ok": true,
                 "service": "solverforge-studio",
                 "schema_version": store::SCHEMA_VERSION,
+                "build": crate::server::BUILD,
             })),
             "project.create" => self.project_create(cmd),
+            "project.open" => self.open_folder(cmd),
             "project.list" => self.project_list(),
             "revision.commit" => self.revision_commit(cmd),
             "artifact.put" => self.artifact_put(cmd),
@@ -150,6 +178,126 @@ impl Service {
                 format!("unknown op {}", cmd.op),
             )),
         }
+    }
+
+    fn replay(&self, cmd: &Command) -> Result<Value> {
+        let project = cmd
+            .project
+            .as_ref()
+            .ok_or_else(|| ServiceError::new("missing_project", "Select a project"))?;
+        let job = cmd.args["job"]
+            .as_str()
+            .ok_or_else(|| ServiceError::new("invalid_argument", "job required"))?;
+        let cursor = cmd.args["cursor"]
+            .as_u64()
+            .filter(|n| *n <= i64::MAX as u64)
+            .ok_or_else(|| ServiceError::new("invalid_argument", "Invalid cursor"))?;
+        let attempt = cmd.args["attempt"]
+            .as_i64()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| ServiceError::new("invalid_argument", "Invalid attempt"))?;
+        let last:Option<i64>=self.conn.query_row("SELECT MAX(sequence) FROM events JOIN jobs ON jobs.id=events.job_id WHERE project_id=?1 AND job_id=?2 AND events.attempt=?3",rusqlite::params![project.as_str(),job,attempt],|r|r.get(0))?;
+        let last = last.ok_or_else(|| {
+            ServiceError::new("not_found", "No events for this project and attempt")
+        })?;
+        let events = crate::journal::Journal::new(&self.conn)
+            .read_since(job, attempt, cursor as usize)
+            .map_err(|e| ServiceError::new("storage", e.to_string()))?;
+        if cursor + events.len() as u64 != last as u64 {
+            return Err(ServiceError::new("event_gap", "Reload the job snapshot"));
+        }
+        Ok(serde_json::json!({"ok":true,"cursor":last,"events":events}))
+    }
+
+    fn open_folder(&mut self, cmd: &Command) -> Result<Value> {
+        use serde_json::json;
+        if cmd.actor != "ui" {
+            return Err(ServiceError::new(
+                "denied",
+                "Select a local folder in Studio",
+            ));
+        }
+        let path = cmd.args["path"]
+            .as_str()
+            .filter(|p| std::path::Path::new(p).is_absolute())
+            .ok_or_else(|| ServiceError::new("invalid_path", "Absolute project folder required"))?;
+        let name = std::path::Path::new(path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| ServiceError::new("invalid_path", "Select a project folder"))?;
+        let id = self
+            .conn
+            .query_row("SELECT id FROM projects WHERE data_dir=?1", [path], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?;
+        let project = match id {
+            Some(id) => ProjectId(id),
+            None => {
+                let id = ProjectId::generate();
+                self.conn.execute(
+                    "INSERT INTO projects(id,name,data_dir,created_at) VALUES (?1,?2,?3,?4)",
+                    rusqlite::params![id.as_str(), name, path, now()],
+                )?;
+                id
+            }
+        };
+        let mut files = std::collections::BTreeMap::new();
+        for (file, value) in cmd.args["files"]
+            .as_object()
+            .ok_or_else(|| ServiceError::new("invalid_argument", "files object required"))?
+        {
+            let bytes = value
+                .as_str()
+                .ok_or_else(|| ServiceError::new("invalid_argument", "UTF-8 input required"))?
+                .as_bytes();
+            let sha = self
+                .artifacts
+                .put(bytes)
+                .map_err(|e| ServiceError::new("storage", e.to_string()))?;
+            self.conn.execute(
+                "INSERT OR IGNORE INTO artifacts VALUES (?1,?2,?3)",
+                rusqlite::params![sha, bytes.len(), now()],
+            )?;
+            files.insert(file, sha);
+        }
+        let manifest = json!(files).to_string();
+        let digest = self
+            .artifacts
+            .put(manifest.as_bytes())
+            .map_err(|e| ServiceError::new("storage", e.to_string()))?;
+        self.conn.execute(
+            "INSERT OR IGNORE INTO artifacts VALUES (?1,?2,?3)",
+            rusqlite::params![digest, manifest.len(), now()],
+        )?;
+        let head = self
+            .conn
+            .query_row(
+                "SELECT id,digest FROM revisions WHERE project_id=?1 ORDER BY rowid DESC LIMIT 1",
+                [project.as_str()],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        let revision = match head {
+            Some((id, old)) if old == digest => id,
+            previous => {
+                let parents = previous.map_or_else(|| json!([]), |(p, _)| json!([p]));
+                let id = RevisionId::generate();
+                self.conn.execute("INSERT INTO revisions(id,project_id,digest,parents,changes,created_at) VALUES (?1,?2,?3,?4,?5,?6)",rusqlite::params![id.as_str(),project.as_str(),digest,parents.to_string(),json!([Change::Formulation]).to_string(),now()])?;
+                self.graphs.remove(&project);
+                id.0
+            }
+        };
+        let job = format!("snapshot-{revision}");
+        let inserted=self.conn.execute("INSERT INTO jobs(id,project_id,kind,status,created_at,updated_at) VALUES (?1,?2,'snapshot','completed',?3,?3) ON CONFLICT(id) DO NOTHING",rusqlite::params![job,project.as_str(),now()])?;
+        if inserted == 1 {
+            crate::journal::Journal::new(&self.conn)
+                .append(&job, 1, "completed", Some(&digest))
+                .map_err(|e| ServiceError::new("storage", e.to_string()))?;
+        }
+        Ok(
+            json!({"ok":true,"job":job,"project":{"id":project,"name":name,"path":path},"revision":{"id":revision,"digest":digest},"files":files.len()}),
+        )
     }
 
     fn project_create(&mut self, cmd: &Command) -> Result<Value> {
@@ -262,7 +410,7 @@ impl Service {
                 ],
             )
             .map_err(|e| ServiceError::new("storage", e.to_string()))?;
-        self.graphs.get_mut(&project).unwrap().add(revision.clone());
+        self.graphs.remove(&project);
         Ok(serde_json::json!({
             "ok": true,
             "revision": {
@@ -318,7 +466,7 @@ impl Service {
                 .conn
                 .prepare(
                     "SELECT id, digest, parents, changes, created_at FROM revisions
-                     WHERE project_id = ?1 ORDER BY created_at, id",
+                     WHERE project_id = ?1 ORDER BY rowid",
                 )
                 .map_err(|e| ServiceError::new("storage", e.to_string()))?;
             let rows = stmt

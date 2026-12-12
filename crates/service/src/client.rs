@@ -8,91 +8,122 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub fn socket_path() -> PathBuf {
-    std::env::var_os("STUDIO_SOCKET")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("XDG_RUNTIME_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_default()
-                .join("solverforge-studio/service.sock")
-        })
-}
+use std::io;
+use std::path::Path;
+use studio_project::RequestId;
 
-/// Ensure a service is listening (spawning one beside this binary when the
-/// socket is dead), then answer a handshake. Returns the honest state string.
-pub fn ensure_connected() -> &'static str {
-    let socket = socket_path();
-    if !server::probe(&socket) && !spawn_service().map(|()| true).unwrap_or(false) {
-        return "service unavailable";
-    }
-    // The freshly spawned service needs a moment to bind and answer.
-    for _ in 0..20 {
-        if server::probe(&socket) {
-            return "connected (local)";
+pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
+    let socket = data.join("ipc/service.sock");
+    let folder = if let Some(path) = path {
+        path
+    } else {
+        let folder = data.join("projects/dispatch");
+        std::fs::create_dir_all(&folder)?;
+        let model = folder.join("load.lp");
+        match std::fs::File::create_new(model) {
+            Ok(mut f) => f.write_all(include_bytes!("../../../docs/studio/case/load.lp"))?,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+            Err(e) => return Err(e),
         }
-        std::thread::sleep(Duration::from_millis(50));
+        folder
     }
-    "service unavailable"
+    .canonicalize()?;
+    let mut files = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(&folder)? {
+        let entry = entry?;
+        let file = entry.path();
+        if !matches!(
+            file.extension().and_then(|e| e.to_str()),
+            Some("lp" | "mps")
+        ) {
+            continue;
+        }
+        if !entry.file_type()?.is_file() || entry.metadata()?.len() > 16 * 1024 * 1024 {
+            return Err(io::Error::other(
+                "Expected a regular LP/MPS file up to 16 MiB",
+            ));
+        }
+        let text = std::fs::read_to_string(file)?;
+        files.insert(
+            entry
+                .file_name()
+                .into_string()
+                .map_err(|_| io::Error::other("Expected UTF-8 filenames"))?,
+            text,
+        );
+    }
+    let build = server::BUILD;
+    let running = server::probe(&socket);
+    if running.as_deref().is_some_and(|b| b != build) {
+        // A service from another build owns the socket: replace it.
+        call(
+            &socket,
+            &serde_json::json!({"v":1,"id":"shutdown","op":"service.shutdown","args":{},"actor":"ui"}),
+        )?;
+        let start = std::time::Instant::now();
+        while server::probe(&socket).is_some() {
+            if start.elapsed() > Duration::from_secs(3) {
+                return Err(io::Error::other("Previous service did not stop"));
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
+    if running.as_deref() != Some(build) {
+        let exe = std::env::current_exe()?.with_file_name("studio-service");
+        let mut child = std::process::Command::new(exe)
+            .env_clear()
+            .arg("--data-dir")
+            .arg(data)
+            .arg("--socket")
+            .arg(&socket)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        let start = std::time::Instant::now();
+        while server::probe(&socket).as_deref() != Some(build) {
+            if start.elapsed() > Duration::from_secs(3) {
+                return Err(io::Error::other("Project service unavailable"));
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
+    let receipt = call(
+        &socket,
+        &serde_json::json!({"v":1,"actor":"ui","op":"project.open","id":RequestId::generate(),"args":{"path":folder,"files":files}}),
+    )?;
+    if receipt["ok"] != true {
+        return Ok(receipt);
+    }
+    let replay = call(
+        &socket,
+        &serde_json::json!({"v":1,"actor":"ui","op":"events.replay","id":RequestId::generate(),"project":receipt["project"]["id"],"args":{"job":receipt["job"],"attempt":1,"cursor":0}}),
+    )?;
+    if replay["ok"] != true {
+        return Ok(replay);
+    }
+    let event = &replay["events"][0];
+    if event["kind"] != "completed"
+        || event["sequence"] != 1
+        || event["payload_ref"] != receipt["revision"]["digest"]
+    {
+        return Err(io::Error::other("Snapshot journal mismatch"));
+    }
+    Ok(receipt)
 }
 
-fn spawn_service() -> std::io::Result<()> {
-    let exe_dir = std::env::current_exe()?
-        .parent()
-        .ok_or_else(|| std::io::Error::other("no exe dir"))?
-        .to_path_buf();
-    // Installed layout puts both binaries side by side; cargo test runs from
-    // deps/, so the build-dir binary is one level up.
-    let exe = [
-        exe_dir.join("studio-service"),
-        exe_dir.parent().unwrap_or(&exe_dir).join("studio-service"),
-    ]
-    .into_iter()
-    .find(|p| p.exists())
-    .ok_or_else(|| std::io::Error::other("studio-service binary not found"))?;
-    std::process::Command::new(exe)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .stdin(std::process::Stdio::null())
-        .spawn()?;
-    Ok(())
-}
-
-/// Send one command and read the receipt. Bounded by a short timeout: this
-/// is a handshake path, never a solve.
-pub fn call(command: &Value) -> std::io::Result<Value> {
-    let mut stream = UnixStream::connect(socket_path())?;
+pub fn call(socket: &Path, command: &Value) -> io::Result<Value> {
+    let mut stream = UnixStream::connect(socket)?;
+    if !server::peer_is_owner(&stream)? {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-    stream.write_all(format!("{command}\n").as_bytes())?;
+    writeln!(stream, "{command}")?;
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line)?;
-    serde_json::from_str(&line).map_err(|e| std::io::Error::other(format!("bad receipt: {e}")))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ensure_connected_spawns_and_answers() {
-        // The socket is pointed at scratch so the user's live service (if
-        // any) is untouched.
-        let dir = std::env::temp_dir().join(format!("studio-client-{}", std::process::id()));
-        std::fs::remove_dir_all(&dir).ok();
-        // SAFETY: the client test is the only env writer in this process.
-        // Service state stays inside the scratch dir for this test.
-        unsafe {
-            std::env::set_var("STUDIO_SOCKET", dir.join("service.sock"));
-            std::env::set_var("STUDIO_DATA_DIR", dir.join("data"));
-        }
-        let state = ensure_connected();
-        assert_eq!(state, "connected (local)");
-        let receipt = call(&serde_json::json!({
-            "v": 1, "id": "c1", "op": "service.handshake", "args": {}, "actor": "test"
-        }))
-        .unwrap();
-        assert_eq!(receipt["ok"], true);
-        std::fs::remove_dir_all(&dir).ok();
-    }
+    serde_json::from_str(&line).map_err(io::Error::other)
 }
