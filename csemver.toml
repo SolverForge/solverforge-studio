@@ -1,0 +1,29 @@
+tagPrefix = "v"
+releaseCommitMessageFormat = "chore(release): {{currentTag}}"
+suppressRevertPairs = true
+types = [
+  { type = "feat", section = "Features" },
+  { type = "fix", section = "Bug Fixes" },
+  { type = "perf", section = "Performance Improvements" },
+  { type = "refactor", section = "Code Refactoring" },
+  { type = "docs", section = "Documentation" },
+  { type = "test", hidden = true },
+  { type = "chore", hidden = true },
+  { type = "build", hidden = true },
+  { type = "ci", hidden = true },
+]
+packageFiles = [
+  { filename = "Cargo.toml", type = "regex", pattern = '^version = "([^"]+)"', versionGroup = 1 },
+]
+
+[[bumpFiles]]
+filename = "Cargo.toml"
+type = "regex"
+pattern = '^version = "([^"]+)"'
+versionGroup = 1
+
+[[bumpFiles]]
+filename = "Cargo.lock"
+type = "regex"
+pattern = '^name = "studio-capacity-check"$[[:space:]]^version = "([^"]+)"'
+versionGroup = 1

@@ -1,0 +1,9 @@
+[package]
+name = "studio-capacity-check"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "studio-capacity-check"
+path = "check.rs"

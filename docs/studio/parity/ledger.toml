@@ -1,0 +1,1006 @@
+# Workbench parity ledger — Studio S00 (PLAN.md §5, §9)
+# Machine-readable: one row per parity key. Evidence stays "pending" until the
+# owning slice records it. Extend per slice; never delete rows silently.
+schema = "studio-parity-ledger/1"
+source_revision = "e8510a26b783d872fb4356065cf25a6ee8b716cb"
+source_checkout = "/srv/lab/tools/hermes-solverforge-workbench"
+generated = "2026-12-12"
+tool_count = 37
+test_count = 78
+
+limits = [
+  { name = "dataset_file", value = "200 MiB", source = "service.py MAX_DATASET_BYTES", boundary = "reject at 200 MiB + 1 byte" },
+  { name = "experiment_runs", value = 200, source = "service.py MAX_EXPERIMENT_RUNS", boundary = "refuse a batch of 201 with too_many_runs" },
+  { name = "profiles_per_model", value = 50, source = "service.py", boundary = "51st profile save refuses too_many_profiles" },
+  { name = "weight_range", value = "integer 0..=1_000_000", source = "service.py MAX_WEIGHT", boundary = "reject 1_000_001, negatives, non-integers" },
+  { name = "queue_priority", value = "integer 0..=10; solve default 5, experiment default 3", source = "service.py, tools.py", boundary = "reject -1 and 11" },
+  { name = "fill_top", value = "1..=50, default 5", source = "schemas.py, service.py", boundary = "reject 0 and 51" },
+  { name = "repeats", value = "1..=20, default 1", source = "schemas.py", boundary = "reject 0 and 21" },
+  { name = "run_max_matches", value = "0..=50, default 3", source = "schemas.py, tools.py", boundary = "reject 51" },
+  { name = "explain_limit", value = "1..=200, default 20", source = "schemas.py, tools.py", boundary = "reject 0 and 201" },
+  { name = "run_label", value = "maxLength 120", source = "schemas.py", boundary = "reject 121 chars" },
+  { name = "parallel_default", value = "0 delegates to engine automatic policy; expose resolved slots", source = "worker settings", boundary = "verify resolved-slot reporting" },
+]
+
+# Workbench run statuses; 'cancelled with a best plan' maps to 'incomplete' (PLAN §4).
+# No incumbent is distinct from infeasibility. Preserve original solver termination separately.
+run_statuses = ["queued", "solving", "completed", "incomplete", "failed", "invalid"]
+build_statuses = ["queued", "building", "done", "failed"]
+
+# Store tables in the pinned source (store.py), for import migration (S05):
+store_tables = ["models", "datasets", "datasets_next", "demo_datasets", "runs", "run_points", "profiles", "experiments", "builds"]
+
+[[tool]]
+key = "solverforge_workbench_status"
+description = "Engine installation, its models, and how many solves are queued or running."
+required_args = []
+optional_args = []
+response_keys = ["ok", "status"]
+refusal_codes = ["engine_missing", "not_installed", "unknown_model"]
+slice = "S04"
+studio_command = "workbench.status"
+studio_surface = "Connection and engine status card; bottom bar backend and active jobs"
+native_route = "crates/service command workbench.status"
+agent_route = "MCP tool solverforge_workbench_status, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_a_dead_worker_is_reported_instead_of_solving_forever", "test_workbench.py::test_a_model_card_carries_its_summary_demos_and_latest_solve"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_models"
+description = "List the optimization models: stock models and the user's custom ones, with constraint counts by level, demo datasets and how many datasets each has."
+required_args = []
+optional_args = []
+response_keys = ["ok", "models"]
+refusal_codes = ["engine_missing", "not_installed", "unknown_model"]
+slice = "S04"
+studio_command = "workbench.models"
+studio_surface = "Models rail section; catalog grid"
+native_route = "crates/service command workbench.models"
+agent_route = "MCP tool solverforge_workbench_models, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_a_model_card_carries_its_summary_demos_and_latest_solve", "test_workbench.py::test_the_engines_models_join_the_catalog_with_a_read_only_standard_profile"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_model"
+description = "One model in full: every constraint with its group, level (hard/medium/soft) and description, its parameters and KPIs, the demo datasets, the kind of plan view it draws, and its settings profiles."
+required_args = ["model"]
+optional_args = []
+response_keys = ["ok", "model"]
+refusal_codes = ["engine_missing", "not_installed", "unknown_model"]
+slice = "S04"
+studio_command = "workbench.model"
+studio_surface = "Model detail page (constraints, parameters, KPIs, demos, profiles)"
+native_route = "crates/service command workbench.model"
+agent_route = "MCP tool solverforge_workbench_model, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_a_model_card_carries_its_summary_demos_and_latest_solve", "test_workbench.py::test_a_parameter_value_must_fit_its_kind_options_and_fields"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_model_register"
+description = "Register a solverforge-cli project as a custom model, or bring a registered one up to date: the workbench reads the project (solverforge.app.toml, the domain and constraint sources), builds its engine with cargo (a few minutes the first time, then incremental) and lists it beside the stock models with datasets, profiles, solves, analysis, fill, the plan view, experiments and trends. The project must depend on the SolverForge release the workbench hosts. Answers at once: a refusal, the model when its engine is already current, or a build running in the background to follow with solverforge_workbench_model_build; plus warnings to act on (a constraint without a description, a plan without constraint weights)."
+required_args = ["path"]
+optional_args = ["model", "name"]
+response_keys = ["ok"]
+refusal_codes = []
+slice = "S05"
+studio_command = "workbench.model_register"
+studio_surface = "Add Project dialog; async build follow"
+native_route = "crates/service command workbench.model_register"
+agent_route = "MCP tool solverforge_workbench_model_register, scoped project grant, stdio adapter"
+fixtures = ["test_custom.py::test_a_directory_without_a_manifest_is_not_a_project", "test_custom.py::test_a_placeholder_description_is_a_warning", "test_custom.py::test_a_project_on_another_solverforge_release_is_refused", "test_custom.py::test_a_scalar_project_is_read_from_its_manifest_and_sources", "test_custom.py::test_the_agent_tools_register_and_remove", "test_custom.py::test_the_generated_engine_points_at_the_project_and_the_bundled_host", "test_custom.py::test_the_tree_hash_follows_sources_and_ignores_build_output"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_model_build"
+description = "Follow custom model builds: one build by id, or the latest builds (of one model, or all). Each has its status (queued, building, done, failed), the phase in words, packages compiled of the total, cargo's last lines and, when it failed, the compiler errors."
+required_args = []
+optional_args = ["build", "model"]
+response_keys = ["ok", "build", "builds"]
+refusal_codes = []
+slice = "S05"
+studio_command = "workbench.model_build"
+studio_surface = "Build progress panel with log reveal"
+native_route = "crates/service command workbench.model_build"
+agent_route = "MCP tool solverforge_workbench_model_build, scoped project grant, stdio adapter"
+fixtures = ["test_custom.py::test_a_build_failure_reports_the_compiler_errors"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_model_remove"
+description = "Forget a custom model with all its datasets, runs, profiles and experiments, and delete its built engine. The project itself is left untouched. Asks the user first."
+required_args = ["model"]
+optional_args = []
+response_keys = ["ok", "removed"]
+refusal_codes = []
+slice = "S05"
+studio_command = "workbench.model_remove"
+studio_surface = "Model remove with confirmation"
+native_route = "crates/service command workbench.model_remove"
+agent_route = "MCP tool solverforge_workbench_model_remove, scoped project grant, stdio adapter"
+fixtures = ["test_custom.py::test_removing_a_custom_model_drops_its_data_and_engine_but_not_the_project", "test_custom.py::test_the_agent_tools_register_and_remove"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_dataset_create"
+description = "Create a dataset (a planning problem) for a model from exactly one source: a demo id, an inline JSON plan, or a path to a JSON file."
+required_args = ["model"]
+optional_args = ["name (default \"\")", "tags", "demo", "plan", "path", "settings"]
+response_keys = ["ok", "dataset"]
+refusal_codes = []
+slice = "S05"
+studio_command = "workbench.dataset_create"
+studio_surface = "New dataset dialog (demo/plan/file)"
+native_route = "crates/service command workbench.dataset_create"
+agent_route = "MCP tool solverforge_workbench_dataset_create, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_a_demo_dataset_is_stored_with_its_size", "test_workbench.py::test_each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_dataset_check"
+description = "Check a planning problem before saving it as a dataset, without storing anything: whether the model reads it, its size in the model's words, every issue (errors refuse it, warnings note it), and its score as it stands under the model's default profile with the rules that cost score."
+required_args = ["model"]
+optional_args = ["plan", "path"]
+response_keys = ["ok"]
+refusal_codes = []
+slice = "S05"
+studio_command = "workbench.dataset_check"
+studio_surface = "Check-before-save inspector"
+native_route = "crates/service command workbench.dataset_check"
+agent_route = "MCP tool solverforge_workbench_dataset_check, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_a_check_reads_scores_and_lists_issues_without_storing_anything", "test_workbench.py::test_evaluate_scores_the_plan_as_it_stands"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_datasets"
+description = "List datasets, newest first, with each one's latest run. Filter by model, name/id text or tag."
+required_args = []
+optional_args = ["model", "query (default \"\")", "tag (default \"\")"]
+response_keys = ["ok", "datasets"]
+refusal_codes = []
+slice = "S05"
+studio_command = "workbench.datasets"
+studio_surface = "Datasets tab with query and tag filters"
+native_route = "crates/service command workbench.datasets"
+agent_route = "MCP tool solverforge_workbench_datasets, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_dataset"
+description = "One dataset: size, settings, lineage (parent, children) and all its runs. include_plan returns the full problem JSON."
+required_args = ["dataset"]
+optional_args = ["include_plan"]
+response_keys = ["ok", "dataset"]
+refusal_codes = []
+slice = "S05"
+studio_command = "workbench.dataset"
+studio_surface = "Dataset detail (size, settings, lineage, runs, plan)"
+native_route = "crates/service command workbench.dataset"
+agent_route = "MCP tool solverforge_workbench_dataset, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_a_dataset_reads_its_size_and_its_parent_by_name", "test_workbench.py::test_a_run_knows_the_solve_before_it_and_a_dataset_its_lineage"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_dataset_update"
+description = "Rename a dataset or replace its tags."
+required_args = ["dataset"]
+optional_args = ["name", "tags"]
+response_keys = ["ok", "dataset"]
+refusal_codes = []
+slice = "S05"
+studio_command = "workbench.dataset_update"
+studio_surface = "Dataset header rename/retag"
+native_route = "crates/service command workbench.dataset_update"
+agent_route = "MCP tool solverforge_workbench_dataset_update, scoped project grant, stdio adapter"
+fixtures = ["tests/test_dashboard.py::test_the_page_renames_exports_and_imports"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_changes"
+description = "What a solve changed: against the run it replans (a dataset made with from_run) or else the previous solve of its dataset, how many items stayed with their holder, and which moved, were added, were left open or were removed. against is null when there is nothing to compare with."
+required_args = ["run"]
+optional_args = []
+response_keys = ["ok", "changes"]
+refusal_codes = []
+slice = "S06"
+studio_command = "workbench.changes"
+studio_surface = "Changes card on run pages"
+native_route = "crates/service command workbench.changes"
+agent_route = "MCP tool solverforge_workbench_changes, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_a_replan_applies_the_models_own_changes_and_records_each_in_words", "test_workbench.py::test_a_run_knows_the_solve_before_it_and_a_dataset_its_lineage"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_edits"
+description = "The changes a model offers for replanning a plan (a technician off for a day, a new visit, an employee off, a machine down...), each with its fields and, for choices, the options read from the plan. Give exactly one of run (its solved plan) or dataset (its input). Apply them with solverforge_workbench_dataset_patch edits."
+required_args = []
+optional_args = ["dataset", "run"]
+response_keys = ["ok", "edits"]
+refusal_codes = []
+slice = "S06"
+studio_command = "workbench.edits"
+studio_surface = "Replan dialog edit catalogue"
+native_route = "crates/service command workbench.edits"
+agent_route = "MCP tool solverforge_workbench_edits, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_a_replan_applies_the_models_own_changes_and_records_each_in_words", "test_workbench.py::test_replanning_starts_from_a_solved_run"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_dataset_patch"
+description = "Make a new dataset from an existing one by changing it. edits are the model's own changes from solverforge_workbench_edits, [{edit, args}], applied in order. operations are JSON Patch operations (add, remove, replace) whose paths may address records by id, e.g. /shifts/[id=S12]/employee or /employees/[id=E3]/unavailable/-, applied after the edits. from_run starts from that run's solved plan instead of the dataset's input (replanning with the published assignments). The original stays unchanged and the new dataset records it as its parent. Operations are checked by the engine before anything is saved. in_place changes the dataset itself instead, allowed only while no run has used it."
+required_args = ["dataset"]
+optional_args = ["operations", "edits", "from_run", "operations", "name (default \"\")", "from_run", "edits", "in_place"]
+response_keys = ["ok", "dataset"]
+refusal_codes = []
+slice = "S05"
+studio_command = "workbench.dataset_patch"
+studio_surface = "Dataset patch editor (edits, id-addressed operations, from_run, in_place)"
+native_route = "crates/service command workbench.dataset_patch"
+agent_route = "MCP tool solverforge_workbench_dataset_patch, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_a_duplicate_is_a_copy_of_its_parent", "test_workbench.py::test_a_patch_makes_a_child_dataset_and_leaves_the_parent_alone", "test_workbench.py::test_a_replan_applies_the_models_own_changes_and_records_each_in_words", "test_workbench.py::test_an_edit_is_checked_before_it_is_saved_and_changes_in_place_only_before_any_run", "test_workbench.py::test_replanning_starts_from_a_solved_run"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_dataset_delete"
+description = "Delete a dataset and all its runs. Asks the user first."
+required_args = ["dataset"]
+optional_args = []
+response_keys = ["ok", "deleted"]
+refusal_codes = []
+slice = "S05"
+studio_command = "workbench.dataset_delete"
+studio_surface = "Dataset delete with confirmation"
+native_route = "crates/service command workbench.dataset_delete"
+agent_route = "MCP tool solverforge_workbench_dataset_delete, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_profile_save"
+description = "Create or update a settings profile for a model: constraint weights, model parameters and solve settings. copy_from starts from another profile (e.g. Standard). Updating needs the profile id and the revision you last read. The Standard profile is read-only."
+required_args = ["model", "name"]
+optional_args = ["description (default \"\")", "settings", "profile", "expected_revision", "copy_from"]
+response_keys = ["ok", "profile"]
+refusal_codes = []
+slice = "S05"
+studio_command = "workbench.profile_save"
+studio_surface = "Profile editor (typed weights, params, limits)"
+native_route = "crates/service command workbench.profile_save"
+agent_route = "MCP tool solverforge_workbench_profile_save, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_a_profile_weight_reaches_the_engine_and_a_misspelt_one_is_refused", "test_workbench.py::test_profiles_export_and_import", "test_workbench.py::test_settings_apply_in_order_and_the_datasets_own_settings_win"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_profile_default"
+description = "Make a profile the model's default for new solves."
+required_args = ["model", "profile"]
+optional_args = []
+response_keys = ["ok", "profile"]
+refusal_codes = []
+slice = "S05"
+studio_command = "workbench.profile_default"
+studio_surface = "Profile picker default action"
+native_route = "crates/service command workbench.profile_default"
+agent_route = "MCP tool solverforge_workbench_profile_default, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_settings_apply_in_order_and_the_datasets_own_settings_win"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_profile_delete"
+description = "Delete a profile. Asks the user first."
+required_args = ["model", "profile"]
+optional_args = []
+response_keys = ["ok", "deleted"]
+refusal_codes = []
+slice = "S05"
+studio_command = "workbench.profile_delete"
+studio_surface = "Profile delete with confirmation"
+native_route = "crates/service command workbench.profile_delete"
+agent_route = "MCP tool solverforge_workbench_profile_delete, scoped project grant, stdio adapter"
+fixtures = ["tests/test_dashboard.py::test_the_page_deletes_only_after_its_confirm_dialog_asked"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_profile_export"
+description = "Write a profile to a JSON file that can be imported again."
+required_args = ["model", "profile", "path"]
+optional_args = []
+response_keys = ["ok", "path"]
+refusal_codes = []
+slice = "S05"
+studio_command = "workbench.profile_export"
+studio_surface = "Profile export file dialog"
+native_route = "crates/service command workbench.profile_export"
+agent_route = "MCP tool solverforge_workbench_profile_export, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_profiles_export_and_import"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_profile_import"
+description = "Create a profile from an exported profile: a JSON file at path, or the exported document itself."
+required_args = []
+optional_args = ["name"]
+response_keys = ["ok", "profile"]
+refusal_codes = []
+slice = "S05"
+studio_command = "workbench.profile_import"
+studio_surface = "Profile import dialog"
+native_route = "crates/service command workbench.profile_import"
+agent_route = "MCP tool solverforge_workbench_profile_import, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_profiles_export_and_import"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_solve"
+description = "Queue a solve of a dataset and return at once with the run id. The solve runs in the background; follow it with solverforge_workbench_run. Settings apply in this order, later winning: model defaults, parent dataset, profile (default profile if omitted), overrides, the dataset's own settings."
+required_args = ["dataset"]
+optional_args = ["profile", "overrides", "priority (default 5)"]
+response_keys = ["ok", "run"]
+refusal_codes = ["invalid_priority"]
+slice = "S04"
+studio_command = "workbench.solve"
+studio_surface = "Solve button and composer solve card; queue"
+native_route = "crates/service command workbench.solve"
+agent_route = "MCP tool solverforge_workbench_solve, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_a_dataset_error_marks_the_solve_invalid_with_the_engines_issues", "test_workbench.py::test_a_dataset_that_travels_is_measured_on_the_roads_the_first_time_it_is_used", "test_workbench.py::test_a_solve_runs_in_the_background_and_keeps_its_score_history", "test_workbench.py::test_settings_apply_in_order_and_the_datasets_own_settings_win"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_evaluate"
+description = "Score a dataset's plan exactly as it stands, without solving: total score, feasibility, every constraint's matches and the KPIs. Use it to check a hand-made or real-world plan."
+required_args = ["dataset"]
+optional_args = ["profile", "overrides"]
+response_keys = ["ok", "run"]
+refusal_codes = []
+slice = "S04"
+studio_command = "workbench.evaluate"
+studio_surface = "Evaluate action; run page untouched-plan verdict"
+native_route = "crates/service command workbench.evaluate"
+agent_route = "MCP tool solverforge_workbench_evaluate, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_a_check_reads_scores_and_lists_issues_without_storing_anything", "test_workbench.py::test_evaluate_scores_the_plan_as_it_stands"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_run"
+description = "One run: status, score progress, final score and feasibility, KPIs, and per-constraint scores with a few example matches. include_plan returns the solved plan."
+required_args = ["run"]
+optional_args = ["include_plan", "max_matches (default 3)"]
+response_keys = ["ok", "run"]
+refusal_codes = []
+slice = "S04"
+studio_command = "workbench.run"
+studio_surface = "Run page (progress by level, score, KPIs, matches, plan)"
+native_route = "crates/service command workbench.run"
+agent_route = "MCP tool solverforge_workbench_run, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed", "test_workbench.py::test_a_run_knows_the_solve_before_it_and_a_dataset_its_lineage", "test_workbench.py::test_a_solve_runs_in_the_background_and_keeps_its_score_history", "test_workbench.py::test_cancelling_a_solve_keeps_the_best_plan", "test_workbench.py::test_explain_and_compare_read_the_engines_analysis"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_runs"
+description = "List runs, newest first; filter by dataset, model or status."
+required_args = []
+optional_args = ["dataset", "model", "status"]
+response_keys = ["ok", "runs"]
+refusal_codes = []
+slice = "S04"
+studio_command = "workbench.runs"
+studio_surface = "Runs tab with filters; global run search"
+native_route = "crates/service command workbench.runs"
+agent_route = "MCP tool solverforge_workbench_runs, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_run_update"
+description = "Name a run (\"Overtime-light, 5 min\"); an empty label goes back to naming it by the time it started."
+required_args = ["run", "label"]
+optional_args = []
+response_keys = ["ok", "run"]
+refusal_codes = []
+slice = "S04"
+studio_command = "workbench.run_update"
+studio_surface = "Run rename inline"
+native_route = "crates/service command workbench.run_update"
+agent_route = "MCP tool solverforge_workbench_run_update, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_cancel"
+description = "Stop a queued or running solve. A running solve keeps the best plan it found (status incomplete)."
+required_args = ["run"]
+optional_args = []
+response_keys = ["ok", "run"]
+refusal_codes = ["finished"]
+slice = "S04"
+studio_command = "workbench.cancel"
+studio_surface = "Cancel action on queued/running solve"
+native_route = "crates/service command workbench.cancel"
+agent_route = "MCP tool solverforge_workbench_cancel, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_a_dead_worker_is_reported_instead_of_solving_forever", "test_workbench.py::test_cancelling_a_solve_keeps_the_best_plan"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_explain"
+description = "Why a plan scores as it does: the matches of one constraint, or every match involving an entity (an employee, shift, visit... given by its id or by words of its label, such as a name). With neither, lists every constraint that costs or earns score."
+required_args = ["run"]
+optional_args = ["constraint (default \"\")", "entity (default \"\")", "limit (default 20)"]
+response_keys = ["ok"]
+refusal_codes = ["unknown_constraint"]
+slice = "S04"
+studio_command = "workbench.explain"
+studio_surface = "Explanation pane per constraint/entity"
+native_route = "crates/service command workbench.explain"
+agent_route = "MCP tool solverforge_workbench_explain, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_explain_and_compare_read_the_engines_analysis"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_fill"
+description = "The best places for open items of a plan (an unassigned shift's employee, an unplanned visit's vehicle and position, a lesson's slot...), ranked by the score each reaches, each with the constraints it changes. Give exactly one of run (its solved plan) or dataset (its input). items lists item ids; omit it for every open item. Nothing changes until solverforge_workbench_fill_apply."
+required_args = []
+optional_args = ["run", "dataset", "items", "top (default 5)", "profile"]
+response_keys = ["ok"]
+refusal_codes = ["invalid_items", "invalid_top"]
+slice = "S06"
+studio_command = "workbench.fill"
+studio_surface = "Fill panel ranked options with rule deltas"
+native_route = "crates/service command workbench.fill"
+agent_route = "MCP tool solverforge_workbench_fill, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_fill_ranks_each_open_shift_and_applying_one_makes_a_child_dataset", "test_workbench.py::test_fill_reads_a_runs_plan"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_fill_apply"
+description = "Apply one fill option: a new dataset with the item placed (its parent is the dataset the plan came from). item and value are the ids solverforge_workbench_fill returned."
+required_args = ["item", "value"]
+optional_args = ["run", "dataset", "name (default \"\")", "profile"]
+response_keys = ["ok", "dataset"]
+refusal_codes = ["invalid_choice"]
+slice = "S06"
+studio_command = "workbench.fill_apply"
+studio_surface = "Fill apply to child dataset"
+native_route = "crates/service command workbench.fill_apply"
+agent_route = "MCP tool solverforge_workbench_fill_apply, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_fill_ranks_each_open_shift_and_applying_one_makes_a_child_dataset", "test_workbench.py::test_fill_reads_a_runs_plan"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_experiment_create"
+description = "Queue an experiment: every dataset solved under every profile, repeats times each, to find the best settings. Datasets must share one model. Follow it with solverforge_workbench_experiment."
+required_args = ["datasets", "profiles"]
+optional_args = ["repeats (default 1)", "name (default \"\")", "overrides", "priority (default 3)", "judge"]
+response_keys = ["ok", "experiment"]
+refusal_codes = []
+slice = "S08"
+studio_command = "workbench.experiment_create"
+studio_surface = "New experiment form"
+native_route = "crates/service command workbench.experiment_create"
+agent_route = "MCP tool solverforge_workbench_experiment_create, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_an_experiment_is_not_done_while_a_finished_plan_awaits_the_judge", "test_workbench.py::test_an_experiment_refuses_mixed_models_and_too_many_solves", "test_workbench.py::test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_experiment"
+description = "One experiment: progress, every dataset x profile cell (best, median and worst score under the judge profile, feasible solves, mean solve time, mean KPIs) and the profiles ranked: most feasible solves first, then the best average place across datasets."
+required_args = ["experiment"]
+optional_args = []
+response_keys = ["ok", "experiment"]
+refusal_codes = []
+slice = "S08"
+studio_command = "workbench.experiment"
+studio_surface = "Experiment page cells and ranking"
+native_route = "crates/service command workbench.experiment"
+agent_route = "MCP tool solverforge_workbench_experiment, scoped project grant, stdio adapter"
+fixtures = ["test_watch.py::test_a_new_score_point_moves_a_run_even_when_its_score_is_unchanged", "test_workbench.py::test_an_experiment_is_not_done_while_a_finished_plan_awaits_the_judge", "test_workbench.py::test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_experiments"
+description = "List experiments, newest first, with their progress."
+required_args = []
+optional_args = ["model"]
+response_keys = ["ok", "experiments"]
+refusal_codes = []
+slice = "S08"
+studio_command = "workbench.experiments"
+studio_surface = "Experiments tab"
+native_route = "crates/service command workbench.experiments"
+agent_route = "MCP tool solverforge_workbench_experiments, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_experiment_cancel"
+description = "Stop an experiment's queued and running solves."
+required_args = ["experiment"]
+optional_args = []
+response_keys = ["ok", "experiment"]
+refusal_codes = []
+slice = "S08"
+studio_command = "workbench.experiment_cancel"
+studio_surface = "Experiment cancel"
+native_route = "crates/service command workbench.experiment_cancel"
+agent_route = "MCP tool solverforge_workbench_experiment_cancel, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_experiment_delete"
+description = "Delete an experiment and its runs. Asks the user first."
+required_args = ["experiment"]
+optional_args = []
+response_keys = ["ok", "deleted"]
+refusal_codes = []
+slice = "S08"
+studio_command = "workbench.experiment_delete"
+studio_surface = "Experiment delete with confirmation"
+native_route = "crates/service command workbench.experiment_delete"
+agent_route = "MCP tool solverforge_workbench_experiment_delete, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_trends"
+description = "A model's finished solves over time: each solve's score, feasibility and KPIs, and every KPI as a time series, to see how plans change across datasets and weeks."
+required_args = ["model"]
+optional_args = []
+response_keys = ["ok"]
+refusal_codes = []
+slice = "S08"
+studio_command = "workbench.trends"
+studio_surface = "Trends view (per-series drill-down)"
+native_route = "crates/service command workbench.trends"
+agent_route = "MCP tool solverforge_workbench_trends, scoped project grant, stdio adapter"
+fixtures = ["test_watch.py::test_a_new_score_point_moves_a_run_even_when_its_score_is_unchanged", "test_workbench.py::test_a_solve_runs_in_the_background_and_keeps_its_score_history"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_compare"
+description = "Compare two or more runs side by side: scores, per-constraint scores, KPIs, profile and solve time."
+required_args = ["runs"]
+optional_args = []
+response_keys = ["ok"]
+refusal_codes = []
+slice = "S04"
+studio_command = "workbench.compare"
+studio_surface = "Compare page side-by-side runs"
+native_route = "crates/service command workbench.compare"
+agent_route = "MCP tool solverforge_workbench_compare, scoped project grant, stdio adapter"
+fixtures = ["test_workbench.py::test_explain_and_compare_read_the_engines_analysis"]
+evidence = "pending"
+
+[[tool]]
+key = "solverforge_workbench_export"
+description = "Write a run's solved plan, or a dataset's problem, to a JSON file."
+required_args = ["path"]
+optional_args = []
+response_keys = ["ok"]
+refusal_codes = []
+slice = "S04"
+studio_command = "workbench.export"
+studio_surface = "Export file dialog (run plan or dataset problem)"
+native_route = "crates/service command workbench.export"
+agent_route = "MCP tool solverforge_workbench_export, scoped project grant, stdio adapter"
+fixtures = ["test_dashboard.py::test_the_page_renames_exports_and_imports", "test_guards.py::test_exports_refuse_a_path_hermes_protects"]
+evidence = "pending"
+
+# ---- non-tool behavior (PLAN §5 "Port the behavior outside those keys too") ----
+[[behavior]]
+key = "engine_install"
+source = "engine_bin.py"
+description = "Verified engine install with reviewed checksums, binary override, per-demo road networks, caller secrets never reach engines, oversized output refused"
+fixtures = ["test_engine_bin.py::test_a_demo_road_network_installs_for_its_demo_only_verified_unpacked_and_once", "test_engine_bin.py::test_an_engine_refusal_becomes_an_error_with_its_code_and_detail", "test_engine_bin.py::test_engines_start_without_the_callers_secrets", "test_engine_bin.py::test_event_lines_are_kept_and_a_model_crates_console_output_is_skipped", "test_engine_bin.py::test_install_refuses_a_platform_without_a_reviewed_checksum", "test_engine_bin.py::test_the_binary_setting_wins_and_a_non_engine_is_not_reported_as_one"]
+evidence = "pending"
+
+[[behavior]]
+key = "queue_worker"
+source = "worker.py"
+description = "Background queue; dead worker reported instead of solving forever; cancel keeps best plan; score history retained"
+fixtures = ["test_workbench.py::test_a_dead_worker_is_reported_instead_of_solving_forever", "test_workbench.py::test_a_solve_runs_in_the_background_and_keeps_its_score_history", "test_workbench.py::test_cancelling_a_solve_keeps_the_best_plan"]
+evidence = "pending"
+
+[[behavior]]
+key = "watch_events"
+source = "watch.py"
+description = "Change notifications: one event per move; a new point at an unchanged score still advances the run"
+fixtures = ["test_watch.py::test_a_new_score_point_moves_a_run_even_when_its_score_is_unchanged", "test_watch.py::test_nothing_live_sends_nothing_and_each_move_sends_one_event"]
+evidence = "pending"
+
+[[behavior]]
+key = "store_migrations"
+source = "store.py"
+description = "SQLite migrations keep records; store tables: models, datasets, datasets_next, demo_datasets, runs, run_points, profiles, experiments, builds"
+fixtures = ["test_workbench.py::test_a_database_an_earlier_rebuild_renamed_migrates", "test_workbench.py::test_a_database_with_fill_but_no_copy_migrates", "test_workbench.py::test_a_v0_1_database_migrates_keeping_its_records"]
+evidence = "pending"
+
+[[behavior]]
+key = "patching"
+source = "patching.py"
+description = "JSON-Patch selectors address records by id; input never mutated; ambiguity refused with reason"
+fixtures = ["test_patching.py::test_a_bad_operation_is_refused_with_its_reason", "test_patching.py::test_selectors_address_records_by_id_and_the_input_is_not_modified", "test_patching.py::test_two_records_with_one_id_make_the_selector_ambiguous"]
+evidence = "pending"
+
+[[behavior]]
+key = "dashboard_api"
+source = "dashboard/plugin_api.py"
+description = "Dashboard actions use the same operations; confirm-required deletes; refusals keep code and fitting status; unknown actions/bodies refused"
+fixtures = ["test_dashboard.py::test_fill_reads_its_workbench_profile_apart_from_the_hosts_profile", "test_dashboard.py::test_reads_and_button_actions_reach_the_workbench", "test_dashboard.py::test_refusals_keep_their_code_and_a_fitting_status", "test_dashboard.py::test_the_page_deletes_only_after_its_confirm_dialog_asked", "test_dashboard.py::test_the_page_renames_exports_and_imports", "test_dashboard.py::test_unknown_actions_and_bodies_are_refused"]
+evidence = "pending"
+
+[[behavior]]
+key = "plan_views"
+source = "views.py"
+description = "Roster (open shifts first, broken rules per row), timeline, routes (map + timeline + route data, unplanned visible), assignments board; typed data decoded, never embedded markup"
+fixtures = ["test_views.py::test_a_routes_plan_comes_as_a_map_that_fills_its_frame_a_timeline_and_the_routes_as_data", "test_views.py::test_a_timeline_page_is_self_contained_and_cannot_be_broken_out_of", "test_views.py::test_an_assignments_page_is_self_contained_and_draws_from_its_data", "test_views.py::test_the_assignments_filter_matches_like_the_desktop_search", "test_views.py::test_the_engine_draws_routes_with_every_stop_on_a_vehicle_or_left_unplanned", "test_views.py::test_the_engine_draws_the_roster_with_open_shifts_on_top_and_an_employees_broken_rules_on_their_row"]
+evidence = "pending"
+
+[[behavior]]
+key = "desktop_ui"
+source = "desktop/plugin.js"
+description = "Keyboard actions, breadcrumbs, fuzzy search (all terms, catalog order preserved on empty input), model filters, activity chip, chat run cards, replan shortcut, open-beside, typed editors (nested rows, optional choices, list items, keys named at, rows without IDs, undescribed-table inference), solver outputs read-only, legacy run link namespaces"
+fixtures = ["test_views.py::test_the_assignments_filter_matches_like_the_desktop_search"]
+evidence = "pending"
+
+[[behavior]]
+key = "path_guards"
+source = "service.py + tools.py"
+description = "Export/import paths end in .json; protected paths refused; registration grants only its own project"
+fixtures = ["test_guards.py::test_exports_refuse_a_path_hermes_protects", "test_guards.py::test_imports_refuse_a_file_hermes_protects", "test_guards.py::test_registering_a_project_asks_for_that_project"]
+evidence = "pending"
+
+[[behavior]]
+key = "custom_models"
+source = "custom.py + build_worker.py"
+description = "solverforge-cli project registration: manifest+sources read, tree hash ignores build output, release pin check, generated engine points at project + bundled host, weights warning, stock/foreign id refusal, compiler errors surfaced, remove keeps project sources"
+fixtures = ["test_custom.py::test_a_build_failure_reports_the_compiler_errors", "test_custom.py::test_a_directory_without_a_manifest_is_not_a_project", "test_custom.py::test_a_list_project_fills_positions_and_draws_its_rounds", "test_custom.py::test_a_list_project_names_its_element_collection_and_misses_weights", "test_custom.py::test_a_placeholder_description_is_a_warning", "test_custom.py::test_a_project_on_another_solverforge_release_is_refused", "test_custom.py::test_a_scalar_project_is_a_model_with_weights_solves_views_and_fill", "test_custom.py::test_a_scalar_project_is_read_from_its_manifest_and_sources", "test_custom.py::test_registration_refuses_stock_ids_and_another_projects_id", "test_custom.py::test_removing_a_custom_model_drops_its_data_and_engine_but_not_the_project", "test_custom.py::test_the_generated_engine_points_at_the_project_and_the_bundled_host", "test_custom.py::test_the_tree_hash_follows_sources_and_ignores_build_output"]
+evidence = "pending"
+
+[[behavior]]
+key = "slash_cli"
+source = "commands.py"
+description = "Equivalent status/install/models/runs commands in palette, CLI and conversation"
+fixtures = []
+evidence = "pending"
+
+[[behavior]]
+key = "demo_lifecycle"
+source = "service.py"
+description = "Demos are datasets from the start; a deleted demo never reappears; legacy demo datasets kept exactly once"
+fixtures = ["test_workbench.py::test_a_demo_dataset_made_before_demos_were_datasets_is_kept_not_made_twice", "test_workbench.py::test_each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted"]
+evidence = "pending"
+
+[[behavior]]
+key = "freezing"
+source = "service.py"
+description = "freeze_before requires a date-time and a model with time"
+fixtures = ["test_workbench.py::test_freezing_needs_a_date_time_and_a_model_with_time"]
+evidence = "pending"
+
+[[behavior]]
+key = "size_words"
+source = "service.py"
+description = "Human size words with singular for one"
+fixtures = ["test_workbench.py::test_size_words_have_a_singular_for_one"]
+evidence = "pending"
+
+[[behavior]]
+key = "duplicate_dataset"
+source = "service.py"
+description = "Duplicate is a copy of its parent"
+fixtures = ["test_workbench.py::test_a_duplicate_is_a_copy_of_its_parent"]
+evidence = "pending"
+
+# ---- upstream behavioral tests (translate semantics, not snapshot output) ----
+[[test]]
+file = "test_custom.py"
+name = "test_a_scalar_project_is_read_from_its_manifest_and_sources"
+evidence = "pending"
+[[test]]
+file = "test_custom.py"
+name = "test_a_list_project_names_its_element_collection_and_misses_weights"
+evidence = "pending"
+[[test]]
+file = "test_custom.py"
+name = "test_a_placeholder_description_is_a_warning"
+evidence = "pending"
+[[test]]
+file = "test_custom.py"
+name = "test_a_project_on_another_solverforge_release_is_refused"
+evidence = "pending"
+[[test]]
+file = "test_custom.py"
+name = "test_a_directory_without_a_manifest_is_not_a_project"
+evidence = "pending"
+[[test]]
+file = "test_custom.py"
+name = "test_the_tree_hash_follows_sources_and_ignores_build_output"
+evidence = "pending"
+[[test]]
+file = "test_custom.py"
+name = "test_the_generated_engine_points_at_the_project_and_the_bundled_host"
+evidence = "pending"
+[[test]]
+file = "test_custom.py"
+name = "test_a_scalar_project_is_a_model_with_weights_solves_views_and_fill"
+evidence = "pending"
+[[test]]
+file = "test_custom.py"
+name = "test_a_list_project_fills_positions_and_draws_its_rounds"
+evidence = "pending"
+[[test]]
+file = "test_custom.py"
+name = "test_registration_refuses_stock_ids_and_another_projects_id"
+evidence = "pending"
+[[test]]
+file = "test_custom.py"
+name = "test_a_build_failure_reports_the_compiler_errors"
+evidence = "pending"
+[[test]]
+file = "test_custom.py"
+name = "test_removing_a_custom_model_drops_its_data_and_engine_but_not_the_project"
+evidence = "pending"
+[[test]]
+file = "test_custom.py"
+name = "test_the_agent_tools_register_and_remove"
+evidence = "pending"
+[[test]]
+file = "test_dashboard.py"
+name = "test_reads_and_button_actions_reach_the_workbench"
+evidence = "pending"
+[[test]]
+file = "test_dashboard.py"
+name = "test_fill_reads_its_workbench_profile_apart_from_the_hosts_profile"
+evidence = "pending"
+[[test]]
+file = "test_dashboard.py"
+name = "test_refusals_keep_their_code_and_a_fitting_status"
+evidence = "pending"
+[[test]]
+file = "test_dashboard.py"
+name = "test_the_page_deletes_only_after_its_confirm_dialog_asked"
+evidence = "pending"
+[[test]]
+file = "test_dashboard.py"
+name = "test_the_page_renames_exports_and_imports"
+evidence = "pending"
+[[test]]
+file = "test_dashboard.py"
+name = "test_unknown_actions_and_bodies_are_refused"
+evidence = "pending"
+[[test]]
+file = "test_engine_bin.py"
+name = "test_event_lines_are_kept_and_a_model_crates_console_output_is_skipped"
+evidence = "pending"
+[[test]]
+file = "test_engine_bin.py"
+name = "test_an_engine_refusal_becomes_an_error_with_its_code_and_detail"
+evidence = "pending"
+[[test]]
+file = "test_engine_bin.py"
+name = "test_the_binary_setting_wins_and_a_non_engine_is_not_reported_as_one"
+evidence = "pending"
+[[test]]
+file = "test_engine_bin.py"
+name = "test_install_refuses_a_platform_without_a_reviewed_checksum"
+evidence = "pending"
+[[test]]
+file = "test_engine_bin.py"
+name = "test_a_demo_road_network_installs_for_its_demo_only_verified_unpacked_and_once"
+evidence = "pending"
+[[test]]
+file = "test_engine_bin.py"
+name = "test_engines_start_without_the_callers_secrets"
+evidence = "pending"
+[[test]]
+file = "test_guards.py"
+name = "test_registering_a_project_asks_for_that_project"
+evidence = "pending"
+[[test]]
+file = "test_guards.py"
+name = "test_exports_refuse_a_path_hermes_protects"
+evidence = "pending"
+[[test]]
+file = "test_guards.py"
+name = "test_imports_refuse_a_file_hermes_protects"
+evidence = "pending"
+[[test]]
+file = "test_patching.py"
+name = "test_selectors_address_records_by_id_and_the_input_is_not_modified"
+evidence = "pending"
+[[test]]
+file = "test_patching.py"
+name = "test_a_bad_operation_is_refused_with_its_reason"
+evidence = "pending"
+[[test]]
+file = "test_patching.py"
+name = "test_two_records_with_one_id_make_the_selector_ambiguous"
+evidence = "pending"
+[[test]]
+file = "test_views.py"
+name = "test_the_engine_draws_the_roster_with_open_shifts_on_top_and_an_employees_broken_rules_on_their_row"
+evidence = "pending"
+[[test]]
+file = "test_views.py"
+name = "test_a_timeline_page_is_self_contained_and_cannot_be_broken_out_of"
+evidence = "pending"
+[[test]]
+file = "test_views.py"
+name = "test_the_engine_draws_routes_with_every_stop_on_a_vehicle_or_left_unplanned"
+evidence = "pending"
+[[test]]
+file = "test_views.py"
+name = "test_a_routes_plan_comes_as_a_map_that_fills_its_frame_a_timeline_and_the_routes_as_data"
+evidence = "pending"
+[[test]]
+file = "test_views.py"
+name = "test_an_assignments_page_is_self_contained_and_draws_from_its_data"
+evidence = "pending"
+[[test]]
+file = "test_views.py"
+name = "test_the_assignments_filter_matches_like_the_desktop_search"
+evidence = "pending"
+[[test]]
+file = "test_watch.py"
+name = "test_nothing_live_sends_nothing_and_each_move_sends_one_event"
+evidence = "pending"
+[[test]]
+file = "test_watch.py"
+name = "test_a_new_score_point_moves_a_run_even_when_its_score_is_unchanged"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_the_engines_models_join_the_catalog_with_a_read_only_standard_profile"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_demo_dataset_is_stored_with_its_size"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_evaluate_scores_the_plan_as_it_stands"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_profile_weight_reaches_the_engine_and_a_misspelt_one_is_refused"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_settings_apply_in_order_and_the_datasets_own_settings_win"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_solve_runs_in_the_background_and_keeps_its_score_history"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_cancelling_a_solve_keeps_the_best_plan"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_demo_dataset_made_before_demos_were_datasets_is_kept_not_made_twice"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_dataset_that_travels_is_measured_on_the_roads_the_first_time_it_is_used"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_check_reads_scores_and_lists_issues_without_storing_anything"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_dataset_error_marks_the_solve_invalid_with_the_engines_issues"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_patch_makes_a_child_dataset_and_leaves_the_parent_alone"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_an_edit_is_checked_before_it_is_saved_and_changes_in_place_only_before_any_run"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_replanning_starts_from_a_solved_run"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_run_knows_the_solve_before_it_and_a_dataset_its_lineage"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_replan_applies_the_models_own_changes_and_records_each_in_words"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_explain_and_compare_read_the_engines_analysis"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_profiles_export_and_import"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_tools_return_codes_and_messages_the_agent_can_act_on"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_every_schema_has_a_handler_and_the_manifest_lists_it"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_dead_worker_is_reported_instead_of_solving_forever"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_fill_ranks_each_open_shift_and_applying_one_makes_a_child_dataset"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_fill_reads_a_runs_plan"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_parameters_must_be_ones_the_model_lists"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_freezing_needs_a_date_time_and_a_model_with_time"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_plan_is_drawn_as_boards_and_a_model_without_a_view_says_so"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_an_experiment_is_not_done_while_a_finished_plan_awaits_the_judge"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_an_experiment_refuses_mixed_models_and_too_many_solves"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_v0_1_database_migrates_keeping_its_records"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_database_with_fill_but_no_copy_migrates"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_database_an_earlier_rebuild_renamed_migrates"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_size_words_have_a_singular_for_one"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_duplicate_is_a_copy_of_its_parent"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_dataset_reads_its_size_and_its_parent_by_name"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_model_card_carries_its_summary_demos_and_latest_solve"
+evidence = "pending"
+[[test]]
+file = "test_workbench.py"
+name = "test_a_parameter_value_must_fit_its_kind_options_and_fields"
+evidence = "pending"
