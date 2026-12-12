@@ -23,6 +23,18 @@ ApplicationWindow {
     visible: true
     width: 1440
 
+    function sendDraft() {
+        if (conversation.backendState !== "ready" || composer.text.trim() === "")
+            return
+        conversation.send(composer.text)
+        composer.clear()
+        transcript.following = true
+    }
+
+    Conversation {
+        id: conversation
+    }
+
     AppController {
         id: controller
 
@@ -243,6 +255,17 @@ ApplicationWindow {
                         }
 
                         StudioButton {
+                            kind: "secondary"
+                            text: conversation.backendState === "ready" ? qsTr("Disconnect")
+                                  : conversation.backendState === "connecting" ? qsTr("Connecting…")
+                                  : qsTr("Connect Hermes")
+                            enabled: conversation.backendState !== "connecting"
+                            onClicked: conversation.backendState === "ready"
+                                       ? conversation.disconnectBackend()
+                                       : conversation.connectBackend(controller.dataDir, controller.projectId, controller.projectPath)
+                        }
+
+                        StudioButton {
                             kind: "quiet"
                             text: qsTr("Open project…")
                             onClicked: folder.open()
@@ -324,11 +347,91 @@ ApplicationWindow {
                         }
                     }
 
-                    // Project open, no conversation yet.
+                    // The conversation, once a project is open.
+                    ListView {
+                        id: transcript
+
+                        anchors.fill: parent
+                        anchors.topMargin: Theme.space(4)
+                        Accessible.name: qsTr("Conversation")
+                        Accessible.role: Accessible.List
+                        bottomMargin: Theme.space(4)
+                        clip: true
+                        model: conversation
+                        spacing: Theme.space(4)
+                        visible: root.hasProject && count > 0
+
+                        // Follow new text only while the reader is at the end.
+                        property bool following: true
+                        onMovementEnded: following = atYEnd
+                        onCountChanged: if (following) Qt.callLater(positionViewAtEnd)
+                        onContentHeightChanged: if (following) Qt.callLater(positionViewAtEnd)
+
+                        delegate: Item {
+                            required property string kind
+                            required property string text
+                            required property bool streaming
+
+                            height: bubble.height
+                            width: ListView.view.width
+
+                            Rectangle {
+                                id: bubble
+
+                                readonly property bool mine: parent.kind === "user"
+
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                border.color: parent.kind === "notice" ? Theme.separator : "transparent"
+                                border.width: 1
+                                color: mine ? Theme.raised : "transparent"
+                                height: body.y + body.implicitHeight + (mine || parent.kind === "notice" ? Theme.space(3) : 0)
+                                radius: Theme.radius
+                                width: Math.min(880, parent.width - Theme.space(12))
+
+                                Text {
+                                    id: who
+
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: bubble.mine ? Theme.space(4) : 0
+                                    anchors.top: parent.top
+                                    anchors.topMargin: bubble.mine ? Theme.space(2) : 0
+                                    color: Theme.faint
+                                    font.pixelSize: Theme.sizeMeta
+                                    font.weight: Font.Medium
+                                    text: parent.parent.kind === "user" ? qsTr("You")
+                                          : parent.parent.kind === "notice" ? "" : qsTr("Hermes")
+                                    visible: text !== ""
+                                }
+
+                                TextEdit {
+                                    id: body
+
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: bubble.mine || bubble.parent.kind === "notice" ? Theme.space(4) : 0
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: anchors.leftMargin
+                                    anchors.top: who.visible ? who.bottom : parent.top
+                                    anchors.topMargin: who.visible ? Theme.space(1) : Theme.space(2)
+                                    Accessible.name: bubble.parent.text
+                                    color: bubble.parent.kind === "notice" ? Theme.muted : Theme.text
+                                    font.pixelSize: bubble.parent.kind === "notice" ? Theme.sizeUi : Theme.sizeBody
+                                    readOnly: true
+                                    selectByMouse: true
+                                    selectedTextColor: Theme.mintInk
+                                    selectionColor: Theme.mint
+                                    text: bubble.parent.text + (bubble.parent.streaming ? " ▍" : "")
+                                    textFormat: TextEdit.PlainText
+                                    wrapMode: TextEdit.Wrap
+                                }
+                            }
+                        }
+                    }
+
+                    // Project open, no turns yet.
                     Column {
                         anchors.centerIn: parent
                         spacing: Theme.space(2)
-                        visible: root.hasProject
+                        visible: root.hasProject && transcript.count === 0
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
@@ -341,9 +444,54 @@ ApplicationWindow {
                             anchors.horizontalCenter: parent.horizontalCenter
                             color: controller.projectStatus === "" ? Theme.faint : Theme.coral
                             font.pixelSize: Theme.sizeMeta
-                            text: controller.projectStatus === ""
-                                  ? qsTr("Answers cite the formulation, the run and the judge.")
-                                  : controller.projectStatus
+                            text: controller.projectStatus !== "" ? controller.projectStatus
+                                  : conversation.backendState === "ready"
+                                    ? qsTr("Connected to %1.").arg(conversation.backendDetail)
+                                    : qsTr("Modeling, solves and history work offline. Connect Hermes to talk.")
+                        }
+                    }
+                }
+
+                // A pending approval from the gateway: allow once or deny.
+                Rectangle {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.bottomMargin: Theme.space(2)
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Theme.space(6)
+                    Layout.maximumWidth: 960
+                    Layout.preferredHeight: 52
+                    Layout.rightMargin: Theme.space(6)
+                    Accessible.name: qsTr("Approval requested: %1").arg(conversation.pendingApproval)
+                    border.color: Theme.amber
+                    border.width: 1
+                    color: Theme.surface
+                    radius: Theme.radius
+                    visible: conversation.pendingApproval !== ""
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: Theme.space(4)
+                        anchors.rightMargin: Theme.space(2)
+                        spacing: Theme.space(2)
+
+                        Text {
+                            Layout.fillWidth: true
+                            color: Theme.text
+                            elide: Text.ElideRight
+                            font.pixelSize: Theme.sizeUi
+                            text: qsTr("Approval needed · %1").arg(conversation.pendingApproval)
+                        }
+
+                        StudioButton {
+                            kind: "secondary"
+                            text: qsTr("Deny")
+                            onClicked: conversation.respond("deny")
+                        }
+
+                        StudioButton {
+                            kind: "primary"
+                            text: qsTr("Allow once")
+                            onClicked: conversation.respond("once")
                         }
                     }
                 }
@@ -374,7 +522,16 @@ ApplicationWindow {
                         background: null
                         color: Theme.text
                         font.pixelSize: Theme.sizeBody
-                        placeholderText: qsTr("Ask about the model, a run, or a decision…")
+                        enabled: conversation.backendState === "ready"
+                        placeholderText: enabled ? qsTr("Ask about the model, a run, or a decision…")
+                                                 : qsTr("Connect Hermes to send messages")
+                        Keys.onReturnPressed: event => {
+                            if (event.modifiers & Qt.ShiftModifier) {
+                                event.accepted = false
+                            } else {
+                                root.sendDraft()
+                            }
+                        }
                         placeholderTextColor: Theme.faint
                         selectedTextColor: Theme.mintInk
                         selectionColor: Theme.mint
@@ -385,9 +542,14 @@ ApplicationWindow {
                         anchors.left: parent.left
                         anchors.leftMargin: Theme.space(4)
                         anchors.verticalCenter: send.verticalCenter
-                        color: Theme.faint
                         font.pixelSize: Theme.sizeMeta
-                        text: qsTr("Connect a Hermes backend to send messages.")
+                        color: conversation.backendState === "unavailable" || conversation.backendState === "disconnected"
+                               ? Theme.coral : Theme.faint
+                        elide: Text.ElideRight
+                        text: conversation.busy ? qsTr("Hermes is working…")
+                              : conversation.backendState === "ready" ? qsTr("Enter to send · Shift+Enter for a new line")
+                              : conversation.backendDetail
+                        width: send.x - Theme.space(8)
                     }
 
                     StudioButton {
@@ -396,10 +558,11 @@ ApplicationWindow {
                         anchors.bottom: parent.bottom
                         anchors.margins: Theme.space(2)
                         anchors.right: parent.right
-                        enabled: false
+                        enabled: conversation.backendState === "ready" && composer.text.trim() !== ""
                         implicitHeight: 30
                         kind: "primary"
                         text: qsTr("Send")
+                        onClicked: root.sendDraft()
                     }
                 }
             }
@@ -425,8 +588,20 @@ ApplicationWindow {
                 spacing: Theme.space(5)
 
                 StatusItem {
+                    filled: conversation.backendState === "ready"
                     label: qsTr("Hermes")
-                    value: qsTr("offline")
+                    tone: conversation.backendState === "ready" ? Theme.mint
+                          : conversation.backendState === "connecting" ? Theme.amber
+                          : conversation.backendState === "" || conversation.backendState === "offline" ? Theme.faint
+                          : Theme.coral
+                    value: conversation.backendState === "" ? qsTr("offline") : conversation.backendState
+                                    }
+
+                StatusItem {
+                    label: qsTr("Approvals")
+                    tone: conversation.approvalMode === "off" ? Theme.amber : Theme.faint
+                    value: conversation.approvalMode
+                    visible: conversation.backendState === "ready"
                 }
 
                 StatusItem {

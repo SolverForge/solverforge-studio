@@ -12,7 +12,7 @@ fn main() {
                 "qml/AppearancePopup.qml",
             ]),
     )
-    .files(["src/bridge.rs", "src/native.rs"])
+    .files(["src/bridge.rs", "src/conversation.rs", "src/native.rs"])
     .include_dir("cpp")
     .cpp_file("cpp/native.cpp")
     .qrc_resources([

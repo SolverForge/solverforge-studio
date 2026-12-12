@@ -7,6 +7,8 @@ publish.workspace = true
 [dependencies]
 serde_json.workspace = true
 studio-service = { path = "../../crates/service" }
+studio-agent = { path = "../../crates/agent" }
+studio-project = { path = "../../crates/project" }
 cxx = "1"
 cxx-qt = "0.10"
 cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml"] }

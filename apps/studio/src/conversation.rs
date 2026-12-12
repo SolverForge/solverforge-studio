@@ -1,0 +1,591 @@
+//! The conversation pane: a list model of turns fed by one gateway
+//! connection on a worker thread. Sessions, models and approvals belong to
+//! the Hermes gateway; this object only shows them and forwards input.
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qmodelindex.h");
+        type QModelIndex = cxx_qt_lib::QModelIndex;
+        include!("cxx-qt-lib/qvariant.h");
+        type QVariant = cxx_qt_lib::QVariant;
+        include!("cxx-qt-lib/qhash.h");
+        type QHash_i32_QByteArray = cxx_qt_lib::QHash<cxx_qt_lib::QHashPair_i32_QByteArray>;
+        include!("cxx-qt-lib/qlist.h");
+        type QList_i32 = cxx_qt_lib::QList<i32>;
+        include!(<QtCore/QAbstractListModel>);
+        type QAbstractListModel;
+    }
+
+    extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[base = QAbstractListModel]
+        #[qproperty(QString, backend_state, cxx_name = "backendState")]
+        #[qproperty(QString, backend_detail, cxx_name = "backendDetail")]
+        #[qproperty(QString, approval_mode, cxx_name = "approvalMode")]
+        #[qproperty(bool, busy)]
+        #[qproperty(QString, pending_approval, cxx_name = "pendingApproval")]
+        #[namespace = "studio"]
+        type Conversation = super::ConversationRust;
+    }
+
+    unsafe extern "RustQt" {
+        #[cxx_override]
+        #[cxx_name = "rowCount"]
+        fn row_count(self: &Conversation, parent: &QModelIndex) -> i32;
+
+        #[cxx_override]
+        fn data(self: &Conversation, index: &QModelIndex, role: i32) -> QVariant;
+
+        #[cxx_override]
+        #[cxx_name = "roleNames"]
+        fn role_names(self: &Conversation) -> QHash_i32_QByteArray;
+
+        #[inherit]
+        fn index(self: &Conversation, row: i32, column: i32, parent: &QModelIndex) -> QModelIndex;
+
+        #[inherit]
+        #[cxx_name = "beginInsertRows"]
+        unsafe fn begin_insert_rows(
+            self: Pin<&mut Conversation>,
+            parent: &QModelIndex,
+            first: i32,
+            last: i32,
+        );
+
+        #[inherit]
+        #[cxx_name = "endInsertRows"]
+        unsafe fn end_insert_rows(self: Pin<&mut Conversation>);
+
+        #[inherit]
+        #[cxx_name = "beginResetModel"]
+        unsafe fn begin_reset_model(self: Pin<&mut Conversation>);
+
+        #[inherit]
+        #[cxx_name = "endResetModel"]
+        unsafe fn end_reset_model(self: Pin<&mut Conversation>);
+
+        #[inherit]
+        #[qsignal]
+        #[cxx_name = "dataChanged"]
+        fn data_changed(
+            self: Pin<&mut Conversation>,
+            top_left: &QModelIndex,
+            bottom_right: &QModelIndex,
+            roles: &QList_i32,
+        );
+    }
+
+    extern "RustQt" {
+        /// Attach to the gateway and open (or resume) this project's conversation.
+        #[qinvokable]
+        #[cxx_name = "connectBackend"]
+        fn connect_backend(
+            self: Pin<&mut Conversation>,
+            data_dir: &QString,
+            project_id: &QString,
+            project_path: &QString,
+        );
+
+        #[qinvokable]
+        fn send(self: Pin<&mut Conversation>, text: &QString);
+
+        /// Answer the pending approval: `once` or `deny`.
+        #[qinvokable]
+        fn respond(self: Pin<&mut Conversation>, choice: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "disconnectBackend"]
+        fn disconnect_backend(self: Pin<&mut Conversation>);
+    }
+
+    impl cxx_qt::Threading for Conversation {}
+}
+
+use core::pin::Pin;
+use cxx_qt::{CxxQtType, Threading};
+use cxx_qt_lib::{
+    QByteArray, QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QVariant,
+};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::Duration;
+use studio_agent::{AgentError, Gateway, SessionEvent};
+
+const ROLE_KIND: i32 = 0x0101;
+const ROLE_TEXT: i32 = 0x0102;
+const ROLE_STREAMING: i32 = 0x0103;
+
+#[derive(Clone)]
+pub struct Row {
+    /// `user`, `assistant` or `notice`.
+    kind: String,
+    text: String,
+    streaming: bool,
+}
+
+#[derive(Default)]
+pub struct ConversationRust {
+    rows: Vec<Row>,
+    backend_state: QString,
+    backend_detail: QString,
+    approval_mode: QString,
+    busy: bool,
+    pending_approval: QString,
+    commands: Option<mpsc::Sender<Command>>,
+}
+
+enum Command {
+    Send { text: String, submission_id: String },
+    Respond { choice: String },
+    Disconnect,
+}
+
+impl qobject::Conversation {
+    fn row_count(&self, _parent: &QModelIndex) -> i32 {
+        self.rows.len() as i32
+    }
+
+    fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
+        let Some(row) = usize::try_from(index.row())
+            .ok()
+            .and_then(|i| self.rows.get(i))
+        else {
+            return QVariant::default();
+        };
+        match role {
+            ROLE_KIND => QVariant::from(&QString::from(row.kind.as_str())),
+            ROLE_TEXT => QVariant::from(&QString::from(row.text.as_str())),
+            ROLE_STREAMING => QVariant::from(&row.streaming),
+            _ => QVariant::default(),
+        }
+    }
+
+    fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
+        let mut roles = QHash::<QHashPair_i32_QByteArray>::default();
+        roles.insert(ROLE_KIND, QByteArray::from("kind"));
+        roles.insert(ROLE_TEXT, QByteArray::from("text"));
+        roles.insert(ROLE_STREAMING, QByteArray::from("streaming"));
+        roles
+    }
+
+    fn push(mut self: Pin<&mut Self>, row: Row) {
+        let at = self.rows.len() as i32;
+        unsafe {
+            self.as_mut()
+                .begin_insert_rows(&QModelIndex::default(), at, at);
+        }
+        self.as_mut().rust_mut().rows.push(row);
+        unsafe {
+            self.end_insert_rows();
+        }
+    }
+
+    fn replace_rows(mut self: Pin<&mut Self>, rows: Vec<Row>) {
+        unsafe {
+            self.as_mut().begin_reset_model();
+        }
+        self.as_mut().rust_mut().rows = rows;
+        unsafe {
+            self.end_reset_model();
+        }
+    }
+
+    fn update_last(mut self: Pin<&mut Self>, edit: impl FnOnce(&mut Row)) {
+        let Some(last) = self.rows.len().checked_sub(1) else {
+            return;
+        };
+        edit(&mut self.as_mut().rust_mut().rows[last]);
+        let index = self.index(last as i32, 0, &QModelIndex::default());
+        let mut roles = QList::<i32>::default();
+        roles.append(ROLE_TEXT);
+        roles.append(ROLE_STREAMING);
+        self.data_changed(&index, &index, &roles);
+    }
+
+    fn notice(self: Pin<&mut Self>, text: String) {
+        self.push(Row {
+            kind: "notice".into(),
+            text,
+            streaming: false,
+        });
+    }
+
+    pub fn connect_backend(
+        mut self: Pin<&mut Self>,
+        data_dir: &QString,
+        project_id: &QString,
+        project_path: &QString,
+    ) {
+        if self.commands.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.as_mut().rust_mut().commands = Some(tx);
+        self.as_mut().set_backend_state(QString::from("connecting"));
+        self.as_mut().set_backend_detail(QString::default());
+        let thread = self.qt_thread();
+        let link = Link {
+            data: PathBuf::from(data_dir.to_string()),
+            project: project_id.to_string(),
+            cwd: PathBuf::from(project_path.to_string()),
+        };
+        std::thread::spawn(move || {
+            let outcome = run(&thread, &rx, &link);
+            let _ = thread.queue(move |mut conv| {
+                conv.as_mut().rust_mut().commands = None;
+                conv.as_mut().set_busy(false);
+                conv.as_mut().set_pending_approval(QString::default());
+                match outcome {
+                    Ok(()) => conv.set_backend_state(QString::from("offline")),
+                    Err(err) => {
+                        conv.as_mut()
+                            .set_backend_detail(QString::from(err.to_string().as_str()));
+                        conv.set_backend_state(QString::from(match err.code() {
+                            "gateway_refused" | "hermes_unavailable" => "unavailable",
+                            _ => "disconnected",
+                        }));
+                    }
+                }
+            });
+        });
+    }
+
+    pub fn send(mut self: Pin<&mut Self>, text: &QString) {
+        let text = text.to_string().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        let Some(commands) = self.commands.clone() else {
+            return;
+        };
+        let submission_id = format!("studio-{}", studio_project::RequestId::generate());
+        if commands
+            .send(Command::Send {
+                text: text.clone(),
+                submission_id,
+            })
+            .is_ok()
+        {
+            self.as_mut().set_busy(true);
+            self.push(Row {
+                kind: "user".into(),
+                text,
+                streaming: false,
+            });
+        }
+    }
+
+    pub fn respond(mut self: Pin<&mut Self>, choice: &QString) {
+        let choice = choice.to_string();
+        if !matches!(choice.as_str(), "once" | "deny") || self.pending_approval.is_empty() {
+            return;
+        }
+        if let Some(commands) = &self.commands
+            && commands.send(Command::Respond { choice }).is_ok()
+        {
+            self.as_mut().set_pending_approval(QString::default());
+        }
+    }
+
+    pub fn disconnect_backend(self: Pin<&mut Self>) {
+        if let Some(commands) = &self.commands {
+            let _ = commands.send(Command::Disconnect);
+        }
+    }
+}
+
+struct Link {
+    data: PathBuf,
+    project: String,
+    cwd: PathBuf,
+}
+
+type Thread = cxx_qt::CxxQtThread<qobject::Conversation>;
+
+fn post(thread: &Thread, f: impl FnOnce(Pin<&mut qobject::Conversation>) + Send + 'static) {
+    let _ = thread.queue(f);
+}
+
+/// The text of a stored message, whether its content is a string or parts.
+fn message_text(message: &Value) -> String {
+    match &message["content"] {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|p| p["text"].as_str())
+            .collect::<Vec<_>>()
+            .join(""),
+        _ => message["text"].as_str().unwrap_or_default().to_owned(),
+    }
+}
+
+fn snapshot_rows(snapshot: &Value) -> Vec<Row> {
+    snapshot["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| matches!(m["role"].as_str(), Some("user" | "assistant")))
+        .map(|m| Row {
+            kind: m["role"].as_str().unwrap_or_default().to_owned(),
+            text: message_text(m),
+            streaming: false,
+        })
+        .filter(|r| !r.text.is_empty())
+        .collect()
+}
+
+fn service(link: &Link, op: &str, args: Value) -> Result<Value, AgentError> {
+    let reply = studio_service::client::request(&link.data, op, Some(&link.project), args)
+        .map_err(|e| AgentError::Protocol(format!("project service: {e}")))?;
+    if reply["ok"] != true {
+        return Err(AgentError::Protocol(format!(
+            "project service refused {op}: {}",
+            reply["error"].as_str().unwrap_or("unknown")
+        )));
+    }
+    Ok(reply)
+}
+
+/// This project's session on this gateway profile: the bound one, else the
+/// reserved request id created (a lost reply retries the same id).
+fn project_session(gateway: &mut Gateway, link: &Link) -> Result<String, AgentError> {
+    let profile = gateway.endpoint.profile_id.clone();
+    let current = service(
+        link,
+        "conversation.current",
+        json!({"gateway_profile": profile}),
+    )?;
+    let mut conversation = current["conversation"].clone();
+    if let Some(sid) = conversation["session_id"].as_str() {
+        return Ok(sid.to_owned());
+    }
+    if conversation.is_null() {
+        conversation = service(
+            link,
+            "conversation.reserve",
+            json!({"gateway_profile": profile}),
+        )?["conversation"]
+            .clone();
+    }
+    let request_id = conversation["request_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let created = gateway.create_session(&request_id, Some(&link.cwd))?;
+    let sid = created["session_id"]
+        .as_str()
+        .ok_or_else(|| AgentError::Protocol("session.create returned no session_id".into()))?
+        .to_owned();
+    service(
+        link,
+        "conversation.bind",
+        json!({"gateway_profile": profile, "request_id": request_id, "session_id": sid}),
+    )?;
+    Ok(sid)
+}
+
+fn approval_text(prompt: &Value) -> String {
+    ["description", "command", "message", "title"]
+        .iter()
+        .find_map(|k| prompt[*k].as_str().filter(|s| !s.is_empty()))
+        .map(str::to_owned)
+        .unwrap_or_else(|| "The agent asks to run a tool.".into())
+}
+
+fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Result<(), AgentError> {
+    let hermes = studio_agent::attach::locate_hermes(None)
+        .ok_or_else(|| AgentError::Unavailable("hermes is not installed for this user".into()))?;
+    let mut gateway = Gateway::connect(&hermes)?;
+    let profile = gateway.endpoint.profile_id.clone();
+    let stale = gateway.stale_owner;
+    let sid = project_session(&mut gateway, link)?;
+    let snapshot = gateway.resume(&sid)?;
+    let info = gateway.call("session.info", json!({"session_id": sid}))?;
+    let rows = snapshot_rows(&snapshot);
+    let mut pending: Option<Value> = snapshot["prompts"]
+        .as_array()
+        .and_then(|p| p.iter().find(|p| p["kind"] == "approval"))
+        .cloned();
+    let mode = info["approval_mode"]
+        .as_str()
+        .unwrap_or("unknown")
+        .to_owned();
+    let pending_text = pending.as_ref().map(approval_text).unwrap_or_default();
+    post(thread, move |mut conv| {
+        conv.as_mut().replace_rows(rows);
+        conv.as_mut()
+            .set_approval_mode(QString::from(mode.as_str()));
+        conv.as_mut()
+            .set_pending_approval(QString::from(pending_text.as_str()));
+        let detail = if stale {
+            format!("{profile} · gateway predates the installed Hermes; restart it")
+        } else {
+            profile
+        };
+        conv.as_mut()
+            .set_backend_detail(QString::from(detail.as_str()));
+        conv.set_backend_state(QString::from("ready"));
+    });
+
+    loop {
+        while let Ok(command) = commands.try_recv() {
+            match command {
+                Command::Send {
+                    text,
+                    submission_id,
+                } => {
+                    if let Err(err) = gateway.submit(&sid, &submission_id, &text) {
+                        let message = format!("Not sent: {err}");
+                        post(thread, move |mut conv| {
+                            conv.as_mut().set_busy(false);
+                            conv.notice(message);
+                        });
+                    }
+                }
+                Command::Respond { choice } => {
+                    if let Some(prompt) = pending.take() {
+                        gateway.respond_approval(&sid, &prompt, &choice)?;
+                        let message = if choice == "deny" {
+                            "You denied the action."
+                        } else {
+                            "You allowed the action once."
+                        };
+                        post(thread, move |conv| conv.notice(message.into()));
+                    }
+                }
+                Command::Disconnect => {
+                    gateway.close();
+                    return Ok(());
+                }
+            }
+        }
+        let Some(event) = gateway.next_event(Duration::from_millis(150))? else {
+            continue;
+        };
+        if event.session_id != sid && !event.session_id.is_empty() {
+            continue;
+        }
+        if event.kind == "approval.request" {
+            let snapshot = gateway.resume(&sid)?;
+            pending = snapshot["prompts"]
+                .as_array()
+                .and_then(|p| p.iter().find(|p| p["kind"] == "approval"))
+                .cloned();
+            let text = pending.as_ref().map(approval_text).unwrap_or_default();
+            post(thread, move |mut conv| {
+                conv.as_mut()
+                    .set_pending_approval(QString::from(text.as_str()))
+            });
+            continue;
+        }
+        apply(thread, event);
+    }
+}
+
+fn apply(thread: &Thread, event: SessionEvent) {
+    let payload = event.payload;
+    match event.kind.as_str() {
+        "message.start" => post(thread, |conv| {
+            conv.push(Row {
+                kind: "assistant".into(),
+                text: String::new(),
+                streaming: true,
+            })
+        }),
+        "message.delta" => {
+            let Some(text) = payload["text"].as_str().map(str::to_owned) else {
+                return;
+            };
+            post(thread, move |conv| {
+                if conv
+                    .rows
+                    .last()
+                    .is_some_and(|r| r.kind == "assistant" && r.streaming)
+                {
+                    conv.update_last(|row| row.text.push_str(&text));
+                } else {
+                    conv.push(Row {
+                        kind: "assistant".into(),
+                        text,
+                        streaming: true,
+                    });
+                }
+            });
+        }
+        "message.complete" => {
+            let text = payload["text"].as_str().unwrap_or_default().to_owned();
+            let status = payload["status"].as_str().unwrap_or("complete").to_owned();
+            let warning = payload["warning"].as_str().map(str::to_owned);
+            post(thread, move |mut conv| {
+                if conv
+                    .rows
+                    .last()
+                    .is_some_and(|r| r.kind == "assistant" && r.streaming)
+                {
+                    conv.as_mut().update_last(|row| {
+                        if !text.is_empty() {
+                            row.text = text;
+                        }
+                        row.streaming = false;
+                    });
+                } else if !text.is_empty() {
+                    conv.as_mut().push(Row {
+                        kind: "assistant".into(),
+                        text,
+                        streaming: false,
+                    });
+                }
+                if status != "complete" {
+                    conv.as_mut().notice(format!("The turn ended: {status}."));
+                }
+                if let Some(warning) = warning {
+                    conv.as_mut().notice(warning);
+                }
+                conv.set_busy(false);
+            });
+        }
+        "session.info" => {
+            if let Some(mode) = payload["approval_mode"].as_str().map(str::to_owned) {
+                post(thread, move |conv| {
+                    conv.set_approval_mode(QString::from(mode.as_str()))
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_keeps_user_and_assistant_text_only() {
+        let rows = snapshot_rows(&json!({"messages": [
+            {"role": "system", "content": "hidden"},
+            {"role": "user", "content": "hello"},
+            {"role": "tool", "content": "x"},
+            {"role": "assistant", "content": [{"type": "text", "text": "hi"}, {"type": "text", "text": "!"}]},
+            {"role": "assistant", "content": ""}
+        ]}));
+        let shown: Vec<_> = rows
+            .iter()
+            .map(|r| (r.kind.as_str(), r.text.as_str()))
+            .collect();
+        assert_eq!(shown, [("user", "hello"), ("assistant", "hi!")]);
+    }
+
+    #[test]
+    fn approval_text_prefers_the_description() {
+        assert_eq!(
+            approval_text(&json!({"description": "Delete a folder", "command": "rm"})),
+            "Delete a folder"
+        );
+        assert_eq!(approval_text(&json!({})), "The agent asks to run a tool.");
+    }
+}

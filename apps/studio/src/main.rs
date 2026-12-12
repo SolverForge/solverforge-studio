@@ -1,4 +1,5 @@
 pub mod bridge;
+pub mod conversation;
 pub mod fonts;
 pub mod native;
 

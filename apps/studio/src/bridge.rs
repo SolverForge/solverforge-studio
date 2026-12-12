@@ -21,6 +21,8 @@ pub mod qobject {
         #[qproperty(QString, project_path, cxx_name = "projectPath")]
         #[qproperty(QString, project_name, cxx_name = "projectName")]
         #[qproperty(QString, project_revision, cxx_name = "projectRevision")]
+        #[qproperty(QString, project_id, cxx_name = "projectId")]
+        #[qproperty(QString, data_dir, cxx_name = "dataDir")]
         #[qproperty(i32, project_files, cxx_name = "projectFiles")]
         #[qproperty(QString, font_choice, cxx_name = "fontChoice")]
         #[qproperty(QString, body_family, cxx_name = "bodyFamily")]
@@ -71,14 +73,18 @@ pub struct AppControllerRust {
     body_family: QString,
     mono_family: QString,
     font_families: QStringList,
-    data_dir: Option<PathBuf>,
+    project_id: QString,
+    data_dir: QString,
+    data_path: Option<PathBuf>,
 }
 
 impl qobject::AppController {
     pub fn initialize(mut self: Pin<&mut Self>) {
         let (data_dir, project) = launcher_options();
         let faces = crate::fonts::Faces::new(crate::fonts::saved_family(&data_dir));
-        self.as_mut().rust_mut().data_dir = Some(data_dir);
+        self.as_mut()
+            .set_data_dir(QString::from(data_dir.to_string_lossy().as_ref()));
+        self.as_mut().rust_mut().data_path = Some(data_dir);
         self.as_mut().show_faces(faces);
         self.as_mut()
             .set_mono_family(QString::from(crate::fonts::MONO));
@@ -99,7 +105,7 @@ impl qobject::AppController {
     }
 
     pub fn choose_font(self: Pin<&mut Self>, family: &QString) {
-        let Some(data) = self.data_dir.as_deref() else {
+        let Some(data) = self.data_path.as_deref() else {
             return;
         };
         match crate::fonts::choose(data, &family.to_string()) {
@@ -121,7 +127,7 @@ impl qobject::AppController {
     }
 
     fn load(mut self: Pin<&mut Self>, path: Option<PathBuf>) {
-        let Some(data) = self.data_dir.as_deref().map(std::path::Path::to_path_buf) else {
+        let Some(data) = self.data_path.as_deref().map(std::path::Path::to_path_buf) else {
             return;
         };
         let generation = self.generation + 1;
@@ -142,6 +148,9 @@ impl qobject::AppController {
                         ));
                         app.as_mut().set_project_path(QString::from(
                             reply["project"]["path"].as_str().unwrap_or_default(),
+                        ));
+                        app.as_mut().set_project_id(QString::from(
+                            reply["project"]["id"].as_str().unwrap_or_default(),
                         ));
                         app.as_mut().set_project_revision(QString::from(
                             reply["revision"]["id"].as_str().unwrap_or_default(),
