@@ -1,0 +1,11 @@
+[package]
+name = "studio-validation"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+studio-project = { path = "../project" }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+worker-highs = { path = "../../workers/highs" }

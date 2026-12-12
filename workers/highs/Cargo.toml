@@ -1,0 +1,11 @@
+[package]
+name = "worker-highs"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+# none: link config is declared directly
+
+[dependencies]
+thiserror = { workspace = true }
