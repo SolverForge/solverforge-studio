@@ -79,6 +79,10 @@ jobs:
             # Qt 6.9.1's qyieldcpu.h calls __yield without <arm_acle.h>;
             # current Apple clang refuses the implicit declaration.
             export CXXFLAGS="-include arm_acle.h"
+            # Qt 6.9.1's .prl files still name the AGL framework, which the
+            # macOS 26 SDK no longer ships and nothing in Qt 6 calls.
+            find "$("$QMAKE" -query QT_INSTALL_LIBS)" -name '*.prl' \
+              -exec perl -pi -e 's/\s*-framework AGL\b//g' {} +
           fi
           exe=""; [[ $RUNNER_OS == Windows ]] && exe=.exe
           # The vendored engine builds in its own workspace, outside its tree.
