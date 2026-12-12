@@ -652,6 +652,7 @@ dependencies = [
  "cxx-qt",
  "cxx-qt-build",
  "cxx-qt-lib",
+ "studio-service",
 ]
 
 [[package]]
@@ -673,6 +674,7 @@ dependencies = [
 name = "studio-service"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",

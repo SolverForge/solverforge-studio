@@ -14,3 +14,4 @@ sha2 = "0.10"
 thiserror = "2"
 rusqlite = { version = "0.37", features = ["bundled"] }
 rand = "0.9"
+libc = "0.2"

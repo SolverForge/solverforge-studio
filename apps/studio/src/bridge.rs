@@ -85,8 +85,8 @@ impl qobject::AppController {
     }
 
     pub fn connect_backend(mut self: Pin<&mut Self>) {
-        self.as_mut()
-            .set_backend_state(QString::from("not connected"));
+        let state = studio_service::client::ensure_connected();
+        self.as_mut().set_backend_state(QString::from(state));
     }
 
     pub fn try_dispatch(mut self: Pin<&mut Self>) {
