@@ -122,9 +122,9 @@ Item {
         Layout.fillWidth: true
         implicitHeight: 52
         color: selected ? Theme.raised : hover.hovered ? Theme.hover : "transparent"
-        border.color: selected ? Theme.mint : "transparent"
-        radius: Theme.radius
         Accessible.role: Accessible.Button
+        Rectangle { width: 2; height: parent.height; color: Theme.mint; visible: row2.selected }
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.separator }
         Accessible.name: titleText.text
         HoverHandler { id: hover }
         TapHandler { onTapped: row2.clicked() }
@@ -146,257 +146,340 @@ Item {
     function count(n: int, one: string, many: string): string { return n + " " + (n === 1 ? one : many) }
     function seconds(ms: var): string { return ms === null || ms === undefined ? "" : (ms / 1000).toFixed(1) + " s" }
 
-    RowLayout {
+    component Crumb: Text {
+        id: crumb
+        signal clicked
+        property bool current
+        color: current ? Theme.text : crumbHover.hovered ? Theme.mint : Theme.muted
+        font.pixelSize: Theme.sizeUi
+        textFormat: Text.PlainText
+        Accessible.role: current ? Accessible.StaticText : Accessible.Link
+        Accessible.name: text
+        HoverHandler { id: crumbHover; enabled: !crumb.current; cursorShape: Qt.PointingHandCursor }
+        TapHandler { enabled: !crumb.current; onTapped: crumb.clicked() }
+    }
+    component Cell: Text {
+        Layout.preferredWidth: 140
+        color: Theme.muted
+        font.pixelSize: Theme.sizeUi
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+    }
+
+    ColumnLayout {
         anchors.fill: parent
         spacing: 0
 
-        // Models.
-        ColumnLayout {
-            Layout.fillHeight: true
-            Layout.preferredWidth: 240
-            Layout.margins: Theme.space(4)
-            spacing: Theme.space(1)
-            Heading { text: qsTr("Models") }
+        // Where the view is: Models › a model › a run.
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 44
+            Layout.leftMargin: Theme.space(6)
+            Layout.rightMargin: Theme.space(6)
+            spacing: Theme.space(2)
+            Crumb {
+                text: qsTr("Models")
+                current: view.modelId === ""
+                onClicked: {
+                    view.modelId = ""
+                    view.call("models", "workbench.models", {})
+                }
+            }
+            Meta { text: "›"; visible: view.modelId !== "" }
+            Crumb { text: view.card?.name ?? ""; visible: view.modelId !== ""; current: view.runId === ""; onClicked: { view.runId = ""; view.run = null } }
+            Meta { text: "›"; visible: view.runId !== "" }
+            Crumb { text: view.run ? (view.run.label ?? qsTr("Run of %1").arg(view.run.created_at)) : ""; visible: view.runId !== ""; current: true }
+            Item { Layout.fillWidth: true }
             Meta {
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                elide: Text.ElideNone
                 text: view.status ? qsTr("Engine %1  ·  %2 solving  ·  %3 queued  ·  %4")
                                     .arg(view.status.engine.version).arg(view.status.solving)
                                     .arg(view.status.queued).arg(view.count(view.status.parallel_solves, qsTr("slot"), qsTr("slots"))) : ""
             }
+        }
+        Rule {}
+
+        // The catalog: every model in one table.
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.leftMargin: Theme.space(6)
+            Layout.rightMargin: Theme.space(6)
+            visible: view.modelId === ""
+            spacing: 0
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 36
+                spacing: Theme.space(4)
+                Meta { Layout.fillWidth: true; leftPadding: Theme.space(3); text: qsTr("Model") }
+                Meta { Layout.preferredWidth: 220; text: qsTr("Constraints  hard / medium / soft") }
+                Meta { Layout.preferredWidth: 80; text: qsTr("Datasets") }
+                Meta { Layout.preferredWidth: 240; text: qsTr("Latest solve") }
+            }
+            Rule {}
             Repeater {
                 model: view.models
-                delegate: Row2 {
+                delegate: Rectangle {
+                    id: modelRow
                     required property var modelData
-                    selected: view.modelId === modelData.id
-                    title: modelData.name
-                    detail: view.count(modelData.constraints.length, qsTr("constraint"), qsTr("constraints"))
-                            + "  ·  " + view.count(modelData.datasets, qsTr("dataset"), qsTr("datasets"))
-                    onClicked: view.openModel(modelData.id)
+                    Layout.fillWidth: true
+                    implicitHeight: 52
+                    color: rowHover.hovered ? Theme.hover : "transparent"
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.name
+                    HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: view.openModel(modelRow.modelData.id) }
+                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.separator }
+                    RowLayout {
+                        anchors.fill: parent
+                        spacing: Theme.space(4)
+                        Column {
+                            Layout.fillWidth: true
+                            leftPadding: Theme.space(3)
+                            spacing: 2
+                            Text { width: parent.width - Theme.space(3); color: Theme.text; font.pixelSize: Theme.sizeUi; elide: Text.ElideRight; textFormat: Text.PlainText; text: modelRow.modelData.name }
+                            Text { width: parent.width - Theme.space(3); color: Theme.faint; font.pixelSize: Theme.sizeMeta; elide: Text.ElideRight; textFormat: Text.PlainText; text: modelRow.modelData.summary ?? "" }
+                        }
+                        Cell {
+                            Layout.preferredWidth: 220
+                            font.family: view.app.monoFamily
+                            text: modelRow.modelData.constraints + "   " + modelRow.modelData.levels.hard + " / "
+                                  + modelRow.modelData.levels.medium + " / " + modelRow.modelData.levels.soft
+                        }
+                        Cell { Layout.preferredWidth: 80; text: modelRow.modelData.datasets }
+                        Cell {
+                            Layout.preferredWidth: 240
+                            font.family: view.app.monoFamily
+                            text: modelRow.modelData.latest_run?.score ?? "—"
+                        }
+                    }
                 }
             }
             Item { Layout.fillHeight: true }
         }
-        Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.separator }
 
-        // Model, datasets and runs.
-        ScrollView {
+        RowLayout {
+            Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.preferredWidth: 380
-            contentWidth: availableWidth
-            clip: true
-            ColumnLayout {
-                width: parent.width
-                spacing: Theme.space(2)
-                Item { Layout.preferredHeight: Theme.space(2) }
-                Caption {
-                    Layout.margins: Theme.space(4)
-                    visible: !view.card
-                    text: view.modelId === "" ? qsTr("Choose a model.") : qsTr("Describing the model…")
-                }
+            visible: view.modelId !== ""
+            spacing: 0
+
+            // Model, datasets and runs.
+            ScrollView {
+                Layout.fillHeight: true
+                Layout.preferredWidth: 380
+                contentWidth: availableWidth
+                clip: true
                 ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.leftMargin: Theme.space(4)
-                    Layout.rightMargin: Theme.space(4)
-                    visible: !!view.card
+                    width: parent.width
                     spacing: Theme.space(2)
-                    Heading { Layout.fillWidth: true; text: view.card?.name ?? "" }
-                    Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; text: view.card?.summary ?? "" }
-                    Meta { text: qsTr("Datasets") }
-                    Repeater {
-                        model: view.card?.datasets ?? []
-                        delegate: Row2 {
-                            required property var modelData
-                            selected: view.datasetId === modelData.id
-                            title: modelData.name
-                            detail: modelData.id
-                            onClicked: view.openDataset(modelData.id)
-                        }
+                    Item { Layout.preferredHeight: Theme.space(2) }
+                    Caption {
+                        Layout.margins: Theme.space(4)
+                        visible: !view.card
+                        text: view.modelId === "" ? qsTr("Choose a model.") : qsTr("Describing the model…")
                     }
-                    // Road access is disclosed before anything is fetched.
-                    Rectangle {
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        implicitHeight: disclosure.implicitHeight + Theme.space(6)
-                        visible: view.roads?.needs_permission === true
-                        color: Theme.surface
-                        border.color: Theme.amber
-                        radius: Theme.radius
-                        ColumnLayout {
-                            id: disclosure
-                            anchors.fill: parent
-                            anchors.margins: Theme.space(3)
-                            spacing: Theme.space(1)
-                            Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.amber; text: qsTr("This dataset travels on roads not yet on this computer.") }
-                            Meta {
-                                Layout.fillWidth: true
-                                wrapMode: Text.WrapAnywhere
-                                elide: Text.ElideNone
-                                text: view.roads?.source?.kind === "demo"
-                                      ? qsTr("Download %1 MB from %2\nArea %3\nsha256 %4")
-                                        .arg(((view.roads.source.bytes ?? 0) / 1e6).toFixed(1)).arg(view.roads.source.url)
-                                        .arg((view.roads.source.bbox ?? []).join(", ")).arg(view.roads.source.sha256)
-                                      : qsTr("Fetch %1 from %2").arg(view.roads?.source?.area ?? "").arg(view.roads?.source?.url ?? "")
+                        Layout.leftMargin: Theme.space(4)
+                        Layout.rightMargin: Theme.space(4)
+                        visible: !!view.card
+                        spacing: Theme.space(2)
+                        Heading { Layout.fillWidth: true; text: view.card?.name ?? "" }
+                        Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; text: view.card?.summary ?? "" }
+                        Meta { text: qsTr("Datasets") }
+                        Repeater {
+                            model: view.card?.datasets ?? []
+                            delegate: Row2 {
+                                required property var modelData
+                                selected: view.datasetId === modelData.id
+                                title: modelData.name
+                                detail: modelData.id
+                                onClicked: view.openDataset(modelData.id)
                             }
-                            Meta { text: view.roads?.attribution ?? "" }
+                        }
+                        // Road access is disclosed before anything is fetched.
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: disclosure.implicitHeight + Theme.space(6)
+                            visible: view.roads?.needs_permission === true
+                            color: Theme.surface
+                            border.color: Theme.amber
+                            ColumnLayout {
+                                id: disclosure
+                                anchors.fill: parent
+                                anchors.margins: Theme.space(3)
+                                spacing: Theme.space(1)
+                                Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.amber; text: qsTr("This dataset travels on roads not yet on this computer.") }
+                                Meta {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WrapAnywhere
+                                    elide: Text.ElideNone
+                                    text: view.roads?.source?.kind === "demo"
+                                          ? qsTr("Download %1 MB from %2\nArea %3\nsha256 %4")
+                                            .arg(((view.roads.source.bytes ?? 0) / 1e6).toFixed(1)).arg(view.roads.source.url)
+                                            .arg((view.roads.source.bbox ?? []).join(", ")).arg(view.roads.source.sha256)
+                                          : qsTr("Fetch %1 from %2").arg(view.roads?.source?.area ?? "").arg(view.roads?.source?.url ?? "")
+                                }
+                                Meta { text: view.roads?.attribution ?? "" }
+                                StudioButton {
+                                    text: qsTr("Allow download")
+                                    onClicked: view.call("roads", "workbench.roads_allow", {dataset: view.datasetId})
+                                }
+                            }
+                        }
+                        RowLayout {
+                            visible: view.datasetId !== ""
                             StudioButton {
-                                text: qsTr("Allow download")
-                                onClicked: view.call("roads", "workbench.roads_allow", {dataset: view.datasetId})
+                                text: qsTr("Evaluate")
+                                enabled: view.roads !== null && !view.roads.needs_permission
+                                onClicked: view.start(false)
+                            }
+                            StudioButton {
+                                kind: "primary"
+                                text: qsTr("Solve")
+                                enabled: view.roads !== null && !view.roads.needs_permission
+                                onClicked: view.start(true)
                             }
                         }
-                    }
-                    RowLayout {
-                        visible: view.datasetId !== ""
-                        StudioButton {
-                            text: qsTr("Evaluate")
-                            enabled: view.roads !== null && !view.roads.needs_permission
-                            onClicked: view.start(false)
+                        Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.coral; text: view.notice; visible: view.notice !== "" }
+                        Rule {}
+                        Meta { text: qsTr("Runs") }
+                        Caption { visible: view.runs.length === 0; text: qsTr("No runs yet.") }
+                        Repeater {
+                            model: view.runs
+                            delegate: Row2 {
+                                required property var modelData
+                                selected: view.runId === modelData.id
+                                tone: view.tone(modelData.status)
+                                title: (modelData.label || modelData.kind) + "  ·  " + modelData.status
+                                detail: (modelData.score ?? "") + (modelData.elapsed_ms ? "  ·  " + view.seconds(modelData.elapsed_ms) : "")
+                                onClicked: view.openRun(modelData.id)
+                            }
                         }
-                        StudioButton {
-                            kind: "primary"
-                            text: qsTr("Solve")
-                            enabled: view.roads !== null && !view.roads.needs_permission
-                            onClicked: view.start(true)
-                        }
+                        Item { Layout.preferredHeight: Theme.space(4) }
                     }
-                    Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.coral; text: view.notice; visible: view.notice !== "" }
-                    Rule {}
-                    Meta { text: qsTr("Runs") }
-                    Caption { visible: view.runs.length === 0; text: qsTr("No runs yet.") }
-                    Repeater {
-                        model: view.runs
-                        delegate: Row2 {
-                            required property var modelData
-                            selected: view.runId === modelData.id
-                            tone: view.tone(modelData.status)
-                            title: (modelData.label || modelData.kind) + "  ·  " + modelData.status
-                            detail: (modelData.score ?? "") + (modelData.elapsed_ms ? "  ·  " + view.seconds(modelData.elapsed_ms) : "")
-                            onClicked: view.openRun(modelData.id)
-                        }
-                    }
-                    Item { Layout.preferredHeight: Theme.space(4) }
                 }
             }
-        }
-        Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.separator }
+            Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.separator }
 
-        // The selected run.
-        ScrollView {
-            Layout.fillHeight: true
-            Layout.fillWidth: true
-            contentWidth: availableWidth
-            clip: true
-            ColumnLayout {
-                width: parent.width
-                spacing: Theme.space(3)
-                Item { Layout.preferredHeight: Theme.space(1) }
-                Caption { Layout.margins: Theme.space(4); visible: !view.run; text: qsTr("Choose or start a run.") }
+            // The selected run.
+            ScrollView {
+                Layout.fillHeight: true
+                Layout.fillWidth: true
+                contentWidth: availableWidth
+                clip: true
                 ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.leftMargin: Theme.space(6)
-                    Layout.rightMargin: Theme.space(6)
-                    visible: !!view.run
+                    width: parent.width
                     spacing: Theme.space(3)
-                    RowLayout {
+                    Item { Layout.preferredHeight: Theme.space(1) }
+                    Caption { Layout.margins: Theme.space(4); visible: !view.run; text: qsTr("Choose or start a run.") }
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        Heading { text: view.run ? (view.run.kind === "solve" ? qsTr("Solve") : qsTr("Evaluate")) : "" }
-                        Text { color: view.tone(view.run?.status ?? ""); font.pixelSize: Theme.sizeUi; text: view.run?.status ?? "" }
-                        Item { Layout.fillWidth: true }
-                        StudioButton {
-                            visible: view.run?.status === "queued" || view.run?.status === "solving"
-                            text: qsTr("Cancel")
-                            onClicked: view.call("changed", "workbench.cancel", {run: view.runId})
-                        }
-                        StudioButton {
-                            visible: !!view.run?.plan_digest && view.run?.status !== "solving"
-                            text: qsTr("Export plan…")
-                            onClicked: exportDialog.open()
-                        }
-                    }
-                    RowLayout {
-                        spacing: Theme.space(2)
-                        TextField {
-                            id: label
-                            Layout.preferredWidth: 280
-                            placeholderText: qsTr("Name this run")
-                            text: view.run?.label ?? ""
-                            Accessible.name: qsTr("Run name")
-                            onAccepted: view.call("changed", "workbench.run_update", {run: view.runId, label: text})
-                        }
-                        StudioButton { text: qsTr("Rename"); onClicked: view.call("changed", "workbench.run_update", {run: view.runId, label: label.text}) }
-                    }
-                    GridLayout {
-                        columns: 2
-                        columnSpacing: Theme.space(6)
-                        rowSpacing: Theme.space(1)
-                        Meta { text: qsTr("Score") }
-                        Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.score ?? "—" }
-                        Meta { text: qsTr("Starting score") }
-                        Text { color: Theme.muted; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.initial_score ?? "—" }
-                        Meta { text: qsTr("Feasible") }
-                        Caption { text: view.run?.feasible === true ? qsTr("yes") : view.run?.feasible === false ? qsTr("no") : "—" }
-                        Meta { text: qsTr("Elapsed") }
-                        Caption { text: view.seconds(view.run?.elapsed_ms) || "—" }
-                        Meta { text: qsTr("Previous solve") }
-                        Caption { text: view.run?.previous ? view.run.previous.score : "—" }
-                        Meta { text: qsTr("Reason"); visible: !!view.run?.error }
-                        Caption { visible: !!view.run?.error; color: Theme.coral; Layout.maximumWidth: 520; wrapMode: Text.WordWrap; elide: Text.ElideNone; text: view.run?.error ? view.run.error.code + ": " + view.run.error.message : "" }
-                    }
-                    // Score history: one point per engine report.
-                    Canvas {
-                        id: chart
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 140
-                        visible: (view.run?.points?.length ?? 0) > 1
-                        Accessible.name: qsTr("Score history, %1 points").arg(view.run?.points?.length ?? 0)
-                        property var points: view.run?.points ?? []
-                        onPointsChanged: requestPaint()
-                        // The lowest score level that changes is the one drawn.
-                        function level(points: var): var {
-                            const parts = points.map(p => p.score.split("/").map(s => parseFloat(s)))
-                            for (let i = 0; i < (parts[0]?.length ?? 0); i++) {
-                                if (parts.some(p => p[i] !== parts[0][i]))
-                                    return parts.map(p => p[i])
-                            }
-                            return parts.map(p => p[p.length - 1])
-                        }
-                        onPaint: {
-                            const ctx = getContext("2d")
-                            ctx.reset()
-                            if (points.length < 2)
-                                return
-                            const ys = level(points)
-                            const xs = points.map(p => p.elapsed_ms)
-                            const x0 = Math.min(...xs)
-                            const x1 = Math.max(...xs)
-                            const y0 = Math.min(...ys)
-                            const y1 = Math.max(...ys)
-                            ctx.strokeStyle = Theme.separator
-                            ctx.strokeRect(0.5, 0.5, width - 1, height - 1)
-                            ctx.strokeStyle = Theme.mint
-                            ctx.lineWidth = 2
-                            ctx.beginPath()
-                            points.forEach((p, i) => {
-                                const x = 4 + (width - 8) * (xs[i] - x0) / Math.max(1, x1 - x0)
-                                const y = height - 4 - (height - 8) * (y1 === y0 ? 0.5 : (ys[i] - y0) / (y1 - y0))
-                                i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)
-                            })
-                            ctx.stroke()
-                        }
-                    }
-                    Rule {}
-                    Meta { text: qsTr("What the plan costs") }
-                    Repeater {
-                        model: (view.run?.analysis ?? []).filter(c => c.score && !/^(-?0(\.0)?[a-z]*\/?)+$/.test(c.score))
-                        delegate: RowLayout {
-                            id: cost
-                            required property var modelData
+                        Layout.leftMargin: Theme.space(6)
+                        Layout.rightMargin: Theme.space(6)
+                        visible: !!view.run
+                        spacing: Theme.space(3)
+                        RowLayout {
                             Layout.fillWidth: true
-                            Caption { Layout.fillWidth: true; text: cost.modelData.name }
-                            Text { color: Theme.muted; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeMeta; text: cost.modelData.score }
+                            Heading { text: view.run ? (view.run.kind === "solve" ? qsTr("Solve") : qsTr("Evaluate")) : "" }
+                            Text { color: view.tone(view.run?.status ?? ""); font.pixelSize: Theme.sizeUi; text: view.run?.status ?? "" }
+                            Item { Layout.fillWidth: true }
+                            StudioButton {
+                                visible: view.run?.status === "queued" || view.run?.status === "solving"
+                                text: qsTr("Cancel")
+                                onClicked: view.call("changed", "workbench.cancel", {run: view.runId})
+                            }
+                            StudioButton {
+                                visible: !!view.run?.plan_digest && view.run?.status !== "solving"
+                                text: qsTr("Export plan…")
+                                onClicked: exportDialog.open()
+                            }
                         }
+                        RowLayout {
+                            spacing: Theme.space(2)
+                            TextField {
+                                id: label
+                                Layout.preferredWidth: 280
+                                placeholderText: qsTr("Name this run")
+                                text: view.run?.label ?? ""
+                                Accessible.name: qsTr("Run name")
+                                onAccepted: view.call("changed", "workbench.run_update", {run: view.runId, label: text})
+                            }
+                            StudioButton { text: qsTr("Rename"); onClicked: view.call("changed", "workbench.run_update", {run: view.runId, label: label.text}) }
+                        }
+                        GridLayout {
+                            columns: 2
+                            columnSpacing: Theme.space(6)
+                            rowSpacing: Theme.space(1)
+                            Meta { text: qsTr("Score") }
+                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.score ?? "—" }
+                            Meta { text: qsTr("Starting score") }
+                            Text { color: Theme.muted; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.initial_score ?? "—" }
+                            Meta { text: qsTr("Feasible") }
+                            Caption { text: view.run?.feasible === true ? qsTr("yes") : view.run?.feasible === false ? qsTr("no") : "—" }
+                            Meta { text: qsTr("Elapsed") }
+                            Caption { text: view.seconds(view.run?.elapsed_ms) || "—" }
+                            Meta { text: qsTr("Previous solve") }
+                            Caption { text: view.run?.previous ? view.run.previous.score : "—" }
+                            Meta { text: qsTr("Reason"); visible: !!view.run?.error }
+                            Caption { visible: !!view.run?.error; color: Theme.coral; Layout.maximumWidth: 520; wrapMode: Text.WordWrap; elide: Text.ElideNone; text: view.run?.error ? view.run.error.code + ": " + view.run.error.message : "" }
+                        }
+                        // Score history: one point per engine report.
+                        Canvas {
+                            id: chart
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 140
+                            visible: (view.run?.points?.length ?? 0) > 1
+                            Accessible.name: qsTr("Score history, %1 points").arg(view.run?.points?.length ?? 0)
+                            property var points: view.run?.points ?? []
+                            onPointsChanged: requestPaint()
+                            // The lowest score level that changes is the one drawn.
+                            function level(points: var): var {
+                                const parts = points.map(p => p.score.split("/").map(s => parseFloat(s)))
+                                for (let i = 0; i < (parts[0]?.length ?? 0); i++) {
+                                    if (parts.some(p => p[i] !== parts[0][i]))
+                                        return parts.map(p => p[i])
+                                }
+                                return parts.map(p => p[p.length - 1])
+                            }
+                            onPaint: {
+                                const ctx = getContext("2d")
+                                ctx.reset()
+                                if (points.length < 2)
+                                    return
+                                const ys = level(points)
+                                const xs = points.map(p => p.elapsed_ms)
+                                const x0 = Math.min(...xs)
+                                const x1 = Math.max(...xs)
+                                const y0 = Math.min(...ys)
+                                const y1 = Math.max(...ys)
+                                ctx.strokeStyle = Theme.separator
+                                ctx.strokeRect(0.5, 0.5, width - 1, height - 1)
+                                ctx.strokeStyle = Theme.mint
+                                ctx.lineWidth = 2
+                                ctx.beginPath()
+                                points.forEach((p, i) => {
+                                    const x = 4 + (width - 8) * (xs[i] - x0) / Math.max(1, x1 - x0)
+                                    const y = height - 4 - (height - 8) * (y1 === y0 ? 0.5 : (ys[i] - y0) / (y1 - y0))
+                                    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)
+                                })
+                                ctx.stroke()
+                            }
+                        }
+                        Rule {}
+                        Meta { text: qsTr("What the plan costs") }
+                        Repeater {
+                            model: (view.run?.analysis ?? []).filter(c => c.score && !/^(-?0(\.0)?[a-z]*\/?)+$/.test(c.score))
+                            delegate: RowLayout {
+                                id: cost
+                                required property var modelData
+                                Layout.fillWidth: true
+                                Caption { Layout.fillWidth: true; text: cost.modelData.name }
+                                Text { color: Theme.muted; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeMeta; text: cost.modelData.score }
+                            }
+                        }
+                        Item { Layout.preferredHeight: Theme.space(4) }
                     }
-                    Item { Layout.preferredHeight: Theme.space(4) }
                 }
             }
         }
