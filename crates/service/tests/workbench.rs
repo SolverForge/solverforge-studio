@@ -192,7 +192,7 @@ fn every_stock_model_runs_the_full_matrix() {
         let run = f.call(
             "s",
             "workbench.solve",
-            json!({"dataset": dataset, "overrides": {"termination": {"seconds": 10}}}),
+            json!({"dataset": dataset, "overrides": {"solve": {"seconds": 10}}}),
         )["run"]["id"]
             .as_str()
             .unwrap()
@@ -341,6 +341,33 @@ fn compare_reads_two_runs_and_runs_filter() {
         assert_eq!(finished["status"], "completed", "{finished}");
         ids.push(run);
     }
+    // Settings are checked before any engine runs.
+    for (id, overrides, expected) in [
+        (
+            "w1",
+            json!({"weights": {"No such rule": 1}}),
+            "unknown_constraint",
+        ),
+        (
+            "w2",
+            json!({"weights": {"Preferred skill lacking": 1_000_001}}),
+            "invalid_weights",
+        ),
+        ("w3", json!({"solve": {"seconds": 0}}), "invalid_settings"),
+        (
+            "w4",
+            json!({"termination": {"seconds": 5}}),
+            "invalid_settings",
+        ),
+        ("w5", json!({"params": {"nope": 1}}), "unknown_parameter"),
+    ] {
+        let refused = f.service.dispatch(&cmd(
+            id,
+            "workbench.solve",
+            json!({"dataset": dataset, "overrides": overrides}),
+        ));
+        assert_eq!(code(&refused), expected, "{overrides}");
+    }
     let compared = f.call("c", "workbench.compare", json!({"runs": ids}));
     assert_eq!(compared["runs"].as_array().unwrap().len(), 2);
     // Different weights do not compare raw: both plans were judged again
@@ -385,7 +412,7 @@ fn cancel_keeps_the_best_plan_as_incomplete() {
     let run = f.call(
         "s",
         "workbench.solve",
-        json!({"dataset": dataset, "overrides": {"termination": {"seconds": 30}}}),
+        json!({"dataset": dataset, "overrides": {"solve": {"seconds": 30}}}),
     )["run"]["id"]
         .as_str()
         .unwrap()
@@ -411,7 +438,7 @@ fn cancel_keeps_the_best_plan_as_incomplete() {
     let next = f.call(
         "s2",
         "workbench.solve",
-        json!({"dataset": dataset, "overrides": {"termination": {"seconds": 3}}}),
+        json!({"dataset": dataset, "overrides": {"solve": {"seconds": 3}}}),
     )["run"]["id"]
         .as_str()
         .unwrap()
@@ -499,7 +526,7 @@ fn queued_solves_start_by_priority_within_the_parallel_limit() {
         ));
         assert_eq!(code(&refused), "invalid_priority", "{priority}");
     }
-    let long = json!({"termination": {"seconds": 60}});
+    let long = json!({"solve": {"seconds": 60}});
     let solve = |f: &mut Fixture, id: &str, priority: i64| -> String {
         f.call(
             id,

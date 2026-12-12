@@ -4,6 +4,8 @@
 //! state the S04 operations answer from. Engine semantics are upstream's;
 //! nothing here reformulates a model or re-scores a plan (PLAN §3).
 
+mod settings;
+
 use crate::dispatch::{Command, Service, ServiceError, now};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Map, Value, json};
@@ -258,9 +260,10 @@ fn ensure_demo_datasets(service: &mut Service, model: &str) -> Result<(), Servic
     }
     // The model's Standard profile: read-only, model defaults.
     service.conn.execute(
-        "INSERT OR IGNORE INTO wb_profiles (model, name, settings, readonly, revision, created_at)
-         VALUES (?1, 'Standard', '{}', 1, 1, ?2)",
-        params![model, now()],
+        "INSERT INTO wb_profiles (model, name, settings, readonly, revision, created_at)
+         VALUES (?1, 'Standard', ?2, 1, 1, ?3)
+         ON CONFLICT(model, name) DO UPDATE SET settings=excluded.settings WHERE readonly=1",
+        params![model, settings::standard().to_string(), now()],
     )?;
     let exe = engine_path().ok_or_else(engine_missing)?;
     let now_ts = now();
@@ -704,6 +707,8 @@ impl RunWork {
         let plan: Value = serde_json::from_slice(&bytes)
             .map_err(|e| ServiceError::new("storage", format!("artifact {digest}: {e}")))?;
         let solving = kind == "solve";
+        let mut plan = plan;
+        settings::with_params(&mut plan, &config["params"]);
         let mut request = json!({
             "command": kind,
             "model": model,
@@ -711,9 +716,7 @@ impl RunWork {
             "weights": config["weights"],
             "max_matches": 100,
         });
-        if solving && config["solve"].is_object() {
-            request["termination"] = config["solve"].clone();
-        }
+        settings::apply_solve(&mut request, &config["solve"], solving);
         let roads = config["roads"]["cache_dir"]
             .as_str()
             .map(|cache| (PathBuf::from(cache), demo));
@@ -1116,18 +1119,6 @@ fn value_in(run: &Value, field: &str, key: &str, wanted: &Value, value: &str) ->
         .map_or(Value::Null, |item| item[value].clone())
 }
 
-/// Effective weights, later layers winning (PLAN §5.3: profile, one-off
-/// overrides, then the dataset's own settings).
-fn merged_weights(layers: [Option<&Value>; 3]) -> Map<String, Value> {
-    let mut weights = Map::new();
-    for layer in layers.into_iter().flatten() {
-        if let Some(layer) = layer["weights"].as_object() {
-            weights.extend(layer.iter().map(|(k, v)| (k.clone(), v.clone())));
-        }
-    }
-    weights
-}
-
 impl Service {
     fn wb_dataset(
         &self,
@@ -1260,28 +1251,37 @@ impl Service {
         profile: &str,
         priority: i64,
     ) -> Result<Value, ServiceError> {
-        let (model, _demo, settings, _digest) = self.wb_dataset(dataset)?;
-        let travels = described(self, &model)?["roads"] == true;
+        let (model, _demo, own, _digest) = self.wb_dataset(dataset)?;
+        let overrides = settings::check(overrides)?;
+        let described = described(self, &model)?;
+        let travels = described["roads"] == true;
         let profile = if profile.is_empty() {
             "Standard"
         } else {
             profile
         };
         let profile_settings = profile_settings(self, &model, profile)?;
-        let weights = Value::Object(merged_weights([
+        let parent: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT p.settings FROM wb_datasets d JOIN wb_datasets p ON p.id = d.parent
+                 WHERE d.id=?1",
+                params![dataset],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let parent = parent.and_then(|p| serde_json::from_str::<Value>(&p).ok());
+        // Model defaults < parent dataset < profile < overrides < the
+        // dataset's own settings.
+        let mut config = settings::merge(&[
+            Some(&settings::standard()),
+            parent.as_ref(),
             Some(&profile_settings),
-            overrides,
-            Some(&settings),
-        ]));
-        let mut config = json!({"weights": weights});
-        if solving {
-            let termination = settings
-                .get("termination")
-                .or_else(|| overrides.and_then(|o| o.get("termination")));
-            if let Some(termination) = termination {
-                config["solve"] = termination.clone();
-            }
-        }
+            Some(&overrides),
+            Some(&own),
+        ]);
+        settings::check_weight_names(&described, &config["weights"])?;
+        settings::check_params(&described, &config["params"])?;
         if travels {
             let cache = self
                 .roads_cache()
@@ -1306,7 +1306,7 @@ impl Service {
                 if solving { "solve" } else { "evaluate" },
                 profile,
                 config.to_string(),
-                overrides.cloned().unwrap_or_else(|| json!({})).to_string(),
+                overrides.to_string(),
                 priority,
                 if solving { "queued" } else { "solving" },
                 now()
