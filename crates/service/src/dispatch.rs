@@ -69,8 +69,8 @@ pub struct Service {
     /// for a pinned engine) and the solve queue.
     pub(crate) wb_describes: std::sync::Mutex<std::collections::HashMap<String, serde_json::Value>>,
     pub(crate) queue: std::sync::Arc<crate::workbench::Queue>,
-    /// Workbench runs a command started, launched once it commits.
-    pub(crate) wb_pending: Vec<String>,
+    /// Set when a command queued Workbench solves: the queue is kicked
+    /// once it commits.
     pub(crate) wb_kick: Option<std::path::PathBuf>,
 }
 
@@ -87,7 +87,6 @@ impl Service {
             graphs: std::collections::HashMap::new(),
             wb_describes: std::sync::Mutex::new(std::collections::HashMap::new()),
             queue: crate::workbench::Queue::new(0),
-            wb_pending: Vec::new(),
             wb_kick: None,
         })
     }

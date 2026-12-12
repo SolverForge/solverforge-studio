@@ -335,10 +335,11 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
     service
         .conn
         .query_row(
-            "SELECT id, dataset, model, kind, status, priority, profile, label, plan_digest,
-                    initial_score, score, feasible, config, overrides, telemetry, analysis,
-                    kpis, issues, error, created_at, started_at, finished_at
-             FROM wb_runs WHERE id = ?1",
+            "SELECT r.id, r.dataset, r.model, r.kind, r.status, r.priority, r.profile, r.label,
+                    r.plan_digest, r.initial_score, r.score, r.feasible, r.config, r.overrides,
+                    r.telemetry, r.analysis, r.kpis, r.issues, r.error, r.created_at,
+                    r.started_at, r.finished_at, d.name
+             FROM wb_runs r LEFT JOIN wb_datasets d ON d.id = r.dataset WHERE r.id = ?1",
             params![id],
             |r| {
                 Ok(json!({
@@ -349,7 +350,8 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
                     "status": r.get::<_, String>(4)?,
                     "priority": r.get::<_, i64>(5)?,
                     "profile": r.get::<_, String>(6)?,
-                    "label": r.get::<_, String>(7)?,
+                    // An unnamed run is named by its time.
+                    "label": Some(r.get::<_, String>(7)?).filter(|l| !l.is_empty()),
                     "plan_digest": r.get::<_, Option<String>>(8)?,
                     "initial_score": r.get::<_, Option<String>>(9)?,
                     "score": r.get::<_, Option<String>>(10)?,
@@ -364,6 +366,7 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
                     "created_at": r.get::<_, String>(19)?,
                     "started_at": r.get::<_, Option<String>>(20)?,
                     "finished_at": r.get::<_, Option<String>>(21)?,
+                    "dataset_name": r.get::<_, Option<String>>(22)?,
                 }))
             },
         )
@@ -383,6 +386,7 @@ fn run_brief(record: &Value) -> Value {
         "status",
         "priority",
         "profile",
+        "dataset_name",
         "label",
         "initial_score",
         "score",
@@ -402,6 +406,7 @@ fn run_brief(record: &Value) -> Value {
         "seconds".into(),
         record["config"]["solve"]["seconds"].clone(),
     );
+    brief.insert("profile_name".into(), record["profile"].clone());
     Value::Object(brief)
 }
 
@@ -448,6 +453,21 @@ fn previous_run(service: &Service, run: &Value) -> Result<Value, ServiceError> {
         kpis => kpis.clone(),
     };
     Ok(previous)
+}
+
+/// The model's newest finished solve, for its card.
+fn latest_solve(service: &Service, model: &str) -> Result<Value, ServiceError> {
+    let id: Option<String> = service
+        .conn
+        .query_row(
+            "SELECT id FROM wb_runs WHERE model=?1 AND kind='solve'
+               AND status IN ('completed','incomplete')
+             ORDER BY rowid DESC LIMIT 1",
+            params![model],
+            |r| r.get(0),
+        )
+        .optional()?;
+    id.map_or(Ok(Value::Null), |id| brief(service, &id))
 }
 
 /// One run in full: its brief, settings, history, analysis (each
@@ -765,22 +785,14 @@ impl RunWork {
     }
 }
 
-struct RunStore {
-    conn: rusqlite::Connection,
-    artifacts: crate::artifact::ArtifactStore,
+/// Where a run records itself: a worker's own connection, or the
+/// service's when an evaluate answers within its command.
+struct RunStore<'a> {
+    conn: &'a rusqlite::Connection,
+    artifacts: &'a crate::artifact::ArtifactStore,
 }
 
-impl RunStore {
-    fn open(db_path: &Path) -> Option<Self> {
-        Some(Self {
-            conn: crate::store::open(db_path).ok()?,
-            artifacts: crate::artifact::ArtifactStore::open(
-                db_path.parent().unwrap_or(Path::new(".")).join("artifacts"),
-            )
-            .ok()?,
-        })
-    }
-
+impl RunStore<'_> {
     fn put_plan(&self, plan: &Value) -> Option<String> {
         let bytes = serde_json::to_vec(plan).ok()?;
         let sha = self.artifacts.put(&bytes).ok()?;
@@ -831,17 +843,18 @@ const PLAN_WRITE_INTERVAL: Duration = Duration::from_secs(2);
 /// connection (WAL keeps readers live); it never touches the service
 /// mutex. When the run ends the worker drops the run's job.
 fn run_worker(queue: Arc<Queue>, db_path: PathBuf, run_id: String) {
-    if let Some(store) = RunStore::open(&db_path) {
+    let conn = crate::store::open(&db_path).ok();
+    let artifacts = crate::artifact::ArtifactStore::open(
+        db_path.parent().unwrap_or(Path::new(".")).join("artifacts"),
+    )
+    .ok();
+    if let (Some(conn), Some(artifacts)) = (&conn, &artifacts) {
+        let store = RunStore { conn, artifacts };
         let _ = store.conn.execute(
             "UPDATE wb_runs SET started_at=?1 WHERE id=?2",
             params![now(), run_id],
         );
-        let outcome = RunWork::load(&store, &run_id)
-            .map_err(|e| ("failed", e))
-            .and_then(|mut work| drive_run(&mut work, &store, &queue));
-        if let Err((status, error)) = outcome {
-            store.fail(&run_id, status, &error);
-        }
+        run_now(&store, &run_id, &queue);
     }
     queue.jobs.lock().unwrap().remove(&run_id);
     kick(&queue, &db_path);
@@ -884,6 +897,16 @@ fn kick(queue: &Arc<Queue>, db_path: &Path) {
             .insert(run_id.clone(), Job::default());
         let (queue, db_path) = (Arc::clone(queue), db_path.to_path_buf());
         std::thread::spawn(move || run_worker(queue, db_path, run_id));
+    }
+}
+
+/// Drives one run to its end on `store`, recording any failure.
+fn run_now(store: &RunStore, run_id: &str, queue: &Queue) {
+    let outcome = RunWork::load(store, run_id)
+        .map_err(|e| ("failed", e))
+        .and_then(|mut work| drive_run(&mut work, store, queue));
+    if let Err((status, error)) = outcome {
+        store.fail(run_id, status, &error);
     }
 }
 
@@ -1316,20 +1339,7 @@ impl Service {
                 })
             })
             .collect();
-        let mut briefs = Vec::new();
-        for run in &runs {
-            let mut brief = run_brief(run);
-            let dataset: Option<String> = self
-                .conn
-                .query_row(
-                    "SELECT name FROM wb_datasets WHERE id=?1",
-                    params![run["dataset"].as_str()],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            brief["dataset_name"] = json!(dataset);
-            briefs.push(brief);
-        }
+        let briefs: Vec<Value> = runs.iter().map(run_brief).collect();
         Ok(json!({
             "ok": true,
             "runs": briefs,
@@ -1421,39 +1431,34 @@ impl Service {
                 now()
             ],
         )?;
-        // Workers use their own connections, so they start once this
-        // command's transaction commits (`workbench_committed`).
         if !solving {
-            self.queue
-                .jobs
-                .lock()
-                .unwrap()
-                .insert(run_id.clone(), Job::default());
-            self.wb_pending.push(run_id.clone());
+            // An evaluate answers within its command, as upstream's does:
+            // the run comes back scored, or with the reason it was not.
+            self.conn.execute(
+                "UPDATE wb_runs SET started_at=?1 WHERE id=?2",
+                params![now(), run_id],
+            )?;
+            let store = RunStore {
+                conn: &self.conn,
+                artifacts: &self.artifacts,
+            };
+            run_now(&store, &run_id, &self.queue);
+            return Ok(json!({"ok": true, "run": run_view(self, &run_id, false, 3)?}));
         }
+        // Workers use their own connections, so queued solves start once
+        // this command's transaction commits (`workbench_committed`).
         self.wb_kick = Some(db_path);
         Ok(json!({"ok": true, "run": brief(self, &run_id)?}))
     }
 
-    /// Starts what a committed command queued: its evaluates at once, then
-    /// queued solves into free slots. A rolled-back command started nothing.
+    /// Starts queued solves into free slots once the command that queued
+    /// them commits. A rolled-back command started nothing.
     pub(crate) fn workbench_committed(&mut self, committed: bool) {
-        let pending = std::mem::take(&mut self.wb_pending);
-        let Some(db_path) = self.wb_kick.take() else {
-            return;
-        };
-        if !committed {
-            let mut jobs = self.queue.jobs.lock().unwrap();
-            for run_id in &pending {
-                jobs.remove(run_id);
-            }
-            return;
+        if let Some(db_path) = self.wb_kick.take()
+            && committed
+        {
+            kick(&self.queue, &db_path);
         }
-        for run_id in pending {
-            let (queue, db_path) = (Arc::clone(&self.queue), db_path.clone());
-            std::thread::spawn(move || run_worker(queue, db_path, run_id));
-        }
-        kick(&self.queue, &db_path);
     }
 
     pub(super) fn workbench(&mut self, cmd: &Command) -> Result<Value, ServiceError> {
@@ -1525,21 +1530,24 @@ impl Service {
                         params![id],
                         |r| r.get(0),
                     )?;
-                    let latest: Option<String> = self
-                        .conn
-                        .query_row(
-                            "SELECT id FROM wb_runs WHERE model=?1 ORDER BY rowid DESC LIMIT 1",
-                            params![id],
-                            |r| r.get(0),
-                        )
-                        .optional()?;
+                    let constraints = described["constraints"]
+                        .as_array()
+                        .map_or(&[][..], Vec::as_slice);
+                    let level =
+                        |level: &str| constraints.iter().filter(|c| c["level"] == level).count();
                     out.push(json!({
                         "id": id,
+                        "kind": "stock",
                         "name": described["name"],
-                        "constraints": described["constraints"],
+                        "summary": described["summary"],
+                        "demo_info": described["demo_info"],
+                        "latest_run": latest_solve(self, id)?,
+                        "view": described["view"],
+                        "constraints": constraints.len(),
+                        "levels": {"hard": level("hard"), "medium": level("medium"), "soft": level("soft")},
                         "demos": described["demos"],
+                        "weights": described["weights"],
                         "datasets": datasets,
-                        "latest_run": latest,
                     }));
                 }
                 Ok(json!({"ok": true, "models": out}))
@@ -1581,15 +1589,7 @@ impl Service {
                 for row in rows {
                     profiles.push(row?);
                 }
-                let latest: Option<String> = self
-                    .conn
-                    .query_row(
-                        "SELECT id FROM wb_runs WHERE model=?1 ORDER BY rowid DESC LIMIT 1",
-                        params![model],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                let latest = latest.map(|id| brief(self, &id)).transpose()?;
+                let latest = latest_solve(self, &model)?;
                 Ok(json!({"ok": true, "model": json!({
                     "id": described["model"],
                     "name": described["name"],
@@ -1680,12 +1680,14 @@ impl Service {
                 if label.chars().count() > 120 {
                     return Err(ServiceError::new(
                         "invalid_label",
-                        "labels are at most 120 characters",
+                        "a run's name is text of at most 120 characters",
                     ));
                 }
+                brief(self, id)?;
+                // An empty name goes back to naming the run by its time.
                 self.conn.execute(
                     "UPDATE wb_runs SET label=?1 WHERE id=?2",
-                    params![label, id],
+                    params![label.trim(), id],
                 )?;
                 Ok(json!({"ok": true, "run": brief(self, id)?}))
             }
