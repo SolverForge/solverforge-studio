@@ -37,6 +37,18 @@ fn main() {
         "assets/brand/icon-128.png",
         "assets/brand/icon-256.png",
         "assets/brand/icon-512.png",
+        "assets/icons/activity.svg",
+        "assets/icons/archive.svg",
+        "assets/icons/box.svg",
+        "assets/icons/database.svg",
+        "assets/icons/flask-conical.svg",
+        "assets/icons/folder.svg",
+        "assets/icons/messages-square.svg",
+        "assets/icons/palette.svg",
+        "assets/icons/panel-left-close.svg",
+        "assets/icons/panel-left-open.svg",
+        "assets/icons/shapes.svg",
+        "assets/icons/sliders-horizontal.svg",
     ])
     .build();
     println!("cargo::rerun-if-changed=cpp/native.h");

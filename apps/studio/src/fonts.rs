@@ -3,7 +3,7 @@
 //! Mona Sans; code stays mono.
 
 use crate::native::ffi;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub const BODY: &str = "Mona Sans";
 pub const MONO: &str = "JetBrains Mono";
@@ -50,20 +50,8 @@ pub fn families() -> cxx_qt_lib::QStringList {
     ffi::font_families()
 }
 
-fn settings_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("settings.json")
-}
-
-fn read_settings(data_dir: &Path) -> serde_json::Value {
-    std::fs::read(settings_path(data_dir))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .filter(serde_json::Value::is_object)
-        .unwrap_or_else(|| serde_json::json!({}))
-}
-
 pub fn saved_family(data_dir: &Path) -> String {
-    read_settings(data_dir)["font_family"]
+    crate::settings::read(data_dir)["font_family"]
         .as_str()
         .map(str::trim)
         .unwrap_or_default()
@@ -71,13 +59,7 @@ pub fn saved_family(data_dir: &Path) -> String {
 }
 
 fn save_family(data_dir: &Path, family: &str) -> std::io::Result<()> {
-    let mut settings = read_settings(data_dir);
-    settings["font_family"] = family.into();
-    std::fs::create_dir_all(data_dir)?;
-    let path = settings_path(data_dir);
-    let temp = path.with_extension("json.tmp");
-    std::fs::write(&temp, serde_json::to_vec_pretty(&settings)?)?;
-    std::fs::rename(temp, path)
+    crate::settings::write(data_dir, "font_family", family.into())
 }
 
 #[cfg(test)]
@@ -91,13 +73,10 @@ mod tests {
     }
 
     #[test]
-    fn the_choice_round_trips_and_keeps_other_settings() {
+    fn the_choice_round_trips() {
         let dir = std::env::temp_dir().join(format!("studio-fonts-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(settings_path(&dir), br#"{"other":1}"#).unwrap();
         save_family(&dir, " Noto Sans ".trim()).unwrap();
         assert_eq!(saved_family(&dir), "Noto Sans");
-        assert_eq!(read_settings(&dir)["other"], 1);
         save_family(&dir, "").unwrap();
         assert_eq!(saved_family(&dir), "");
         std::fs::remove_dir_all(dir).unwrap();

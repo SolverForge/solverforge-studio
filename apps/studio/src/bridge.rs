@@ -31,6 +31,7 @@ pub mod qobject {
         #[qproperty(QString, body_family, cxx_name = "bodyFamily")]
         #[qproperty(QString, mono_family, cxx_name = "monoFamily")]
         #[qproperty(QStringList, font_families, cxx_name = "fontFamilies")]
+        #[qproperty(bool, rail_collapsed, cxx_name = "railCollapsed")]
         #[namespace = "studio"]
         type AppController = super::AppControllerRust;
 
@@ -47,6 +48,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "chooseFont"]
         fn choose_font(self: Pin<&mut Self>, family: &QString);
+
+        /// Collapse the rail to its icons, or expand it; remembered per user.
+        #[qinvokable]
+        #[cxx_name = "collapseRail"]
+        fn collapse_rail(self: Pin<&mut Self>, collapsed: bool);
 
         #[qinvokable]
         #[cxx_name = "tryDispatch"]
@@ -90,6 +96,7 @@ pub struct AppControllerRust {
     body_family: QString,
     mono_family: QString,
     font_families: QStringList,
+    rail_collapsed: bool,
     project_id: QString,
     data_dir: QString,
     data_path: Option<PathBuf>,
@@ -99,6 +106,7 @@ impl qobject::AppController {
     pub fn initialize(mut self: Pin<&mut Self>) {
         let (data_dir, project) = launcher_options();
         let faces = crate::fonts::Faces::new(crate::fonts::saved_family(&data_dir));
+        let collapsed = crate::settings::read(&data_dir)["rail_collapsed"] == true;
         self.as_mut()
             .set_data_dir(QString::from(data_dir.to_string_lossy().as_ref()));
         self.as_mut().rust_mut().data_path = Some(data_dir);
@@ -106,6 +114,7 @@ impl qobject::AppController {
         self.as_mut()
             .set_mono_family(QString::from(crate::fonts::MONO));
         self.as_mut().set_font_families(crate::fonts::families());
+        self.as_mut().set_rail_collapsed(collapsed);
         self.as_mut().set_execution_host(QString::from("local"));
         if let Some(path) = project {
             self.load(Some(path));
@@ -119,6 +128,13 @@ impl qobject::AppController {
             self.as_mut()
                 .set_project_status(QString::from("Select a local folder"));
         }
+    }
+
+    pub fn collapse_rail(mut self: Pin<&mut Self>, collapsed: bool) {
+        if let Some(data) = self.data_path.as_deref() {
+            let _ = crate::settings::write(data, "rail_collapsed", collapsed.into());
+        }
+        self.as_mut().set_rail_collapsed(collapsed);
     }
 
     pub fn choose_font(self: Pin<&mut Self>, family: &QString) {

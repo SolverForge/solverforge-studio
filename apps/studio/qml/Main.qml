@@ -68,10 +68,25 @@ ApplicationWindow {
             spacing: 0
 
             // Left rail: Sessions and Projects; project destinations below.
+            // The only sidebar; it collapses to its icons (Ctrl+B).
             Rectangle {
+                id: rail
+
+                readonly property bool collapsed: controller.railCollapsed
+
                 Layout.fillHeight: true
-                Layout.preferredWidth: 248
+                Layout.preferredWidth: collapsed ? 56 : 248
+                clip: true
                 color: Theme.rail
+
+                Behavior on Layout.preferredWidth {
+                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                }
+
+                Shortcut {
+                    sequence: "Ctrl+B"
+                    onActivated: controller.collapseRail(!rail.collapsed)
+                }
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -82,8 +97,22 @@ ApplicationWindow {
                         Layout.preferredHeight: 56
 
                         Image {
+                            Accessible.name: qsTr("SolverForge Studio")
+                            Accessible.role: Accessible.Graphic
+                            anchors.centerIn: parent
+                            fillMode: Image.PreserveAspectFit
+                            height: 28
+                            mipmap: true
+                            source: "../assets/brand/symbol-dark.svg"
+                            sourceSize.height: 56
+                            visible: rail.collapsed
+                            width: 28
+                        }
+
+                        Image {
                             id: lockup
 
+                            visible: !rail.collapsed
                             Accessible.name: qsTr("SolverForge")
                             Accessible.role: Accessible.Graphic
                             anchors.left: parent.left
@@ -105,6 +134,7 @@ ApplicationWindow {
                             color: Theme.muted
                             font.pixelSize: Theme.sizeUi
                             text: qsTr("Studio")
+                            visible: !rail.collapsed
                         }
                     }
 
@@ -121,6 +151,8 @@ ApplicationWindow {
 
                         NavItem {
                             Layout.fillWidth: true
+                            collapsed: rail.collapsed
+                            iconName: "messages-square"
                             selected: root.section === "sessions"
                             text: qsTr("Sessions")
                             onClicked: root.section = "sessions"
@@ -128,6 +160,8 @@ ApplicationWindow {
 
                         NavItem {
                             Layout.fillWidth: true
+                            collapsed: rail.collapsed
+                            iconName: "folder"
                             selected: root.section === "projects"
                             text: qsTr("Projects")
                             onClicked: root.section = "projects"
@@ -148,13 +182,27 @@ ApplicationWindow {
                             Layout.topMargin: Theme.space(3)
                             color: Theme.faint
                             elide: Text.ElideRight
-                            font.pixelSize: Theme.sizeMeta
-                            font.weight: Font.Medium
+                            font.capitalization: Font.AllUppercase
+                            font.letterSpacing: 1.4
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
                             text: controller.projectName
+                            visible: !rail.collapsed
+                        }
+
+                        Rectangle {
+                            Layout.bottomMargin: Theme.space(2)
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 1
+                            Layout.topMargin: Theme.space(2)
+                            color: Theme.separator
+                            visible: rail.collapsed
                         }
 
                         NavItem {
                             Layout.fillWidth: true
+                            collapsed: rail.collapsed
+                            iconName: "box"
                             visible: controller.dispatchCase
                             selected: root.section === "dispatch"
                             text: qsTr("Load analysis")
@@ -162,18 +210,20 @@ ApplicationWindow {
                         }
                         Repeater {
                             model: [
-                                { key: "models", label: qsTr("Models") },
-                                { key: "datasets", label: qsTr("Datasets") },
-                                { key: "profiles", label: qsTr("Profiles") },
-                                { key: "runs", label: qsTr("Runs") },
-                                { key: "experiments", label: qsTr("Experiments") },
-                                { key: "artifacts", label: qsTr("Artifacts") }
+                                { key: "models", label: qsTr("Models"), icon: "shapes" },
+                                { key: "datasets", label: qsTr("Datasets"), icon: "database" },
+                                { key: "profiles", label: qsTr("Profiles"), icon: "sliders-horizontal" },
+                                { key: "runs", label: qsTr("Runs"), icon: "activity" },
+                                { key: "experiments", label: qsTr("Experiments"), icon: "flask-conical" },
+                                { key: "artifacts", label: qsTr("Artifacts"), icon: "archive" }
                             ]
 
                             delegate: NavItem {
                                 required property var modelData
 
                                 Layout.fillWidth: true
+                                collapsed: rail.collapsed
+                                iconName: modelData.icon
                                 selected: root.section === modelData.key
                                 text: modelData.label
                                 onClicked: root.section = modelData.key
@@ -191,11 +241,27 @@ ApplicationWindow {
                         color: Theme.separator
                     }
 
-                    NavItem {
+                    ColumnLayout {
                         Layout.fillWidth: true
                         Layout.margins: Theme.space(3)
-                        text: qsTr("Appearance")
-                        onClicked: appearance.open()
+                        spacing: 2
+
+                        NavItem {
+                            Layout.fillWidth: true
+                            collapsed: rail.collapsed
+                            iconName: "palette"
+                            text: qsTr("Appearance")
+                            onClicked: appearance.open()
+                        }
+
+                        NavItem {
+                            Layout.fillWidth: true
+                            collapsed: rail.collapsed
+                            iconName: rail.collapsed ? "panel-left-open" : "panel-left-close"
+                            text: rail.collapsed ? qsTr("Expand sidebar") : qsTr("Collapse sidebar")
+                            detail: rail.collapsed ? "" : "Ctrl+B"
+                            onClicked: controller.collapseRail(!rail.collapsed)
+                        }
                     }
                 }
             }

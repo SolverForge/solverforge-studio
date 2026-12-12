@@ -4,6 +4,7 @@ pub mod bridge;
 pub mod conversation;
 pub mod fonts;
 pub mod native;
+pub mod settings;
 
 use cxx_qt::casting::Upcast;
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQmlEngine, QUrl};
