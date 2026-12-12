@@ -3,3 +3,5 @@
 /evidence/
 *.nisaba.idx
 *.nisaba.lock
+
+.qmlls.ini
