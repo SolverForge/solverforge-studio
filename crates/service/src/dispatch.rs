@@ -66,9 +66,12 @@ pub struct Service {
     pub(crate) artifacts: ArtifactStore,
     graphs: std::collections::HashMap<ProjectId, RevisionGraph>,
     /// The vendored Workbench engine's model catalog (describes never change
-    /// for a pinned engine) and the solves currently in flight.
+    /// for a pinned engine) and the solve queue.
     pub(crate) wb_describes: std::sync::Mutex<std::collections::HashMap<String, serde_json::Value>>,
-    pub(crate) jobs: crate::workbench::Jobs,
+    pub(crate) queue: std::sync::Arc<crate::workbench::Queue>,
+    /// Workbench runs a command started, launched once it commits.
+    pub(crate) wb_pending: Vec<String>,
+    pub(crate) wb_kick: Option<std::path::PathBuf>,
 }
 
 impl Service {
@@ -83,8 +86,16 @@ impl Service {
             artifacts,
             graphs: std::collections::HashMap::new(),
             wb_describes: std::sync::Mutex::new(std::collections::HashMap::new()),
-            jobs: crate::workbench::empty_jobs(),
+            queue: crate::workbench::Queue::new(0),
+            wb_pending: Vec::new(),
+            wb_kick: None,
         })
+    }
+
+    /// How many Workbench solves run at once; 0 is upstream's automatic
+    /// policy (a quarter of the logical CPUs, at least one).
+    pub fn set_parallel_solves(&self, parallel: usize) {
+        self.queue.set_parallel(parallel);
     }
 
     /// A stored artifact's bytes, re-verified against its digest.
@@ -123,6 +134,7 @@ impl Service {
         if result.is_err() {
             self.conn.execute_batch("ROLLBACK")?;
         }
+        self.workbench_committed(result.is_ok());
         result
     }
 

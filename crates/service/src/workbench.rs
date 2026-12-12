@@ -14,16 +14,49 @@ use std::process::{Child, ChildStdin, ChildStdout};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// The vendored engine's version (workers/workbench/PROVENANCE).
+const ENGINE_VERSION: &str = "0.3.0";
 const DESCRIBE_TIMEOUT: Duration = Duration::from_secs(60);
 const EVALUATE_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Every run still in flight, keyed by run id. Writing the cancel control
-/// line to a solving engine asks it to stop and still emit its best plan;
-/// the run worker drops the job, closing the pipe, when the run ends.
-pub type Jobs = Arc<Mutex<HashMap<String, Job>>>;
+/// The solve queue: every run in flight, keyed by run id, and how many
+/// solves may run at once. Writing the cancel control line to a solving
+/// engine asks it to stop and still emit its best plan; the run worker drops
+/// the job, closing the pipe, when the run ends, then starts the next.
+pub struct Queue {
+    jobs: Mutex<HashMap<String, Job>>,
+    /// Serializes claiming: the active count and the claim stay consistent.
+    claim: Mutex<()>,
+    /// Parallel solves; 0 delegates to upstream's automatic policy.
+    parallel: std::sync::atomic::AtomicUsize,
+}
 
-pub fn empty_jobs() -> Jobs {
-    Arc::new(Mutex::new(HashMap::new()))
+impl Queue {
+    pub fn new(parallel: usize) -> Arc<Self> {
+        Arc::new(Self {
+            jobs: Mutex::new(HashMap::new()),
+            claim: Mutex::new(()),
+            parallel: parallel.into(),
+        })
+    }
+
+    /// The parallel-solves setting; 0 restores the automatic policy. Runs
+    /// already solving finish; new claims respect the new limit.
+    pub fn set_parallel(&self, parallel: usize) {
+        self.parallel
+            .store(parallel, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Resolved slots: the setting, or upstream's automatic policy of a
+    /// quarter of the logical CPUs, at least one.
+    pub fn slots(&self) -> usize {
+        let parallel = self.parallel.load(std::sync::atomic::Ordering::Relaxed);
+        if parallel > 0 {
+            return parallel;
+        }
+        let cpus = std::thread::available_parallelism().map_or(2, usize::from);
+        (cpus / 4).max(1)
+    }
 }
 
 /// Where the vendored engine binary is: next to the service binary when
@@ -622,13 +655,12 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
-/// Everything a run worker needs; it owns its own database connection.
+/// Everything a run worker needs, read back from the run's row when the
+/// run starts: a queued solve reads its dataset as it is then.
 struct RunWork {
     run_id: String,
-    db_path: PathBuf,
     exe: PathBuf,
     request: Value,
-    jobs: Jobs,
     /// The dataset whose stored plan the run reads, and its digest.
     dataset: String,
     plan_digest: Option<String>,
@@ -636,6 +668,65 @@ struct RunWork {
     /// Set for a model that travels on roads: its cache and the dataset's
     /// demo, if it is one.
     roads: Option<(PathBuf, Option<String>)>,
+}
+
+impl RunWork {
+    fn load(store: &RunStore, run_id: &str) -> Result<Self, ServiceError> {
+        let (dataset, model, kind, config): (String, String, String, String) =
+            store.conn.query_row(
+                "SELECT dataset, model, kind, config FROM wb_runs WHERE id=?1",
+                params![run_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+        let config: Value = serde_json::from_str(&config).unwrap_or_else(|_| json!({}));
+        let (demo, plan_digest): (Option<String>, Option<String>) = store
+            .conn
+            .query_row(
+                "SELECT demo, plan_digest FROM wb_datasets WHERE id=?1",
+                params![dataset],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(|| {
+                ServiceError::new(
+                    "dataset_missing",
+                    "the dataset was deleted before the solve started",
+                )
+            })?;
+        let digest = plan_digest.as_deref().ok_or_else(|| {
+            ServiceError::new("invalid_dataset", "The dataset has no stored plan")
+        })?;
+        let bytes = store
+            .artifacts
+            .get_verified(digest)
+            .map_err(|e| ServiceError::new("storage", e.to_string()))?
+            .ok_or_else(|| ServiceError::new("invalid_artifact", "missing artifact"))?;
+        let plan: Value = serde_json::from_slice(&bytes)
+            .map_err(|e| ServiceError::new("storage", format!("artifact {digest}: {e}")))?;
+        let solving = kind == "solve";
+        let mut request = json!({
+            "command": kind,
+            "model": model,
+            "plan": plan,
+            "weights": config["weights"],
+            "max_matches": 100,
+        });
+        if solving && config["solve"].is_object() {
+            request["termination"] = config["solve"].clone();
+        }
+        let roads = config["roads"]["cache_dir"]
+            .as_str()
+            .map(|cache| (PathBuf::from(cache), demo));
+        Ok(Self {
+            run_id: run_id.to_string(),
+            exe: engine_path().ok_or_else(engine_missing)?,
+            request,
+            dataset,
+            plan_digest,
+            solving,
+            roads,
+        })
+    }
 }
 
 struct RunStore {
@@ -703,17 +794,61 @@ const PLAN_WRITE_INTERVAL: Duration = Duration::from_secs(2);
 /// then runs the engine and records its events as they arrive on its own
 /// connection (WAL keeps readers live); it never touches the service
 /// mutex. When the run ends the worker drops the run's job.
-fn run_worker(mut work: RunWork) {
-    if let Some(store) = RunStore::open(&work.db_path) {
+fn run_worker(queue: Arc<Queue>, db_path: PathBuf, run_id: String) {
+    if let Some(store) = RunStore::open(&db_path) {
         let _ = store.conn.execute(
             "UPDATE wb_runs SET started_at=?1 WHERE id=?2",
-            params![now(), work.run_id],
+            params![now(), run_id],
         );
-        if let Err((status, error)) = drive_run(&mut work, &store) {
-            store.fail(&work.run_id, status, &error);
+        let outcome = RunWork::load(&store, &run_id)
+            .map_err(|e| ("failed", e))
+            .and_then(|mut work| drive_run(&mut work, &store, &queue));
+        if let Err((status, error)) = outcome {
+            store.fail(&run_id, status, &error);
         }
     }
-    work.jobs.lock().unwrap().remove(&work.run_id);
+    queue.jobs.lock().unwrap().remove(&run_id);
+    kick(&queue, &db_path);
+}
+
+/// Starts queued solves, highest priority first, until every slot is busy.
+/// Called when a solve is queued and whenever a run ends.
+fn kick(queue: &Arc<Queue>, db_path: &Path) {
+    let _claiming = queue.claim.lock().unwrap();
+    let Ok(conn) = crate::store::open(db_path) else {
+        return;
+    };
+    let active: usize = conn
+        .query_row(
+            "SELECT count(*) FROM wb_runs WHERE status='solving' AND kind='solve'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .map_or(0, |n| n as usize);
+    for _ in active..queue.slots() {
+        let claimed: Option<String> = conn
+            .query_row(
+                "UPDATE wb_runs SET status='solving'
+                 WHERE id = (SELECT id FROM wb_runs WHERE status='queued' AND kind='solve'
+                             ORDER BY priority DESC, created_at, rowid LIMIT 1)
+                 RETURNING id",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        let Some(run_id) = claimed else {
+            return;
+        };
+        queue
+            .jobs
+            .lock()
+            .unwrap()
+            .insert(run_id.clone(), Job::default());
+        let (queue, db_path) = (Arc::clone(queue), db_path.to_path_buf());
+        std::thread::spawn(move || run_worker(queue, db_path, run_id));
+    }
 }
 
 type RunFailure = (&'static str, ServiceError);
@@ -737,7 +872,7 @@ fn answer(
     Ok(run.events.swap_remove(index))
 }
 
-fn drive_run(work: &mut RunWork, store: &RunStore) -> Result<(), RunFailure> {
+fn drive_run(work: &mut RunWork, store: &RunStore, queue: &Queue) -> Result<(), RunFailure> {
     let run_id = work.run_id.as_str();
     if let Some((cache_dir, demo)) = &work.roads {
         work.request["roads"] = json!({"cache_dir": cache_dir});
@@ -814,7 +949,7 @@ fn drive_run(work: &mut RunWork, store: &RunStore) -> Result<(), RunFailure> {
     };
     let written = write_request(&mut stdin, &work.request);
     {
-        let mut jobs = work.jobs.lock().unwrap();
+        let mut jobs = queue.jobs.lock().unwrap();
         let job = jobs.entry(work.run_id.clone()).or_default();
         job.stdin = Some(stdin);
         if job.cancelled {
@@ -828,7 +963,7 @@ fn drive_run(work: &mut RunWork, store: &RunStore) -> Result<(), RunFailure> {
     } else {
         None
     };
-    work.jobs.lock().unwrap().remove(&work.run_id);
+    queue.jobs.lock().unwrap().remove(&work.run_id);
     let code = child.wait().ok().and_then(|s| s.code());
     let Some(outcome) = outcome else {
         return Err((
@@ -978,17 +1113,18 @@ impl Service {
         Some(Path::new(self.conn.path()?).parent()?.join("roads"))
     }
 
-    /// Queues a run on its own worker thread. The service only creates the
-    /// run row and its job; the worker measures roads, runs the engine and
-    /// records the outcome.
+    /// Records a run and starts it: an evaluate at once, a solve through the
+    /// queue by priority. The run worker reads the dataset when it starts,
+    /// measures roads, runs the engine and records the outcome.
     fn start_run(
         &mut self,
         dataset: &str,
         solving: bool,
         overrides: Option<&Value>,
         profile: &str,
+        priority: i64,
     ) -> Result<Value, ServiceError> {
-        let (model, demo, settings, digest) = self.wb_dataset(dataset)?;
+        let (model, _demo, settings, _digest) = self.wb_dataset(dataset)?;
         let travels = described(self, &model)?["roads"] == true;
         let profile = if profile.is_empty() {
             "Standard"
@@ -1010,34 +1146,23 @@ impl Service {
                 config["solve"] = termination.clone();
             }
         }
-        let mut request = json!({
-            "command": if solving { "solve" } else { "evaluate" },
-            "model": model,
-            "plan": self.dataset_plan(digest.as_deref())?,
-            "weights": config["weights"],
-            "max_matches": 100,
-        });
-        if solving && config["solve"].is_object() {
-            request["termination"] = config["solve"].clone();
+        if travels {
+            let cache = self
+                .roads_cache()
+                .ok_or_else(|| ServiceError::new("storage", "no service database"))?;
+            config["roads"] = json!({"cache_dir": cache});
         }
         let db_path = self
             .conn
             .path()
             .map(PathBuf::from)
             .ok_or_else(|| ServiceError::new("storage", "no service database"))?;
-        let roads = if travels {
-            let cache = self
-                .roads_cache()
-                .ok_or_else(|| ServiceError::new("storage", "no service database"))?;
-            Some((cache, demo))
-        } else {
-            None
-        };
-        let exe = engine_path().ok_or_else(engine_missing)?;
+        engine_path().ok_or_else(engine_missing)?;
         let run_id = studio_project::RunId::generate().0;
         self.conn.execute(
-            "INSERT INTO wb_runs (id, dataset, model, kind, profile, config, overrides, status, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'solving', ?8)",
+            "INSERT INTO wb_runs (id, dataset, model, kind, profile, config, overrides, priority,
+                                  status, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 run_id,
                 dataset,
@@ -1046,27 +1171,44 @@ impl Service {
                 profile,
                 config.to_string(),
                 overrides.cloned().unwrap_or_else(|| json!({})).to_string(),
+                priority,
+                if solving { "queued" } else { "solving" },
                 now()
             ],
         )?;
-        self.jobs
-            .lock()
-            .unwrap()
-            .insert(run_id.clone(), Job::default());
-        let response = json!({"ok": true, "run": brief(self, &run_id)?});
-        let work = RunWork {
-            run_id,
-            db_path,
-            exe,
-            request,
-            jobs: Arc::clone(&self.jobs),
-            dataset: dataset.to_string(),
-            plan_digest: digest,
-            solving,
-            roads,
+        // Workers use their own connections, so they start once this
+        // command's transaction commits (`workbench_committed`).
+        if !solving {
+            self.queue
+                .jobs
+                .lock()
+                .unwrap()
+                .insert(run_id.clone(), Job::default());
+            self.wb_pending.push(run_id.clone());
+        }
+        self.wb_kick = Some(db_path);
+        Ok(json!({"ok": true, "run": brief(self, &run_id)?}))
+    }
+
+    /// Starts what a committed command queued: its evaluates at once, then
+    /// queued solves into free slots. A rolled-back command started nothing.
+    pub(crate) fn workbench_committed(&mut self, committed: bool) {
+        let pending = std::mem::take(&mut self.wb_pending);
+        let Some(db_path) = self.wb_kick.take() else {
+            return;
         };
-        std::thread::spawn(move || run_worker(work));
-        Ok(response)
+        if !committed {
+            let mut jobs = self.queue.jobs.lock().unwrap();
+            for run_id in &pending {
+                jobs.remove(run_id);
+            }
+            return;
+        }
+        for run_id in pending {
+            let (queue, db_path) = (Arc::clone(&self.queue), db_path.clone());
+            std::thread::spawn(move || run_worker(queue, db_path, run_id));
+        }
+        kick(&self.queue, &db_path);
     }
 
     pub(super) fn workbench(&mut self, cmd: &Command) -> Result<Value, ServiceError> {
@@ -1080,22 +1222,30 @@ impl Service {
                     .ok_or_else(|| {
                         ServiceError::new("not_installed", "the engine did not start")
                     })?;
-                let queued: i64 = self.conn.query_row(
-                    "SELECT count(*) FROM wb_runs WHERE status = 'queued'",
-                    [],
-                    |r| r.get(0),
-                )?;
-                let running: i64 = self.conn.query_row(
-                    "SELECT count(*) FROM wb_runs WHERE status = 'solving'",
-                    [],
-                    |r| r.get(0),
-                )?;
+                let count = |status: &str| -> Result<i64, ServiceError> {
+                    Ok(self.conn.query_row(
+                        "SELECT count(*) FROM wb_runs WHERE status=?1",
+                        params![status],
+                        |r| r.get(0),
+                    )?)
+                };
+                let models: Vec<Value> = version["models"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|m| m["id"].clone())
+                    .collect();
                 Ok(json!({"ok": true, "status": {
-                    "engine": exe.display().to_string(),
-                    "version": version["version"],
-                    "models": version["models"],
-                    "queued": queued,
-                    "running": running,
+                    "engine": {
+                        "installed": true,
+                        "path": exe.display().to_string(),
+                        "version": version["version"],
+                        "expected_version": ENGINE_VERSION,
+                        "models": models,
+                    },
+                    "queued": count("queued")?,
+                    "solving": count("solving")?,
+                    "parallel_solves": self.queue.slots(),
                 }}))
             }
             "workbench.models" => {
@@ -1199,17 +1349,22 @@ impl Service {
                     .as_str()
                     .ok_or_else(|| invalid_argument("a dataset id"))?
                     .to_string();
-                if let Some(priority) = args["priority"].as_i64()
-                    && !(0..=10).contains(&priority)
-                {
-                    return Err(ServiceError::new(
-                        "invalid_priority",
-                        "priority must be 0..=10",
-                    ));
-                }
+                // 0 runs last, 10 first; a solve queues at 5 unless told.
+                let priority = match &args["priority"] {
+                    Value::Null => 5,
+                    value => value
+                        .as_i64()
+                        .filter(|p| (0..=10).contains(p))
+                        .ok_or_else(|| {
+                            ServiceError::new(
+                                "invalid_priority",
+                                "priority is a whole number from 0 (last) to 10 (first)",
+                            )
+                        })?,
+                };
                 let profile = args["profile"].as_str().unwrap_or_default();
                 let overrides = Some(&args["overrides"]).filter(|o| o.is_object());
-                self.start_run(&dataset, solving, overrides, profile)
+                self.start_run(&dataset, solving, overrides, profile, priority)
             }
             "workbench.run" => {
                 let id = args["run"]
@@ -1281,32 +1436,54 @@ impl Service {
                     })
                     .optional()?
                     .ok_or_else(|| ServiceError::new("unknown_run", format!("no run {id:?}")))?;
-                if !matches!(status.as_str(), "queued" | "solving") {
-                    return Err(ServiceError::new("finished", "this run already finished"));
-                }
-                // The engine stops at the control line and still emits its
-                // best plan; the run worker records it as incomplete.
-                let held = self
-                    .jobs
-                    .lock()
-                    .unwrap()
-                    .get_mut(id)
-                    .map(Job::cancel)
-                    .is_some();
-                if !held {
-                    // Nothing is driving this run anymore (a dead worker):
-                    // report it failed instead of solving forever.
-                    self.conn.execute(
-                        "UPDATE wb_runs SET status='failed', error=?1, finished_at=?2
-                         WHERE id=?3 AND status IN ('queued','solving')",
-                        params![
-                            json!({"code": "solve_interrupted",
-                                   "message": "the solve stopped before it finished"})
-                            .to_string(),
-                            now(),
-                            id
-                        ],
-                    )?;
+                match status.as_str() {
+                    // Never started: it ends now, with nothing to keep.
+                    "queued" => {
+                        self.conn.execute(
+                            "UPDATE wb_runs SET status='incomplete', error=?1, finished_at=?2
+                             WHERE id=?3 AND status='queued'",
+                            params![
+                                json!({"code": "cancelled", "message": "cancelled before it started"})
+                                    .to_string(),
+                                now(),
+                                id
+                            ],
+                        )?;
+                    }
+                    "solving" => {
+                        // The engine stops at the control line and still
+                        // emits its best plan; the worker records it as
+                        // incomplete.
+                        let held = self
+                            .queue
+                            .jobs
+                            .lock()
+                            .unwrap()
+                            .get_mut(id)
+                            .map(Job::cancel)
+                            .is_some();
+                        if !held {
+                            // Nothing drives this run anymore (a dead
+                            // worker): it fails instead of solving forever.
+                            self.conn.execute(
+                                "UPDATE wb_runs SET status='failed', error=?1, finished_at=?2
+                                 WHERE id=?3 AND status='solving'",
+                                params![
+                                    json!({"code": "solve_interrupted",
+                                           "message": "the solve stopped before it finished"})
+                                    .to_string(),
+                                    now(),
+                                    id
+                                ],
+                            )?;
+                        }
+                    }
+                    finished => {
+                        return Err(ServiceError::new(
+                            "finished",
+                            format!("run {id} already finished ({finished})"),
+                        ));
+                    }
                 }
                 Ok(json!({"ok": true, "run": brief(self, id)?}))
             }

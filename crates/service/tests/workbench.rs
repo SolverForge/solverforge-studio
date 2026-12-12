@@ -124,7 +124,9 @@ fn code(out: &Value) -> &str {
 fn status_reports_the_engine_and_unknown_models_are_refused() {
     let mut f = fixture("status");
     let status = f.call("s", "workbench.status", json!({}))["status"].clone();
-    assert!(status["engine"].as_str().is_some());
+    assert_eq!(status["engine"]["installed"], true, "{status}");
+    assert_eq!(status["engine"]["version"], "0.3.0", "{status}");
+    assert!(status["parallel_solves"].as_u64().is_some_and(|n| n >= 1));
     let models = f.call("m", "workbench.models", json!({}))["models"]
         .as_array()
         .unwrap()
@@ -420,4 +422,61 @@ fn runs_survive_a_service_reopen_and_exports_are_guarded() {
         .unwrap()
         .len();
     assert_eq!(models, 4);
+}
+
+#[test]
+fn queued_solves_start_by_priority_within_the_parallel_limit() {
+    let mut f = fixture("queue");
+    f.service.set_parallel_solves(1);
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    for (id, priority) in [("p-", json!(-1)), ("p11", json!(11)), ("pf", json!(5.5))] {
+        let refused = f.service.dispatch(&cmd(
+            id,
+            "workbench.solve",
+            json!({"dataset": dataset, "priority": priority}),
+        ));
+        assert_eq!(code(&refused), "invalid_priority", "{priority}");
+    }
+    let long = json!({"termination": {"seconds": 60}});
+    let solve = |f: &mut Fixture, id: &str, priority: i64| -> String {
+        f.call(
+            id,
+            "workbench.solve",
+            json!({"dataset": dataset, "priority": priority, "overrides": long}),
+        )["run"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let status = |f: &mut Fixture, run: &str| -> String {
+        f.service
+            .dispatch(&cmd("st", "workbench.run", json!({"run": run})))["run"]["status"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let first = solve(&mut f, "q1", 1);
+    assert_eq!(status(&mut f, &first), "solving");
+    let low = solve(&mut f, "q2", 1);
+    let high = solve(&mut f, "q3", 9);
+    assert_eq!(status(&mut f, &low), "queued");
+    assert_eq!(status(&mut f, &high), "queued");
+    // The only slot frees: the higher priority starts, though queued later.
+    f.call("c1", "workbench.cancel", json!({"run": &first}));
+    let start = Instant::now();
+    while status(&mut f, &high) != "solving" {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "high never started"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(status(&mut f, &low), "queued");
+    // A queued solve cancels at once, with nothing to keep.
+    let cancelled = f.call("c2", "workbench.cancel", json!({"run": &low}))["run"].clone();
+    assert_eq!(cancelled["status"], "incomplete", "{cancelled}");
+    assert_eq!(cancelled["error"]["code"], "cancelled", "{cancelled}");
+    f.call("c3", "workbench.cancel", json!({"run": &high}));
+    let finished = f.wait_finished(&high, Duration::from_secs(60));
+    assert_eq!(finished["status"], "incomplete", "{finished}");
 }
