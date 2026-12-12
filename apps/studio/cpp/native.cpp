@@ -50,6 +50,12 @@ QStringList font_families()
 
 void set_application_icon()
 {
+    // On Wayland the compositor finds the icon through the desktop entry;
+    // a window icon there only lands in Qt's own title bar, beside the
+    // rail's logo. Elsewhere it is the taskbar and switcher icon.
+    QGuiApplication::setDesktopFileName(QStringLiteral("ai.solverforge.studio"));
+    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland")))
+        return;
     QIcon icon;
     for (int size : {16, 32, 48, 64, 128, 256, 512}) {
         icon.addFile(QStringLiteral(":/qt/qml/ai/solverforge/studio/assets/brand/icon-%1.png").arg(size));
