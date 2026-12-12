@@ -25,23 +25,27 @@ pub enum Change {
 /// are unambiguous.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
-    pub kind: &'static str,
+    pub kind: String,
     pub path: Option<String>,
     pub bytes: Vec<u8>,
 }
 
 impl Part {
-    pub fn bytes(kind: &'static str, bytes: impl Into<Vec<u8>>) -> Self {
+    pub fn bytes(kind: impl Into<String>, bytes: impl Into<Vec<u8>>) -> Self {
         Self {
-            kind,
+            kind: kind.into(),
             path: None,
             bytes: bytes.into(),
         }
     }
 
-    pub fn file(kind: &'static str, path: impl Into<String>, bytes: impl Into<Vec<u8>>) -> Self {
+    pub fn file(
+        kind: impl Into<String>,
+        path: impl Into<String>,
+        bytes: impl Into<Vec<u8>>,
+    ) -> Self {
         Self {
-            kind,
+            kind: kind.into(),
             path: Some(path.into()),
             bytes: bytes.into(),
         }

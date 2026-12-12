@@ -1,4 +1,7 @@
-//! SQLite store with schema versions and foreign keys.
+//! SQLite store with schema versions, foreign keys and WAL.
+
+use rusqlite::Connection;
+use std::path::Path;
 
 /// Current schema version of the service database.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -6,8 +9,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub fn migrations() -> &'static [&'static str] {
     &[
         // v1: projects, revisions, jobs, events, idempotency receipts, artifacts.
-        "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-         CREATE TABLE projects (
+        "CREATE TABLE projects (
              id TEXT PRIMARY KEY,
              name TEXT NOT NULL,
              data_dir TEXT NOT NULL,
@@ -55,4 +57,82 @@ pub fn migrations() -> &'static [&'static str] {
              created_at TEXT NOT NULL
          );",
     ]
+}
+
+/// Open (creating if needed) the service database and apply pending
+/// migrations. Re-opening an up-to-date database is a no-op.
+pub fn open(path: &Path) -> Result<Connection, rusqlite::Error> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    }
+    let conn = Connection::open(path)?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    conn.pragma_update(None, "synchronous", "FULL")?;
+    migrate(&conn)?;
+    Ok(conn)
+}
+
+fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch("BEGIN")?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+    )?;
+    let current: u32 = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'schema_version'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    for (i, script) in migrations().iter().enumerate() {
+        let version = (i + 1) as u32;
+        if version > current {
+            conn.execute_batch(script)?;
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [version.to_string()],
+            )?;
+        }
+    }
+    conn.execute_batch("COMMIT")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrations_apply_once_and_survive_reopen() {
+        let dir = std::env::temp_dir().join(format!("studio-store-test-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let db = dir.join("service.db");
+        {
+            let conn = open(&db).unwrap();
+            let v: u32 = conn
+                .query_row(
+                    "SELECT value FROM meta WHERE key='schema_version'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert_eq!(v, SCHEMA_VERSION);
+        }
+        {
+            let conn = open(&db).unwrap();
+            conn.execute(
+                "INSERT INTO projects (id, name, data_dir, created_at) VALUES ('p', 'n', 'd', 't')",
+                [],
+            )
+            .unwrap();
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

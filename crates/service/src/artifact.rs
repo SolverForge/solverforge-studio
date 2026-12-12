@@ -1,0 +1,112 @@
+//! Content-addressed artifact store: SHA-256 named files, written through a
+//! temporary file and atomic rename so a crash leaves no partial blobs.
+
+use sha2::{Digest, Sha256};
+use std::path::PathBuf;
+
+pub struct ArtifactStore {
+    root: PathBuf,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ArtifactError {
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+impl ArtifactStore {
+    pub fn open(root: impl Into<PathBuf>) -> Result<Self, ArtifactError> {
+        let root = root.into();
+        std::fs::create_dir_all(&root)?;
+        // Recover orphaned writes from an interrupted put: nothing references
+        // a .tmp file, so it can be removed safely at open.
+        for entry in std::fs::read_dir(&root)? {
+            let entry = entry?;
+            if entry.path().extension().is_some_and(|e| e == "tmp") {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(Self { root })
+    }
+
+    /// Store bytes; returns the hex SHA-256 that names them. Storing the same
+    /// bytes twice is a no-op.
+    pub fn put(&self, bytes: &[u8]) -> Result<String, ArtifactError> {
+        let mut hasher = Sha256::new();
+        hasher.update(bytes);
+        let sha = hex(&hasher.finalize());
+        let final_path = self.path(&sha);
+        if final_path.exists() {
+            return Ok(sha);
+        }
+        let tmp = self.root.join(format!("{sha}.tmp"));
+        std::fs::write(&tmp, bytes)?;
+        std::fs::rename(&tmp, &final_path)?;
+        Ok(sha)
+    }
+
+    pub fn get(&self, sha: &str) -> Result<Option<Vec<u8>>, ArtifactError> {
+        let path = self.path(sha);
+        if !path.exists() {
+            return Ok(None);
+        }
+        Ok(Some(std::fs::read(path)?))
+    }
+
+    /// Read and verify the digest of a stored artifact.
+    pub fn get_verified(&self, sha: &str) -> Result<Option<Vec<u8>>, ArtifactError> {
+        let bytes = self.get(sha)?;
+        if let Some(bytes) = &bytes {
+            let mut hasher = Sha256::new();
+            hasher.update(bytes);
+            if hex(&hasher.finalize()) != sha {
+                return Ok(None);
+            }
+        }
+        Ok(bytes)
+    }
+
+    fn path(&self, sha: &str) -> PathBuf {
+        self.root.join(sha)
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip_and_dedup() {
+        let dir = std::env::temp_dir().join(format!("studio-artifacts-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let store = ArtifactStore::open(&dir).unwrap();
+        let sha = store.put(b"payload").unwrap();
+        assert_eq!(
+            store.get_verified(&sha).unwrap().as_deref(),
+            Some(&b"payload"[..])
+        );
+        assert_eq!(store.put(b"payload").unwrap(), sha);
+        assert_eq!(store.get(&sha).unwrap().unwrap().len(), 7);
+        assert_eq!(store.get_verified("deadbeef").unwrap(), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn orphaned_tmp_files_are_recovered() {
+        let dir = std::env::temp_dir().join(format!("studio-artifacts-tmp-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("partial.tmp"), b"junk").unwrap();
+        ArtifactStore::open(&dir).unwrap();
+        assert!(!dir.join("partial.tmp").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
