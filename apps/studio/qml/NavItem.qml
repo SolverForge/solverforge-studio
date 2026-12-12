@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import ai.solverforge.studio
 
 // A rail destination. The selected one carries a mint edge and a raised fill.
 AbstractButton {

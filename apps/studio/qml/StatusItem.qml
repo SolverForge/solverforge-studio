@@ -1,4 +1,5 @@
 import QtQuick
+import ai.solverforge.studio
 
 // Status is a word plus a shape, never colour alone (PLAN §8).
 Row {

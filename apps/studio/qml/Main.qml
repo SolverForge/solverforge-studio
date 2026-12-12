@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
@@ -368,6 +370,8 @@ ApplicationWindow {
                         onContentHeightChanged: if (following) Qt.callLater(positionViewAtEnd)
 
                         delegate: Item {
+                            id: entry
+
                             required property string kind
                             required property string text
                             required property bool streaming
@@ -378,15 +382,15 @@ ApplicationWindow {
                             Rectangle {
                                 id: bubble
 
-                                readonly property bool mine: parent.kind === "user"
+                                readonly property bool mine: entry.kind === "user"
 
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                border.color: parent.kind === "notice" ? Theme.separator : "transparent"
+                                border.color: entry.kind === "notice" ? Theme.separator : "transparent"
                                 border.width: 1
                                 color: mine ? Theme.raised : "transparent"
-                                height: body.y + body.implicitHeight + (mine || parent.kind === "notice" ? Theme.space(3) : 0)
+                                height: body.y + body.implicitHeight + (mine || entry.kind === "notice" ? Theme.space(3) : 0)
                                 radius: Theme.radius
-                                width: Math.min(880, parent.width - Theme.space(12))
+                                width: Math.min(880, entry.width - Theme.space(12))
 
                                 Text {
                                     id: who
@@ -398,8 +402,8 @@ ApplicationWindow {
                                     color: Theme.faint
                                     font.pixelSize: Theme.sizeMeta
                                     font.weight: Font.Medium
-                                    text: parent.parent.kind === "user" ? qsTr("You")
-                                          : parent.parent.kind === "notice" ? "" : qsTr("Hermes")
+                                    text: entry.kind === "user" ? qsTr("You")
+                                          : entry.kind === "notice" ? "" : qsTr("Hermes")
                                     visible: text !== ""
                                 }
 
@@ -407,19 +411,19 @@ ApplicationWindow {
                                     id: body
 
                                     anchors.left: parent.left
-                                    anchors.leftMargin: bubble.mine || bubble.parent.kind === "notice" ? Theme.space(4) : 0
+                                    anchors.leftMargin: bubble.mine || entry.kind === "notice" ? Theme.space(4) : 0
                                     anchors.right: parent.right
                                     anchors.rightMargin: anchors.leftMargin
                                     anchors.top: who.visible ? who.bottom : parent.top
                                     anchors.topMargin: who.visible ? Theme.space(1) : Theme.space(2)
-                                    Accessible.name: bubble.parent.text
-                                    color: bubble.parent.kind === "notice" ? Theme.muted : Theme.text
-                                    font.pixelSize: bubble.parent.kind === "notice" ? Theme.sizeUi : Theme.sizeBody
+                                    Accessible.name: entry.text
+                                    color: entry.kind === "notice" ? Theme.muted : Theme.text
+                                    font.pixelSize: entry.kind === "notice" ? Theme.sizeUi : Theme.sizeBody
                                     readOnly: true
                                     selectByMouse: true
                                     selectedTextColor: Theme.mintInk
                                     selectionColor: Theme.mint
-                                    text: bubble.parent.text + (bubble.parent.streaming ? " ▍" : "")
+                                    text: entry.text + (entry.streaming ? " ▍" : "")
                                     textFormat: TextEdit.PlainText
                                     wrapMode: TextEdit.Wrap
                                 }

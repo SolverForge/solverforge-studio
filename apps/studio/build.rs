@@ -3,6 +3,8 @@ use cxx_qt_build::{CxxQtBuilder, QmlFile, QmlModule};
 fn main() {
     CxxQtBuilder::new_qml_module(
         QmlModule::new("ai.solverforge.studio")
+            // Conversation derives QAbstractListModel, declared by QtQml.Models.
+            .depend("QtQml.Models")
             .qml_file(QmlFile::from("qml/Theme.qml").singleton(true))
             .qml_files([
                 "qml/Main.qml",

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import ai.solverforge.studio
 
 // Appearance: the interface face. The bundled face is listed first, then
 // every family installed on this machine.

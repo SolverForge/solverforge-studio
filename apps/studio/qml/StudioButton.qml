@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import ai.solverforge.studio
 
 // Primary carries the accent; secondary is outlined; quiet is text only.
 AbstractButton {

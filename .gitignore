@@ -5,3 +5,4 @@
 *.nisaba.lock
 
 .qmlls.ini
+/dist/
