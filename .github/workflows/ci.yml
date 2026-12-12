@@ -90,7 +90,9 @@ jobs:
           cargo test --locked --workspace
           cargo test --locked -p studio-validation --features seed-capacity-fault --test scenario_a
           cargo test --locked -p dispatch --features seed-capacity-fault --test benchmark
-          cargo build --locked --release -p studio -p studio-service -p studio-validation --bin studio-dispatch
+          cargo build --locked --release -p studio -p studio-service
+          # --bin filters every listed package, so the worker builds on its own.
+          cargo build --locked --release -p studio-validation --bin studio-dispatch
           mkdir -p dist
           if [[ $RUNNER_OS == Windows ]]; then
             cp target/release/{studio,studio-service,studio-dispatch}.exe target/workbench/solverforge-workbench.exe target/highs/bin/*.dll dist/

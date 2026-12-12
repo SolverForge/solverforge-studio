@@ -117,7 +117,8 @@ msi:
 # The service spawns studio-dispatch (HiGHS loads beside it via $$ORIGIN)
 # and the vendored Workbench engine from its own directory.
 package: $(WORKBENCH_EXE)
-	cargo build --locked --release -p studio -p studio-service -p studio-validation --bin studio-dispatch
+	cargo build --locked --release -p studio -p studio-service
+	cargo build --locked --release -p studio-validation --bin studio-dispatch
 	rm -rf dist/$(BUNDLE) && mkdir -p dist/$(BUNDLE)/bin dist/$(BUNDLE)/licenses/fonts
 	install -m 0755 target/release/studio target/release/studio-service target/release/studio-dispatch $(WORKBENCH_EXE) dist/$(BUNDLE)/bin/
 	cp -P $(HIGHS_LIB)/libhighs.so* dist/$(BUNDLE)/bin/
