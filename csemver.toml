@@ -27,3 +27,33 @@ filename = "Cargo.lock"
 type = "regex"
 pattern = '^name = "studio-capacity-check"$[[:space:]]^version = "([^"]+)"'
 versionGroup = 1
+
+[[bumpFiles]]
+filename = "Cargo.lock"
+type = "regex"
+pattern = '^name = "studio-project"$[[:space:]]^version = "([^"]+)"'
+versionGroup = 1
+
+[[bumpFiles]]
+filename = "Cargo.lock"
+type = "regex"
+pattern = '^name = "studio-service"$[[:space:]]^version = "([^"]+)"'
+versionGroup = 1
+
+[[bumpFiles]]
+filename = "Cargo.lock"
+type = "regex"
+pattern = '^name = "studio"$[[:space:]]^version = "([^"]+)"'
+versionGroup = 1
+
+[[bumpFiles]]
+filename = "Cargo.lock"
+type = "regex"
+pattern = '^name = "worker-highs"$[[:space:]]^version = "([^"]+)"'
+versionGroup = 1
+
+[[bumpFiles]]
+filename = "Cargo.lock"
+type = "regex"
+pattern = '^name = "studio-validation"$[[:space:]]^version = "([^"]+)"'
+versionGroup = 1
