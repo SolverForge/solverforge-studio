@@ -18,6 +18,18 @@ SolverForge model next to it, checks every decision with a real HiGHS solve, and
 recounts the answer against the business rules with an independent judge. The
 judge cannot see either solver, which is the point.
 
+Fast implementations earn their speed by specializing: a reformulation here, a
+hand-tuned neighborhood there, an assumption absorbed into the data structures.
+Every one of those moves is legitimate and every one of them separates the
+implementation from the mathematics it was written to serve. Reading the diff is
+not enough, because the difference is rarely in the diff; it is in what the
+specialization silently assumes.
+
+Studio makes that assumption load-bearing and visible. The original formulation
+stays the reference, every decision the specialized engine makes gets checked
+against it, and a benchmark optimum counts as one data point rather than as
+proof. Speed you cannot audit is speed you cannot ship.
+
 Because matching optima prove less than they seem to. A benchmark can pass while
 the implementation quietly lets one more crate onto a truck.
 
