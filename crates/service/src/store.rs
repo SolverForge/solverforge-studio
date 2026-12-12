@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -56,6 +56,18 @@ pub fn migrations() -> &'static [&'static str] {
              size INTEGER NOT NULL,
              created_at TEXT NOT NULL
          );",
+        // v2: conversations a project holds on Hermes gateways. The request id
+        // is reserved before session.create so a lost reply retries the same
+        // session; the gateway owns the session itself.
+        "CREATE TABLE conversations (
+             request_id TEXT PRIMARY KEY,
+             project_id TEXT NOT NULL REFERENCES projects(id),
+             gateway_profile TEXT NOT NULL,
+             session_id TEXT,
+             created_at TEXT NOT NULL,
+             updated_at TEXT NOT NULL
+         );
+         CREATE INDEX conversations_project ON conversations(project_id, gateway_profile);",
     ]
 }
 

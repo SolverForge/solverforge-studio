@@ -13,7 +13,6 @@ use std::path::Path;
 use studio_project::RequestId;
 
 pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
-    let socket = data.join("ipc/service.sock");
     let folder = if let Some(path) = path {
         path
     } else {
@@ -52,6 +51,35 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
             text,
         );
     }
+    let socket = ensure_service(data)?;
+    let receipt = call(
+        &socket,
+        &serde_json::json!({"v":1,"actor":"ui","op":"project.open","id":RequestId::generate(),"args":{"path":folder,"files":files}}),
+    )?;
+    if receipt["ok"] != true {
+        return Ok(receipt);
+    }
+    let replay = call(
+        &socket,
+        &serde_json::json!({"v":1,"actor":"ui","op":"events.replay","id":RequestId::generate(),"project":receipt["project"]["id"],"args":{"job":receipt["job"],"attempt":1,"cursor":0}}),
+    )?;
+    if replay["ok"] != true {
+        return Ok(replay);
+    }
+    let event = &replay["events"][0];
+    if event["kind"] != "completed"
+        || event["sequence"] != 1
+        || event["payload_ref"] != receipt["revision"]["digest"]
+    {
+        return Err(io::Error::other("Snapshot journal mismatch"));
+    }
+    Ok(receipt)
+}
+
+/// The socket of a service of this exact build, started if needed; a
+/// service from another build is asked to stop first.
+pub fn ensure_service(data: &Path) -> io::Result<PathBuf> {
+    let socket = data.join("ipc/service.sock");
     let build = server::BUILD;
     let running = server::probe(&socket);
     if running.as_deref().is_some_and(|b| b != build) {
@@ -91,28 +119,16 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
             std::thread::sleep(Duration::from_millis(40));
         }
     }
-    let receipt = call(
+    Ok(socket)
+}
+
+/// One command to the project service, with a fresh idempotency key.
+pub fn request(data: &Path, op: &str, project: Option<&str>, args: Value) -> io::Result<Value> {
+    let socket = ensure_service(data)?;
+    call(
         &socket,
-        &serde_json::json!({"v":1,"actor":"ui","op":"project.open","id":RequestId::generate(),"args":{"path":folder,"files":files}}),
-    )?;
-    if receipt["ok"] != true {
-        return Ok(receipt);
-    }
-    let replay = call(
-        &socket,
-        &serde_json::json!({"v":1,"actor":"ui","op":"events.replay","id":RequestId::generate(),"project":receipt["project"]["id"],"args":{"job":receipt["job"],"attempt":1,"cursor":0}}),
-    )?;
-    if replay["ok"] != true {
-        return Ok(replay);
-    }
-    let event = &replay["events"][0];
-    if event["kind"] != "completed"
-        || event["sequence"] != 1
-        || event["payload_ref"] != receipt["revision"]["digest"]
-    {
-        return Err(io::Error::other("Snapshot journal mismatch"));
-    }
-    Ok(receipt)
+        &serde_json::json!({"v": 1, "actor": "ui", "op": op, "id": RequestId::generate(), "project": project, "args": args}),
+    )
 }
 
 pub fn call(socket: &Path, command: &Value) -> io::Result<Value> {

@@ -180,3 +180,86 @@ fn artifacts_are_content_addressed_and_refuse_unknown_digests() {
     assert_eq!(missing["code"], "not_found");
     std::fs::remove_dir_all(&dir).ok();
 }
+#[test]
+fn conversations_reserve_bind_and_resume() {
+    let dir = std::env::temp_dir().join(format!("studio-dispatch-conv-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    let mut service = Service::open(&dir).unwrap();
+    let folder = dir.join("dispatch");
+    std::fs::create_dir_all(&folder).unwrap();
+    let opened = service.dispatch(&cmd(
+        "open",
+        "project.open",
+        None,
+        serde_json::json!({"path": folder, "files": {"load.lp": "Minimize\n x\nEnd\n"}}),
+    ));
+    assert_eq!(opened["ok"], true, "{opened}");
+    let project: ProjectId = serde_json::from_value(opened["project"]["id"].clone()).unwrap();
+    let gw = serde_json::json!({"gateway_profile": "/home/u/.hermes"});
+    let current = |service: &mut Service| {
+        service.dispatch(&cmd(
+            "q",
+            "conversation.current",
+            Some(project.clone()),
+            gw.clone(),
+        ))
+    };
+    assert!(current(&mut service)["conversation"].is_null());
+
+    let reserved = service.dispatch(&cmd(
+        "r1",
+        "conversation.reserve",
+        Some(project.clone()),
+        gw.clone(),
+    ));
+    let retried = service.dispatch(&cmd(
+        "r1",
+        "conversation.reserve",
+        Some(project.clone()),
+        gw.clone(),
+    ));
+    assert_eq!(
+        reserved, retried,
+        "a retried reserve is the same reservation"
+    );
+    let request_id = reserved["conversation"]["request_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        current(&mut service)["conversation"]["request_id"],
+        request_id.as_str()
+    );
+
+    let bind = |service: &mut Service, key: &str, sid: &str| {
+        service.dispatch(&cmd(
+            key,
+            "conversation.bind",
+            Some(project.clone()),
+            serde_json::json!({"gateway_profile": "/home/u/.hermes", "request_id": request_id, "session_id": sid}),
+        ))
+    };
+    assert_eq!(bind(&mut service, "b1", "local-1")["ok"], true);
+    assert_eq!(
+        bind(&mut service, "b2", "local-1")["ok"],
+        true,
+        "rebinding the same session is fine"
+    );
+    assert_eq!(bind(&mut service, "b3", "local-2")["code"], "conflict");
+    assert_eq!(
+        current(&mut service)["conversation"]["session_id"],
+        "local-1"
+    );
+
+    let other = service.dispatch(&cmd(
+        "x",
+        "conversation.current",
+        Some(project.clone()),
+        serde_json::json!({"gateway_profile": "/elsewhere"}),
+    ));
+    assert!(
+        other["conversation"].is_null(),
+        "profiles never share conversations"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

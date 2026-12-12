@@ -111,7 +111,9 @@ impl Service {
         }
         // Reads answer from current state; only writes carry receipts.
         match cmd.op.as_str() {
-            "service.handshake" | "project.list" | "artifact.get" => return self.run(cmd),
+            "service.handshake" | "project.list" | "artifact.get" | "conversation.current" => {
+                return self.run(cmd);
+            }
             "events.replay" => return self.replay(cmd),
             _ => {}
         }
@@ -173,10 +175,111 @@ impl Service {
             "revision.commit" => self.revision_commit(cmd),
             "artifact.put" => self.artifact_put(cmd),
             "artifact.get" => self.artifact_get(cmd),
+            "conversation.current" => self.conversation_current(cmd),
+            "conversation.reserve" => self.conversation_reserve(cmd),
+            "conversation.bind" => self.conversation_bind(cmd),
             _ => Err(ServiceError::new(
                 "unknown_op",
                 format!("unknown op {}", cmd.op),
             )),
+        }
+    }
+
+    fn project_and_gateway<'a>(&self, cmd: &'a Command) -> Result<(&'a ProjectId, &'a str)> {
+        let project = cmd
+            .project
+            .as_ref()
+            .ok_or_else(|| ServiceError::new("missing_project", "Select a project"))?;
+        let exists: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
+            [project.as_str()],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            return Err(ServiceError::new("not_found", "Unknown project"));
+        }
+        let gateway = cmd.args["gateway_profile"]
+            .as_str()
+            .filter(|g| !g.is_empty())
+            .ok_or_else(|| ServiceError::new("invalid_argument", "gateway_profile required"))?;
+        Ok((project, gateway))
+    }
+
+    fn conversation_row(&self, project: &ProjectId, gateway: &str) -> Result<Option<Value>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT request_id, session_id FROM conversations
+                 WHERE project_id = ?1 AND gateway_profile = ?2
+                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                rusqlite::params![project.as_str(), gateway],
+                |r| {
+                    Ok(serde_json::json!({
+                        "request_id": r.get::<_, String>(0)?,
+                        "session_id": r.get::<_, Option<String>>(1)?,
+                    }))
+                },
+            )
+            .optional()?)
+    }
+
+    /// The project's latest conversation on one gateway profile, if any.
+    fn conversation_current(&self, cmd: &Command) -> Result<Value> {
+        let (project, gateway) = self.project_and_gateway(cmd)?;
+        Ok(
+            serde_json::json!({"ok": true, "conversation": self.conversation_row(project, gateway)?}),
+        )
+    }
+
+    /// Reserve the create request id for a new conversation. Idempotent by
+    /// the command key: a retried reserve returns the same id.
+    fn conversation_reserve(&mut self, cmd: &Command) -> Result<Value> {
+        let (project, gateway) = self.project_and_gateway(cmd)?;
+        let request_id = format!("studio-{}", studio_project::RequestId::generate());
+        self.conn.execute(
+            "INSERT INTO conversations (request_id, project_id, gateway_profile, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)",
+            rusqlite::params![request_id, project.as_str(), gateway, now()],
+        )?;
+        Ok(
+            serde_json::json!({"ok": true, "conversation": {"request_id": request_id, "session_id": null}}),
+        )
+    }
+
+    /// Record the session the gateway created for a reserved request id.
+    fn conversation_bind(&mut self, cmd: &Command) -> Result<Value> {
+        let (project, gateway) = self.project_and_gateway(cmd)?;
+        let request_id = cmd.args["request_id"]
+            .as_str()
+            .ok_or_else(|| ServiceError::new("invalid_argument", "request_id required"))?;
+        let session_id = cmd.args["session_id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| ServiceError::new("invalid_argument", "session_id required"))?;
+        let bound: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT session_id FROM conversations
+                 WHERE request_id = ?1 AND project_id = ?2 AND gateway_profile = ?3",
+                rusqlite::params![request_id, project.as_str(), gateway],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match bound {
+            None => Err(ServiceError::new("not_found", "Unknown conversation")),
+            Some(Some(existing)) if existing != session_id => Err(ServiceError::new(
+                "conflict",
+                "This conversation is already bound to another session",
+            )),
+            _ => {
+                self.conn.execute(
+                    "UPDATE conversations SET session_id = ?1, updated_at = ?2 WHERE request_id = ?3",
+                    rusqlite::params![session_id, now(), request_id],
+                )?;
+                Ok(
+                    serde_json::json!({"ok": true, "conversation": {"request_id": request_id, "session_id": session_id}}),
+                )
+            }
         }
     }
 
