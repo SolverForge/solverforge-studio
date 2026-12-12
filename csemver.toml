@@ -57,3 +57,9 @@ filename = "Cargo.lock"
 type = "regex"
 pattern = '^name = "studio-validation"$[[:space:]]^version = "([^"]+)"'
 versionGroup = 1
+
+[[bumpFiles]]
+filename = "Cargo.lock"
+type = "regex"
+pattern = '^name = "studio-agent"$[[:space:]]^version = "([^"]+)"'
+versionGroup = 1
