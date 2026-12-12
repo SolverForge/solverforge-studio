@@ -12,6 +12,7 @@ fn main() {
             .qml_files([
                 "qml/Main.qml",
                 "qml/DispatchView.qml",
+                "qml/WorkbenchView.qml",
                 "qml/NavItem.qml",
                 "qml/StudioButton.qml",
                 "qml/StatusItem.qml",

@@ -53,6 +53,15 @@ pub mod qobject {
         fn try_dispatch(self: Pin<&mut Self>);
         #[qinvokable]
         fn investigate(self: Pin<&mut Self>, operation: &QString, args: &QString);
+
+        /// One Workbench operation, answered by `workbenchReply` with the
+        /// caller's `tag`. Only `workbench.*` operations pass.
+        #[qinvokable]
+        fn workbench(self: Pin<&mut Self>, tag: &QString, operation: &QString, args: &QString);
+
+        #[qsignal]
+        #[cxx_name = "workbenchReply"]
+        fn workbench_reply(self: Pin<&mut Self>, tag: QString, reply: QString);
     }
     impl cxx_qt::Threading for AppController {}
 }
@@ -186,6 +195,45 @@ impl qobject::AppController {
                         .set_investigation(QString::from(response.as_str()));
                     app.set_inspecting(false);
                 }
+            });
+        });
+    }
+
+    pub fn workbench(self: Pin<&mut Self>, tag: &QString, operation: &QString, args: &QString) {
+        use serde_json::{Value, json};
+        use studio_service::client;
+        let op = operation.to_string();
+        if !op.starts_with("workbench.") {
+            return;
+        }
+        let Some(data) = self.data_path.as_deref().map(std::path::Path::to_path_buf) else {
+            return;
+        };
+        let args = serde_json::from_str::<Value>(&args.to_string()).unwrap_or_else(|_| json!({}));
+        let tag = tag.to_string();
+        let thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let reply = client::ensure_service(&data)
+                .and_then(|socket| {
+                    client::call(
+                        &socket,
+                        &json!({"v": 1, "actor": "ui", "op": op,
+                                "id": studio_project::RequestId::generate(), "args": args}),
+                    )
+                })
+                .unwrap_or_else(
+                    |e| json!({"ok": false, "code": "service", "error": e.to_string()}),
+                );
+            // The status bar's job count follows the Workbench queue.
+            let solving = (op == "workbench.status")
+                .then(|| reply["status"]["solving"].as_i64())
+                .flatten();
+            let reply = reply.to_string();
+            let _ = thread.queue(move |mut app| {
+                if let Some(solving) = solving {
+                    app.as_mut().set_active_jobs(solving as i32);
+                }
+                app.workbench_reply(QString::from(tag.as_str()), QString::from(reply.as_str()));
             });
         });
     }

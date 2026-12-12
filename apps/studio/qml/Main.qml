@@ -369,7 +369,7 @@ ApplicationWindow {
                         clip: true
                         model: conversation
                         spacing: Theme.space(4)
-                        visible: root.hasProject && count > 0 && root.section !== "dispatch"
+                        visible: root.hasProject && count > 0 && root.section !== "dispatch" && root.section !== "models"
 
                         // Follow new text only while the reader is at the end.
                         property bool following: true
@@ -444,11 +444,17 @@ ApplicationWindow {
                         app: controller
                         visible: root.section === "dispatch" && controller.dispatchCase
                     }
+                    Loader {
+                        anchors.fill: parent
+                        active: root.section === "models"
+                        visible: active
+                        sourceComponent: WorkbenchView { app: controller }
+                    }
                     // Project open, no turns yet.
                     Column {
                         anchors.centerIn: parent
                         spacing: Theme.space(2)
-                        visible: root.hasProject && transcript.count === 0 && root.section !== "dispatch"
+                        visible: root.hasProject && transcript.count === 0 && root.section !== "dispatch" && root.section !== "models"
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
