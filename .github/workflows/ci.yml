@@ -90,6 +90,13 @@ jobs:
             --target-dir target/workbench-build -p solverforge-workbench
           mkdir -p target/workbench
           cp "target/workbench-build/release/solverforge-workbench$exe" target/workbench/
+          if [[ $RUNNER_OS == Windows ]]; then
+            # The service starts its worker with an empty environment, so on
+            # Windows HiGHS must sit beside the worker, as it does installed.
+            mkdir -p target/debug target/release
+            cp target/highs/bin/*.dll target/debug/
+            cp target/highs/bin/*.dll target/release/
+          fi
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo test --locked --workspace
           cargo test --locked -p studio-validation --features seed-capacity-fault --test scenario_a
