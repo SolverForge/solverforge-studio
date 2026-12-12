@@ -136,7 +136,15 @@ impl qobject::AppController {
             .set_project_status(QString::from("Opening project…"));
         let thread = self.qt_thread();
         std::thread::spawn(move || {
+            eprintln!(
+                "studio: opening {} ({})",
+                path.as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "dispatch example".into()),
+                data.display()
+            );
             let result = studio_service::client::open_project(&data, path);
+            eprintln!("studio: open_project returned {result:?}");
             let _ = thread.queue(move |mut app| {
                 if app.generation != generation {
                     return;
@@ -184,6 +192,13 @@ pub fn launcher_options() -> (PathBuf, Option<PathBuf>) {
 }
 
 fn default_data_dir() -> PathBuf {
+    if cfg!(windows) {
+        return std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_default()
+            .join("SolverForge")
+            .join("Studio");
+    }
     std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))

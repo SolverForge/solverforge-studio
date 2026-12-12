@@ -822,6 +822,7 @@ dependencies = [
  "sha2",
  "studio-project",
  "thiserror 2.0.21",
+ "windows-sys",
 ]
 
 [[package]]

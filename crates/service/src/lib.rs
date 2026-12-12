@@ -4,6 +4,7 @@
 pub mod artifact;
 pub mod client;
 pub mod dispatch;
+pub mod ipc;
 pub mod journal;
 pub mod server;
 pub mod store;

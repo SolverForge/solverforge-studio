@@ -4,7 +4,6 @@
 use crate::server;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -97,9 +96,26 @@ pub fn ensure_service(data: &Path) -> io::Result<PathBuf> {
         }
     }
     if running.as_deref() != Some(build) {
-        let exe = std::env::current_exe()?.with_file_name("studio-service");
-        let mut child = std::process::Command::new(exe)
-            .env_clear()
+        let mut exe = std::env::current_exe()?.with_file_name("studio-service");
+        // CreateProcess needs the extension, and the loader applies its DLL
+        // search to the exact name.
+        if cfg!(windows) {
+            exe.set_extension("exe");
+        }
+        eprintln!("studio: starting project service {}", exe.display());
+        let mut command = std::process::Command::new(&exe);
+        // The service inherits no environment (no credentials, no tokens);
+        // Windows still needs its system root to load system libraries.
+        command.env_clear();
+        for keep in ["SystemRoot", "WINDIR"] {
+            if cfg!(windows)
+                && let Some(value) = std::env::var_os(keep)
+            {
+                command.env(keep, value);
+            }
+        }
+        eprintln!("studio: starting project service {}", exe.display());
+        let mut child = command
             .arg("--data-dir")
             .arg(data)
             .arg("--socket")
@@ -114,6 +130,11 @@ pub fn ensure_service(data: &Path) -> io::Result<PathBuf> {
         let start = std::time::Instant::now();
         while server::probe(&socket).as_deref() != Some(build) {
             if start.elapsed() > Duration::from_secs(3) {
+                eprintln!(
+                    "studio: service did not answer on {} (last handshake: {:?})",
+                    socket.display(),
+                    crate::server::probe_error(&socket)
+                );
                 return Err(io::Error::other("Project service unavailable"));
             }
             std::thread::sleep(Duration::from_millis(40));
@@ -132,12 +153,11 @@ pub fn request(data: &Path, op: &str, project: Option<&str>, args: Value) -> io:
 }
 
 pub fn call(socket: &Path, command: &Value) -> io::Result<Value> {
-    let mut stream = UnixStream::connect(socket)?;
-    if !server::peer_is_owner(&stream)? {
+    let mut stream = crate::ipc::connect(socket)?;
+    if !crate::ipc::peer_is_owner(&stream)? {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    crate::ipc::set_timeouts(&stream, Duration::from_secs(5))?;
     writeln!(stream, "{command}")?;
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line)?;

@@ -12,7 +12,7 @@ QML_STAGE := target/qmllint
 VERSION := $(shell cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[] | select(.name == "studio") | .version')
 BUNDLE := solverforge-studio-$(VERSION)-linux-$(shell uname -m)
 
-.PHONY: check fmt clippy test qmllint case acceptance package
+.PHONY: check fmt clippy test qmllint case acceptance windows win-test package
 
 check: fmt clippy test qmllint case
 
@@ -42,6 +42,44 @@ case:
 
 acceptance: case
 	cargo test --locked -p studio-agent --test live_gateway -- --ignored --test-threads 1
+	cargo test --locked -p studio-service --test ipc
+
+# Windows build from Linux (PLAN §9 S01b, exercised under Wine). Needs:
+#   rustup target add x86_64-pc-windows-gnullvm
+#   Qt 6.9.1 win64_llvm_mingw under ~/tools/qt-windows (aqtinstall)
+#   llvm-mingw under ~/tools/llvm-mingw (must be on PATH)
+#   QMAKE pointing at the wrapper that applies the cross qt.conf
+WINE ?= wine
+WIN_QT ?= $(HOME)/tools/qt-windows/6.9.1/llvm-mingw_64
+WIN_TOOLS ?= $(HOME)/tools/llvm-mingw/llvm-mingw-20231128-ucrt-ubuntu-20.04-x86_64/bin
+
+windows: target/win-qmake
+	PATH="$(WIN_TOOLS):$(PATH)" QMAKE="$(CURDIR)/target/win-qmake" \
+	  cargo build --locked --target x86_64-pc-windows-gnullvm -p studio -p studio-service
+	cp $(WIN_QT)/bin/libc++.dll $(WIN_QT)/bin/libunwind.dll \
+	  target/x86_64-pc-windows-gnullvm/debug/
+	@echo target/x86_64-pc-windows-gnullvm/debug/studio.exe
+
+# The Windows Qt's qmake is a Windows binary; the Linux qmake with a target
+# qt.conf answers the same queries. Host tools stay Linux; rcc strips zstd
+# because the Windows Qt has no zstd resource feature.
+target/win-qmake: target/win-target_qt.conf
+	@mkdir -p target/win-libexec
+	@for f in /usr/libexec/qt6/*; do ln -sf "$$f" target/win-libexec/; done
+	@rm -f target/win-libexec/rcc
+	@printf '#!/bin/sh\nexec /usr/libexec/qt6/rcc --no-zstd "$$@"\n' > target/win-libexec/rcc
+	@chmod +x target/win-libexec/rcc
+	@printf '#!/bin/sh\nexec /usr/bin/qmake6 -qtconf $(CURDIR)/target/win-target_qt.conf "$$@"\n' > $@
+	@chmod +x $@
+
+target/win-target_qt.conf:
+	@printf '[Paths]\nPrefix=%s\nHostPrefix=/\nHostBinaries=lib64/qt6/bin\nHostLibraryExecutables=%s\nHostData=lib64/qt6\nSysroot=\nTargetSpec=win32-clang-g++\nHostSpec=linux-g++\n' \
+	  "$(WIN_QT)" "$(CURDIR)/target/win-libexec" > $@
+
+win-test: windows
+	PATH="$(WIN_TOOLS):$(PATH)" QMAKE="$(CURDIR)/target/win-qmake" \
+	  CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUNNER="$(WINE)" \
+	  cargo test --locked --target x86_64-pc-windows-gnullvm -p studio-service --test ipc
 
 package:
 	cargo build --locked --release -p studio -p studio-service
