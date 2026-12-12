@@ -391,16 +391,14 @@ fn previous_run(service: &Service, run: &Value) -> Result<Value, ServiceError> {
     let id: Option<String> = service
         .conn
         .query_row(
+            // Creation order is rowid order; created_at has one-second
+            // resolution and two runs can share it.
             "SELECT id FROM wb_runs
-             WHERE dataset=?1 AND id<>?2 AND kind='solve'
+             WHERE dataset=?1 AND kind='solve'
                AND status IN ('completed','incomplete') AND score IS NOT NULL
-               AND created_at < ?3
-             ORDER BY created_at DESC, rowid DESC LIMIT 1",
-            params![
-                run["dataset"].as_str(),
-                run["id"].as_str(),
-                run["created_at"].as_str()
-            ],
+               AND rowid < (SELECT rowid FROM wb_runs WHERE id=?2)
+             ORDER BY rowid DESC LIMIT 1",
+            params![run["dataset"].as_str(), run["id"].as_str()],
             |r| r.get(0),
         )
         .optional()?;
