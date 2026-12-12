@@ -5,7 +5,10 @@ app="$PWD/target/SolverForge Studio.app"
 contents="$app/Contents"
 icons="$PWD/target/Studio.iconset"
 mkdir -p "$contents/MacOS" "$contents/Resources/licenses" "$icons" dist
-cp target/release/{studio,studio-service} "$contents/MacOS/"
+# The service spawns studio-dispatch (HiGHS loads beside it via
+# @loader_path) and the vendored Workbench engine from its own directory.
+cp target/release/{studio,studio-service,studio-dispatch} target/workbench/solverforge-workbench "$contents/MacOS/"
+cp -P target/highs/lib/libhighs*.dylib "$contents/MacOS/"
 cp -R apps/studio/fonts/licenses "$contents/Resources/licenses/fonts"
 for size in 16 32 128 256 512; do
     cp "apps/studio/assets/brand/icon-$size.png" "$icons/icon_${size}x$size.png"

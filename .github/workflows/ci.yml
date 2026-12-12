@@ -5,7 +5,7 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install build and desktop dependencies
@@ -38,7 +38,7 @@ jobs:
             arch: win64_msvc2022_64
             artifact: windows-runtime
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -71,14 +71,29 @@ jobs:
             export TMPDIR=/tmp
           fi
           export PKG_CONFIG_PATH="$HIGHS_LIB_DIR/pkgconfig"
+          if [[ $RUNNER_OS == Windows ]]; then
+            # Git Bash's coreutils `link` shadows MSVC's linker on PATH.
+            vc="$(cygpath -m "$VCToolsInstallDir")"
+            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="${vc%/}/bin/Hostx64/x64/link.exe"
+          else
+            # Qt 6.9.1's qyieldcpu.h calls __yield without <arm_acle.h>;
+            # current Apple clang refuses the implicit declaration.
+            export CXXFLAGS="-include arm_acle.h"
+          fi
+          exe=""; [[ $RUNNER_OS == Windows ]] && exe=.exe
+          # The vendored engine builds in its own workspace, outside its tree.
+          cargo build --locked --release --manifest-path workers/workbench/engine/Cargo.toml \
+            --target-dir target/workbench-build -p solverforge-workbench
+          mkdir -p target/workbench
+          cp "target/workbench-build/release/solverforge-workbench$exe" target/workbench/
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo test --locked --workspace
           cargo test --locked -p studio-validation --features seed-capacity-fault --test scenario_a
           cargo test --locked -p dispatch --features seed-capacity-fault --test benchmark
-          cargo build --locked --release -p studio -p studio-service
+          cargo build --locked --release -p studio -p studio-service -p studio-validation --bin studio-dispatch
           mkdir -p dist
           if [[ $RUNNER_OS == Windows ]]; then
-            cp target/release/{studio,studio-service}.exe dist/
+            cp target/release/{studio,studio-service,studio-dispatch}.exe target/workbench/solverforge-workbench.exe target/highs/bin/*.dll dist/
             windeployqt --release --qmldir apps/studio/qml --no-translations dist/studio.exe
           else
             bash packaging/macos.sh

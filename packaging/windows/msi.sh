@@ -14,7 +14,7 @@ cp -R apps/studio/fonts/licenses "$stage/payload/licenses/fonts"
 cp packaging/windows/Studio.wxs "$stage/"
 cd "$stage"
 find payload -depth -type d -empty -delete
-for file in studio.exe studio-service.exe Qt6Core.dll platforms/qwindows.dll qml/QtQuick/qmldir; do
+for file in studio.exe studio-service.exe studio-dispatch.exe solverforge-workbench.exe Qt6Core.dll platforms/qwindows.dll qml/QtQuick/qmldir; do
     test -s "payload/$file" || { echo "Missing $file" >&2; exit 1; }
 done
 find payload -type f ! -path payload/studio.exe | LC_ALL=C sort | wixl-heat --win64 --prefix payload/ --var var.Source --directory-ref INSTALLDIR --component-group Runtime > runtime.wxs

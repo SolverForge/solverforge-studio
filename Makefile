@@ -25,7 +25,20 @@ fmt:
 clippy: $(HIGHS_LIB)/pkgconfig/highs.pc
 	cargo clippy --locked --workspace --all-targets -- -D warnings
 
-test: $(HIGHS_LIB)/pkgconfig/highs.pc
+WORKBENCH_EXE := target/workbench/solverforge-workbench
+
+$(WORKBENCH_EXE):
+	cargo build --locked --release --manifest-path workers/workbench/engine/Cargo.toml \
+	  --target-dir target/workbench-build -p solverforge-workbench
+	mkdir -p target/workbench
+	cp target/workbench-build/release/solverforge-workbench $@
+
+# The vendored engine keeps its own workspace and lockfile (solverforge
+# 0.31.1 as upstream pinned it); never absorb it into this workspace.
+.PHONY: workbench
+workbench: $(WORKBENCH_EXE)
+
+test: $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
 	cargo test --locked --workspace
 	cargo test --locked -p studio-validation --features seed-capacity-fault --test scenario_a
 	cargo test --locked -p dispatch --features seed-capacity-fault --test benchmark
@@ -56,6 +69,7 @@ case: $(HIGHS_LIB)/pkgconfig/highs.pc
 acceptance: case
 	cargo test --locked -p studio-agent --test live_gateway -- --ignored --test-threads 1
 	cargo test --locked -p studio-service --test ipc
+	cargo test --locked -p studio-service --test workbench
 
 # Windows build from Linux (PLAN §9 S01b, exercised under Wine). Needs:
 #   rustup target add x86_64-pc-windows-gnullvm
@@ -100,10 +114,13 @@ win-test: windows
 msi:
 	bash packaging/windows/msi.sh "$(WIN_STAGE)"
 
-package:
-	cargo build --locked --release -p studio -p studio-service
+# The service spawns studio-dispatch (HiGHS loads beside it via $$ORIGIN)
+# and the vendored Workbench engine from its own directory.
+package: $(WORKBENCH_EXE)
+	cargo build --locked --release -p studio -p studio-service -p studio-validation --bin studio-dispatch
 	rm -rf dist/$(BUNDLE) && mkdir -p dist/$(BUNDLE)/bin dist/$(BUNDLE)/licenses/fonts
-	install -m 0755 target/release/studio target/release/studio-service dist/$(BUNDLE)/bin/
+	install -m 0755 target/release/studio target/release/studio-service target/release/studio-dispatch $(WORKBENCH_EXE) dist/$(BUNDLE)/bin/
+	cp -P $(HIGHS_LIB)/libhighs.so* dist/$(BUNDLE)/bin/
 	install -m 0644 apps/studio/fonts/licenses/*.txt dist/$(BUNDLE)/licenses/fonts/
 	cd dist && tar --owner=0 --group=0 --sort=name -czf $(BUNDLE).tar.gz $(BUNDLE) \
 	  && sha256sum $(BUNDLE).tar.gz > $(BUNDLE).tar.gz.sha256
