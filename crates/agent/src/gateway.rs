@@ -143,9 +143,18 @@ impl Gateway {
         )
     }
 
+    /// Stop the running turn. The owner names it by execution generation,
+    /// read fresh, so a stop never lands on a later turn.
     pub fn interrupt(&mut self, session_id: &str) -> Result<Value, AgentError> {
-        self.connection
-            .call("session.interrupt", json!({"session_id": session_id}), CALL)
+        let snapshot = self.resume(session_id)?;
+        self.connection.call(
+            "session.interrupt",
+            json!({
+                "session_id": session_id,
+                "execution_generation": snapshot["execution_generation"],
+            }),
+            CALL,
+        )
     }
 
     /// Any other read or call the owner advertises.
