@@ -831,14 +831,27 @@ key = "plan_views"
 source = "views.py"
 description = "Roster (open shifts first, broken rules per row), timeline, routes (map + timeline + route data, unplanned visible), assignments board; typed data decoded, never embedded markup"
 fixtures = ["test_views.py::test_a_routes_plan_comes_as_a_map_that_fills_its_frame_a_timeline_and_the_routes_as_data", "test_views.py::test_a_timeline_page_is_self_contained_and_cannot_be_broken_out_of", "test_views.py::test_an_assignments_page_is_self_contained_and_draws_from_its_data", "test_views.py::test_the_assignments_filter_matches_like_the_desktop_search", "test_views.py::test_the_engine_draws_routes_with_every_stop_on_a_vehicle_or_left_unplanned", "test_views.py::test_the_engine_draws_the_roster_with_open_shifts_on_top_and_an_employees_broken_rules_on_their_row"]
-evidence = "pending"
+[behavior.evidence]
+slice = "S06"
+revision = "5325ebf23065325334ef01d9b3ff7f52a407c5b4"
+native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix", "crates/service/tests/insight.rs::a_plan_is_drawn_as_boards_and_a_model_without_a_view_says_so", "crates/project/src/search.rs::the_assignments_filter_matches_like_the_desktop_search"]
+desktop = "apps/studio/qml/PlanInspector.qml, PlanDrawing.qml, RouteDrawing.qml: roster with open shifts first and broken rules as row badges, resource timelines with time off, routes on real road geometry with numbered stops and unplanned visits, filterable boards; the last drawing stays up, labelled with its revision, while the next loads. Verified in Lumen on all four stock models and crew-fixture"
+agent = "pending: S07"
+open = []
+not_applicable = ["test_a_timeline_page_is_self_contained_and_cannot_be_broken_out_of: Studio draws natively from typed data and builds no HTML page, so there is no markup to break out of"]
 
 [[behavior]]
 key = "desktop_ui"
 source = "desktop/plugin.js"
 description = "Keyboard actions, breadcrumbs, fuzzy search (all terms, catalog order preserved on empty input), model filters, activity chip, chat run cards, replan shortcut, open-beside, typed editors (nested rows, optional choices, list items, keys named at, rows without IDs, undescribed-table inference), solver outputs read-only, legacy run link namespaces"
 fixtures = ["test_views.py::test_the_assignments_filter_matches_like_the_desktop_search"]
-evidence = "pending"
+[behavior.evidence]
+slice = "S06"
+revision = "5325ebf23065325334ef01d9b3ff7f52a407c5b4"
+native = ["crates/project/src/search.rs::an_empty_query_keeps_every_constraint_in_catalog_order", "crates/project/src/search.rs::every_term_must_match_by_group_by_level_or_by_name", "crates/project/src/search.rs::matches_in_the_name_are_highlighted_at_the_letters_that_matched", "crates/service/tests/import.rs::a_current_plugin_database_imports_with_ids_lineage_points_and_judging_kept"]
+desktop = "WorkbenchView.qml list searches (N of M), page keys (/ n s r, g then o d r p h), breadcrumbs, every-run search; Main.qml activity chip linking to Runs, run cards in chat, open beside the chat, palette; DataEditor/FieldEditor typed editors (S05). Verified in Lumen"
+agent = "pending: S07"
+open = ["Escape clearing a search and Tab then Enter/Space opening a row need native Qt key tests: lumen-cli type cannot send those keys (S12 accessibility pass)"]
 
 [[behavior]]
 key = "path_guards"
@@ -891,7 +904,13 @@ key = "freezing"
 source = "service.py"
 description = "freeze_before requires a date-time and a model with time"
 fixtures = ["test_workbench.py::test_freezing_needs_a_date_time_and_a_model_with_time"]
-evidence = "pending"
+[behavior.evidence]
+slice = "S06"
+revision = "5325ebf23065325334ef01d9b3ff7f52a407c5b4"
+native = ["crates/service/tests/datasets.rs::freezing_needs_a_date_time_and_a_model_with_time"]
+desktop = "WorkbenchView.qml Freeze before field on timeline and routing models; verified in Lumen: Turin replan frozen before 2027-02-02T00:00 kept all 119 Monday visits pinned and unchanged"
+agent = "pending: S07"
+open = []
 
 [[behavior]]
 key = "size_words"
