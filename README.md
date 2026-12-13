@@ -8,189 +8,188 @@
 
 </div>
 
-**The practitioner owns the mathematics. SolverForge does the search. Studio makes
-the result answerable to the original model.**
+SolverForge Studio is a desktop app for planning problems: who works which
+shift, which van takes which stop, which machine runs which job and when. Open
+a model, solve it, see what the plan costs and why, then try another setting
+and put the two runs side by side. It runs on Linux, Windows and macOS, and
+everything stays on your machine.
 
-SolverForge Studio is a native desktop app for operations researchers, built with
-Rust and Qt Quick on Linux, Windows and macOS. You bring the model you trust: the
-LP file, the JuMP program, the dataset, the paper. Studio runs a generated
-SolverForge model next to it, checks every decision with a real HiGHS solve, and
-recounts the answer against the business rules with an independent judge. The
-judge cannot see either solver, which is the point.
-
-Fast implementations earn their speed by specializing: a reformulation here, a
-hand-tuned neighborhood there, an assumption absorbed into the data structures.
-Every one of those moves is legitimate and every one of them separates the
-implementation from the mathematics it was written to serve. Reading the diff is
-not enough, because the difference is rarely in the diff; it is in what the
-specialization silently assumes.
-
-Studio makes that assumption load-bearing and visible. The original formulation
-stays the reference, every decision the specialized engine makes gets checked
-against it, and a benchmark optimum counts as one data point rather than as
-proof. Speed you cannot audit is speed you cannot ship.
-
-Because matching optima prove less than they seem to. A benchmark can pass while
-the implementation quietly lets one more crate onto a truck.
-
-## First look
-
-Open the dispatch example and Studio inspects it right away: two vans, two crates,
-one van over capacity.
+If you already have an optimization model you trust, such as an LP file from a
+paper or from your own team, Studio can also hold a faster implementation to
+it. Every decision the fast engine makes gets rechecked against your model and
+against the plain business rules.
 
 <p align="center">
-  <img src="assets/screens/loads.png" alt="Load analysis: 101 > 100 on Van 3" width="720">
+  <img src="assets/screens/models.webp" alt="The Models view listing pick-up and delivery routing, field service routing, task scheduling and employee scheduling, with constraint counts by level" width="800">
 </p>
 
-The lanes read 98/100 and 101/100. The violation names both contributing crates,
-because with several contributors there is no unique guilty one. Selecting a crate
-highlights its row in the source listing, and selecting a row in the source selects
-the crate back. The inspector on the right keeps the three validation layers
-separate: feasibility under the original formulation, feasibility under the
-business rules, and whether the implementation's own scoring agrees with both.
+## Solve a scheduling or routing problem
 
-Fixing is a proposal, never an in-place mutation. Choose a crate to move and
-Studio previews the transfer in place, 98 → 99 and 101 → 100 at six extra
-minutes. You can scrub the transition before you commit to anything.
+Studio comes with four ready models: employee scheduling, task scheduling,
+field service routing, and pick-up and delivery routing. Each one carries demo
+datasets, so you can pick a model, choose a dataset and press Solve.
+
+While it runs you watch the score improve. When it finishes you get the final
+score, whether the plan is feasible, how long it took, and a list of what the
+plan still costs, constraint by constraint, with the number of matches for each.
+Click a cost to see the exact shifts or visits behind it. Type a name into the
+explain field ("Ada North", a vehicle, a visit) to see every rule that touches
+it.
 
 <p align="center">
-  <img src="assets/screens/preview.png" alt="Transfer preview: C-101 to Van 2" width="720">
+  <img src="assets/screens/run.webp" alt="A finished employee scheduling solve: score, feasibility, elapsed time, the score history chart and the cost of each constraint" width="800">
 </p>
 
-Discarding leaves the plan byte-for-byte unchanged. Applying creates a child plan
-that keeps its parent, the cause, and the full validation report attached. The
-counterexample is captured as a regression, so the trap that almost slipped
-through stays in the project after the fix.
+Evaluate scores a plan exactly as it stands, without solving, which is how you
+check a schedule somebody made by hand. Tick two or more runs and press Compare
+to see their scores, indicators and constraint costs in one table, with the
+values that differ from the first run in amber.
 
-Every plan, revision and proposal lives in a per-user service with immutable
-revisions and event replay, outside any conversation. Reopen the project next
-week, on another machine, from a different chat; the truth sits with the project.
+<p align="center">
+  <img src="assets/screens/compare.webp" alt="Two runs compared: a 60 second solve against the untouched demo plan, with assigned shifts, hours, cost and fairness side by side" width="800">
+</p>
 
-## The trap this is built around
+You can rename a run, cancel one mid-solve and keep the best plan found so
+far, or export a solved plan as JSON. Solves wait in a queue, so you can start
+several and keep working.
 
-The checked-in case is small enough to check by hand. Van 2 starts with 98 crates,
-Van 3 with 99, both hold 100. C-100 costs 9 minutes on Van 2, C-101 costs 6. Pin
-C-101 to Van 2 and a faulty implementation returns the same 6-minute optimum as
-the trusted LP, so a benchmark-only regression passes. Release the pin, evaluate
-all four assignments, and the fault shows itself:
+Press Ctrl+K (⌘K on macOS) anywhere to search everything: models, datasets,
+constraints, runs and commands. The search forgives missing letters, so "rst
+btwn" finds "Rest between shifts".
 
-| C-100 | C-101 | Trusted model | Faulty version |
+<p align="center">
+  <img src="assets/screens/palette.webp" alt="The command palette searching for 'rest shift', listing matching constraints from employee scheduling with the matched letters highlighted" width="800">
+</p>
+
+## Check a fast optimizer against your own model
+
+Fast optimizers get their speed by specializing. Somebody reformulates a
+constraint, tunes a move, or folds an assumption into a data structure, and
+the result can drift away from the model it was meant to solve. A benchmark
+often misses it, because the drifted version can still hit the same optimum.
+
+Studio's dispatch example shows how that happens. Open it and Studio inspects
+it right away: two vans that each hold 100 crates, one already over capacity.
+
+<p align="center">
+  <img src="assets/screens/loads.webp" alt="Load analysis: Van 3 over capacity at 101 of 100, with crates C-100 and C-101 flagged, the LP source on the left and the Van 3 capacity row in the inspector" width="800">
+</p>
+
+The violation names both crates that cause it, since neither is more to blame
+than the other. Click a crate and its row lights up in the LP source; click a
+row in the source and the crate is selected back. The inspector keeps three
+verdicts apart. One is whether the plan is feasible under your formulation,
+solved by HiGHS. Another is whether it respects the business rules, recounted
+by a separate judge that never sees either solver's answer. The last is whether
+the fast implementation's own score agrees with both.
+
+To fix it, choose a crate to move. Studio previews the transfer before
+anything changes: Van 2 goes from 98 to 99, Van 3 from 101 to 100, at six
+extra minutes of delay.
+
+<p align="center">
+  <img src="assets/screens/preview.webp" alt="Transfer preview: moving C-101 to Van 2 takes the loads to 99 and 100 for six extra minutes, with Discard and Apply as child" width="800">
+</p>
+
+Discard leaves the plan exactly as it was. Apply makes a new child plan that
+remembers its parent, the reason for the change and the full validation report.
+Save regression keeps the counterexample in the project, so the same mistake
+gets caught again later.
+
+The example is small enough to check by hand. Van 2 starts with 98 crates and
+Van 3 with 99. Moving C-100 costs 9 minutes and C-101 costs 6. A faulty build
+of the optimizer finds the same 6 minute optimum as the trusted LP, so a
+benchmark passes it. Studio tries all four assignments instead:
+
+| C-100 | C-101 | Your model | Faulty build |
 |---|---|---|---|
 | Van 2 | Van 2 | 15 min | 15 min |
 | Van 2 | Van 3 | 9 min | 9 min |
 | Van 3 | Van 2 | 6 min | 6 min |
-| Van 3 | Van 3 | Infeasible | **0 min** |
+| Van 3 | Van 3 | Infeasible | 0 min |
 
-Studio runs this matrix on every candidate build, seeded and corrected, against
-HiGHS and the independent judge. The seeded build accepts the 101 > 100
-counterexample exactly once. The corrected build agrees on all four.
+The faulty build scores the last row at 0 minutes, which puts 101 crates in a
+van that holds 100. Studio runs this check on every build of the optimizer and
+flags that row.
 
-## How a plan gets checked
+## Work with an agent
 
-Three layers, kept deliberately apart:
+Press Connect Hermes to chat with a [Hermes](https://hermes-agent.nousresearch.com)
+agent running on this machine or on another one. When the agent wants to run
+something, the request appears in the Sessions pane and you allow it once or
+deny it. A denied action leaves the project untouched. Plans, runs and history
+belong to the project, so you can close the chat, reopen the project next week
+and pick up where you were.
 
-1. **The original formulation.** HiGHS 1.12.0, through its own API, solves the
-   LP exactly as stored. Pinned decisions become bounds; the repair that fixes
-   one crate solves the restricted problem and reports its restricted bound.
-2. **The business rules.** An independent judge recounts loads against the
-   contract (start load, capacity, crate counts). It reads no solver output. A
-   validator error counts as *unknown*, never as a pass.
-3. **Implementation agreement.** SolverForge scores the same assignment with its
-   own incremental engine. Agreement means the three sources tell the same story;
-   disagreement, including the seeded kind, is surfaced with both verdicts shown.
+Studio works fully without an agent. Solving, checking and history never need
+one.
 
-The service stores a dossier per revision: the four-assignment matrix, the
-counterexample, and the decision mapping that ties each business ID to its LP
-variables, rows and evaluator rule, with source spans. Nothing in the mapping is
-inferred from name similarity; each entry records where it was read.
+## Install
 
-## Working with an agent
+There is no tagged release yet. Every build on the `master` branch produces
+installers for all three platforms: open the latest green
+[CI run](https://github.com/SolverForge/solverforge-studio/actions/workflows/ci.yml)
+and download the one you need from its Artifacts.
 
-The Sessions pane connects to a local or remote Hermes gateway. Project truth
-stays with the project service, so the conversation can move hosts without
-moving anything that matters: requests are reserved before a session is created,
-and a lost reply can be recovered from the persisted request. Approval prompts
-(Deny/Allow) surface in the pane, and a denied action leaves the project
-untouched.
+- Windows: `windows` holds an MSI installer and a portable ZIP. The MSI adds a
+  Start menu entry and uninstalls cleanly, leaving your projects in place.
+- macOS: `macOS` holds a DMG. The app is not notarized yet, so the first time
+  you open it, right-click the app and choose Open.
+- Linux: `linux` holds a tarball. Unpack it and run `bin/studio`. It uses the
+  Qt 6.9 (or newer) that your distribution provides.
 
-## Get started
+## Build from source
+
+You need Rust, Qt 6.9, CMake and a C++ compiler.
 
 ```bash
 git clone https://github.com/SolverForge/solverforge-studio.git
 cd solverforge-studio
-bash ci/highs.sh        # builds pinned HiGHS 1.12.0 into target/highs
-make check              # fmt, clippy, tests, QML lint, the capacity case
-make package            # dist/solverforge-studio-<version>-linux-<arch>.tar.gz
-./target/release/studio
+bash ci/highs.sh      # builds HiGHS 1.12.0 into target/highs
+make check            # formatting, lints and tests
+make package          # the app, ready to run, in dist/
 ```
 
-<p align="center">
-  <img src="assets/screens/welcome.png" alt="Studio welcome screen" width="720">
-</p>
+`make msi WIN_STAGE=<dir>` builds the Windows installer from a deployed
+Windows tree, and `bash packaging/macos.sh` builds the macOS app and DMG.
 
-On first launch, open a folder with your formulation or start from the dispatch
-example. Modeling, native solves and history all work without a backend; a
-gateway connection adds the agent.
-
-Windows and macOS come from CI. The GitHub pipeline builds all three platforms
-natively, produces the Windows MSI and portable ZIP (`make msi
-WIN_STAGE=<windeployqt dir>` does it locally), installs the MSI on a real Windows
-runner, opens the fixture project there, and uninstalls it again.
-
-## What ships where
-
-- `apps/studio` — the Qt Quick desktop app over a CXX-Qt bridge. No WebEngine,
-  no embedded browser.
-- `crates/service` — the project service: SQLite history, content-addressed
-  artifacts, idempotent writes, event replay, per-user IPC (Unix socket, or a
-  named pipe with a current-user DACL on Windows).
-- `crates/validation` — the independent judge, the decision mapping, and the
-  `studio-dispatch` worker that runs HiGHS and SolverForge against the exact
-  stored formulation.
-- `workers/highs` — a safe owned wrapper over pinned HiGHS 1.12.0 through
-  generated bindings.
-- `workers/solverforge/dispatch` — a CLI-generated SolverForge model.
-  Construction and search belong to SolverForge; nothing in this repository
-  hand-rolls a solver loop, not even temporarily.
-- `crates/agent` — the Hermes gateway client: sessions, approvals, recovery.
-
-The four stock Workbench models and the pinned Workbench host are consumed
-unchanged from
-[hermes-solverforge-workbench](https://github.com/blackopsrepl/hermes-solverforge-workbench) at revision
-`e8510a2`. Studio ports their behavior; it does not fork their engine.
-
-## Architecture
+## How it fits together
 
 <p align="center">
-  <img src="assets/studio-architecture.svg" alt="Studio architecture: the Qt Quick desktop and gateway client above the project service, which owns the SQLite history and artifact store and spawns the studio-dispatch worker; the worker drives pinned HiGHS and the generated SolverForge model while the independent judge recounts the business rules without access to either solver">
+  <img src="assets/studio-architecture.svg" alt="Studio architecture: the Qt Quick desktop and gateway client above the project service, which owns the SQLite history and artifact store and spawns the studio-dispatch worker; the worker drives pinned HiGHS and the generated SolverForge model while the independent judge recounts the business rules without access to either solver" width="800">
 </p>
 
-One process owns the truth and everything else asks it. The desktop renders; the
-service persists, in an immutable revision graph over content-addressed
-artifacts. Verification is a separate worker process with a fixed wall clock
-that receives the exact stored formulation and answers with a dossier. The judge
-lives in the same crate as the worker but never touches solver output, and the
-diagram draws that isolation the way the code enforces it.
+A small per-user service owns every project. It keeps an immutable history of
+revisions over content-addressed files, and the desktop and the agent both go
+through it. Checking runs in a separate worker process with a time limit: it
+gets the exact stored formulation and answers with a report. The judge lives
+next to the worker and never reads solver output.
 
-## For coding agents
+- `apps/studio`: the desktop app, Qt Quick over a CXX-Qt bridge.
+- `crates/service`: the project service, with SQLite history, stored
+  artifacts, replayable events and per-user IPC (a Unix socket, or a named pipe
+  limited to the current user on Windows).
+- `crates/validation`: the judge, the mapping from business IDs to LP
+  variables and rows, and the `studio-dispatch` worker.
+- `workers/highs`: a safe Rust wrapper over HiGHS 1.12.0.
+- `workers/solverforge/dispatch`: the dispatch model, generated with the
+  SolverForge CLI. SolverForge does all construction and search.
+- `workers/workbench`: the engine behind the four ready models.
+- `crates/agent`: the Hermes client, with sessions, approvals and recovery.
 
-- [AGENTS.md](AGENTS.md) holds the repository's engineering rules: the solver
-  boundary, session discipline, and the validation commands.
-- [WIREFRAME.md](WIREFRAME.md) is the canonical public API map, crate by crate.
-  Check it before using or changing a public item, and update it in the same
-  commit.
-- Build and check with `make check`; the dispatch model additionally answers to
-  `solverforge check`.
+Contributors and coding agents start with [AGENTS.md](AGENTS.md) for the
+engineering rules and [WIREFRAME.md](WIREFRAME.md) for the public API of each
+crate. [`docs/studio/PLAN.md`](docs/studio/PLAN.md) describes the whole product.
 
 ## Status
 
-Work in progress, developed in the open against
-[`docs/studio/PLAN.md`](docs/studio/PLAN.md). The dispatch investigation shown
-here is implemented and tested end to end, including restart, stale-write and
-artifact-tamper regressions. Next on the queue: the full Workbench behavior
-parity port (37 operations) and the shipped-optimizer export with clean-machine
-replay. The release examination in section 10 of the plan defines what "done"
-means, and it has not been reached yet.
+Studio is under active development. The dispatch check, the four ready models
+with solving, explaining and comparing, and the agent connection work today.
+Editing datasets and settings profiles, experiments across many runs, and
+exporting an optimizer as a standalone program are next.
+
+The four ready models come from
+[hermes-solverforge-workbench](https://github.com/blackopsrepl/hermes-solverforge-workbench).
 
 ## License
 
