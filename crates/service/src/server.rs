@@ -53,7 +53,13 @@ pub fn probe(socket_path: &Path) -> Option<String> {
 pub fn serve(listener: Listener, service: Arc<Mutex<Service>>) -> std::io::Result<()> {
     loop {
         let stream = listener.accept()?;
-        if !ipc::peer_is_owner(&stream)? {
+        // A connection can die between connect and accept (a refused second
+        // bind's probe does); macOS then fails socket calls on it. That ends
+        // the connection, never the service.
+        let Ok(owner) = ipc::peer_is_owner(&stream) else {
+            continue;
+        };
+        if !owner {
             let mut stream = stream;
             let _ = stream.write_all(
                 b"{\"ok\":false,\"code\":\"peer_denied\",\"error\":\"connection rejected\"}\n",

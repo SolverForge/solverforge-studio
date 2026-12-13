@@ -20,11 +20,15 @@ fn endpoint_roundtrip_owner_check_and_single_claim() {
         // shed it (idle timeout) and still serve the real client.
         for _ in 0..3 {
             let stream = listener.accept().unwrap();
-            assert!(
-                ipc::peer_is_owner(&stream).unwrap(),
-                "server sees its own user"
-            );
-            ipc::set_timeouts(&stream, std::time::Duration::from_secs(2)).unwrap();
+            // The probe may already be closed; macOS then refuses socket
+            // options on it with EINVAL. Such a connection is shed too.
+            let Ok(owner) = ipc::peer_is_owner(&stream) else {
+                continue;
+            };
+            assert!(owner, "server sees its own user");
+            if ipc::set_timeouts(&stream, std::time::Duration::from_secs(2)).is_err() {
+                continue;
+            }
             let mut writer = stream.try_clone().unwrap();
             let mut line = String::new();
             match BufReader::new(stream).read_line(&mut line) {
