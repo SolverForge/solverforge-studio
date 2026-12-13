@@ -240,7 +240,7 @@ Item {
             Meta { text: "›"; visible: view.runId !== "" || !!view.comparison }
             Crumb {
                 text: view.comparison ? qsTr("Comparison")
-                      : view.run ? (view.run.label ?? qsTr("Run of %1").arg(view.run.created_at)) : ""
+                      : view.run ? (view.run.label ?? qsTr("Run of %1").arg(Theme.when(view.run.created_at))) : ""
                 visible: view.runId !== "" || !!view.comparison
                 current: true
             }
@@ -681,7 +681,7 @@ Item {
                         CompareRow {
                             strong: true
                             name: qsTr("Run")
-                            values: comparing.runs.map(r => r.label ?? ((r.kind === "solve" ? qsTr("Solve") : qsTr("Evaluate")) + " " + r.created_at))
+                            values: comparing.runs.map(r => r.label ?? ((r.kind === "solve" ? qsTr("Solve") : qsTr("Evaluate")) + " " + Theme.when(r.created_at)))
                         }
                         CompareRow { name: qsTr("Profile"); values: comparing.runs.map(r => r.profile_name ?? r.profile) }
                         CompareRow { name: qsTr("Solve time"); values: comparing.runs.map(r => view.seconds(r.elapsed_ms)) }

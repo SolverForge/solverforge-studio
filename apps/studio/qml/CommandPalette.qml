@@ -107,7 +107,7 @@ Popup {
                     title: r.label ?? qsTr("%1 of %2").arg(r.kind === "solve" ? qsTr("Solve") : qsTr("Evaluate"))
                                                        .arg(r.dataset_name ?? r.dataset),
                     group: qsTr("Run"),
-                    detail: [r.status, r.score ?? "", r.created_at].filter(s => s !== "").join(" · "),
+                    detail: [r.status, r.score ?? "", Theme.when(r.created_at)].filter(s => s !== "").join(" · "),
                     icon: "activity", action: {kind: "run", model: r.model, run: r.id}
                 }))
             }

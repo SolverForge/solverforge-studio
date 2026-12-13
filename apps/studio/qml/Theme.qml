@@ -33,4 +33,9 @@ QtObject {
     function space(n) {
         return 4 * n
     }
+
+    /// A service timestamp (Unix seconds) as people read it: "13 Dec 06:45".
+    function when(seconds: var): string {
+        return seconds ? Qt.formatDateTime(new Date(seconds * 1000), "d MMM hh:mm") : ""
+    }
 }
