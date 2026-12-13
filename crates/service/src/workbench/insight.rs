@@ -102,7 +102,7 @@ impl Service {
                     "Allow road access for this dataset first",
                 ));
             }
-            if let Some(network) = demo_roads(model, dataset.demo.as_deref())
+            if let Some((network, _)) = self.pinned_roads(&dataset.id, &desc, &plan)?
                 && status["cached"] != true
                 && status["allowed"] == true
             {

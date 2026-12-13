@@ -229,6 +229,94 @@ fn every_stock_model_runs_the_full_matrix() {
             let stored: Value =
                 serde_json::from_str(&std::fs::read_to_string(&problem).unwrap()).unwrap();
             assert_eq!(stored["travelMatrix"]["source"], "roads", "travel not kept");
+            let measured =
+                f.call("rm", "workbench.roads", json!({"dataset": dataset}))["roads"]["due"]
+                    .clone();
+            assert_eq!(measured, false, "measured roads still due");
+
+            // An edit that adds a slowed period makes the stored travel
+            // stale: the change is measured again on the cached network
+            // before it is checked and saved, then scores as it stands.
+            let mut traffic = stored["traffic"].as_array().cloned().unwrap_or_default();
+            traffic.push(json!({
+                "id": "studio-rush",
+                "from": "07:30",
+                "to": "09:00",
+                "slowdowns": [{"factor": 1.5}],
+            }));
+            let child = f.call(
+                "rp",
+                "workbench.dataset_patch",
+                json!({
+                    "dataset": dataset,
+                    "name": "rush hour",
+                    "operations": [{"op": "add", "path": "/traffic", "value": traffic}],
+                }),
+            )["dataset"]["id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let run = f.call("ec", "workbench.evaluate", json!({"dataset": child}))["run"]["id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let finished = f.wait_finished(&run, Duration::from_secs(900));
+            assert_eq!(finished["status"], "completed", "{finished}");
+            let remeasured = f.exports().join("remeasured.json");
+            f.call(
+                "xr",
+                "workbench.export",
+                json!({"dataset": child, "path": remeasured.to_str().unwrap()}),
+            );
+            let stored: Value =
+                serde_json::from_str(&std::fs::read_to_string(&remeasured).unwrap()).unwrap();
+            let matrix = &stored["travelMatrix"];
+            assert_eq!(matrix["source"], "roads", "{matrix}");
+            assert!(
+                matrix["periods"]
+                    .as_array()
+                    .is_some_and(|p| p.iter().any(|p| p["id"] == "studio-rush")),
+                "rush hour not measured"
+            );
+            let after =
+                f.call("ra2", "workbench.roads", json!({"dataset": child}))["roads"].clone();
+            assert_eq!(after["due"], false, "{after}");
+            // The revision keeps its places, so the demo's pinned network
+            // still covers it and nothing new is asked.
+            assert_eq!(after["source"]["kind"], "demo", "{after}");
+
+            // Bicycle travel reads its own roads from OpenStreetMap: the
+            // change is saved unmeasured and discloses that download.
+            let travellers = if stored["vehicles"].is_array() {
+                "vehicles"
+            } else {
+                "drivers"
+            };
+            let bikes = f.call(
+                "rb",
+                "workbench.dataset_patch",
+                json!({
+                    "dataset": child,
+                    "name": "by bike",
+                    "operations": [{"op": "add", "path": format!("/{travellers}/0/travelMode"), "value": "bicycle"}],
+                }),
+            )["dataset"]["id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let bike = f.call("rbs", "workbench.roads", json!({"dataset": bikes}))["roads"].clone();
+            assert_eq!(bike["due"], true, "{bike}");
+            assert_eq!(bike["cached"], true, "{bike}");
+            assert_eq!(bike["needs_permission"], true, "{bike}");
+            assert_eq!(
+                bike["source"]["modes"]["travel"],
+                json!(["bicycle"]),
+                "{bike}"
+            );
+            let refused =
+                f.service
+                    .dispatch(&cmd("rbe", "workbench.evaluate", json!({"dataset": bikes})));
+            assert_eq!(code(&refused), "roads_access_required", "{refused}");
         }
 
         // solve: background, history kept, final plan stored.

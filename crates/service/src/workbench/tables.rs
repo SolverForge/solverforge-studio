@@ -79,6 +79,38 @@ fn table_rows<'a>(plan: &'a Value, path: &str) -> Vec<Hit<'a>> {
         .collect()
 }
 
+/// Every place a plan names in its described tables' location columns, as
+/// `[lat, lng]`. A model that describes no tables names none here.
+pub(super) fn plan_places(described: &Value, plan: &Value) -> Vec<[f64; 2]> {
+    let mut places = Vec::new();
+    for table in described["tables"].as_array().into_iter().flatten() {
+        let path = table["path"].as_str().unwrap_or_default();
+        let columns: Vec<&str> = table["columns"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["kind"] == "location")
+            .filter_map(|c| c["name"].as_str())
+            .collect();
+        if columns.is_empty() {
+            continue;
+        }
+        for hit in table_rows(plan, path) {
+            for column in &columns {
+                if let [lat, lng] = hit.row[*column]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
+                    && let (Some(lat), Some(lng)) = (lat.as_f64(), lng.as_f64())
+                {
+                    places.push([lat, lng]);
+                }
+            }
+        }
+    }
+    places
+}
+
 fn kind_of(value: &Value) -> &'static str {
     match value {
         Value::Bool(_) => "boolean",

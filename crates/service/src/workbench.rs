@@ -788,24 +788,49 @@ fn roads_due(plan: &Value) -> bool {
         .iter()
         .map(slowed)
         .collect();
+    wanted != measured || travel_modes(plan) != kept_modes(plan)
+}
+
+/// The ways of travelling other than by car a routing plan's vehicles and
+/// drivers use, first use first.
+fn travel_modes(plan: &Value) -> Vec<String> {
     let mut modes: Vec<String> = Vec::new();
-    for traveller in objects(&plan["vehicles"])
+    let travellers = ["vehicles", "drivers"]
         .into_iter()
-        .chain(objects(&plan["drivers"]))
-    {
-        if let Some(mode) = traveller.get("travelMode").and_then(Value::as_str)
+        .flat_map(|key| plan[key].as_array().into_iter().flatten());
+    for traveller in travellers {
+        if let Some(mode) = traveller["travelMode"].as_str()
             && mode != "car"
             && !modes.iter().any(|m| m == mode)
         {
             modes.push(mode.to_string());
         }
     }
-    let kept: Vec<Value> = objects(matrix.get("modes").unwrap_or(&Value::Null))
-        .iter()
-        .map(|m| m.get("mode").cloned().unwrap_or(Value::Null))
-        .collect();
-    let modes: Vec<Value> = modes.into_iter().map(Value::String).collect();
-    wanted != measured || modes != kept
+    modes
+}
+
+/// The travel modes a plan's road travel was measured for.
+fn kept_modes(plan: &Value) -> Vec<String> {
+    plan["travelMatrix"]["modes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| m["mode"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// The travel modes whose roads a measurement would still have to read from
+/// OpenStreetMap: those the plan uses and its road travel lacks. A travel
+/// matrix the dataset brought itself is never measured.
+fn unmeasured_modes(plan: &Value) -> Vec<String> {
+    if plan["travelMatrix"].is_object() && plan["travelMatrix"]["source"] != "roads" {
+        return Vec::new();
+    }
+    let kept = kept_modes(plan);
+    travel_modes(plan)
+        .into_iter()
+        .filter(|mode| !kept.contains(mode))
+        .collect()
 }
 
 /// Python truthiness for a JSON value, as upstream's `_roads_due` tests it.
@@ -830,8 +855,8 @@ struct RunWork {
     dataset: String,
     plan_digest: Option<String>,
     solving: bool,
-    /// Set for a model that travels on roads: its cache and the dataset's
-    /// demo, if it is one.
+    /// Set for a model that travels on roads: its cache and the demo whose
+    /// pinned network covers the dataset, if one does.
     roads: Option<(PathBuf, Option<String>)>,
 }
 
@@ -844,12 +869,12 @@ impl RunWork {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )?;
         let config: Value = serde_json::from_str(&config).unwrap_or_else(|_| json!({}));
-        let (demo, plan_digest): (Option<String>, Option<String>) = store
+        let plan_digest: Option<String> = store
             .conn
             .query_row(
-                "SELECT demo, plan_digest FROM wb_datasets WHERE id=?1",
+                "SELECT plan_digest FROM wb_datasets WHERE id=?1",
                 params![dataset],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| r.get(0),
             )
             .optional()?
             .ok_or_else(|| {
@@ -879,9 +904,14 @@ impl RunWork {
             "max_matches": 100,
         });
         settings::apply_solve(&mut request, &config["solve"], solving);
-        let roads = config["roads"]["cache_dir"]
-            .as_str()
-            .map(|cache| (PathBuf::from(cache), demo));
+        // The pinned demo network the run reads, resolved through the
+        // dataset's lineage when it started.
+        let roads = config["roads"]["cache_dir"].as_str().map(|cache| {
+            (
+                PathBuf::from(cache),
+                config["roads"]["demo"].as_str().map(str::to_string),
+            )
+        });
         Ok(Self {
             run_id: run_id.to_string(),
             exe: match config["engine"].as_str() {
@@ -1330,21 +1360,37 @@ impl Service {
     /// roads would come from, whether they are already cached, and whether
     /// the user allowed the download.
     fn roads_status(&mut self, dataset: &str) -> Result<Value, ServiceError> {
-        let (model, demo, _settings, digest) = self.wb_dataset(dataset)?;
-        let travels = described(self, &model)?["roads"] == true;
-        let due = travels && roads_due(&self.dataset_plan(digest.as_deref())?);
-        let pinned = demo_roads(&model, demo.as_deref());
+        let (model, _, _settings, digest) = self.wb_dataset(dataset)?;
+        let described = described(self, &model)?;
+        let travels = described["roads"] == true;
+        let plan = self.dataset_plan(digest.as_deref())?;
+        let due = travels && roads_due(&plan);
+        let pinned = self
+            .pinned_roads(dataset, &described, &plan)?
+            .map(|(roads, _)| roads);
         let cached = match (pinned, self.roads_cache()) {
             (Some(roads), Some(cache)) => cache.join(roads.name).is_file(),
             _ => false,
         };
-        let grant = roads_grant(dataset, pinned);
-        let allowed: bool = self.conn.query_row(
-            "SELECT count(*) > 0 FROM wb_road_grants WHERE key=?1",
-            params![grant],
-            |r| r.get(0),
-        )?;
-        let source = match pinned {
+        // Bicycle and foot travel read their own roads from OpenStreetMap,
+        // wherever the car roads come from.
+        let modes = if travels {
+            unmeasured_modes(&plan)
+        } else {
+            Vec::new()
+        };
+        let granted = |key: &str| -> Result<bool, ServiceError> {
+            Ok(self.conn.query_row(
+                "SELECT count(*) > 0 FROM wb_road_grants WHERE key=?1",
+                params![key],
+                |r| r.get(0),
+            )?)
+        };
+        let roads_allowed = granted(&roads_grant(dataset, pinned))?;
+        let modes_allowed = modes.is_empty() || granted(&roads_grant(dataset, None))?;
+        let allowed = roads_allowed && modes_allowed;
+        let overpass = "https://overpass-api.de/api/interpreter";
+        let mut source = match pinned {
             Some(roads) => json!({
                 "kind": "demo",
                 "url": demo_roads_url(roads),
@@ -1356,9 +1402,14 @@ impl Service {
             // Overpass service for the roads around them.
             None => json!({
                 "kind": "openstreetmap",
-                "url": "https://overpass-api.de/api/interpreter",
+                "url": overpass,
                 "area": "the roads around the dataset's places",
             }),
+        };
+        source["modes"] = if modes.is_empty() {
+            Value::Null
+        } else {
+            json!({"kind": "openstreetmap", "url": overpass, "travel": modes})
         };
         Ok(json!({
             "dataset": dataset,
@@ -1366,10 +1417,124 @@ impl Service {
             "due": due,
             "cached": cached,
             "allowed": allowed,
-            "needs_permission": due && !cached && !allowed,
+            "needs_permission": due && !((cached || roads_allowed) && modes_allowed),
             "source": if travels { source } else { Value::Null },
             "attribution": if travels { json!(MAP_ATTRIBUTION) } else { Value::Null },
         }))
+    }
+
+    /// The pinned network a dataset's car roads come from: its own demo's,
+    /// or, for a dataset made from a demo (a copy, revision, replan or fill)
+    /// whose every place is one of that demo's, the demo's network, which
+    /// covers it. A dataset with a place of its own is measured from
+    /// OpenStreetMap and disclosed as such. Answers the demo id too.
+    fn pinned_roads(
+        &mut self,
+        dataset: &str,
+        described: &Value,
+        plan: &Value,
+    ) -> Result<Option<(&'static DemoRoads, String)>, ServiceError> {
+        let record = self.dataset_record(dataset)?;
+        if let Some(roads) = demo_roads(&record.model, record.demo.as_deref()) {
+            return Ok(record.demo.map(|demo| (roads, demo)));
+        }
+        self.inherited_roads(record.parent, described, plan)
+    }
+
+    /// The pinned network of the nearest demo among `parent` and its
+    /// ancestors, when it covers every place of `plan`.
+    fn inherited_roads(
+        &mut self,
+        mut parent: Option<String>,
+        described: &Value,
+        plan: &Value,
+    ) -> Result<Option<(&'static DemoRoads, String)>, ServiceError> {
+        let places = tables::plan_places(described, plan);
+        if places.is_empty() {
+            return Ok(None);
+        }
+        let mut seen = 0;
+        while let Some(id) = parent.take()
+            && seen < 256
+        {
+            seen += 1;
+            let ancestor = self.dataset_record(&id)?;
+            let Some(roads) = demo_roads(&ancestor.model, ancestor.demo.as_deref()) else {
+                parent = ancestor.parent;
+                continue;
+            };
+            let theirs = self.dataset_plan(ancestor.plan_digest.as_deref())?;
+            let mut known = tables::plan_places(described, &theirs);
+            for location in theirs["travelMatrix"]["locations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                if let (Some(lat), Some(lng)) = (location[0].as_f64(), location[1].as_f64()) {
+                    known.push([lat, lng]);
+                }
+            }
+            let covered = places.iter().all(|p| known.iter().any(|k| k == p));
+            return Ok(covered.then(|| (roads, ancestor.demo.unwrap_or_default())));
+        }
+        Ok(None)
+    }
+
+    /// A changed plan with its road travel measured before it is checked
+    /// and saved, as upstream measures it, when that reads only roads
+    /// already on this computer or allowed for the dataset it was made
+    /// from; otherwise the plan as it is, so a change never reaches the
+    /// network undisclosed.
+    pub(super) fn measured_change(
+        &mut self,
+        parent: &str,
+        described: &Value,
+        plan: Value,
+    ) -> Result<Value, ServiceError> {
+        if described["roads"] != true || !roads_due(&plan) {
+            return Ok(plan);
+        }
+        let model = described["model"].as_str().unwrap_or_default().to_string();
+        let cache = self
+            .roads_cache()
+            .ok_or_else(|| ServiceError::new("storage", "no road cache"))?;
+        let pinned = self.inherited_roads(Some(parent.to_string()), described, &plan)?;
+        let granted = |key: &str| -> Result<bool, ServiceError> {
+            Ok(self.conn.query_row(
+                "SELECT count(*) > 0 FROM wb_road_grants WHERE key=?1",
+                params![key],
+                |r| r.get(0),
+            )?)
+        };
+        let anywhere = granted(&roads_grant(parent, None))?;
+        let cached = pinned
+            .as_ref()
+            .is_some_and(|(roads, _)| cache.join(roads.name).is_file());
+        let demo_allowed = match &pinned {
+            Some((roads, _)) => granted(&roads_grant(parent, Some(roads)))?,
+            None => false,
+        };
+        let roads_ok = cached || demo_allowed || anywhere;
+        let modes_ok = unmeasured_modes(&plan).is_empty() || anywhere;
+        // Roads the user has not allowed: the change is saved unmeasured
+        // and its own road status discloses what measuring it reads.
+        if !(roads_ok && modes_ok) {
+            return Ok(plan);
+        }
+        if let Some((roads, _)) = pinned
+            && !cached
+        {
+            install_demo_roads(&cache, roads)?;
+        }
+        let exe = engine_for(&self.conn, &model)?;
+        let measure = json!({
+            "command": "roads",
+            "model": model,
+            "plan": plan,
+            "roads": {"cache_dir": cache},
+        });
+        let mut measured = answer(&exe, &measure, "roads", ROADS_TIMEOUT)?;
+        Ok(measured["plan"].take())
     }
 
     fn wb_dataset(
@@ -1540,14 +1705,15 @@ impl Service {
         profile: &str,
         priority: i64,
     ) -> Result<Value, ServiceError> {
-        let (model, _demo, own, _digest) = self.wb_dataset(dataset)?;
+        let (model, _demo, own, digest) = self.wb_dataset(dataset)?;
         let overrides = settings::check(overrides)?;
         let roads = self.roads_status(dataset)?;
         if roads["needs_permission"] == true {
             return Err(ServiceError::new(
                 "roads_access_required",
                 format!(
-                    "this dataset travels on roads not yet on this computer; allow the                      download from {} first (workbench.roads_allow)",
+                    "this dataset travels on roads not yet on this computer; allow the \
+                     download from {} first (workbench.roads_allow)",
                     roads["source"]["url"].as_str().unwrap_or_default()
                 ),
             ));
@@ -1563,7 +1729,11 @@ impl Service {
             let cache = self
                 .roads_cache()
                 .ok_or_else(|| ServiceError::new("storage", "no service database"))?;
-            config["roads"] = json!({"cache_dir": cache});
+            let plan = self.dataset_plan(digest.as_deref())?;
+            let demo = self
+                .pinned_roads(dataset, &described, &plan)?
+                .map(|(_, demo)| demo);
+            config["roads"] = json!({"cache_dir": cache, "demo": demo});
         }
         let db_path = self
             .conn
@@ -1678,13 +1848,23 @@ impl Service {
                 let dataset = args["dataset"]
                     .as_str()
                     .ok_or_else(|| invalid_argument("a dataset id"))?;
-                let (model, demo, _, _) = self.wb_dataset(dataset)?;
-                let grant = roads_grant(dataset, demo_roads(&model, demo.as_deref()));
-                self.conn.execute(
-                    "INSERT OR IGNORE INTO wb_road_grants (key, dataset, granted_at)
-                     VALUES (?1, ?2, ?3)",
-                    params![grant, dataset, now()],
-                )?;
+                let (model, _, _, digest) = self.wb_dataset(dataset)?;
+                let described = described(self, &model)?;
+                let plan = self.dataset_plan(digest.as_deref())?;
+                let pinned = self
+                    .pinned_roads(dataset, &described, &plan)?
+                    .map(|(roads, _)| roads);
+                let mut grants = vec![roads_grant(dataset, pinned)];
+                if pinned.is_some() && !unmeasured_modes(&plan).is_empty() {
+                    grants.push(roads_grant(dataset, None));
+                }
+                for grant in grants {
+                    self.conn.execute(
+                        "INSERT OR IGNORE INTO wb_road_grants (key, dataset, granted_at)
+                         VALUES (?1, ?2, ?3)",
+                        params![grant, dataset, now()],
+                    )?;
+                }
                 Ok(json!({"ok": true, "roads": self.roads_status(dataset)?}))
             }
             "workbench.models" => {

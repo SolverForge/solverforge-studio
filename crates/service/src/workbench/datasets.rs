@@ -470,6 +470,13 @@ impl Service {
             Ok(answer) => answer,
             Err(error) => {
                 let code = error["code"].as_str().unwrap_or("engine_error");
+                // The plan read; its travel waits for road access the user
+                // has not given yet, so it is scored after that.
+                if code == "roads_unavailable" {
+                    return Ok(json!({"valid": true, "size": size, "issues": [{
+                        "severity": "warning", "code": "roads_pending",
+                        "message": "travel is measured once road access is allowed"}]}));
+                }
                 if !UNREADABLE.contains(&code) {
                     return Err(ServiceError::new(
                         code,
@@ -611,6 +618,8 @@ impl Service {
             patching::apply(&base, &Value::Array(all.clone()))
                 .map_err(|e| ServiceError::new("invalid_patch", e.0))?
         };
+        let described = described(self, &parent.model)?;
+        let plan = self.measured_change(&parent.id, &described, plan)?;
         if !operations.is_empty() {
             // Hand-written operations are checked by the engine before
             // anything is saved.
@@ -625,7 +634,6 @@ impl Service {
                 ));
             }
         }
-        let described = described(self, &parent.model)?;
         let size = size_of(&described, &plan);
         let changed = !all.is_empty();
         let history: Vec<Value> = records.into_iter().chain(operations).collect();
