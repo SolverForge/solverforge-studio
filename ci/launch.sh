@@ -3,7 +3,8 @@ set -euo pipefail
 d=$(mktemp -d)
 mkdir "$d/fixture"
 cp docs/studio/case/load.lp "$d/fixture/"
-export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+# Headless by default; a bundle that ships only its native platform names it.
+export QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen} QT_QUICK_BACKEND=software
 "$1" --data-dir "$d/state" --project "$d/fixture" &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT

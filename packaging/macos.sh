@@ -30,7 +30,8 @@ macdeployqt "$app" -qmldir="$PWD/apps/studio/qml" -always-overwrite
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
 unset DYLD_LIBRARY_PATH QML_IMPORT_PATH QML2_IMPORT_PATH QT_PLUGIN_PATH
-bash ci/launch.sh "$contents/MacOS/studio"
+# macdeployqt ships cocoa only; launch the bundle as a user would.
+QT_QPA_PLATFORM=cocoa bash ci/launch.sh "$contents/MacOS/studio"
 name="solverforge-studio-$version-macos-$(uname -m).dmg"
 hdiutil create -srcfolder "$app" -volname 'SolverForge Studio' -format UDZO -ov "dist/$name"
 (cd dist && shasum -a 256 "$name" > "$name.sha256")
