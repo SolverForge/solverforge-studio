@@ -22,6 +22,12 @@ fn main() {
                 "qml/Meta.qml",
                 "qml/Heading.qml",
                 "qml/Rule.qml",
+                "qml/FieldEditor.qml",
+                "qml/DataEditor.qml",
+                "qml/DatasetPane.qml",
+                "qml/ProfilesPane.qml",
+                "qml/RegisterPopup.qml",
+                "qml/ImportPopup.qml",
             ]),
     )
     .files(["src/bridge.rs", "src/conversation.rs", "src/native.rs"])

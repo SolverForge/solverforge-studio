@@ -83,7 +83,7 @@ ApplicationWindow {
             const view = workbench.item as WorkbenchView
             view.openModel(action.model)
             if (action.kind === "dataset")
-                view.openDataset(action.dataset)
+                view.showDataset(action.dataset)
             if (action.kind === "run")
                 view.openRun(action.run)
             break
@@ -544,7 +544,7 @@ ApplicationWindow {
                         clip: true
                         model: conversation
                         spacing: Theme.space(4)
-                        visible: root.hasProject && count > 0 && root.section !== "dispatch" && root.section !== "models"
+                        visible: root.hasProject && count > 0 && root.section !== "dispatch" && !workbench.active
 
                         // Follow new text only while the reader is at the end.
                         property bool following: true
@@ -623,15 +623,16 @@ ApplicationWindow {
                         id: workbench
 
                         anchors.fill: parent
-                        active: root.section === "models"
+                        // Models, Datasets, Profiles and Runs are places in one view.
+                        active: ["models", "datasets", "profiles", "runs"].includes(root.section)
                         visible: active
-                        sourceComponent: WorkbenchView { app: controller }
+                        sourceComponent: WorkbenchView { app: controller; place: root.section }
                     }
                     // Project open, no turns yet.
                     Column {
                         anchors.centerIn: parent
                         spacing: Theme.space(2)
-                        visible: root.hasProject && transcript.count === 0 && root.section !== "dispatch" && root.section !== "models"
+                        visible: root.hasProject && transcript.count === 0 && root.section !== "dispatch" && !workbench.active
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter

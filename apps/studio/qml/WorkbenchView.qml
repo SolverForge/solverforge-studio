@@ -26,6 +26,11 @@ Item {
     property var comparison: null
     /// The run's explanation: one constraint's matches, or an entity's.
     property var explained: null
+    /// Which rail place opened the view: models, datasets, profiles or runs.
+    property string place: "models"
+    /// The right-hand pane when no run is open: the dataset, or "profiles".
+    property string pane: ""
+    property bool removing
     readonly property bool live: runs.some(r => r.status === "queued" || r.status === "solving")
 
     function call(tag: string, op: string, args: var) { app.workbench(tag, op, JSON.stringify(args)) }
@@ -38,6 +43,8 @@ Item {
     }
     function openModel(id: string) {
         modelId = id
+        pane = ""
+        removing = false
         card = null
         datasetId = ""
         roads = null
@@ -46,14 +53,43 @@ Item {
         picked = []
         comparison = null
         explained = null
+        if (place === "profiles")
+            pane = "profiles"
         call("model", "workbench.model", {model: id})
         call("runs", "workbench.runs", {model: id})
     }
     function openDataset(id: string) {
         datasetId = id
         roads = null
-        call("roads", "workbench.roads", {dataset: id})
+        if (id !== "")
+            call("roads", "workbench.roads", {dataset: id})
     }
+    /// Back to the dataset: no run or comparison open.
+    function showDataset(id: string) {
+        runId = ""
+        run = null
+        comparison = null
+        explained = null
+        pane = ""
+        openDataset(id)
+    }
+    function reloadModel() { call("model", "workbench.model", {model: modelId}) }
+    /// The rail's places show the open model's datasets, profiles or latest run.
+    function arrive() {
+        if (modelId === "")
+            return
+        if (place === "profiles") {
+            runId = ""
+            run = null
+            comparison = null
+            pane = "profiles"
+        } else if (place === "runs" && runs.length > 0) {
+            openRun(runs[0].id)
+        } else if (place === "datasets") {
+            showDataset(datasetId)
+        }
+    }
+    onPlaceChanged: arrive()
     function start(solving: bool) {
         notice = ""
         call("started", solving ? "workbench.solve" : "workbench.evaluate", {dataset: datasetId})
@@ -62,6 +98,7 @@ Item {
         if (id !== runId)
             explained = null
         comparison = null
+        pane = ""
         runId = id
         call("run", "workbench.run", {run: id, max_matches: 3})
     }
@@ -84,7 +121,8 @@ Item {
     Connections {
         target: view.app
         function onWorkbenchReply(tag: string, text: string) {
-            if (tag.startsWith("palette:"))
+            // Panes and popups answer their own tagged replies.
+            if (tag.includes(":"))
                 return
             const reply = JSON.parse(text)
             if (reply.ok !== true) {
@@ -100,7 +138,11 @@ Item {
                     view.openDataset(reply.model.datasets[0].id)
                 break
             case "roads": view.roads = reply.roads; break
-            case "runs": view.runs = reply.runs; break
+            case "runs":
+                view.runs = reply.runs
+                if (view.place === "runs" && view.runId === "" && reply.runs.length > 0 && !view.comparison)
+                    view.openRun(reply.runs[0].id)
+                break
             case "run": view.run = reply.run; break
             case "started":
                 view.openRun(reply.run.id)
@@ -110,6 +152,8 @@ Item {
             case "exported": view.notice = qsTr("Exported to %1").arg(reply.path); break
             case "compared": view.comparison = reply; break
             case "explained": view.explained = reply; break
+            case "uploaded": view.reloadModel(); view.showDataset(reply.dataset.id); break
+            case "removed": view.modelId = ""; view.call("models", "workbench.models", {}); break
             }
         }
     }
@@ -119,6 +163,29 @@ Item {
         repeat: true
         running: view.visible && (view.live || view.run?.status === "solving" || view.run?.status === "queued")
         onTriggered: view.refresh()
+    }
+
+    FileDialog {
+        id: uploadDialog
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTr("JSON (*.json)")]
+        title: qsTr("Import a dataset")
+        onAccepted: view.call("uploaded", "workbench.dataset_create",
+                              {model: view.modelId, path: decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, ""))})
+    }
+    RegisterPopup {
+        id: registerPopup
+        app: view.app
+        onRegistered: model => {
+            view.call("models", "workbench.models", {})
+            if (view.modelId === model)
+                view.reloadModel()
+        }
+    }
+    ImportPopup {
+        id: importPopup
+        app: view.app
+        onImported: view.call("models", "workbench.models", {})
     }
 
     FileDialog {
@@ -231,7 +298,7 @@ Item {
                 text: view.card?.name ?? ""
                 visible: view.modelId !== ""
                 current: view.runId === "" && !view.comparison
-                onClicked: { view.runId = ""; view.run = null; view.comparison = null }
+                onClicked: view.showDataset(view.datasetId)
             }
             Meta { text: "›"; visible: view.runId !== "" || !!view.comparison }
             Crumb {
@@ -241,6 +308,18 @@ Item {
                 current: true
             }
             Item { Layout.fillWidth: true }
+            StudioButton {
+                visible: view.modelId === ""
+                kind: "quiet"
+                text: qsTr("Register a project…")
+                onClicked: { registerPopup.path = ""; registerPopup.modelId = ""; registerPopup.open() }
+            }
+            StudioButton {
+                visible: view.modelId === ""
+                kind: "quiet"
+                text: qsTr("Import earlier work…")
+                onClicked: importPopup.open()
+            }
             Meta {
                 text: view.status ? qsTr("Engine %1  ·  %2 solving  ·  %3 queued  ·  %4")
                                     .arg(view.status.engine.version).arg(view.status.solving)
@@ -257,6 +336,13 @@ Item {
             Layout.rightMargin: Theme.space(6)
             visible: view.modelId === ""
             spacing: 0
+            Caption {
+                Layout.topMargin: Theme.space(3)
+                visible: view.place !== "models"
+                text: view.place === "datasets" ? qsTr("Choose a model to see its datasets.")
+                      : view.place === "profiles" ? qsTr("Choose a model to see its profiles.")
+                      : qsTr("Choose a model to see its runs.")
+            }
             RowLayout {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 36
@@ -337,15 +423,56 @@ Item {
                         spacing: Theme.space(2)
                         Heading { Layout.fillWidth: true; text: view.card?.name ?? "" }
                         Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; text: view.card?.summary ?? "" }
-                        Meta { text: qsTr("Datasets") }
+                        // A custom model: its project, whether it changed, what to fix.
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            visible: view.card?.kind === "custom"
+                            spacing: Theme.space(1)
+                            Meta { Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone; text: view.card?.source ?? "" }
+                            Caption {
+                                Layout.fillWidth: true
+                                visible: view.card?.changed === true
+                                wrapMode: Text.WordWrap
+                                elide: Text.ElideNone
+                                color: Theme.amber
+                                text: qsTr("The project changed since its engine was built.")
+                            }
+                            Repeater {
+                                model: view.card?.warnings ?? []
+                                delegate: Caption { required property string modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.amber; text: modelData }
+                            }
+                            RowLayout {
+                                spacing: Theme.space(2)
+                                visible: !view.removing
+                                StudioButton {
+                                    text: qsTr("Build again")
+                                    onClicked: { registerPopup.path = view.card.source; registerPopup.modelId = view.modelId; registerPopup.open() }
+                                }
+                                StudioButton { kind: "quiet"; text: qsTr("Remove…"); onClicked: view.removing = true }
+                            }
+                            RowLayout {
+                                spacing: Theme.space(2)
+                                visible: view.removing
+                                Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.coral; text: qsTr("Remove the model with its datasets, runs and profiles? The project stays.") }
+                                StudioButton { text: qsTr("Remove"); onClicked: view.call("removed", "workbench.model_remove", {model: view.modelId}) }
+                                StudioButton { kind: "quiet"; text: qsTr("Keep"); onClicked: view.removing = false }
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Theme.space(2)
+                            Meta { Layout.fillWidth: true; text: qsTr("Datasets") }
+                            StudioButton { kind: "quiet"; text: qsTr("Profiles"); onClicked: { view.runId = ""; view.run = null; view.comparison = null; view.pane = "profiles" } }
+                            StudioButton { kind: "quiet"; text: qsTr("Import…"); onClicked: uploadDialog.open() }
+                        }
                         Repeater {
                             model: view.card?.datasets ?? []
                             delegate: Row2 {
                                 required property var modelData
-                                selected: view.datasetId === modelData.id
+                                selected: view.datasetId === modelData.id && view.runId === "" && view.pane === "" && !view.comparison
                                 title: modelData.name
-                                detail: modelData.id
-                                onClicked: view.openDataset(modelData.id)
+                                detail: (modelData.size ?? []).map(s => s.count + " " + (s.count === 1 && s.one ? s.one : s.label)).join("  ·  ")
+                                onClicked: view.showDataset(modelData.id)
                             }
                         }
                         // Road access is disclosed before anything is fetched.
@@ -439,7 +566,33 @@ Item {
                     width: parent.width
                     spacing: Theme.space(3)
                     Item { Layout.preferredHeight: Theme.space(1) }
-                    Caption { Layout.margins: Theme.space(4); visible: !view.run && !view.comparison; text: qsTr("Choose or start a run, or tick runs to compare.") }
+                    Caption {
+                        Layout.margins: Theme.space(4)
+                        visible: !view.run && !view.comparison && view.pane === "" && view.datasetId === ""
+                        text: qsTr("Choose a dataset or a run, or tick runs to compare.")
+                    }
+                    DatasetPane {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.space(6)
+                        Layout.rightMargin: Theme.space(6)
+                        visible: view.runId === "" && !view.comparison && view.pane === "" && view.datasetId !== ""
+                        app: view.app
+                        datasetId: visible ? view.datasetId : ""
+                        onOpened: id => {
+                            view.reloadModel()
+                            view.showDataset(id)
+                        }
+                    }
+                    ProfilesPane {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.space(6)
+                        Layout.rightMargin: Theme.space(6)
+                        visible: view.pane === "profiles" && view.runId === "" && !view.comparison
+                        app: view.app
+                        card: view.card
+                        datasetId: view.datasetId
+                        onChanged: view.reloadModel()
+                    }
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.leftMargin: Theme.space(6)
