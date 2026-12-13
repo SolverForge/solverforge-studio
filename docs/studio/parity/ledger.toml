@@ -230,14 +230,14 @@ slice = "S05"
 studio_command = "workbench.dataset"
 studio_surface = "Dataset detail (size, settings, lineage, runs, plan)"
 native_route = "crates/service command workbench.dataset"
-agent_route = "MCP tool solverforge_workbench_dataset, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_dataset, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_dataset_reads_its_size_and_its_parent_by_name", "test_workbench.py::test_a_run_knows_the_solve_before_it_and_a_dataset_its_lineage"]
 [tool.evidence]
 slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/datasets.rs::a_run_knows_the_solve_before_it_and_a_dataset_its_lineage", "crates/service/tests/datasets.rs::a_dataset_reads_its_size_and_its_parent_by_name", "crates/service/tests/datasets.rs::the_editor_reads_tables_addresses_rows_and_saves_a_staged_change", "crates/service/src/workbench/tables.rs::rows_are_addressed_by_id_and_nested_rows_by_their_parents", "crates/service/src/workbench/tables.rs::a_plan_without_described_tables_is_read_for_lists_of_records", "crates/service/src/workbench/tables.rs::cells_read_in_a_few_words"]
 desktop = "apps/studio/qml/DatasetPane.qml (origin, lineage, edits in words) and DataEditor.qml (tables, search, typed row editor); verified in Lumen on employee scheduling"
-agent = "pending: S07"
+agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: read A month of shifts"
 open = []
 
 [[tool]]
@@ -461,14 +461,14 @@ slice = "S04"
 studio_command = "workbench.solve"
 studio_surface = "Solve button and composer solve card; queue"
 native_route = "crates/service command workbench.solve"
-agent_route = "MCP tool solverforge_workbench_solve, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_solve, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_dataset_error_marks_the_solve_invalid_with_the_engines_issues", "test_workbench.py::test_a_dataset_that_travels_is_measured_on_the_roads_the_first_time_it_is_used", "test_workbench.py::test_a_solve_runs_in_the_background_and_keeps_its_score_history", "test_workbench.py::test_settings_apply_in_order_and_the_datasets_own_settings_win"]
 [tool.evidence]
 slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix", "crates/service/tests/workbench.rs::queued_solves_start_by_priority_within_the_parallel_limit", "crates/service/tests/workbench.rs::compare_reads_two_runs_and_runs_filter"]
 desktop = "apps/studio/qml/WorkbenchView.qml Solve button; live run panel and score history"
-agent = "pending: S07"
+agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: queued and observed in Runs; crates/service/tests/mcp.rs::revoke_during_solve_blocks_even_receipts_but_preserves_the_run"
 open = []
 
 [[tool]]
@@ -482,14 +482,14 @@ slice = "S04"
 studio_command = "workbench.evaluate"
 studio_surface = "Evaluate action; run page untouched-plan verdict"
 native_route = "crates/service command workbench.evaluate"
-agent_route = "MCP tool solverforge_workbench_evaluate, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_evaluate, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_check_reads_scores_and_lists_issues_without_storing_anything", "test_workbench.py::test_evaluate_scores_the_plan_as_it_stands"]
 [tool.evidence]
 slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix", "crates/service/tests/workbench.rs::a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed"]
 desktop = "apps/studio/qml/WorkbenchView.qml Evaluate button; run panel costs"
-agent = "pending: S07"
+agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: completed run-b0b1fe40985f5c8ab97184c420e11b02"
 open = []
 
 [[tool]]
@@ -503,14 +503,14 @@ slice = "S04"
 studio_command = "workbench.run"
 studio_surface = "Run page (progress by level, score, KPIs, matches, plan)"
 native_route = "crates/service command workbench.run"
-agent_route = "MCP tool solverforge_workbench_run, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_run, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed", "test_workbench.py::test_a_run_knows_the_solve_before_it_and_a_dataset_its_lineage", "test_workbench.py::test_a_solve_runs_in_the_background_and_keeps_its_score_history", "test_workbench.py::test_cancelling_a_solve_keeps_the_best_plan", "test_workbench.py::test_explain_and_compare_read_the_engines_analysis"]
 [tool.evidence]
 slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix", "crates/service/tests/workbench.rs::cancel_keeps_the_best_plan_as_incomplete", "crates/service/tests/workbench.rs::a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed"]
 desktop = "apps/studio/qml/WorkbenchView.qml run panel: status, score, starting score, feasibility, elapsed, previous solve, score history, costs"
-agent = "pending: S07"
+agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: read run-36caa79dfc8a036cdb1a142863be447b while solving"
 open = []
 
 [[tool]]
@@ -524,14 +524,14 @@ slice = "S04"
 studio_command = "workbench.runs"
 studio_surface = "Runs tab with filters; global run search"
 native_route = "crates/service command workbench.runs"
-agent_route = "MCP tool solverforge_workbench_runs, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_runs, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed"]
 [tool.evidence]
 slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::compare_reads_two_runs_and_runs_filter", "crates/service/tests/workbench.rs::a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed", "crates/service/tests/workbench.rs::runs_survive_a_service_reopen_and_exports_are_guarded"]
 desktop = "apps/studio/qml/WorkbenchView.qml Runs list per model; CommandPalette.qml run entries"
-agent = "pending: S07"
+agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: listed the granted dataset runs"
 open = []
 
 [[tool]]
@@ -545,14 +545,14 @@ slice = "S04"
 studio_command = "workbench.run_update"
 studio_surface = "Run rename inline"
 native_route = "crates/service command workbench.run_update"
-agent_route = "MCP tool solverforge_workbench_run_update, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_run_update, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed"]
 [tool.evidence]
 slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed", "crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix"]
 desktop = "apps/studio/qml/WorkbenchView.qml Rename field on the run panel"
-agent = "pending: S07"
+agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: label MCP acceptance appeared in Runs"
 open = []
 
 [[tool]]
@@ -566,14 +566,14 @@ slice = "S04"
 studio_command = "workbench.cancel"
 studio_surface = "Cancel action on queued/running solve"
 native_route = "crates/service command workbench.cancel"
-agent_route = "MCP tool solverforge_workbench_cancel, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_cancel, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_dead_worker_is_reported_instead_of_solving_forever", "test_workbench.py::test_cancelling_a_solve_keeps_the_best_plan"]
 [tool.evidence]
 slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::cancel_keeps_the_best_plan_as_incomplete", "crates/service/tests/workbench.rs::queued_solves_start_by_priority_within_the_parallel_limit"]
 desktop = "apps/studio/qml/WorkbenchView.qml Cancel button on a queued or solving run"
-agent = "pending: S07"
+agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: run-36caa79dfc8a036cdb1a142863be447b settled incomplete"
 open = []
 
 [[tool]]
@@ -587,14 +587,14 @@ slice = "S04"
 studio_command = "workbench.explain"
 studio_surface = "Explanation pane per constraint/entity"
 native_route = "crates/service command workbench.explain"
-agent_route = "MCP tool solverforge_workbench_explain, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_explain, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_explain_and_compare_read_the_engines_analysis"]
 [tool.evidence]
 slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix"]
 desktop = "apps/studio/qml/WorkbenchView.qml cost rows open a constraint's matches; entity field explains everything involving an id or label"
-agent = "pending: S07"
+agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: returned ok for cancelled run-36caa79dfc8a036cdb1a142863be447b"
 open = []
 
 [[tool]]
