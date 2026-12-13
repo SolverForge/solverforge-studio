@@ -8,6 +8,7 @@ mod custom;
 mod datasets;
 mod guards;
 mod import;
+mod insight;
 mod patching;
 mod profiles;
 mod settings;
@@ -2029,6 +2030,11 @@ impl Service {
                 self.custom_op(op, args)
             }
             "workbench.import_preview" | "workbench.import" => self.import_op(op, args),
+            "workbench.view"
+            | "workbench.edits"
+            | "workbench.changes"
+            | "workbench.fill"
+            | "workbench.fill_apply" => self.insight_op(op, args),
             "workbench.settings" => self.effective_settings(args),
             _ => Err(ServiceError::new("unknown_op", format!("unknown op {op}"))),
         }

@@ -196,6 +196,12 @@ fn every_stock_model_runs_the_full_matrix() {
                 json!({"dataset": dataset}),
             ));
             assert_eq!(code(&refused), "roads_access_required");
+            let drawing = f.service.dispatch(&cmd(
+                "blocked-view",
+                "workbench.view",
+                json!({"dataset":dataset}),
+            ));
+            assert_eq!(code(&drawing), "roads_access_required");
             let allowed =
                 f.call("ra", "workbench.roads_allow", json!({"dataset": dataset}))["roads"].clone();
             assert_eq!(allowed["needs_permission"], false, "{allowed}");
@@ -245,6 +251,36 @@ fn every_stock_model_runs_the_full_matrix() {
                 .is_some_and(|a| !a.is_empty())
         );
         assert_eq!(finished["kind"], "solve");
+        let drawing = f.call("drawing", "workbench.view", json!({"run":run}));
+        let view = &drawing["view"];
+        assert_eq!(view["kind"], card["view"], "{model}");
+        let timeline = if card["roads"] == true {
+            let routes = view["vehicles"].as_array().unwrap();
+            assert!(
+                routes
+                    .iter()
+                    .any(|r| !r["stops"].as_array().unwrap().is_empty())
+            );
+            for route in routes
+                .iter()
+                .filter(|r| !r["stops"].as_array().unwrap().is_empty())
+            {
+                assert!(
+                    route["path"].as_str().is_some_and(|p| !p.is_empty()),
+                    "{model}"
+                );
+            }
+            assert!(view["unassigned"].is_array());
+            &view["timeline"]
+        } else {
+            view
+        };
+        assert!(
+            timeline["model"]["lanes"]
+                .as_array()
+                .is_some_and(|lanes| !lanes.is_empty()),
+            "{model}"
+        );
         assert!(finished["initial_score"].as_str().is_some(), "{finished}");
         assert!(finished["started_at"].as_str().is_some(), "{finished}");
         assert!(

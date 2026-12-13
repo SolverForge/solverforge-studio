@@ -188,7 +188,12 @@ fn service_env(
 /// busy one, so commands that read large files, run the engine or copy a
 /// database get the time that work takes; everything else answers at once.
 fn reply_timeout(op: &str) -> Duration {
-    const SLOW: [&str; 10] = [
+    const SLOW: &[&str] = &[
+        "workbench.edits",
+        "workbench.view",
+        "workbench.fill",
+        "workbench.fill_apply",
+        "workbench.changes",
         "workbench.import",
         "workbench.import_preview",
         "workbench.dataset_create",
