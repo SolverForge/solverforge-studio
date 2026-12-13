@@ -117,9 +117,13 @@ fn plan() -> String {
 
 fn seed_current(db: &Connection) {
     let manifest = json!({"model": "toy", "name": "Toy roster"}).to_string();
+    // A custom model whose demos the plugin never made: Studio cannot make
+    // them without the engine, and must list the model all the same.
+    let crew =
+        json!({"model": "crew", "name": "Crew", "demos": ["SMALL"], "constraints": []}).to_string();
     db.execute_batch(&format!(
         "INSERT INTO models VALUES ('toy', 'stock', 'Toy roster', '{manifest}', NULL, NULL, '0.3.0', '2026-11-01T08:00:00+00:00');
-         INSERT INTO models VALUES ('crew', 'custom', 'Crew', '{manifest}', '/gone/engine', '/gone/crew', 'abc', '2026-11-01T08:00:00+00:00');
+         INSERT INTO models VALUES ('crew', 'custom', 'Crew', '{crew}', '/gone/engine', '/gone/crew', 'abc', '2026-11-01T08:00:00+00:00');
          INSERT INTO profiles VALUES ('toy-standard', 'toy', 'Standard', '', '{{}}', '{{}}', '{{\"seconds\":60}}', 0, 1, 1, '2026-11-01T08:00:00+00:00');
          INSERT INTO profiles VALUES ('p1', 'toy', 'Lenient', 'zero coverage', '{{\"Unassigned shift\":0}}', '{{}}', '{{}}', 0, 0, 3, '2026-11-02T08:00:00+00:00');"
     ))
@@ -189,7 +193,7 @@ fn a_current_plugin_database_imports_with_ids_lineage_points_and_judging_kept() 
     let preview = wb.preview(&path);
     assert_eq!(
         preview["counts"],
-        json!({"models": 2, "profiles": 1, "datasets": 3, "demos": 1, "experiments": 1,
+        json!({"models": 1, "profiles": 1, "datasets": 3, "demos": 1, "experiments": 1,
                "runs": 2, "run_points": 2, "builds": 2})
     );
     assert_eq!(preview["dangling"]["dataset_parents"], 1);
@@ -272,9 +276,18 @@ fn a_current_plugin_database_imports_with_ids_lineage_points_and_judging_kept() 
         .collect();
     assert_eq!(statuses, [json!("failed"), json!("done")]);
 
-    // The custom model is listed, and solving it asks for a registration.
+    // The custom model is listed though its engine was not brought over,
+    // and solving it asks for a registration.
     let crew = wb.call("workbench.model", json!({"model": "crew"}))["model"].clone();
     assert_eq!(crew["kind"], "custom");
+    assert_eq!(crew["changed"], Value::Null);
+    let listed: Vec<Value> = wb.call("workbench.models", json!({}))["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].clone())
+        .collect();
+    assert_eq!(listed, [json!("toy"), json!("crew")]);
     let crew_plan = wb.call(
         "workbench.dataset_create",
         json!({"model": "toy", "demo": ""}),
@@ -470,7 +483,14 @@ fn this_machines_plugin_database_imports() {
         json!({"expected_digest": preview["digest"]}),
     );
     eprintln!("imported in {:?}: {}", started.elapsed(), imported["added"]);
-    for kind in ["datasets", "runs", "run_points", "builds", "experiments"] {
+    for kind in [
+        "models",
+        "datasets",
+        "runs",
+        "run_points",
+        "builds",
+        "experiments",
+    ] {
         assert_eq!(imported["added"][kind], preview["counts"][kind], "{kind}");
     }
     assert_eq!(wb.call("workbench.import", json!({}))["unchanged"], true);

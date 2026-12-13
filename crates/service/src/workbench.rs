@@ -354,7 +354,14 @@ fn ensure_demo_datasets(service: &mut Service, model: &str) -> Result<(), Servic
             |r| r.get(0),
         )?;
         if !made {
-            service.dataset_from_demo(model, Some(&demo), "", &[], &json!({}))?;
+            match service.dataset_from_demo(model, Some(&demo), "", &[], &json!({})) {
+                // A model brought over without its engine (an import) makes
+                // its demos once its project is registered again.
+                Err(error) if error.code == "engine_missing" => return Ok(()),
+                other => {
+                    other?;
+                }
+            }
         }
     }
     Ok(())
@@ -1970,10 +1977,13 @@ impl Service {
             params![id],
             |r| r.get(0),
         )?;
+        // An imported model has no engine of Studio's yet, so nothing to
+        // compare its project against: whether it changed is unknown.
         let custom: Option<(String, String, String)> = self
             .conn
             .query_row(
-                "SELECT source, version, warnings FROM wb_models WHERE id=?1",
+                "SELECT source, CASE WHEN engine = '' THEN '' ELSE version END, warnings
+                 FROM wb_models WHERE id=?1",
                 params![id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
@@ -1988,7 +1998,10 @@ impl Service {
             "name": described["name"],
             "version": described["version"],
             "source": custom.as_ref().map(|c| c.0.clone()),
-            "changed": custom.as_ref().map(|(source, version, _)| custom::changed_since(source, version)),
+            "changed": custom.as_ref().map(|(source, version, _)| match version.as_str() {
+                "" => Value::Null,
+                version => custom::changed_since(source, version),
+            }),
             "warnings": custom.as_ref().and_then(|c| serde_json::from_str::<Value>(&c.2).ok()),
             "summary": described["summary"],
             "demo_info": datasets::demo_info(described),

@@ -419,7 +419,8 @@ impl Service {
             "points": read.points.iter().filter(|p| !runs.contains(p.0.as_str())).count(),
         });
         let counts = json!({
-            "models": read.models.len(),
+            // Stock models are Studio's own: only custom ones come in.
+            "models": read.models.iter().filter(|m| m.kind == "custom").count(),
             "profiles": read.profiles.iter().filter(|p| !is_standard(p)).count(),
             "datasets": read.datasets.len(),
             "demos": read.demos.len(),
@@ -512,7 +513,7 @@ impl Service {
                     project.as_deref().unwrap_or_default(),
                     version,
                     manifest.to_string(),
-                    json!(["imported from the Workbench plugin: register the project again to solve with it"]).to_string(),
+                    json!(["Imported from the Workbench plugin: register the project again to solve with it."]).to_string(),
                     time(Some(registered.clone()))
                 ],
             )?;
