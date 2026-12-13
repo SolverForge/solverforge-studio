@@ -70,7 +70,7 @@ revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::status_reports_the_engine_and_unknown_models_are_refused", "crates/service/tests/workbench.rs::a_model_card_carries_its_levels_demos_and_latest_solve", "crates/service/tests/workbench.rs::runs_survive_a_service_reopen_and_exports_are_guarded"]
 desktop = "apps/studio/qml/WorkbenchView.qml Models catalog table (levels, datasets, latest solve); CommandPalette.qml model entries"
 agent = "pending: S07"
-open = ["saving over the read-only Standard profile (profile_save, S05)"]
+open = []
 
 [[tool]]
 key = "solverforge_workbench_model"
@@ -106,7 +106,13 @@ studio_surface = "Add Project dialog; async build follow"
 native_route = "crates/service command workbench.model_register"
 agent_route = "MCP tool solverforge_workbench_model_register, scoped project grant, stdio adapter"
 fixtures = ["test_custom.py::test_a_directory_without_a_manifest_is_not_a_project", "test_custom.py::test_a_placeholder_description_is_a_warning", "test_custom.py::test_a_project_on_another_solverforge_release_is_refused", "test_custom.py::test_a_scalar_project_is_read_from_its_manifest_and_sources", "test_custom.py::test_the_agent_tools_register_and_remove", "test_custom.py::test_the_generated_engine_points_at_the_project_and_the_bundled_host", "test_custom.py::test_the_tree_hash_follows_sources_and_ignores_build_output"]
-evidence = "pending"
+[tool.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/src/workbench/custom.rs::a_scalar_project_is_read_from_its_manifest_and_sources", "crates/service/src/workbench/custom.rs::a_placeholder_description_is_a_warning", "crates/service/src/workbench/custom.rs::a_project_on_another_solverforge_release_is_refused", "crates/service/src/workbench/custom.rs::a_directory_without_a_manifest_is_not_a_project", "crates/service/src/workbench/custom.rs::the_tree_hash_follows_sources_and_ignores_build_output", "crates/service/src/workbench/custom.rs::the_generated_engine_points_at_the_project_and_the_bundled_host", "crates/service/tests/custom.rs::a_scalar_project_is_a_model_with_weights_that_solves", "crates/service/tests/custom.rs::a_project_is_refused_before_any_build"]
+desktop = "apps/studio/qml/RegisterPopup.qml (Register a project…, Build again); verified in Lumen: fixture crew-tasks registered as crew-fixture, built 185 crates, solved -8hard to 0hard/-37soft"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_model_build"
@@ -121,7 +127,13 @@ studio_surface = "Build progress panel with log reveal"
 native_route = "crates/service command workbench.model_build"
 agent_route = "MCP tool solverforge_workbench_model_build, scoped project grant, stdio adapter"
 fixtures = ["test_custom.py::test_a_build_failure_reports_the_compiler_errors"]
-evidence = "pending"
+[tool.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/custom.rs::a_build_failure_reports_the_compiler_errors_and_registers_nothing", "crates/service/tests/custom.rs::a_scalar_project_is_a_model_with_weights_that_solves"]
+desktop = "apps/studio/qml/RegisterPopup.qml build phase, crate count and cargo's last lines"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_model_remove"
@@ -136,7 +148,13 @@ studio_surface = "Model remove with confirmation"
 native_route = "crates/service command workbench.model_remove"
 agent_route = "MCP tool solverforge_workbench_model_remove, scoped project grant, stdio adapter"
 fixtures = ["test_custom.py::test_removing_a_custom_model_drops_its_data_and_engine_but_not_the_project", "test_custom.py::test_the_agent_tools_register_and_remove"]
-evidence = "pending"
+[tool.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/custom.rs::a_list_project_solves_its_rounds_without_weights"]
+desktop = "apps/studio/qml/WorkbenchView.qml custom model Remove… with confirmation"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_dataset_create"
@@ -151,7 +169,13 @@ studio_surface = "New dataset dialog (demo/plan/file)"
 native_route = "crates/service command workbench.dataset_create"
 agent_route = "MCP tool solverforge_workbench_dataset_create, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_demo_dataset_is_stored_with_its_size", "test_workbench.py::test_each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted"]
-evidence = "pending"
+[tool.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/datasets.rs::a_demo_dataset_is_stored_with_its_size", "crates/service/tests/datasets.rs::each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted", "crates/service/tests/datasets.rs::a_dataset_comes_from_exactly_one_source_and_a_file_past_the_limit_is_refused"]
+desktop = "apps/studio/qml/WorkbenchView.qml Datasets Import… (JSON file)"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_dataset_check"
@@ -166,7 +190,13 @@ studio_surface = "Check-before-save inspector"
 native_route = "crates/service command workbench.dataset_check"
 agent_route = "MCP tool solverforge_workbench_dataset_check, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_check_reads_scores_and_lists_issues_without_storing_anything", "test_workbench.py::test_evaluate_scores_the_plan_as_it_stands"]
-evidence = "pending"
+[tool.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/datasets.rs::a_check_reads_scores_and_lists_issues_without_storing_anything", "crates/service/tests/datasets.rs::an_edit_is_checked_before_it_is_saved_and_changes_in_place_only_before_any_run"]
+desktop = "apps/studio/qml/DataEditor.qml: every staged change is read by the model before it is saved"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_datasets"
@@ -181,7 +211,13 @@ studio_surface = "Datasets tab with query and tag filters"
 native_route = "crates/service command workbench.datasets"
 agent_route = "MCP tool solverforge_workbench_datasets, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted"]
-evidence = "pending"
+[tool.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/datasets.rs::a_demo_dataset_is_stored_with_its_size", "crates/service/tests/datasets.rs::a_dataset_reads_its_size_and_its_parent_by_name"]
+desktop = "apps/studio/qml/WorkbenchView.qml dataset list with sizes; CommandPalette.qml dataset entries"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_dataset"
@@ -196,7 +232,13 @@ studio_surface = "Dataset detail (size, settings, lineage, runs, plan)"
 native_route = "crates/service command workbench.dataset"
 agent_route = "MCP tool solverforge_workbench_dataset, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_dataset_reads_its_size_and_its_parent_by_name", "test_workbench.py::test_a_run_knows_the_solve_before_it_and_a_dataset_its_lineage"]
-evidence = "pending"
+[tool.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/datasets.rs::a_run_knows_the_solve_before_it_and_a_dataset_its_lineage", "crates/service/tests/datasets.rs::a_dataset_reads_its_size_and_its_parent_by_name", "crates/service/tests/datasets.rs::the_editor_reads_tables_addresses_rows_and_saves_a_staged_change", "crates/service/src/workbench/tables.rs::rows_are_addressed_by_id_and_nested_rows_by_their_parents", "crates/service/src/workbench/tables.rs::a_plan_without_described_tables_is_read_for_lists_of_records", "crates/service/src/workbench/tables.rs::cells_read_in_a_few_words"]
+desktop = "apps/studio/qml/DatasetPane.qml (origin, lineage, edits in words) and DataEditor.qml (tables, search, typed row editor); verified in Lumen on employee scheduling"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_dataset_update"
@@ -211,7 +253,13 @@ studio_surface = "Dataset header rename/retag"
 native_route = "crates/service command workbench.dataset_update"
 agent_route = "MCP tool solverforge_workbench_dataset_update, scoped project grant, stdio adapter"
 fixtures = ["tests/test_dashboard.py::test_the_page_renames_exports_and_imports"]
-evidence = "pending"
+[tool.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/datasets.rs::renaming_retagging_and_deleting_a_dataset_takes_its_runs"]
+desktop = "apps/studio/qml/DatasetPane.qml Rename (name and tags)"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_changes"
@@ -256,7 +304,13 @@ studio_surface = "Dataset patch editor (edits, id-addressed operations, from_run
 native_route = "crates/service command workbench.dataset_patch"
 agent_route = "MCP tool solverforge_workbench_dataset_patch, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_duplicate_is_a_copy_of_its_parent", "test_workbench.py::test_a_patch_makes_a_child_dataset_and_leaves_the_parent_alone", "test_workbench.py::test_a_replan_applies_the_models_own_changes_and_records_each_in_words", "test_workbench.py::test_an_edit_is_checked_before_it_is_saved_and_changes_in_place_only_before_any_run", "test_workbench.py::test_replanning_starts_from_a_solved_run"]
-evidence = "pending"
+[tool.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/datasets.rs::a_patch_makes_a_child_dataset_and_leaves_the_parent_alone", "crates/service/tests/datasets.rs::an_edit_is_checked_before_it_is_saved_and_changes_in_place_only_before_any_run", "crates/service/tests/datasets.rs::replanning_starts_from_a_solved_run", "crates/service/tests/datasets.rs::a_replan_applies_the_models_own_changes_and_records_each_in_words", "crates/service/tests/datasets.rs::a_duplicate_is_a_copy_of_its_parent", "crates/service/tests/datasets.rs::the_editor_reads_tables_addresses_rows_and_saves_a_staged_change"]
+desktop = "apps/studio/qml/DataEditor.qml Save as a new dataset / Save here; DatasetPane.qml Duplicate; verified in Lumen: Eda North priority 3 saved as a child"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_dataset_delete"
@@ -271,7 +325,13 @@ studio_surface = "Dataset delete with confirmation"
 native_route = "crates/service command workbench.dataset_delete"
 agent_route = "MCP tool solverforge_workbench_dataset_delete, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted"]
-evidence = "pending"
+[tool.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/datasets.rs::renaming_retagging_and_deleting_a_dataset_takes_its_runs", "crates/service/tests/datasets.rs::each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted"]
+desktop = "apps/studio/qml/DatasetPane.qml Delete with confirmation"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_profile_save"
@@ -286,7 +346,13 @@ studio_surface = "Profile editor (typed weights, params, limits)"
 native_route = "crates/service command workbench.profile_save"
 agent_route = "MCP tool solverforge_workbench_profile_save, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_profile_weight_reaches_the_engine_and_a_misspelt_one_is_refused", "test_workbench.py::test_profiles_export_and_import", "test_workbench.py::test_settings_apply_in_order_and_the_datasets_own_settings_win"]
-evidence = "pending"
+[tool.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/datasets.rs::a_profile_save_checks_names_revisions_weights_and_the_limit", "crates/service/tests/datasets.rs::a_profile_weight_reaches_the_engine_and_a_misspelt_one_is_refused", "crates/service/tests/datasets.rs::the_engines_models_join_the_catalog_with_a_read_only_standard_profile", "crates/service/tests/datasets.rs::settings_apply_in_order_and_the_datasets_own_settings_win"]
+desktop = "apps/studio/qml/ProfilesPane.qml Save (revision-checked), Save as new, effective settings by source; verified in Lumen"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_profile_default"
@@ -301,7 +367,13 @@ studio_surface = "Profile picker default action"
 native_route = "crates/service command workbench.profile_default"
 agent_route = "MCP tool solverforge_workbench_profile_default, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_settings_apply_in_order_and_the_datasets_own_settings_win"]
-evidence = "pending"
+[tool.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/datasets.rs::settings_apply_in_order_and_the_datasets_own_settings_win"]
+desktop = "apps/studio/qml/ProfilesPane.qml Make default"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_profile_delete"
@@ -316,7 +388,13 @@ studio_surface = "Profile delete with confirmation"
 native_route = "crates/service command workbench.profile_delete"
 agent_route = "MCP tool solverforge_workbench_profile_delete, scoped project grant, stdio adapter"
 fixtures = ["tests/test_dashboard.py::test_the_page_deletes_only_after_its_confirm_dialog_asked"]
-evidence = "pending"
+[tool.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/datasets.rs::a_profile_save_checks_names_revisions_weights_and_the_limit", "crates/service/tests/datasets.rs::the_engines_models_join_the_catalog_with_a_read_only_standard_profile"]
+desktop = "apps/studio/qml/ProfilesPane.qml Delete (hidden for Standard)"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_profile_export"
@@ -331,7 +409,13 @@ studio_surface = "Profile export file dialog"
 native_route = "crates/service command workbench.profile_export"
 agent_route = "MCP tool solverforge_workbench_profile_export, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_profiles_export_and_import"]
-evidence = "pending"
+[tool.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/datasets.rs::profiles_export_and_import"]
+desktop = "apps/studio/qml/ProfilesPane.qml Export…"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_profile_import"
@@ -346,7 +430,13 @@ studio_surface = "Profile import dialog"
 native_route = "crates/service command workbench.profile_import"
 agent_route = "MCP tool solverforge_workbench_profile_import, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_profiles_export_and_import"]
-evidence = "pending"
+[tool.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/datasets.rs::profiles_export_and_import"]
+desktop = "apps/studio/qml/ProfilesPane.qml Import…"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_solve"
@@ -367,7 +457,7 @@ revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix", "crates/service/tests/workbench.rs::queued_solves_start_by_priority_within_the_parallel_limit", "crates/service/tests/workbench.rs::compare_reads_two_runs_and_runs_filter"]
 desktop = "apps/studio/qml/WorkbenchView.qml Solve button; live run panel and score history"
 agent = "pending: S07"
-open = ["dataset-own settings winning over profile and overrides needs dataset settings (S05)", "invalid_dataset from a hand-made plan needs dataset_create (S05)", "roads re-measured for traffic periods and travel modes needs dataset edits (S05/S06)"]
+open = ["roads re-measured after a dataset edit changes traffic periods or travel modes, end to end (S06; dataset edits exist since S05)"]
 
 [[tool]]
 key = "solverforge_workbench_evaluate"
@@ -388,7 +478,7 @@ revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix", "crates/service/tests/workbench.rs::a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed"]
 desktop = "apps/studio/qml/WorkbenchView.qml Evaluate button; run panel costs"
 agent = "pending: S07"
-open = ["dataset_check without storing (S05)"]
+open = []
 
 [[tool]]
 key = "solverforge_workbench_run"
@@ -409,7 +499,7 @@ revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix", "crates/service/tests/workbench.rs::cancel_keeps_the_best_plan_as_incomplete", "crates/service/tests/workbench.rs::a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed"]
 desktop = "apps/studio/qml/WorkbenchView.qml run panel: status, score, starting score, feasibility, elapsed, previous solve, score history, costs"
 agent = "pending: S07"
-open = ["dataset lineage on a run (S05)"]
+open = []
 
 [[tool]]
 key = "solverforge_workbench_runs"
@@ -653,9 +743,9 @@ fixtures = ["test_dashboard.py::test_the_page_renames_exports_and_imports", "tes
 slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix", "crates/service/tests/workbench.rs::runs_survive_a_service_reopen_and_exports_are_guarded"]
-desktop = "apps/studio/qml/WorkbenchView.qml Export plan… file dialog"
+desktop = "apps/studio/qml/WorkbenchView.qml Export plan… file dialog; DatasetPane.qml Export… for a dataset's problem (S05, fc8b90b)"
 agent = "pending: S07"
-open = ["dataset problem export from the desktop and import (dataset editor, S05)"]
+open = []
 
 # ---- non-tool behavior (PLAN §5 "Port the behavior outside those keys too") ----
 [[behavior]]
@@ -684,14 +774,26 @@ key = "store_migrations"
 source = "store.py"
 description = "SQLite migrations keep records; store tables: models, datasets, datasets_next, demo_datasets, runs, run_points, profiles, experiments, builds"
 fixtures = ["test_workbench.py::test_a_database_an_earlier_rebuild_renamed_migrates", "test_workbench.py::test_a_database_with_fill_but_no_copy_migrates", "test_workbench.py::test_a_v0_1_database_migrates_keeping_its_records"]
-evidence = "pending"
+[behavior.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/import.rs::a_v0_1_0_database_imports", "crates/service/tests/import.rs::a_database_an_earlier_rebuild_renamed_imports", "crates/service/tests/import.rs::a_current_plugin_database_imports_with_ids_lineage_points_and_judging_kept", "crates/service/tests/import.rs::a_live_plugin_imports_what_its_wal_holds_and_a_later_import_only_what_is_new", "crates/service/tests/import.rs::a_file_that_is_not_a_workbench_database_is_refused_and_nothing_lands", "crates/service/tests/import.rs::this_machines_plugin_database_imports"]
+desktop = "apps/studio/qml/ImportPopup.qml preview then import; verified in Lumen on this machine's plugin database (1841 datasets, 6 runs, 352 points, 7 builds, 4 custom models)"
+agent = "pending: S07"
+open = []
 
 [[behavior]]
 key = "patching"
 source = "patching.py"
 description = "JSON-Patch selectors address records by id; input never mutated; ambiguity refused with reason"
 fixtures = ["test_patching.py::test_a_bad_operation_is_refused_with_its_reason", "test_patching.py::test_selectors_address_records_by_id_and_the_input_is_not_modified", "test_patching.py::test_two_records_with_one_id_make_the_selector_ambiguous"]
-evidence = "pending"
+[behavior.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/src/workbench/patching.rs::selectors_address_records_by_id_and_the_input_is_not_modified", "crates/service/src/workbench/patching.rs::a_bad_operation_is_refused_with_its_reason", "crates/service/src/workbench/patching.rs::two_records_with_one_id_make_the_selector_ambiguous", "crates/service/src/workbench/patching.rs::numeric_ids_select_by_their_text"]
+desktop = "apps/studio/qml/DataEditor.qml stages id-addressed JSON Patch"
+agent = "pending: S07"
+open = []
 
 [[behavior]]
 key = "dashboard_api"
@@ -719,14 +821,26 @@ key = "path_guards"
 source = "service.py + tools.py"
 description = "Export/import paths end in .json; protected paths refused; registration grants only its own project"
 fixtures = ["test_guards.py::test_exports_refuse_a_path_hermes_protects", "test_guards.py::test_imports_refuse_a_file_hermes_protects", "test_guards.py::test_registering_a_project_asks_for_that_project"]
-evidence = "pending"
+[behavior.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/src/workbench/guards.rs::a_symlink_out_to_a_hidden_file_is_refused", "crates/service/tests/datasets.rs::a_dataset_comes_from_exactly_one_source_and_a_file_past_the_limit_is_refused", "crates/service/tests/custom.rs::a_project_is_refused_before_any_build", "crates/service/tests/workbench.rs::runs_survive_a_service_reopen_and_exports_are_guarded"]
+desktop = "file dialogs in DatasetPane.qml, ProfilesPane.qml, RegisterPopup.qml and ImportPopup.qml go through the same guarded operations"
+agent = "pending: S07"
+open = []
 
 [[behavior]]
 key = "custom_models"
 source = "custom.py + build_worker.py"
 description = "solverforge-cli project registration: manifest+sources read, tree hash ignores build output, release pin check, generated engine points at project + bundled host, weights warning, stock/foreign id refusal, compiler errors surfaced, remove keeps project sources"
 fixtures = ["test_custom.py::test_a_build_failure_reports_the_compiler_errors", "test_custom.py::test_a_directory_without_a_manifest_is_not_a_project", "test_custom.py::test_a_list_project_fills_positions_and_draws_its_rounds", "test_custom.py::test_a_list_project_names_its_element_collection_and_misses_weights", "test_custom.py::test_a_placeholder_description_is_a_warning", "test_custom.py::test_a_project_on_another_solverforge_release_is_refused", "test_custom.py::test_a_scalar_project_is_a_model_with_weights_solves_views_and_fill", "test_custom.py::test_a_scalar_project_is_read_from_its_manifest_and_sources", "test_custom.py::test_registration_refuses_stock_ids_and_another_projects_id", "test_custom.py::test_removing_a_custom_model_drops_its_data_and_engine_but_not_the_project", "test_custom.py::test_the_generated_engine_points_at_the_project_and_the_bundled_host", "test_custom.py::test_the_tree_hash_follows_sources_and_ignores_build_output"]
-evidence = "pending"
+[behavior.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/src/workbench/custom.rs::a_scalar_project_is_read_from_its_manifest_and_sources", "crates/service/src/workbench/custom.rs::a_list_project_names_its_element_collection_and_misses_weights", "crates/service/src/workbench/custom.rs::a_placeholder_description_is_a_warning", "crates/service/src/workbench/custom.rs::a_project_on_another_solverforge_release_is_refused", "crates/service/src/workbench/custom.rs::a_directory_without_a_manifest_is_not_a_project", "crates/service/src/workbench/custom.rs::the_tree_hash_follows_sources_and_ignores_build_output", "crates/service/src/workbench/custom.rs::the_generated_engine_points_at_the_project_and_the_bundled_host", "crates/service/src/workbench/custom.rs::a_crate_name_becomes_a_model_id", "crates/service/tests/custom.rs::a_scalar_project_is_a_model_with_weights_that_solves", "crates/service/tests/custom.rs::a_list_project_solves_its_rounds_without_weights", "crates/service/tests/custom.rs::a_build_failure_reports_the_compiler_errors_and_registers_nothing", "crates/service/tests/custom.rs::a_project_is_refused_before_any_build"]
+desktop = "apps/studio/qml/RegisterPopup.qml and WorkbenchView.qml custom model card; verified in Lumen: crew-fixture built 185 crates and solved"
+agent = "pending: S07"
+open = []
 
 [[behavior]]
 key = "slash_cli"
@@ -740,7 +854,13 @@ key = "demo_lifecycle"
 source = "service.py"
 description = "Demos are datasets from the start; a deleted demo never reappears; legacy demo datasets kept exactly once"
 fixtures = ["test_workbench.py::test_a_demo_dataset_made_before_demos_were_datasets_is_kept_not_made_twice", "test_workbench.py::test_each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted"]
-evidence = "pending"
+[behavior.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/datasets.rs::each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted", "crates/service/tests/datasets.rs::a_demo_dataset_made_before_demos_were_datasets_is_kept_not_made_twice"]
+desktop = "dataset list in apps/studio/qml/WorkbenchView.qml"
+agent = "pending: S07"
+open = []
 
 [[behavior]]
 key = "freezing"
@@ -754,14 +874,26 @@ key = "size_words"
 source = "service.py"
 description = "Human size words with singular for one"
 fixtures = ["test_workbench.py::test_size_words_have_a_singular_for_one"]
-evidence = "pending"
+[behavior.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/datasets.rs::sizes_read_as_words_with_a_singular_for_one", "crates/service/tests/datasets.rs::a_demo_dataset_is_stored_with_its_size", "crates/service/tests/datasets.rs::a_dataset_reads_its_size_and_its_parent_by_name"]
+desktop = "dataset list sizes; DatasetPane.qml header"
+agent = "pending: S07"
+open = []
 
 [[behavior]]
 key = "duplicate_dataset"
 source = "service.py"
 description = "Duplicate is a copy of its parent"
 fixtures = ["test_workbench.py::test_a_duplicate_is_a_copy_of_its_parent"]
-evidence = "pending"
+[behavior.evidence]
+slice = "S05"
+revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
+native = ["crates/service/tests/datasets.rs::a_duplicate_is_a_copy_of_its_parent"]
+desktop = "DatasetPane.qml Duplicate"
+agent = "pending: S07"
+open = []
 
 # ---- upstream behavioral tests (translate semantics, not snapshot output) ----
 [[test]]
