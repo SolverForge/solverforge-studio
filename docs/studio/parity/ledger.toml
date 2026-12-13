@@ -41,14 +41,14 @@ slice = "S04"
 studio_command = "workbench.status"
 studio_surface = "Connection and engine status card; bottom bar backend and active jobs"
 native_route = "crates/service command workbench.status"
-agent_route = "MCP tool solverforge_workbench_status, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_status, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_dead_worker_is_reported_instead_of_solving_forever", "test_workbench.py::test_a_model_card_carries_its_summary_demos_and_latest_solve"]
 [tool.evidence]
 slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::status_reports_the_engine_and_unknown_models_are_refused", "crates/service/tests/workbench.rs::a_dead_worker_is_reported_instead_of_solving_forever", "crates/service/tests/workbench.rs::a_solve_orphaned_by_a_dead_service_fails_as_interrupted"]
 desktop = "apps/studio/qml/WorkbenchView.qml breadcrumb bar: engine version, solving, queued, slots"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -62,14 +62,14 @@ slice = "S04"
 studio_command = "workbench.models"
 studio_surface = "Models rail section; catalog grid"
 native_route = "crates/service command workbench.models"
-agent_route = "MCP tool solverforge_workbench_models, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_models, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_model_card_carries_its_summary_demos_and_latest_solve", "test_workbench.py::test_the_engines_models_join_the_catalog_with_a_read_only_standard_profile"]
 [tool.evidence]
 slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::status_reports_the_engine_and_unknown_models_are_refused", "crates/service/tests/workbench.rs::a_model_card_carries_its_levels_demos_and_latest_solve", "crates/service/tests/workbench.rs::runs_survive_a_service_reopen_and_exports_are_guarded"]
 desktop = "apps/studio/qml/WorkbenchView.qml Models catalog table (levels, datasets, latest solve); CommandPalette.qml model entries"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -83,14 +83,14 @@ slice = "S04"
 studio_command = "workbench.model"
 studio_surface = "Model detail page (constraints, parameters, KPIs, demos, profiles)"
 native_route = "crates/service command workbench.model"
-agent_route = "MCP tool solverforge_workbench_model, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_model, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_model_card_carries_its_summary_demos_and_latest_solve", "test_workbench.py::test_a_parameter_value_must_fit_its_kind_options_and_fields"]
 [tool.evidence]
 slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix", "crates/service/tests/workbench.rs::a_model_card_carries_its_levels_demos_and_latest_solve", "crates/service/src/workbench/settings.rs::a_parameter_value_must_fit_its_kind_options_and_fields"]
 desktop = "apps/studio/qml/WorkbenchView.qml model page (summary, datasets); CommandPalette.qml constraint entries"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -104,14 +104,14 @@ slice = "S05"
 studio_command = "workbench.model_register"
 studio_surface = "Add Project dialog; async build follow"
 native_route = "crates/service command workbench.model_register"
-agent_route = "MCP tool solverforge_workbench_model_register, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_model_register, scoped project grant, stdio adapter"
 fixtures = ["test_custom.py::test_a_directory_without_a_manifest_is_not_a_project", "test_custom.py::test_a_placeholder_description_is_a_warning", "test_custom.py::test_a_project_on_another_solverforge_release_is_refused", "test_custom.py::test_a_scalar_project_is_read_from_its_manifest_and_sources", "test_custom.py::test_the_agent_tools_register_and_remove", "test_custom.py::test_the_generated_engine_points_at_the_project_and_the_bundled_host", "test_custom.py::test_the_tree_hash_follows_sources_and_ignores_build_output"]
 [tool.evidence]
 slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/src/workbench/custom.rs::a_scalar_project_is_read_from_its_manifest_and_sources", "crates/service/src/workbench/custom.rs::a_placeholder_description_is_a_warning", "crates/service/src/workbench/custom.rs::a_project_on_another_solverforge_release_is_refused", "crates/service/src/workbench/custom.rs::a_directory_without_a_manifest_is_not_a_project", "crates/service/src/workbench/custom.rs::the_tree_hash_follows_sources_and_ignores_build_output", "crates/service/src/workbench/custom.rs::the_generated_engine_points_at_the_project_and_the_bundled_host", "crates/service/tests/custom.rs::a_scalar_project_is_a_model_with_weights_that_solves", "crates/service/tests/custom.rs::a_project_is_refused_before_any_build"]
 desktop = "apps/studio/qml/RegisterPopup.qml (Register a project…, Build again); verified in Lumen: fixture crew-tasks registered as crew-fixture, built 185 crates, solved -8hard to 0hard/-37soft"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter (confirmation text checked, declined)"
 open = []
 
 [[tool]]
@@ -125,14 +125,14 @@ slice = "S05"
 studio_command = "workbench.model_build"
 studio_surface = "Build progress panel with log reveal"
 native_route = "crates/service command workbench.model_build"
-agent_route = "MCP tool solverforge_workbench_model_build, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_model_build, scoped project grant, stdio adapter"
 fixtures = ["test_custom.py::test_a_build_failure_reports_the_compiler_errors"]
 [tool.evidence]
 slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/custom.rs::a_build_failure_reports_the_compiler_errors_and_registers_nothing", "crates/service/tests/custom.rs::a_scalar_project_is_a_model_with_weights_that_solves"]
 desktop = "apps/studio/qml/RegisterPopup.qml build phase, crate count and cargo's last lines"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -146,14 +146,14 @@ slice = "S05"
 studio_command = "workbench.model_remove"
 studio_surface = "Model remove with confirmation"
 native_route = "crates/service command workbench.model_remove"
-agent_route = "MCP tool solverforge_workbench_model_remove, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_model_remove, scoped project grant, stdio adapter"
 fixtures = ["test_custom.py::test_removing_a_custom_model_drops_its_data_and_engine_but_not_the_project", "test_custom.py::test_the_agent_tools_register_and_remove"]
 [tool.evidence]
 slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/custom.rs::a_list_project_solves_its_rounds_without_weights"]
 desktop = "apps/studio/qml/WorkbenchView.qml custom model Remove… with confirmation"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter (stock model refused before asking)"
 open = []
 
 [[tool]]
@@ -167,14 +167,14 @@ slice = "S05"
 studio_command = "workbench.dataset_create"
 studio_surface = "New dataset dialog (demo/plan/file)"
 native_route = "crates/service command workbench.dataset_create"
-agent_route = "MCP tool solverforge_workbench_dataset_create, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_dataset_create, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_demo_dataset_is_stored_with_its_size", "test_workbench.py::test_each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted"]
 [tool.evidence]
 slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/datasets.rs::a_demo_dataset_is_stored_with_its_size", "crates/service/tests/datasets.rs::each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted", "crates/service/tests/datasets.rs::a_dataset_comes_from_exactly_one_source_and_a_file_past_the_limit_is_refused"]
 desktop = "apps/studio/qml/WorkbenchView.qml Datasets Import… (JSON file)"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -188,14 +188,14 @@ slice = "S05"
 studio_command = "workbench.dataset_check"
 studio_surface = "Check-before-save inspector"
 native_route = "crates/service command workbench.dataset_check"
-agent_route = "MCP tool solverforge_workbench_dataset_check, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_dataset_check, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_check_reads_scores_and_lists_issues_without_storing_anything", "test_workbench.py::test_evaluate_scores_the_plan_as_it_stands"]
 [tool.evidence]
 slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/datasets.rs::a_check_reads_scores_and_lists_issues_without_storing_anything", "crates/service/tests/datasets.rs::an_edit_is_checked_before_it_is_saved_and_changes_in_place_only_before_any_run"]
 desktop = "apps/studio/qml/DataEditor.qml: every staged change is read by the model before it is saved"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -209,14 +209,14 @@ slice = "S05"
 studio_command = "workbench.datasets"
 studio_surface = "Datasets tab with query and tag filters"
 native_route = "crates/service command workbench.datasets"
-agent_route = "MCP tool solverforge_workbench_datasets, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_datasets, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted"]
 [tool.evidence]
 slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/datasets.rs::a_demo_dataset_is_stored_with_its_size", "crates/service/tests/datasets.rs::a_dataset_reads_its_size_and_its_parent_by_name"]
 desktop = "apps/studio/qml/WorkbenchView.qml dataset list with sizes; CommandPalette.qml dataset entries"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -237,7 +237,7 @@ slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/datasets.rs::a_run_knows_the_solve_before_it_and_a_dataset_its_lineage", "crates/service/tests/datasets.rs::a_dataset_reads_its_size_and_its_parent_by_name", "crates/service/tests/datasets.rs::the_editor_reads_tables_addresses_rows_and_saves_a_staged_change", "crates/service/src/workbench/tables.rs::rows_are_addressed_by_id_and_nested_rows_by_their_parents", "crates/service/src/workbench/tables.rs::a_plan_without_described_tables_is_read_for_lists_of_records", "crates/service/src/workbench/tables.rs::cells_read_in_a_few_words"]
 desktop = "apps/studio/qml/DatasetPane.qml (origin, lineage, edits in words) and DataEditor.qml (tables, search, typed row editor); verified in Lumen on employee scheduling"
-agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: read A month of shifts"
+agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: read A month of shifts · S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -251,14 +251,14 @@ slice = "S05"
 studio_command = "workbench.dataset_update"
 studio_surface = "Dataset header rename/retag"
 native_route = "crates/service command workbench.dataset_update"
-agent_route = "MCP tool solverforge_workbench_dataset_update, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_dataset_update, scoped project grant, stdio adapter"
 fixtures = ["tests/test_dashboard.py::test_the_page_renames_exports_and_imports"]
 [tool.evidence]
 slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/datasets.rs::renaming_retagging_and_deleting_a_dataset_takes_its_runs"]
 desktop = "apps/studio/qml/DatasetPane.qml Rename (name and tags)"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -272,14 +272,14 @@ slice = "S06"
 studio_command = "workbench.changes"
 studio_surface = "Changes card on run pages"
 native_route = "crates/service command workbench.changes"
-agent_route = "MCP tool solverforge_workbench_changes, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_changes, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_replan_applies_the_models_own_changes_and_records_each_in_words", "test_workbench.py::test_a_run_knows_the_solve_before_it_and_a_dataset_its_lineage"]
 [tool.evidence]
 slice = "S06"
 revision = "1ff07462236295dfd3be26c09c70cbc1d2305297"
 native = ["crates/service/tests/insight.rs::a_replan_reports_what_stayed_moved_opened_or_was_added", "crates/service/tests/datasets.rs::a_replan_applies_the_models_own_changes_and_records_each_in_words", "crates/service/tests/datasets.rs::a_run_knows_the_solve_before_it_and_a_dataset_its_lineage"]
 desktop = "apps/studio/qml/PlanInspector.qml Changes tab; verified in Lumen: Turin two-day replan frozen before 2027-02-02T00:00 kept all 119 Monday visits on the same technician and times (pinned) and listed the 39 Tuesday reassignments"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -293,14 +293,14 @@ slice = "S06"
 studio_command = "workbench.edits"
 studio_surface = "Replan dialog edit catalogue"
 native_route = "crates/service command workbench.edits"
-agent_route = "MCP tool solverforge_workbench_edits, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_edits, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_replan_applies_the_models_own_changes_and_records_each_in_words", "test_workbench.py::test_replanning_starts_from_a_solved_run"]
 [tool.evidence]
 slice = "S06"
 revision = "1ff07462236295dfd3be26c09c70cbc1d2305297"
 native = ["crates/service/tests/datasets.rs::a_replan_applies_the_models_own_changes_and_records_each_in_words", "crates/service/tests/datasets.rs::replanning_starts_from_a_solved_run"]
 desktop = "apps/studio/qml/PlanInspector.qml Replan tab (model edit catalogue with plan-read options, Create replan; Ctrl+Shift+R); verified in Lumen on field service routing"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -314,14 +314,14 @@ slice = "S05"
 studio_command = "workbench.dataset_patch"
 studio_surface = "Dataset patch editor (edits, id-addressed operations, from_run, in_place)"
 native_route = "crates/service command workbench.dataset_patch"
-agent_route = "MCP tool solverforge_workbench_dataset_patch, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_dataset_patch, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_duplicate_is_a_copy_of_its_parent", "test_workbench.py::test_a_patch_makes_a_child_dataset_and_leaves_the_parent_alone", "test_workbench.py::test_a_replan_applies_the_models_own_changes_and_records_each_in_words", "test_workbench.py::test_an_edit_is_checked_before_it_is_saved_and_changes_in_place_only_before_any_run", "test_workbench.py::test_replanning_starts_from_a_solved_run"]
 [tool.evidence]
 slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/datasets.rs::a_patch_makes_a_child_dataset_and_leaves_the_parent_alone", "crates/service/tests/datasets.rs::an_edit_is_checked_before_it_is_saved_and_changes_in_place_only_before_any_run", "crates/service/tests/datasets.rs::replanning_starts_from_a_solved_run", "crates/service/tests/datasets.rs::a_replan_applies_the_models_own_changes_and_records_each_in_words", "crates/service/tests/datasets.rs::a_duplicate_is_a_copy_of_its_parent", "crates/service/tests/datasets.rs::the_editor_reads_tables_addresses_rows_and_saves_a_staged_change"]
 desktop = "apps/studio/qml/DataEditor.qml Save as a new dataset / Save here; DatasetPane.qml Duplicate; verified in Lumen: Eda North priority 3 saved as a child"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -335,14 +335,14 @@ slice = "S05"
 studio_command = "workbench.dataset_delete"
 studio_surface = "Dataset delete with confirmation"
 native_route = "crates/service command workbench.dataset_delete"
-agent_route = "MCP tool solverforge_workbench_dataset_delete, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_dataset_delete, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted"]
 [tool.evidence]
 slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/datasets.rs::renaming_retagging_and_deleting_a_dataset_takes_its_runs", "crates/service/tests/datasets.rs::each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted"]
 desktop = "apps/studio/qml/DatasetPane.qml Delete with confirmation"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter (confirmed in Studio, deleted); crates/service/tests/mcp.rs::a_catalog_grant_confines_files_and_waits_for_the_user_to_delete (declined, approved, revoked while waiting)"
 open = []
 
 [[tool]]
@@ -356,14 +356,14 @@ slice = "S05"
 studio_command = "workbench.profile_save"
 studio_surface = "Profile editor (typed weights, params, limits)"
 native_route = "crates/service command workbench.profile_save"
-agent_route = "MCP tool solverforge_workbench_profile_save, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_profile_save, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_profile_weight_reaches_the_engine_and_a_misspelt_one_is_refused", "test_workbench.py::test_profiles_export_and_import", "test_workbench.py::test_settings_apply_in_order_and_the_datasets_own_settings_win"]
 [tool.evidence]
 slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/datasets.rs::a_profile_save_checks_names_revisions_weights_and_the_limit", "crates/service/tests/datasets.rs::a_profile_weight_reaches_the_engine_and_a_misspelt_one_is_refused", "crates/service/tests/datasets.rs::the_engines_models_join_the_catalog_with_a_read_only_standard_profile", "crates/service/tests/datasets.rs::settings_apply_in_order_and_the_datasets_own_settings_win"]
 desktop = "apps/studio/qml/ProfilesPane.qml Save (revision-checked), Save as new, effective settings by source; verified in Lumen"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -377,14 +377,14 @@ slice = "S05"
 studio_command = "workbench.profile_default"
 studio_surface = "Profile picker default action"
 native_route = "crates/service command workbench.profile_default"
-agent_route = "MCP tool solverforge_workbench_profile_default, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_profile_default, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_settings_apply_in_order_and_the_datasets_own_settings_win"]
 [tool.evidence]
 slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/datasets.rs::settings_apply_in_order_and_the_datasets_own_settings_win"]
 desktop = "apps/studio/qml/ProfilesPane.qml Make default"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -398,14 +398,14 @@ slice = "S05"
 studio_command = "workbench.profile_delete"
 studio_surface = "Profile delete with confirmation"
 native_route = "crates/service command workbench.profile_delete"
-agent_route = "MCP tool solverforge_workbench_profile_delete, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_profile_delete, scoped project grant, stdio adapter"
 fixtures = ["tests/test_dashboard.py::test_the_page_deletes_only_after_its_confirm_dialog_asked"]
 [tool.evidence]
 slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/datasets.rs::a_profile_save_checks_names_revisions_weights_and_the_limit", "crates/service/tests/datasets.rs::the_engines_models_join_the_catalog_with_a_read_only_standard_profile"]
 desktop = "apps/studio/qml/ProfilesPane.qml Delete (hidden for Standard)"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter (confirmed in Studio, deleted)"
 open = []
 
 [[tool]]
@@ -419,14 +419,14 @@ slice = "S05"
 studio_command = "workbench.profile_export"
 studio_surface = "Profile export file dialog"
 native_route = "crates/service command workbench.profile_export"
-agent_route = "MCP tool solverforge_workbench_profile_export, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_profile_export, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_profiles_export_and_import"]
 [tool.evidence]
 slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/datasets.rs::profiles_export_and_import"]
 desktop = "apps/studio/qml/ProfilesPane.qml Export…"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -440,14 +440,14 @@ slice = "S05"
 studio_command = "workbench.profile_import"
 studio_surface = "Profile import dialog"
 native_route = "crates/service command workbench.profile_import"
-agent_route = "MCP tool solverforge_workbench_profile_import, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_profile_import, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_profiles_export_and_import"]
 [tool.evidence]
 slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/datasets.rs::profiles_export_and_import"]
 desktop = "apps/studio/qml/ProfilesPane.qml Import…"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -468,7 +468,7 @@ slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix", "crates/service/tests/workbench.rs::queued_solves_start_by_priority_within_the_parallel_limit", "crates/service/tests/workbench.rs::compare_reads_two_runs_and_runs_filter"]
 desktop = "apps/studio/qml/WorkbenchView.qml Solve button; live run panel and score history"
-agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: queued and observed in Runs; crates/service/tests/mcp.rs::revoke_during_solve_blocks_even_receipts_but_preserves_the_run"
+agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: queued and observed in Runs; crates/service/tests/mcp.rs::revoke_during_solve_blocks_even_receipts_but_preserves_the_run · S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -489,7 +489,7 @@ slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix", "crates/service/tests/workbench.rs::a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed"]
 desktop = "apps/studio/qml/WorkbenchView.qml Evaluate button; run panel costs"
-agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: completed run-b0b1fe40985f5c8ab97184c420e11b02"
+agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: completed run-b0b1fe40985f5c8ab97184c420e11b02 · S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -510,7 +510,7 @@ slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix", "crates/service/tests/workbench.rs::cancel_keeps_the_best_plan_as_incomplete", "crates/service/tests/workbench.rs::a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed"]
 desktop = "apps/studio/qml/WorkbenchView.qml run panel: status, score, starting score, feasibility, elapsed, previous solve, score history, costs"
-agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: read run-36caa79dfc8a036cdb1a142863be447b while solving"
+agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: read run-36caa79dfc8a036cdb1a142863be447b while solving · S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -531,7 +531,7 @@ slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::compare_reads_two_runs_and_runs_filter", "crates/service/tests/workbench.rs::a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed", "crates/service/tests/workbench.rs::runs_survive_a_service_reopen_and_exports_are_guarded"]
 desktop = "apps/studio/qml/WorkbenchView.qml Runs list per model; CommandPalette.qml run entries"
-agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: listed the granted dataset runs"
+agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: listed the granted dataset runs · S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -552,7 +552,7 @@ slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed", "crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix"]
 desktop = "apps/studio/qml/WorkbenchView.qml Rename field on the run panel"
-agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: label MCP acceptance appeared in Runs"
+agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: label MCP acceptance appeared in Runs · S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -573,7 +573,7 @@ slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::cancel_keeps_the_best_plan_as_incomplete", "crates/service/tests/workbench.rs::queued_solves_start_by_priority_within_the_parallel_limit"]
 desktop = "apps/studio/qml/WorkbenchView.qml Cancel button on a queued or solving run"
-agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: run-36caa79dfc8a036cdb1a142863be447b settled incomplete"
+agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: run-36caa79dfc8a036cdb1a142863be447b settled incomplete · S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -594,7 +594,7 @@ slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix"]
 desktop = "apps/studio/qml/WorkbenchView.qml cost rows open a constraint's matches; entity field explains everything involving an id or label"
-agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: returned ok for cancelled run-36caa79dfc8a036cdb1a142863be447b"
+agent = "S07 aabf4bc · isolated local Hermes discovery and stdio call on one granted stock dataset: returned ok for cancelled run-36caa79dfc8a036cdb1a142863be447b · S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -608,14 +608,14 @@ slice = "S06"
 studio_command = "workbench.fill"
 studio_surface = "Fill panel ranked options with rule deltas"
 native_route = "crates/service command workbench.fill"
-agent_route = "MCP tool solverforge_workbench_fill, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_fill, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_fill_ranks_each_open_shift_and_applying_one_makes_a_child_dataset", "test_workbench.py::test_fill_reads_a_runs_plan"]
 [tool.evidence]
 slice = "S06"
 revision = "1ff07462236295dfd3be26c09c70cbc1d2305297"
 native = ["crates/service/tests/insight.rs::fill_ranks_each_open_shift_and_applying_one_makes_a_child_dataset", "crates/service/tests/insight.rs::fill_reads_a_runs_plan", "crates/service/tests/insight.rs::placements_require_one_source_and_reject_changed_data"]
 desktop = "apps/studio/qml/PlanInspector.qml Fill tab (ranked options, score and per-constraint delta); verified in Lumen on employee scheduling open shifts"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -629,14 +629,14 @@ slice = "S06"
 studio_command = "workbench.fill_apply"
 studio_surface = "Fill apply to child dataset"
 native_route = "crates/service command workbench.fill_apply"
-agent_route = "MCP tool solverforge_workbench_fill_apply, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_fill_apply, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_fill_ranks_each_open_shift_and_applying_one_makes_a_child_dataset", "test_workbench.py::test_fill_reads_a_runs_plan"]
 [tool.evidence]
 slice = "S06"
 revision = "1ff07462236295dfd3be26c09c70cbc1d2305297"
 native = ["crates/service/tests/insight.rs::fill_ranks_each_open_shift_and_applying_one_makes_a_child_dataset", "crates/service/tests/insight.rs::placements_require_one_source_and_reject_changed_data"]
 desktop = "apps/studio/qml/PlanInspector.qml Apply to copy; verified in Lumen: child dataset \"eda at priority 3 (filled)\" with its parent lineage"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -650,7 +650,7 @@ slice = "S08"
 studio_command = "workbench.experiment_create"
 studio_surface = "New experiment form"
 native_route = "crates/service command workbench.experiment_create"
-agent_route = "MCP tool solverforge_workbench_experiment_create, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_experiment_create, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_an_experiment_is_not_done_while_a_finished_plan_awaits_the_judge", "test_workbench.py::test_an_experiment_refuses_mixed_models_and_too_many_solves", "test_workbench.py::test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"]
 evidence = "pending"
 
@@ -665,7 +665,7 @@ slice = "S08"
 studio_command = "workbench.experiment"
 studio_surface = "Experiment page cells and ranking"
 native_route = "crates/service command workbench.experiment"
-agent_route = "MCP tool solverforge_workbench_experiment, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_experiment, scoped project grant, stdio adapter"
 fixtures = ["test_watch.py::test_a_new_score_point_moves_a_run_even_when_its_score_is_unchanged", "test_workbench.py::test_an_experiment_is_not_done_while_a_finished_plan_awaits_the_judge", "test_workbench.py::test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"]
 evidence = "pending"
 
@@ -680,7 +680,7 @@ slice = "S08"
 studio_command = "workbench.experiments"
 studio_surface = "Experiments tab"
 native_route = "crates/service command workbench.experiments"
-agent_route = "MCP tool solverforge_workbench_experiments, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_experiments, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"]
 evidence = "pending"
 
@@ -695,7 +695,7 @@ slice = "S08"
 studio_command = "workbench.experiment_cancel"
 studio_surface = "Experiment cancel"
 native_route = "crates/service command workbench.experiment_cancel"
-agent_route = "MCP tool solverforge_workbench_experiment_cancel, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_experiment_cancel, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"]
 evidence = "pending"
 
@@ -710,7 +710,7 @@ slice = "S08"
 studio_command = "workbench.experiment_delete"
 studio_surface = "Experiment delete with confirmation"
 native_route = "crates/service command workbench.experiment_delete"
-agent_route = "MCP tool solverforge_workbench_experiment_delete, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_experiment_delete, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"]
 evidence = "pending"
 
@@ -725,7 +725,7 @@ slice = "S08"
 studio_command = "workbench.trends"
 studio_surface = "Trends view (per-series drill-down)"
 native_route = "crates/service command workbench.trends"
-agent_route = "MCP tool solverforge_workbench_trends, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_trends, scoped project grant, stdio adapter"
 fixtures = ["test_watch.py::test_a_new_score_point_moves_a_run_even_when_its_score_is_unchanged", "test_workbench.py::test_a_solve_runs_in_the_background_and_keeps_its_score_history"]
 evidence = "pending"
 
@@ -740,14 +740,14 @@ slice = "S04"
 studio_command = "workbench.compare"
 studio_surface = "Compare page side-by-side runs"
 native_route = "crates/service command workbench.compare"
-agent_route = "MCP tool solverforge_workbench_compare, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_compare, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_explain_and_compare_read_the_engines_analysis"]
 [tool.evidence]
 slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::compare_reads_two_runs_and_runs_filter"]
 desktop = "apps/studio/qml/WorkbenchView.qml ticked runs side by side: profile, solve time, score, indicators, constraints"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[tool]]
@@ -761,14 +761,14 @@ slice = "S04"
 studio_command = "workbench.export"
 studio_surface = "Export file dialog (run plan or dataset problem)"
 native_route = "crates/service command workbench.export"
-agent_route = "MCP tool solverforge_workbench_export, scoped project grant, stdio adapter"
+agent_route = "MCP tool solverforge_studio_export, scoped project grant, stdio adapter"
 fixtures = ["test_dashboard.py::test_the_page_renames_exports_and_imports", "test_guards.py::test_exports_refuse_a_path_hermes_protects"]
 [tool.evidence]
 slice = "S04"
 revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix", "crates/service/tests/workbench.rs::runs_survive_a_service_reopen_and_exports_are_guarded"]
 desktop = "apps/studio/qml/WorkbenchView.qml Export plan… file dialog; DatasetPane.qml Export… for a dataset's problem (S05, fc8b90b)"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant through the stdio adapter: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter; crates/service/tests/mcp.rs::a_catalog_grant_confines_files_and_waits_for_the_user_to_delete (paths outside the project folder refused)"
 open = []
 
 # ---- non-tool behavior (PLAN §5 "Port the behavior outside those keys too") ----
@@ -803,7 +803,7 @@ slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/import.rs::a_v0_1_0_database_imports", "crates/service/tests/import.rs::a_database_an_earlier_rebuild_renamed_imports", "crates/service/tests/import.rs::a_current_plugin_database_imports_with_ids_lineage_points_and_judging_kept", "crates/service/tests/import.rs::a_live_plugin_imports_what_its_wal_holds_and_a_later_import_only_what_is_new", "crates/service/tests/import.rs::a_file_that_is_not_a_workbench_database_is_refused_and_nothing_lands", "crates/service/tests/import.rs::this_machines_plugin_database_imports"]
 desktop = "apps/studio/qml/ImportPopup.qml preview then import; verified in Lumen on this machine's plugin database (1841 datasets, 6 runs, 352 points, 7 builds, 4 custom models)"
-agent = "pending: S07"
+agent = "none: the plugin has no agent route for importing its database; Studio keeps import in Settings → Data"
 open = []
 
 [[behavior]]
@@ -816,7 +816,7 @@ slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/src/workbench/patching.rs::selectors_address_records_by_id_and_the_input_is_not_modified", "crates/service/src/workbench/patching.rs::a_bad_operation_is_refused_with_its_reason", "crates/service/src/workbench/patching.rs::two_records_with_one_id_make_the_selector_ambiguous", "crates/service/src/workbench/patching.rs::numeric_ids_select_by_their_text"]
 desktop = "apps/studio/qml/DataEditor.qml stages id-addressed JSON Patch"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant: a bad selector is refused with its reason through dataset_patch: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[behavior]]
@@ -836,7 +836,7 @@ slice = "S06"
 revision = "5325ebf23065325334ef01d9b3ff7f52a407c5b4"
 native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix", "crates/service/tests/insight.rs::a_plan_is_drawn_as_boards_and_a_model_without_a_view_says_so", "crates/project/src/search.rs::the_assignments_filter_matches_like_the_desktop_search"]
 desktop = "apps/studio/qml/PlanInspector.qml, PlanDrawing.qml, RouteDrawing.qml: roster with open shifts first and broken rules as row badges, resource timelines with time off, routes on real road geometry with numbered stops and unplanned visits, filterable boards; the last drawing stays up, labelled with its revision, while the next loads. Verified in Lumen on all four stock models and crew-fixture"
-agent = "pending: S07"
+agent = "none: plan drawings are desktop views; agents read the same plan through run and dataset with include_plan"
 open = []
 not_applicable = ["test_a_timeline_page_is_self_contained_and_cannot_be_broken_out_of: Studio draws natively from typed data and builds no HTML page, so there is no markup to break out of"]
 
@@ -850,7 +850,7 @@ slice = "S06"
 revision = "5325ebf23065325334ef01d9b3ff7f52a407c5b4"
 native = ["crates/project/src/search.rs::an_empty_query_keeps_every_constraint_in_catalog_order", "crates/project/src/search.rs::every_term_must_match_by_group_by_level_or_by_name", "crates/project/src/search.rs::matches_in_the_name_are_highlighted_at_the_letters_that_matched", "crates/service/tests/import.rs::a_current_plugin_database_imports_with_ids_lineage_points_and_judging_kept", "apps/studio/src/keys.rs::a_binding_is_kept_refused_on_conflict_and_reset", "apps/studio/src/keys.rs::the_defaults_do_not_collide", "crates/service/tests/workbench.rs::solve_limits_are_one_off_and_network_preferences_persist"]
 desktop = "WorkbenchView.qml list searches (N of M), page keys (/ n s r, g then o d r p h), breadcrumbs, every-run search; Main.qml activity chip linking to Runs, run cards in chat, open beside the chat, palette; DataEditor/FieldEditor typed editors (S05). SettingsView.qml: every key binding rebindable (a conflict refused before saving, kept after a restart, reset per action or all), searchable sections with per-item, per-section and full reset. Verified in Lumen"
-agent = "pending: S07"
+agent = "none: desktop-only behavior"
 open = ["Escape clearing a search and Tab then Enter/Space opening a row need native Qt key tests: lumen-cli type cannot send those keys (S12 accessibility pass)"]
 
 [[behavior]]
@@ -863,7 +863,7 @@ slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/src/workbench/guards.rs::a_symlink_out_to_a_hidden_file_is_refused", "crates/service/tests/datasets.rs::a_dataset_comes_from_exactly_one_source_and_a_file_past_the_limit_is_refused", "crates/service/tests/custom.rs::a_project_is_refused_before_any_build", "crates/service/tests/workbench.rs::runs_survive_a_service_reopen_and_exports_are_guarded"]
 desktop = "file dialogs in DatasetPane.qml, ProfilesPane.qml, RegisterPopup.qml and ImportPopup.qml go through the same guarded operations"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant: files resolve inside the project folder after symlinks, then the native guards apply: crates/service/tests/mcp.rs::a_catalog_grant_confines_files_and_waits_for_the_user_to_delete; crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter (.txt refused)"
 open = []
 
 [[behavior]]
@@ -876,7 +876,7 @@ slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/src/workbench/custom.rs::a_scalar_project_is_read_from_its_manifest_and_sources", "crates/service/src/workbench/custom.rs::a_list_project_names_its_element_collection_and_misses_weights", "crates/service/src/workbench/custom.rs::a_placeholder_description_is_a_warning", "crates/service/src/workbench/custom.rs::a_project_on_another_solverforge_release_is_refused", "crates/service/src/workbench/custom.rs::a_directory_without_a_manifest_is_not_a_project", "crates/service/src/workbench/custom.rs::the_tree_hash_follows_sources_and_ignores_build_output", "crates/service/src/workbench/custom.rs::the_generated_engine_points_at_the_project_and_the_bundled_host", "crates/service/src/workbench/custom.rs::a_crate_name_becomes_a_model_id", "crates/service/tests/custom.rs::a_scalar_project_is_a_model_with_weights_that_solves", "crates/service/tests/custom.rs::a_list_project_solves_its_rounds_without_weights", "crates/service/tests/custom.rs::a_build_failure_reports_the_compiler_errors_and_registers_nothing", "crates/service/tests/custom.rs::a_project_is_refused_before_any_build"]
 desktop = "apps/studio/qml/RegisterPopup.qml and WorkbenchView.qml custom model card; verified in Lumen: crew-fixture built 185 crates and solved"
-agent = "pending: S07"
+agent = "S07 0d72e38 · catalog grant: the user allows the build of a project in the project folder, the agent follows it to done, then removal is allowed and the sources stay: crates/service/tests/mcp.rs::an_agent_builds_and_removes_a_custom_model_with_the_users_yes (make acceptance); a stock model is refused before asking"
 open = []
 
 [[behavior]]
@@ -896,7 +896,7 @@ slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/datasets.rs::each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted", "crates/service/tests/datasets.rs::a_demo_dataset_made_before_demos_were_datasets_is_kept_not_made_twice"]
 desktop = "dataset list in apps/studio/qml/WorkbenchView.qml"
-agent = "pending: S07"
+agent = "S07 0d72e38 · catalog grant: a demo deleted through the agent stays deleted when the catalog is read again: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[behavior]]
@@ -909,7 +909,7 @@ slice = "S06"
 revision = "5325ebf23065325334ef01d9b3ff7f52a407c5b4"
 native = ["crates/service/tests/datasets.rs::freezing_needs_a_date_time_and_a_model_with_time"]
 desktop = "WorkbenchView.qml Freeze before field on timeline and routing models; verified in Lumen: Turin replan frozen before 2027-02-02T00:00 kept all 119 Monday visits pinned and unchanged"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant: a freeze_before that is not a date-time is refused through solve: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[behavior]]
@@ -922,7 +922,7 @@ slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/datasets.rs::sizes_read_as_words_with_a_singular_for_one", "crates/service/tests/datasets.rs::a_demo_dataset_is_stored_with_its_size", "crates/service/tests/datasets.rs::a_dataset_reads_its_size_and_its_parent_by_name"]
 desktop = "dataset list sizes; DatasetPane.qml header"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant: dataset_check returns the size words: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 [[behavior]]
@@ -935,7 +935,7 @@ slice = "S05"
 revision = "fc8b90beb09d393e3783f6c5b58b17fdf055cbe5"
 native = ["crates/service/tests/datasets.rs::a_duplicate_is_a_copy_of_its_parent"]
 desktop = "DatasetPane.qml Duplicate"
-agent = "pending: S07"
+agent = "S07 75ef861 · catalog grant: a patch without operations is a copy of its parent: crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter"
 open = []
 
 # ---- upstream behavioral tests (translate semantics, not snapshot output) ----
