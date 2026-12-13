@@ -123,11 +123,17 @@ flags that row.
 
 ## Work with an agent
 
-Projects lists the folders you’ve added. Pick one to return to its formulation
-and revision history. Sessions is where you talk to [Hermes](https://hermes-agent.nousresearch.com)
-about the selected project. Turn on automatic resume in **Settings → Connections**
-for each project where you want it. When Hermes asks for approval, answer in
-Sessions. Closing a conversation leaves the project and its runs intact.
+Projects lists the folders you’ve added. Open as many as you like; each keeps
+its formulation, revision history and conversations while you work in another.
+Sessions lists your conversations with [Hermes](https://hermes-agent.nousresearch.com),
+newest first. Filter them by project or start one with no project at all. Only
+conversations started from Studio appear there. Turn on automatic resume in
+**Settings → Connections** for each project where you want it. When Hermes asks
+for approval, answer in the conversation. Closing a conversation leaves the
+project and its runs intact.
+
+Models, Datasets, Runs, Experiments and Artifacts are always available, newest
+first, whichever projects are open.
 
 To let local Hermes work with a dataset, select it under **Settings →
 Connections → Agent access**. Confirm the grant, then confirm registration

@@ -14,6 +14,8 @@ Item {
 
     required property AppController app
     required property Conversation conversation
+    required property AppController project
+    signal retryHermes()
 
     property string current: "appearance"
     property string query: ""
@@ -92,14 +94,17 @@ Item {
         registering = false
         registered = ""
         grant = null
-        accessBusy = !!app.projectId
-        if (app.projectId) call("grant", "grant.current", {})
+        accessBusy = !!project.projectId
+        if (project.projectId) call("grant", "grant.current", {})
         actions = JSON.parse(app.keyActions())
         call("get", "settings.get", {})
         call("status", "workbench.status", {})
     }
     function call(tag: string, op: string, args: var) {
-        app.workbench("settings:" + tag, op, JSON.stringify(args))
+        if (op.startsWith("grant."))
+            project.workbench("settings:" + tag, op, JSON.stringify(args))
+        else
+            app.workbench("settings:" + tag, op, JSON.stringify(args))
     }
     function value(key: string): var {
         return service?.values?.find(v => v.key === key) ?? null
@@ -146,36 +151,41 @@ Item {
 
     Connections {
         target: settings.app
-
-        function onWorkbenchReply(tag: string, text: string) {
-            if (!tag.startsWith("settings:"))
-                return
-            const reply = JSON.parse(text)
-            if (tag === "settings:grant" || tag === "settings:register") {
-                settings.accessBusy = false
-                settings.registering = false
-                settings.granting = false
-                if (reply.ok && tag === "settings:grant") {
-                    settings.grant = reply.grant
-                    settings.choices = reply.choices
-                    if (!reply.grant) settings.registered = ""
-                }
-                if (reply.ok && tag === "settings:register") settings.registered = reply.server
+        function onWorkbenchReply(tag: string, text: string) { settings.handleReply(tag, text) }
+    }
+    Connections {
+        target: settings.project !== settings.app ? settings.project : null
+        function onWorkbenchReply(tag: string, text: string) { settings.handleReply(tag, text) }
+    }
+    onProjectChanged: if (visible && app && project) reload()
+    function handleReply(tag: string, text: string) {
+        if (!tag.startsWith("settings:"))
+            return
+        const reply = JSON.parse(text)
+        if (tag === "settings:grant" || tag === "settings:register") {
+            settings.accessBusy = false
+            settings.registering = false
+            settings.granting = false
+            if (reply.ok && tag === "settings:grant") {
+                settings.grant = reply.grant
+                settings.choices = reply.choices
+                if (!reply.grant) settings.registered = ""
             }
-            if (reply.ok !== true) {
-                settings.notice = reply.error ?? qsTr("The service did not answer")
-                return
+            if (reply.ok && tag === "settings:register") settings.registered = reply.server
+        }
+        if (reply.ok !== true) {
+            settings.notice = reply.error ?? qsTr("The service did not answer")
+            return
+        }
+        settings.notice = ""
+        if (tag === "settings:get" || tag === "settings:set") {
+            if (reply.values)
+                settings.service = reply
+            if (tag === "settings:set") {
+                settings.call("get", "settings.get", {})
             }
-            settings.notice = ""
-            if (tag === "settings:get" || tag === "settings:set") {
-                if (reply.values)
-                    settings.service = reply
-                if (tag === "settings:set") {
-                    settings.call("get", "settings.get", {})
-                }
-            } else if (tag === "settings:status") {
-                settings.status = reply.status
-            }
+        } else if (tag === "settings:status") {
+            settings.status = reply.status
         }
     }
 
@@ -622,29 +632,29 @@ Item {
                     // Connections ------------------------------------------
                     SectionTitle {
                         section: "connections"
-                        onReset: settings.app.enableHermes(false)
+                        onReset: settings.app.enableHermes(settings.project.projectId, false)
                     }
 
                     SettingRow {
-                        readonly property bool automatic: settings.app.userSettings.includes("hermes:" + settings.app.projectId)
+                        readonly property bool automatic: settings.app.userSettings.includes("hermes:" + settings.project.projectId)
                         id: hermesRow
                         source: automatic ? "user" : "default"
-                        onReset: settings.app.enableHermes(false)
-                        detail: !settings.app.projectId ? qsTr("Select a project first.")
-                                : qsTr("Resume the session automatically for %1.").arg(settings.app.projectName)
+                        onReset: settings.app.enableHermes(settings.project.projectId, false)
+                        detail: !settings.project.projectId ? qsTr("Select a project first.")
+                                : qsTr("Resume the session automatically for %1.").arg(settings.project.projectName)
                                   + (automatic ? " · " + (settings.conversation.backendDetail || settings.conversation.backendState) : "")
                         title: qsTr("Hermes")
                         visible: settings.sectionShown("connections") && settings.shows("hermes")
                         StudioButton {
                             visible: hermesRow.automatic && !["ready", "connecting"].includes(settings.conversation.backendState)
                             text: qsTr("Retry")
-                            onClicked: settings.conversation.connectBackend(settings.app.dataDir, settings.app.projectId, settings.app.projectPath)
+                            onClicked: settings.retryHermes()
                         }
                         Toggle {
-                            enabled: !!settings.app.projectId
+                            enabled: !!settings.project.projectId
                             checked: hermesRow.automatic
                             Accessible.name: qsTr("Resume Hermes automatically")
-                            onClicked: settings.app.enableHermes(!hermesRow.automatic)
+                            onClicked: settings.app.enableHermes(settings.project.projectId, !hermesRow.automatic)
                         }
                     }
 
@@ -655,13 +665,13 @@ Item {
                         Caption {
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
-                            text: !settings.app.projectId ? qsTr("Select a project first.")
+                            text: !settings.project.projectId ? qsTr("Select a project first.")
                                   : qsTr("Share one dataset and all its plans and runs. Tools can evaluate, solve locally (up to 60 seconds per solve), explain, rename and cancel runs. No file access. Revoking stops new requests; existing jobs continue.")
                         }
                         ComboBox {
                             id: sharedDataset
                             Layout.fillWidth: true
-                            visible: !!settings.app.projectId && !settings.grant
+                            visible: !!settings.project.projectId && !settings.grant
                             enabled: !settings.accessBusy && !settings.granting
                             Accessible.name: qsTr("Dataset to share")
                             model: settings.choices.map(d => d.model + " · " + d.name + " · " + d.id)
@@ -680,7 +690,7 @@ Item {
                                   : qsTr("Registration adds these tools to the local Hermes profile, including other conversations. Only register data you trust that profile to receive.")
                         }
                         RowLayout {
-                            visible: !!settings.app.projectId
+                            visible: !!settings.project.projectId
                             enabled: !settings.accessBusy
                             StudioButton {
                                 visible: !settings.grant

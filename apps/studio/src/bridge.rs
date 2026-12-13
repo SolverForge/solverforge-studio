@@ -42,7 +42,7 @@ pub mod qobject {
 
         /// Apply launcher options (--data-dir, --project) before bindings read state.
         #[qinvokable]
-        fn initialize(self: Pin<&mut Self>);
+        fn initialize(self: Pin<&mut Self>) -> QString;
 
         #[qinvokable]
         #[cxx_name = "openProject"]
@@ -54,7 +54,7 @@ pub mod qobject {
 
         #[qinvokable]
         #[cxx_name = "enableHermes"]
-        fn enable_hermes(self: Pin<&mut Self>, enabled: bool);
+        fn enable_hermes(self: Pin<&mut Self>, project: &QString, enabled: bool);
 
         /// Use an installed family for the interface; empty restores the
         /// bundled faces.
@@ -173,7 +173,7 @@ pub struct AppControllerRust {
 }
 
 impl qobject::AppController {
-    pub fn initialize(mut self: Pin<&mut Self>) {
+    pub fn initialize(mut self: Pin<&mut Self>) -> QString {
         let (data_dir, project) = launcher_options();
         let faces = crate::fonts::Faces::new(crate::fonts::saved_family(&data_dir));
         self.as_mut()
@@ -185,9 +185,7 @@ impl qobject::AppController {
         self.as_mut().set_font_families(crate::fonts::families());
         self.as_mut().show_settings();
         self.as_mut().set_execution_host(QString::from("local"));
-        if let Some(path) = project {
-            self.load(Some(path));
-        }
+        QString::from(project.unwrap_or_default().to_string_lossy().as_ref())
     }
 
     pub fn open_project(mut self: Pin<&mut Self>, url: &cxx_qt_lib::QUrl) {
@@ -203,8 +201,8 @@ impl qobject::AppController {
         self.load(Some(PathBuf::from(path.to_string())));
     }
 
-    pub fn enable_hermes(self: Pin<&mut Self>, enabled: bool) {
-        let id = self.project_id.to_string();
+    pub fn enable_hermes(self: Pin<&mut Self>, project: &QString, enabled: bool) {
+        let id = project.to_string();
         if !id.is_empty() {
             self.remember(&format!("hermes:{id}"), enabled.into());
         }
@@ -444,7 +442,10 @@ impl qobject::AppController {
         );
         let project = scoped.then(|| self.project_id.to_string());
         if !(scoped
-            || op == "project.list"
+            || matches!(
+                op.as_str(),
+                "project.list" | "conversation.list" | "artifact.list"
+            )
             || op.starts_with("workbench.")
             || op.starts_with("settings."))
         {

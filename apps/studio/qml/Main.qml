@@ -11,32 +11,71 @@ import ai.solverforge.studio
 ApplicationWindow {
     id: root
 
-    property string section: "projects"
-    readonly property bool hasProject: controller.projectPath !== ""
-
+    property string section: "sessions"
     property var projects: []
+    property var sessions: []
+    property var workspaces: []
+    property var chats: []
+    property AppController focused: controller
+    property var activeChat: idleChat
+    readonly property bool hasProject: focused !== controller
     property string listError: ""
     property int listGeneration: 0
-    property bool selectingSession: false
-    readonly property bool autoConnect: hasProject && controller.userSettings.includes("hermes:" + controller.projectId)
-    function projectTitle(name: string, id: string): string {
-        return id === controller.projectId && controller.dispatchCase ? qsTr("Van loading · %1").arg(name) : name
-    }
+    property int historyGeneration: 0
     function refreshProjects() {
         controller.workbench("projects:" + (++listGeneration), "project.list", "{}")
     }
+    function refreshSessions() {
+        controller.workbench("sessions:" + (++historyGeneration), "conversation.list", "{}")
+    }
+    function focusProject(space: var) {
+        focused = space
+        section = space.dispatchCase ? "dispatch" : "projects"
+    }
     function selectProject(project: var) {
-        selectingSession = section === "sessions"
-        controller.selectFolder(project.data_dir)
+        const existing = workspaces.find(w => w.projectId === project.id)
+        if (existing) focusProject(existing)
+        else (workspaceFactory.createObject(root) as AppController).selectFolder(project.data_dir)
     }
-    function syncConnection() {
-        if (autoConnect)
-            conversation.connectBackend(controller.dataDir, controller.projectId, controller.projectPath)
-        else
-            conversation.disconnectBackend()
+    function closeProject(space: var) {
+        if (focused === space) {
+            focused = workspaces.find(w => w !== space) ?? controller
+            section = "projects"
+        }
+        workspaces = workspaces.filter(w => w !== space)
+        if (space.analysis) { space.analysis.destroy(); space.analysis = null }
+        space.destroy()
     }
-    onAutoConnectChanged: Qt.callLater(syncConnection)
-    onSectionChanged: if (section === "projects") refreshProjects()
+    function resumeChat(projectId: string, path: string, binding: string, fresh: bool, show: bool) {
+        let chat = fresh ? null : chats.find(c => binding ? c.bindingId === binding || c.request === binding : c.owner === projectId)
+        if (!chat) {
+            chat = chatFactory.createObject(root, {owner: projectId, folderPath: path, request: binding, fresh: fresh})
+            chats = [chat].concat(chats)
+        }
+        chat.start()
+        if (show) {
+            if (activeChat !== idleChat) activeChat.draft = composer.text
+            activeChat = chat
+            composer.text = chat.draft
+            transcript.following = true
+            section = "chat"
+        }
+    }
+    function syncConnections() {
+        for (const space of workspaces) {
+            const enabled = controller.userSettings.includes("hermes:" + space.projectId)
+            if (enabled && !space.automatic)
+                resumeChat(space.projectId, space.projectPath, "", false, false)
+            if (!enabled && space.automatic)
+                for (const chat of chats.filter(c => c.owner === space.projectId)) chat.disconnectBackend()
+            space.automatic = enabled
+        }
+    }
+    onSectionChanged: {
+        if (section === "projects" || section === "sessions") refreshProjects()
+        if (section === "sessions") refreshSessions()
+    }
+
 
     color: Theme.canvas
     font.family: controller.bodyFamily
@@ -59,53 +98,89 @@ ApplicationWindow {
     height: 900
     minimumHeight: 600
     minimumWidth: 960
-    title: hasProject ? qsTr("%1 — SolverForge Studio").arg(controller.projectName)
+    title: hasProject ? qsTr("%1 — SolverForge Studio").arg(root.focused.projectName)
                       : qsTr("SolverForge Studio")
     visible: true
     width: 1440
 
     function sendDraft() {
-        if (conversation.backendState !== "ready" || composer.text.trim() === "")
+        if (root.activeChat.backendState !== "ready" || composer.text.trim() === "")
             return
-        conversation.send(composer.text)
+        root.activeChat.send(composer.text)
         composer.clear()
         transcript.following = true
     }
 
-    Conversation {
-        id: conversation
+    Conversation { id: idleChat; property string draft: ""; property string owner: "" }
+    Component {
+        id: chatFactory
+        Conversation {
+            id: chat
+            property string owner
+            property string folderPath
+            property string request
+            property bool fresh
+            property string draft: ""
+            function start() {
+                connectBackend(controller.dataDir, owner, folderPath, bindingId || request, fresh)
+            }
+            onBackendStateChanged: if (backendState === "ready") root.refreshSessions()
+            Component.onDestruction: chat.disconnectBackend()
+        }
     }
-
+    Component {
+        id: workspaceFactory
+        AppController {
+            id: space
+            property bool automatic: false
+            property var analysis: null
+            Component.onDestruction: if (analysis) analysis.destroy()
+            Component.onCompleted: space.initialize()
+            onProjectLoaded: success => {
+                if (!success) {
+                    root.listError = space.projectStatus
+                    root.section = "projects"
+                    space.destroy()
+                    return
+                }
+                const existing = root.workspaces.find(w => w.projectId === space.projectId)
+                if (existing) {
+                    root.focusProject(existing)
+                    space.destroy()
+                    return
+                }
+                if (space.dispatchCase) space.analysis = analysisFactory.createObject(contentArea, {app: space})
+                root.workspaces = root.workspaces.concat([space])
+                root.listError = ""
+                root.focusProject(space)
+                root.refreshProjects()
+                root.syncConnections()
+            }
+        }
+    }
     AppController {
         id: controller
-
-        onProjectIdChanged: {
-            conversation.disconnectBackend()
-            composer.clear()
-            root.besideOpen = false
-            Qt.callLater(root.syncConnection)
-        }
-        onProjectLoaded: success => {
-            if (success) {
-                root.refreshProjects()
-                root.section = root.selectingSession ? "sessions" : dispatchCase ? "dispatch" : "models"
-            }
-            root.selectingSession = false
-        }
+        onUserSettingsChanged: root.syncConnections()
         onWorkbenchReply: (tag, text) => {
-            if (tag !== "projects:" + root.listGeneration) return
+            if (tag !== "projects:" + root.listGeneration && tag !== "sessions:" + root.historyGeneration) return
             const reply = JSON.parse(text)
-            root.listError = reply.ok ? "" : reply.error
-            if (reply.ok) root.projects = reply.projects
+            if (!reply.ok) root.listError = reply.error
+            else if (reply.projects) root.projects = reply.projects
+            else root.sessions = reply.sessions
         }
-        Component.onCompleted: { controller.initialize(); root.refreshProjects() }
+        Component.onCompleted: {
+            const launchPath = controller.initialize()
+            root.refreshProjects()
+            root.refreshSessions()
+            if (launchPath) (workspaceFactory.createObject(root) as AppController).selectFolder(launchPath)
+        }
     }
 
     FolderDialog {
         id: folder
 
         title: qsTr("Add project folder")
-        onAccepted: controller.openProject(selectedFolder)
+        onAccepted: (workspaceFactory.createObject(root) as AppController).openProject(selectedFolder)
     }
 
     // Carries out a palette entry: a destination, a command, or a
@@ -114,9 +189,8 @@ ApplicationWindow {
     property bool besideOpen: false
     /// Opens the Workbench beside the chat, on a run when one is named.
     function openBeside(model: string, run: string) {
-        if (!root.hasProject) { root.section = "projects"; return }
-        if (root.section !== "sessions")
-            root.section = "sessions"
+        if (root.activeChat === idleChat) { root.section = "sessions"; return }
+        root.section = "chat"
         root.besideOpen = true
         if (model === "")
             return
@@ -131,7 +205,8 @@ ApplicationWindow {
         case "section": root.section = action.section; break
         case "open": folder.open(); break
         case "project": root.selectProject(action.project); break
-        case "dispatch": controller.tryDispatch(); break
+        case "session": root.resumeChat(action.session.project ?? "", action.session.path ?? "", action.session.request_id, false, true); break
+        case "dispatch": (workspaceFactory.createObject(root) as AppController).tryDispatch(); break
         case "settings": root.openSettings(action.section ?? "appearance"); break
         case "rail": controller.collapseRail(!controller.railCollapsed); break
         case "model":
@@ -202,17 +277,20 @@ ApplicationWindow {
                                                      action: {kind: "settings", section: page}})
             let entries = [place("sessions", qsTr("Sessions"), "messages-square"),
                            place("projects", qsTr("Projects"), "folder")]
-            if (controller.dispatchCase)
+            if (root.focused.dispatchCase)
                 entries.push(place("dispatch", qsTr("Load analysis"), "box"))
-            if (root.hasProject)
-                entries = entries.concat([place("models", qsTr("Models"), "shapes"),
+            entries = entries.concat([place("models", qsTr("Models"), "shapes"),
                                           place("datasets", qsTr("Datasets"), "database"),
                                           place("profiles", qsTr("Profiles"), "sliders-horizontal"),
                                           place("runs", qsTr("Runs"), "activity"),
                                           place("experiments", qsTr("Experiments"), "flask-conical"),
                                           place("artifacts", qsTr("Artifacts"), "archive")])
+            for (const session of root.sessions)
+                entries.push({title: (session.name ?? qsTr("No project")) + " · " + Theme.when(session.created_at),
+                              group: qsTr("Sessions"), detail: session.path ?? session.session_id,
+                              icon: "messages-square", action: {kind: "session", session: session}})
             for (const project of root.projects)
-                entries.push({title: root.projectTitle(project.name, project.id), group: qsTr("Projects"), detail: project.data_dir,
+                entries.push({title: project.name, group: qsTr("Projects"), detail: project.data_dir,
                               icon: "folder", action: {kind: "project", project: project}})
             return entries.concat([
                 command("open", qsTr("Add project folder…"), "folder", root.keyLabel("project.open")),
@@ -359,7 +437,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             collapsed: rail.collapsed
                             iconName: "messages-square"
-                            selected: root.section === "sessions"
+                            selected: ["sessions", "chat"].includes(root.section)
                             text: qsTr("Sessions")
                             onClicked: root.section = "sessions"
                         }
@@ -379,7 +457,6 @@ ApplicationWindow {
                         Layout.leftMargin: Theme.space(3)
                         Layout.rightMargin: Theme.space(3)
                         spacing: 2
-                        visible: root.hasProject
 
                         Text {
                             Layout.bottomMargin: Theme.space(1)
@@ -392,8 +469,8 @@ ApplicationWindow {
                             font.letterSpacing: 1.4
                             font.pixelSize: 11
                             font.weight: Font.DemiBold
-                            text: root.projectTitle(controller.projectName, controller.projectId)
-                            visible: !rail.collapsed
+                            text: root.focused.projectName
+                            visible: !rail.collapsed && root.hasProject
                         }
 
                         Rectangle {
@@ -409,11 +486,12 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             collapsed: rail.collapsed
                             iconName: "box"
-                            visible: controller.dispatchCase
+                            visible: root.focused.dispatchCase
                             selected: root.section === "dispatch"
                             text: qsTr("Load analysis")
                             onClicked: root.section = "dispatch"
                         }
+                        Rectangle { visible: root.hasProject; Layout.fillWidth: true; color: Theme.separator; Layout.preferredHeight: 1 }
                         Repeater {
                             model: [
                                 { key: "models", label: qsTr("Models"), icon: "shapes" },
@@ -490,7 +568,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 56
                     color: "transparent"
-                    visible: root.hasProject
+                    visible: root.hasProject && ["projects", "dispatch", "settings"].includes(root.section)
 
                     RowLayout {
                         anchors.fill: parent
@@ -498,12 +576,16 @@ ApplicationWindow {
                         anchors.rightMargin: Theme.space(6)
                         spacing: Theme.space(3)
 
-                        Text {
-                            Accessible.role: Accessible.Heading
-                            color: Theme.text
-                            font.pixelSize: Theme.sizeTitle
-                            font.weight: Font.DemiBold
-                            text: root.projectTitle(controller.projectName, controller.projectId)
+                        ComboBox {
+                            id: projectSwitcher
+                            Layout.preferredWidth: 300
+                            Accessible.name: qsTr("Active project")
+                            model: root.workspaces.map(w => w.projectName + " · " + w.projectPath)
+                            currentIndex: root.workspaces.indexOf(root.focused)
+                            onActivated: index => {
+                                if (root.section === "settings") root.focused = root.workspaces[index]
+                                else root.focusProject(root.workspaces[index])
+                            }
                         }
 
                         Rectangle {
@@ -513,25 +595,25 @@ ApplicationWindow {
                             border.width: 1
                             color: Theme.surface
                             radius: Theme.radius
-                            visible: controller.projectRevision !== ""
+                            visible: root.focused.projectRevision !== ""
 
                             Text {
                                 id: revision
 
-                                Accessible.name: qsTr("Revision %1").arg(controller.projectRevision)
+                                Accessible.name: qsTr("Revision %1").arg(root.focused.projectRevision)
                                 anchors.centerIn: parent
                                 color: Theme.muted
                                 font.family: controller.monoFamily
                                 font.pixelSize: Theme.sizeMeta
-                                text: controller.projectRevision.slice(0, 12)
+                                text: root.focused.projectRevision.slice(0, 12)
                             }
                         }
 
                         Text {
                             color: Theme.faint
                             font.pixelSize: Theme.sizeMeta
-                            text: controller.projectFiles === 1 ? qsTr("1 formulation file")
-                                                                : qsTr("%1 formulation files").arg(controller.projectFiles)
+                            text: root.focused.projectFiles === 1 ? qsTr("1 formulation file")
+                                                                : qsTr("%1 formulation files").arg(root.focused.projectFiles)
                         }
 
                         Item {
@@ -549,23 +631,100 @@ ApplicationWindow {
                 }
 
                 Item {
+                    id: contentArea
                     Layout.fillHeight: true
                     Layout.fillWidth: true
+                    RecordHistory {
+                        id: records
+                        property int generation: 0
+                        anchors.fill: parent
+                        anchors.margins: Theme.space(6)
+                        app: controller
+                        visible: ["artifacts", "experiments"].includes(root.section)
+                        artifacts: root.section === "artifacts"
+                        onRequest: (operation, args) => {
+                            pending = "history:" + (++generation)
+                            controller.workbench(pending, operation, args)
+                        }
+                    }
 
                     ColumnLayout {
                         anchors.fill: parent
                         anchors.margins: Theme.space(6)
-                        visible: root.section === "projects" || (!root.hasProject && root.section !== "settings")
+                        visible: root.section === "sessions"
                         spacing: Theme.space(3)
-                        Heading { text: root.section === "sessions" ? qsTr("Sessions") : qsTr("Projects") }
+                        Heading { text: qsTr("Sessions") }
+                        Caption { text: qsTr("Studio conversations with Hermes, newest first.") }
+                        RowLayout {
+                            TextField {
+                                id: historySearch
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Search sessions")
+                                Accessible.name: placeholderText
+                                onVisibleChanged: if (!visible) clear()
+                            }
+                            ComboBox {
+                                id: projectFilter
+                                Layout.preferredWidth: 250
+                                Accessible.name: qsTr("Filter by project")
+                                model: [qsTr("All projects"), qsTr("No project")].concat(root.projects.map(p => p.name + " · " + p.data_dir))
+                                onVisibleChanged: if (!visible) currentIndex = 0
+                            }
+                            StudioButton {
+                                text: qsTr("New session")
+                                onClicked: {
+                                    const project = root.projects[projectFilter.currentIndex - 2]
+                                    root.resumeChat(project?.id ?? "", project?.data_dir ?? "", "", true, true)
+                                }
+                            }
+                        }
+                        ListView {
+                            id: history
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            spacing: Theme.space(2)
+                            model: root.sessions.filter(s => {
+                                if (projectFilter.currentIndex === 1 && s.project) return false
+                                if (projectFilter.currentIndex > 1 && s.project !== root.projects[projectFilter.currentIndex - 2]?.id) return false
+                                const text = [s.session_id, s.name, s.path, s.profile, Theme.when(s.created_at)].join(" ").toLowerCase()
+                                return text.includes(historySearch.text.trim().toLowerCase())
+                            })
+                            Caption { visible: history.count === 0; text: root.sessions.length ? qsTr("No matching sessions") : qsTr("Start a session with or without a project.") }
+                            delegate: RowLayout {
+                                id: sessionRow
+                                required property var modelData
+                                readonly property var live: root.chats.find(c => c.bindingId === modelData.request_id)
+                                width: ListView.view.width
+                                StudioButton {
+                                    kind: "secondary"
+                                    text: sessionRow.modelData.name ?? qsTr("No project")
+                                    onClicked: root.resumeChat(sessionRow.modelData.project ?? "", sessionRow.modelData.path ?? "", sessionRow.modelData.request_id, false, true)
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideMiddle
+                                    text: [sessionRow.modelData.path, sessionRow.modelData.session_id].filter(Boolean).join(" · ")
+                                }
+                                Meta { text: sessionRow.live?.pendingApproval ? qsTr("Approval needed") : sessionRow.live?.busy ? qsTr("Working") : "" }
+                                Meta { text: Theme.when(sessionRow.modelData.created_at) }
+                            }
+                        }
+                    }
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: Theme.space(6)
+                        visible: root.section === "projects"
+                        spacing: Theme.space(3)
+                        Heading { text: qsTr("Projects") }
                         Caption { text: qsTr("A project keeps a folder’s formulation and revision history together.") }
-                        Caption { text: qsTr("A session is a conversation with Hermes about one project. Select a project to resume it.") }
+                        Caption { text: qsTr("Keep several projects open. Switching preserves each analysis and its conversations.") }
                         RowLayout {
                             StudioButton { text: qsTr("Add folder…"); onClicked: folder.open() }
-                            StudioButton { kind: "secondary"; text: qsTr("Try the van loading example"); onClicked: controller.tryDispatch() }
+                            StudioButton { kind: "secondary"; text: qsTr("Try the van loading example"); onClicked: (workspaceFactory.createObject(root) as AppController).tryDispatch() }
                         }
                         Caption { text: qsTr("Example: two vans hold 100 crates each. Find the overload and test a different assignment.") }
-                        Caption { visible: text !== ""; text: controller.projectStatus || root.listError; color: Theme.coral }
+                        Caption { visible: text !== ""; text: root.listError; color: Theme.coral }
                         ListView {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
@@ -578,11 +737,23 @@ ApplicationWindow {
                                 width: ListView.view.width
                                 StudioButton {
                                     kind: "secondary"
-                                    text: root.projectTitle(projectRow.modelData.name, projectRow.modelData.id)
+                                    text: projectRow.modelData.name
                                     onClicked: root.selectProject(projectRow.modelData)
                                 }
                                 Caption { Layout.fillWidth: true; elide: Text.ElideMiddle; text: projectRow.modelData.data_dir }
-                                Meta { visible: controller.projectId === projectRow.modelData.id; text: qsTr("Current") }
+                                readonly property var space: root.workspaces.find(w => w.projectId === modelData.id)
+                                Meta { visible: !!projectRow.space; text: projectRow.space === root.focused ? qsTr("Active") : qsTr("Open") }
+                                StudioButton {
+                                    kind: "secondary"
+                                    text: qsTr("New session")
+                                    onClicked: root.resumeChat(projectRow.modelData.id, projectRow.modelData.data_dir, "", true, true)
+                                }
+                                StudioButton {
+                                    visible: !!projectRow.space
+                                    kind: "quiet"
+                                    text: qsTr("Close")
+                                    onClicked: root.closeProject(projectRow.space)
+                                }
                             }
                         }
                     }
@@ -600,9 +771,9 @@ ApplicationWindow {
                         Accessible.role: Accessible.List
                         bottomMargin: Theme.space(4)
                         clip: true
-                        model: conversation
+                        model: root.activeChat
                         spacing: Theme.space(4)
-                        visible: root.hasProject && count > 0 && root.section === "sessions" && !workbench.active
+                        visible: count > 0 && root.section === "chat" && !workbench.active
 
                         // Follow new text only while the reader is at the end.
                         property bool following: true
@@ -719,12 +890,19 @@ ApplicationWindow {
                         // a visit elsewhere.
                         active: root.section === "settings" || item !== null
                         visible: root.section === "settings"
-                        sourceComponent: SettingsView { app: controller; conversation: conversation }
+                        sourceComponent: SettingsView {
+                            app: controller
+                            project: root.focused
+                            conversation: root.chats.find(c => c.owner === root.focused.projectId) ?? idleChat
+                            onRetryHermes: root.resumeChat(root.focused.projectId, root.focused.projectPath, "", false, false)
+                        }
                     }
-                    DispatchView {
-                        anchors.fill: parent
-                        app: controller
-                        visible: root.section === "dispatch" && controller.dispatchCase
+                    Component {
+                        id: analysisFactory
+                        DispatchView {
+                            anchors.fill: parent
+                            visible: root.section === "dispatch" && app === root.focused
+                        }
                     }
                     Loader {
                         id: workbench
@@ -753,7 +931,7 @@ ApplicationWindow {
                         anchors.bottom: parent.bottom
                         anchors.right: parent.right
                         anchors.top: parent.top
-                        active: root.besideOpen && root.hasProject && !workbench.active && root.section === "sessions"
+                        active: root.besideOpen && root.section === "chat"
                         visible: active
                         width: Math.round(parent.width * 0.52)
                         sourceComponent: WorkbenchView {
@@ -773,27 +951,24 @@ ApplicationWindow {
                         Accessible.name: qsTr("Close the models beside the chat")
                         onClicked: root.besideOpen = false
                     }
-                    // Project open, no turns yet.
+                    // No turns yet.
                     Column {
                         anchors.centerIn: parent
                         spacing: Theme.space(2)
-                        visible: root.hasProject && transcript.count === 0 && root.section === "sessions" && !workbench.active
+                        visible: transcript.count === 0 && root.section === "chat" && !workbench.active
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             color: Theme.muted
                             font.pixelSize: Theme.sizeBody
-                            text: qsTr("A session is a conversation with Hermes about this project.")
+                            text: qsTr("Start a conversation with Hermes.")
                         }
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            color: controller.projectStatus === "" ? Theme.faint : Theme.coral
+                            color: root.focused.projectStatus === "" ? Theme.faint : Theme.coral
                             font.pixelSize: Theme.sizeMeta
-                            text: controller.projectStatus !== "" ? controller.projectStatus
-                                  : conversation.backendState === "ready"
-                                    ? qsTr("Connected to %1.").arg(conversation.backendDetail)
-                                    : qsTr("Choose Hermes in Settings → Connections. Solves work offline.")
+                            text: root.activeChat.backendDetail || root.activeChat.backendState
                         }
                     }
                 }
@@ -807,12 +982,12 @@ ApplicationWindow {
                     Layout.maximumWidth: 960
                     Layout.preferredHeight: 52
                     Layout.rightMargin: Theme.space(6)
-                    Accessible.name: qsTr("Approval requested: %1").arg(conversation.pendingApproval)
+                    Accessible.name: qsTr("Approval requested: %1").arg(root.activeChat.pendingApproval)
                     border.color: Theme.amber
                     border.width: 1
                     color: Theme.surface
                     radius: Theme.radius
-                    visible: conversation.pendingApproval !== "" && root.section !== "settings"
+                    visible: root.activeChat.pendingApproval !== "" && root.section === "chat"
 
                     RowLayout {
                         anchors.fill: parent
@@ -825,19 +1000,19 @@ ApplicationWindow {
                             color: Theme.text
                             elide: Text.ElideRight
                             font.pixelSize: Theme.sizeUi
-                            text: qsTr("Approval needed · %1").arg(conversation.pendingApproval)
+                            text: qsTr("Approval needed · %1").arg(root.activeChat.pendingApproval)
                         }
 
                         StudioButton {
                             kind: "secondary"
                             text: qsTr("Deny")
-                            onClicked: conversation.respond("deny")
+                            onClicked: root.activeChat.respond("deny")
                         }
 
                         StudioButton {
                             kind: "primary"
                             text: qsTr("Allow once")
-                            onClicked: conversation.respond("once")
+                            onClicked: root.activeChat.respond("once")
                         }
                     }
                 }
@@ -851,7 +1026,7 @@ ApplicationWindow {
                     Layout.alignment: Qt.AlignHCenter
                     Layout.preferredHeight: Math.max(96, composer.implicitHeight + 52)
                     Layout.rightMargin: Theme.space(6)
-                    visible: root.hasProject && root.section === "sessions" && conversation.backendState === "ready"
+                    visible: root.section === "chat" && root.activeChat.backendState === "ready"
                     border.color: composer.activeFocus ? Theme.mint : Theme.separator
                     border.width: 1
                     color: Theme.surface
@@ -869,7 +1044,7 @@ ApplicationWindow {
                         background: null
                         color: Theme.text
                         font.pixelSize: Theme.sizeBody
-                        enabled: conversation.backendState === "ready"
+                        enabled: root.activeChat.backendState === "ready"
                         placeholderText: enabled ? qsTr("Ask about the model, a run, or a decision…")
                                                  : qsTr("Hermes is offline")
                         Keys.onReturnPressed: event => {
@@ -890,12 +1065,12 @@ ApplicationWindow {
                         anchors.leftMargin: Theme.space(4)
                         anchors.verticalCenter: send.verticalCenter
                         font.pixelSize: Theme.sizeMeta
-                        color: conversation.backendState === "unavailable" || conversation.backendState === "disconnected"
+                        color: root.activeChat.backendState === "unavailable" || root.activeChat.backendState === "disconnected"
                                ? Theme.coral : Theme.faint
                         elide: Text.ElideRight
-                        text: conversation.busy ? qsTr("Hermes is working…")
-                              : conversation.backendState === "ready" ? qsTr("Enter to send · Shift+Enter for a new line")
-                              : conversation.backendDetail
+                        text: root.activeChat.busy ? qsTr("Hermes is working…")
+                              : root.activeChat.backendState === "ready" ? qsTr("Enter to send · Shift+Enter for a new line")
+                              : root.activeChat.backendDetail
                         width: send.x - Theme.space(8)
                     }
 
@@ -905,7 +1080,7 @@ ApplicationWindow {
                         anchors.bottom: parent.bottom
                         anchors.margins: Theme.space(2)
                         anchors.right: parent.right
-                        enabled: conversation.backendState === "ready" && composer.text.trim() !== ""
+                        enabled: root.activeChat.backendState === "ready" && composer.text.trim() !== ""
                         implicitHeight: 30
                         kind: "primary"
                         text: qsTr("Send")
@@ -935,20 +1110,20 @@ ApplicationWindow {
                 spacing: Theme.space(5)
 
                 StatusItem {
-                    filled: conversation.backendState === "ready"
+                    filled: root.activeChat.backendState === "ready"
                     label: qsTr("Hermes")
-                    tone: conversation.backendState === "ready" ? Theme.mint
-                          : conversation.backendState === "connecting" ? Theme.amber
-                          : conversation.backendState === "" || conversation.backendState === "offline" ? Theme.faint
+                    tone: root.activeChat.backendState === "ready" ? Theme.mint
+                          : root.activeChat.backendState === "connecting" ? Theme.amber
+                          : root.activeChat.backendState === "" || root.activeChat.backendState === "offline" ? Theme.faint
                           : Theme.coral
-                    value: conversation.backendState === "" ? qsTr("offline") : conversation.backendState
-                                    }
+                    value: root.activeChat.backendState === "" ? qsTr("offline") : root.activeChat.backendState
+                }
 
                 StatusItem {
                     label: qsTr("Approvals")
-                    tone: conversation.approvalMode === "off" ? Theme.amber : Theme.faint
-                    value: conversation.approvalMode
-                    visible: conversation.backendState === "ready"
+                    tone: root.activeChat.approvalMode === "off" ? Theme.amber : Theme.faint
+                    value: root.activeChat.approvalMode
+                    visible: root.activeChat.backendState === "ready"
                 }
 
                 StatusItem {
@@ -959,7 +1134,7 @@ ApplicationWindow {
                 }
 
                 // The activity chip: solves running and waiting; it opens
-                // the project's runs.
+                // all runs.
                 StatusItem {
                     filled: controller.activeJobs > 0
                     label: qsTr("Jobs")
@@ -967,7 +1142,7 @@ ApplicationWindow {
                     value: controller.queuedJobs > 0
                            ? qsTr("%1 solving · %2 waiting").arg(controller.activeJobs).arg(controller.queuedJobs)
                            : controller.activeJobs > 0 ? qsTr("%1 solving").arg(controller.activeJobs) : "0"
-                    link: root.hasProject
+                    link: true
                     onClicked: root.section = "runs"
                 }
 
@@ -982,7 +1157,8 @@ ApplicationWindow {
                     elide: Text.ElideMiddle
                     font.family: controller.monoFamily
                     font.pixelSize: Theme.sizeMeta
-                    text: controller.projectPath
+                    text: root.section === "chat" ? (root.activeChat.folderPath || qsTr("No project"))
+                          : projectSwitcher.visible ? root.focused.projectPath : ""
                 }
             }
         }

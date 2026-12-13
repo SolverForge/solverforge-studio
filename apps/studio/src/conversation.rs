@@ -26,6 +26,7 @@ pub mod qobject {
         #[qproperty(QString, backend_state, cxx_name = "backendState")]
         #[qproperty(QString, backend_detail, cxx_name = "backendDetail")]
         #[qproperty(QString, approval_mode, cxx_name = "approvalMode")]
+        #[qproperty(QString, binding_id, cxx_name = "bindingId")]
         #[qproperty(bool, busy)]
         #[qproperty(QString, pending_approval, cxx_name = "pendingApproval")]
         #[namespace = "studio"]
@@ -88,6 +89,8 @@ pub mod qobject {
             data_dir: &QString,
             project_id: &QString,
             project_path: &QString,
+            binding: &QString,
+            fresh: bool,
         );
 
         #[qinvokable]
@@ -134,6 +137,7 @@ pub struct ConversationRust {
     backend_state: QString,
     backend_detail: QString,
     approval_mode: QString,
+    binding_id: QString,
     busy: bool,
     pending_approval: QString,
     commands: Option<mpsc::Sender<Command>>,
@@ -221,6 +225,8 @@ impl qobject::Conversation {
         data_dir: &QString,
         project_id: &QString,
         project_path: &QString,
+        binding: &QString,
+        fresh: bool,
     ) {
         if self.commands.is_some() {
             return;
@@ -237,6 +243,8 @@ impl qobject::Conversation {
             data: PathBuf::from(data_dir.to_string()),
             project: project_id.to_string(),
             cwd: PathBuf::from(project_path.to_string()),
+            binding: binding.to_string(),
+            fresh,
         };
         std::thread::spawn(move || {
             let outcome = run(&thread, &rx, &link);
@@ -315,6 +323,8 @@ struct Link {
     data: PathBuf,
     project: String,
     cwd: PathBuf,
+    binding: String,
+    fresh: bool,
 }
 
 struct Thread {
@@ -360,8 +370,13 @@ fn snapshot_rows(snapshot: &Value) -> Vec<Row> {
 }
 
 fn service(link: &Link, op: &str, args: Value) -> Result<Value, AgentError> {
-    let reply = studio_service::client::request(&link.data, op, Some(&link.project), args)
-        .map_err(|e| AgentError::Protocol(format!("project service: {e}")))?;
+    let reply = studio_service::client::request(
+        &link.data,
+        op,
+        (!link.project.is_empty()).then_some(link.project.as_str()),
+        args,
+    )
+    .map_err(|e| AgentError::Protocol(format!("project service: {e}")))?;
     if reply["ok"] != true {
         return Err(AgentError::Protocol(format!(
             "project service refused {op}: {}",
@@ -371,32 +386,41 @@ fn service(link: &Link, op: &str, args: Value) -> Result<Value, AgentError> {
     Ok(reply)
 }
 
-/// This project's session on this gateway profile: the bound one, else the
-/// reserved request id created (a lost reply retries the same id).
-fn project_session(gateway: &mut Gateway, link: &Link) -> Result<String, AgentError> {
-    let profile = gateway.endpoint.profile_id.clone();
-    let current = service(
-        link,
-        "conversation.current",
-        json!({"gateway_profile": profile}),
-    )?;
-    let mut conversation = current["conversation"].clone();
-    if let Some(sid) = conversation["session_id"].as_str() {
-        return Ok(sid.to_owned());
+/// Explicit selections never fall back to another session or gateway profile.
+fn project_session(
+    gateway: &mut Gateway,
+    link: &Link,
+    thread: &Thread,
+) -> Result<String, AgentError> {
+    let profile = gateway.endpoint.profile_id.to_owned();
+    let mut args = json!({"gateway_profile":profile});
+    if !link.binding.is_empty() {
+        args["request_id"] = json!(link.binding);
+    }
+    let mut conversation = Value::Null;
+    if !link.fresh || !link.binding.is_empty() {
+        conversation = service(link, "conversation.current", args)?["conversation"].take();
     }
     if conversation.is_null() {
         conversation = service(
             link,
             "conversation.reserve",
-            json!({"gateway_profile": profile}),
+            json!({"gateway_profile":profile}),
         )?["conversation"]
-            .clone();
+            .take();
     }
     let request_id = conversation["request_id"]
         .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    let created = gateway.create_session(&request_id, Some(&link.cwd))?;
+        .ok_or_else(|| AgentError::Protocol("Missing Studio session binding".into()))?;
+    let bound = request_id.to_owned();
+    post(thread, move |conv| {
+        conv.set_binding_id(QString::from(bound.as_str()))
+    });
+    if let Some(sid) = conversation["session_id"].as_str() {
+        return Ok(sid.to_owned());
+    }
+    let cwd = (!link.cwd.as_os_str().is_empty()).then_some(link.cwd.as_path());
+    let created = gateway.create_session(request_id, cwd)?;
     let sid = created["session_id"]
         .as_str()
         .ok_or_else(|| AgentError::Protocol("session.create returned no session_id".into()))?
@@ -423,7 +447,7 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
     let mut gateway = Gateway::connect(&hermes)?;
     let profile = gateway.endpoint.profile_id.clone();
     let stale = gateway.stale_owner;
-    let sid = project_session(&mut gateway, link)?;
+    let sid = project_session(&mut gateway, link, thread)?;
     let snapshot = gateway.resume(&sid)?;
     let info = gateway.call("session.info", json!({"session_id": sid}))?;
     let rows = snapshot_rows(&snapshot);
