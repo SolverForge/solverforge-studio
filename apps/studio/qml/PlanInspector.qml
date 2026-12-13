@@ -116,6 +116,7 @@ Popup {
             visible: inspector.mode === "view" && !!inspector.drawing
             enabled: !inspector.pending && !inspector.error
             planData: inspector.drawing?.view ?? ({})
+            app: inspector.app
             onRank: item => inspector.show("fill", item)
         }
         Flickable {

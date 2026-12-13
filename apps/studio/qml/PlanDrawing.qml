@@ -7,6 +7,9 @@ import ai.solverforge.studio
 ColumnLayout {
     id: drawing
     required property var planData
+    /// Answers the desktop search for the board filter.
+    property AppController app: null
+    property string filter: ""
     signal rank(string item)
     property string detail: ""
     property int day: 0
@@ -23,9 +26,16 @@ ColumnLayout {
     function describe(item: var): string {
         return [item.label, item.meta, ...(item.broken ?? []).map(b => b.constraint + " · " + b.cost)].filter(x => !!x).join("   ")
     }
+    /// A board lane's items that match every term of the filter.
+    function filtered(items: var): var {
+        if (!filter.trim() || !app)
+            return items
+        const keyed = items.map((item, i) => ({title: item.label ?? String(item.id), group: item.meta ?? "", detail: "", i: i}))
+        return JSON.parse(app.search(filter, JSON.stringify(keyed))).map(hit => items[hit.item.i])
+    }
     function spans(lane: var): var {
         if (board)
-            return lane.items
+            return filtered(lane.items ?? [])
         const tracks = []
         const result = []
         for (const item of lane.items ?? []) {
@@ -39,10 +49,25 @@ ColumnLayout {
         }
         return result
     }
-    onPlanDataChanged: { day = 0; boardIndex = 0; detail = ""; mapMode = true }
+    onPlanDataChanged: { day = 0; boardIndex = 0; detail = ""; mapMode = true; boardFilter.clear() }
+    readonly property int shownItems: board ? lanes.reduce((n, l) => n + spans(l).length, 0) : 0
+    readonly property int allItems: board ? lanes.reduce((n, l) => n + (l.items ?? []).length, 0) : 0
     RowLayout {
         Layout.fillWidth: true
         Heading { Layout.fillWidth: true; text: drawing.planData.title ?? "" }
+        TextField {
+            id: boardFilter
+            visible: drawing.board
+            Layout.preferredWidth: 260
+            placeholderText: qsTr("Filter items")
+            Accessible.name: qsTr("Filter items")
+            onTextChanged: drawing.filter = text
+            Keys.onEscapePressed: event => {
+                if (text === "") { event.accepted = false; return }
+                clear()
+            }
+        }
+        Meta { visible: drawing.board && drawing.filter.trim() !== ""; text: qsTr("%1 of %2").arg(drawing.shownItems).arg(drawing.allItems) }
         ComboBox {
             visible: drawing.board && count > 1
             model: drawing.planData.boards ?? []
