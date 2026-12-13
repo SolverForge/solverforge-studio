@@ -126,11 +126,21 @@ flags that row.
 Projects lists the folders you’ve added. Pick one to return to its formulation
 and revision history. Sessions is where you talk to [Hermes](https://hermes-agent.nousresearch.com)
 about the selected project. Turn on automatic resume in **Settings → Connections**
-for each project where you want it. When the agent wants to run
-something, the request appears in the Sessions pane and you allow it once or
-deny it. A denied action leaves the project untouched. Plans, runs and history
-belong to the project, so you can close the chat, reopen the project next week
-and pick up where you were.
+for each project where you want it. When Hermes asks for approval, answer in
+Sessions. Closing a conversation leaves the project and its runs intact.
+
+To let local Hermes work with a dataset, select it under **Settings →
+Connections → Agent access**. Confirm the grant, then confirm registration
+separately. This shares the dataset, its plans and its run history across the
+local Hermes profile. Other conversations using that profile can use the tools.
+The adapter accepts no file paths. It can evaluate, queue a solve with a time
+limit of up to 60 seconds, inspect and explain results, label runs and cancel
+jobs on that dataset. The Runs view updates while the agent works.
+
+**Revoke access** blocks the next tool request, including retries. It does not
+stop jobs you already started or remove the server entry from Hermes. A revoked
+entry advertises no tools. The grant limits Studio tools, not unrelated shell
+or filesystem permissions the backend already has.
 
 Studio works fully without an agent. Solving, checking and history never need
 one.

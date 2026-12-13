@@ -20,6 +20,12 @@ Item {
     /// The service's answer to settings.get.
     property var service: null
     property var status: null
+    property var grant: null
+    property var choices: []
+    property bool granting: false
+    property bool registering: false
+    property string registered: ""
+    property bool accessBusy: false
     property var actions: []
     property var about: JSON.parse(app.about())
     property var problems: ({})
@@ -53,6 +59,7 @@ Item {
             row("roads_cache", "data", qsTr("Road cache"), qsTr("location storage clear size")),
             row("import", "data", qsTr("Import from the Workbench plugin"), qsTr("earlier previous migrate")),
             row("hermes", "connections", qsTr("Hermes"), qsTr("backend gateway connect")),
+            row("access", "connections", qsTr("Agent access"), qsTr("grant revoke MCP tools dataset")),
             row("version", "about", qsTr("Version"), qsTr("build service")),
             row("license", "about", qsTr("License"), qsTr("apache notice copyright")),
             row("fonts", "about", qsTr("Fonts and icons"), qsTr("license ofl lucide"))
@@ -81,6 +88,12 @@ Item {
         reload()
     }
     function reload() {
+        granting = false
+        registering = false
+        registered = ""
+        grant = null
+        accessBusy = !!app.projectId
+        if (app.projectId) call("grant", "grant.current", {})
         actions = JSON.parse(app.keyActions())
         call("get", "settings.get", {})
         call("status", "workbench.status", {})
@@ -138,6 +151,17 @@ Item {
             if (!tag.startsWith("settings:"))
                 return
             const reply = JSON.parse(text)
+            if (tag === "settings:grant" || tag === "settings:register") {
+                settings.accessBusy = false
+                settings.registering = false
+                settings.granting = false
+                if (reply.ok && tag === "settings:grant") {
+                    settings.grant = reply.grant
+                    settings.choices = reply.choices
+                    if (!reply.grant) settings.registered = ""
+                }
+                if (reply.ok && tag === "settings:register") settings.registered = reply.server
+            }
             if (reply.ok !== true) {
                 settings.notice = reply.error ?? qsTr("The service did not answer")
                 return
@@ -621,6 +645,77 @@ Item {
                             checked: hermesRow.automatic
                             Accessible.name: qsTr("Resume Hermes automatically")
                             onClicked: settings.app.enableHermes(!hermesRow.automatic)
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: settings.sectionShown("connections") && settings.shows("access")
+                        Heading { text: qsTr("Agent access") }
+                        Caption {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: !settings.app.projectId ? qsTr("Select a project first.")
+                                  : qsTr("Share one dataset and all its plans and runs. Tools can evaluate, solve locally (up to 60 seconds per solve), explain, rename and cancel runs. No file access. Revoking stops new requests; existing jobs continue.")
+                        }
+                        ComboBox {
+                            id: sharedDataset
+                            Layout.fillWidth: true
+                            visible: !!settings.app.projectId && !settings.grant
+                            enabled: !settings.accessBusy && !settings.granting
+                            Accessible.name: qsTr("Dataset to share")
+                            model: settings.choices.map(d => d.model + " · " + d.name + " · " + d.id)
+                            displayText: count ? currentText : qsTr("Choose a stock model in Models to create a dataset first.")
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            visible: !!settings.grant
+                            text: settings.grant ? settings.grant.model + " · " + settings.grant.name + " · " + settings.grant.dataset : ""
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            visible: !!settings.grant
+                            text: settings.registered ? qsTr("Registered as %1 in local Hermes.").arg(settings.registered)
+                                  : qsTr("Registration adds these tools to the local Hermes profile, including other conversations. Only register data you trust that profile to receive.")
+                        }
+                        RowLayout {
+                            visible: !!settings.app.projectId
+                            enabled: !settings.accessBusy
+                            StudioButton {
+                                visible: !settings.grant
+                                enabled: sharedDataset.currentIndex >= 0
+                                text: settings.granting ? qsTr("Confirm grant") : qsTr("Grant access…")
+                                onClicked: {
+                                    if (!settings.granting) { settings.granting = true; return }
+                                    settings.accessBusy = true
+                                    settings.call("grant", "grant.issue", {confirmed: true, dataset: settings.choices[sharedDataset.currentIndex].id})
+                                }
+                            }
+                            StudioButton {
+                                visible: !!settings.grant && !settings.registered
+                                text: settings.registering ? qsTr("Confirm registration") : qsTr("Register with local Hermes…")
+                                onClicked: {
+                                    if (!settings.registering) { settings.registering = true; return }
+                                    settings.accessBusy = true
+                                    settings.call("register", "grant.register", {confirmed: true, grant: settings.grant.id})
+                                }
+                            }
+                            StudioButton {
+                                visible: settings.granting || settings.registering
+                                kind: "quiet"
+                                text: qsTr("Cancel")
+                                onClicked: { settings.granting = false; settings.registering = false }
+                            }
+                            StudioButton {
+                                visible: !!settings.grant
+                                kind: "secondary"
+                                text: qsTr("Revoke access")
+                                onClicked: {
+                                    settings.accessBusy = true
+                                    settings.call("grant", "grant.revoke", {grant: settings.grant.id})
+                                }
+                            }
                         }
                     }
 

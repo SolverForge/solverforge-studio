@@ -6,6 +6,9 @@ use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 use studio_project::RequestId;
 
+const STOCK: &str = "model IN ('employee-scheduling','task-scheduling',
+    'pickup-delivery-routing','field-service-routing')";
+
 fn denied() -> ServiceError {
     ServiceError::new(
         "denied",
@@ -20,9 +23,9 @@ impl Service {
             "grant.issue" => {
                 let dataset = cmd.args["dataset"].as_str().ok_or_else(denied)?;
                 let stock: bool = self.conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM wb_datasets WHERE id=?1 AND model IN
-                     ('employee-scheduling','task-scheduling','pickup-delivery-routing','field-service-routing'))",
-                    [dataset], |r| r.get(0),
+                    &format!("SELECT EXISTS(SELECT 1 FROM wb_datasets WHERE id=?1 AND {STOCK})"),
+                    [dataset],
+                    |r| r.get(0),
                 )?;
                 if cmd.args["confirmed"] != true || !stock {
                     return Err(denied());
@@ -68,7 +71,20 @@ impl Service {
                 },
             )
             .optional()?;
-        Ok(json!({"ok":true,"grant":grant}))
+        let mut choices = Vec::new();
+        if grant.is_none() && cmd.actor == "ui" {
+            let mut query = self.conn.prepare(&format!(
+                "SELECT id,model,name FROM wb_datasets WHERE {STOCK} ORDER BY model,name,id"
+            ))?;
+            let rows = query.query_map([], |row| {
+                Ok(json!({
+                    "id":row.get::<_,String>(0)?, "model":row.get::<_,String>(1)?,
+                    "name":row.get::<_,String>(2)?
+                }))
+            })?;
+            choices = rows.collect::<rusqlite::Result<_>>()?;
+        }
+        Ok(json!({"ok":true,"grant":grant,"choices":choices}))
     }
 
     pub(super) fn authorize_agent(&mut self, cmd: &Command) -> Result<()> {

@@ -5,6 +5,7 @@ pub mod conversation;
 pub mod fonts;
 pub mod keys;
 pub mod native;
+mod registration;
 pub mod settings;
 
 use cxx_qt::casting::Upcast;

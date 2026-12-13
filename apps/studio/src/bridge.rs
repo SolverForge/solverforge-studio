@@ -438,7 +438,16 @@ impl qobject::AppController {
         use serde_json::{Value, json};
         use studio_service::client;
         let op = operation.to_string();
-        if !(op == "project.list" || op.starts_with("workbench.") || op.starts_with("settings.")) {
+        let scoped = matches!(
+            op.as_str(),
+            "grant.issue" | "grant.revoke" | "grant.current" | "grant.register"
+        );
+        let project = scoped.then(|| self.project_id.to_string());
+        if !(scoped
+            || op == "project.list"
+            || op.starts_with("workbench.")
+            || op.starts_with("settings."))
+        {
             return;
         }
         let Some(data) = self.data_path.as_deref().map(std::path::Path::to_path_buf) else {
@@ -448,17 +457,12 @@ impl qobject::AppController {
         let tag = tag.to_string();
         let thread = self.qt_thread();
         std::thread::spawn(move || {
-            let reply = client::ensure_service(&data)
-                .and_then(|socket| {
-                    client::call(
-                        &socket,
-                        &json!({"v": 1, "actor": "ui", "op": op,
-                                "id": studio_project::RequestId::generate(), "args": args}),
-                    )
-                })
-                .unwrap_or_else(
-                    |e| json!({"ok": false, "code": "service", "error": e.to_string()}),
-                );
+            let reply = if op == "grant.register" {
+                crate::registration::register(&data, project.as_deref().unwrap_or_default(), &args)
+            } else {
+                client::request(&data, &op, project.as_deref(), args)
+            }
+            .unwrap_or_else(|e| json!({"ok":false,"code":"service","error":e.to_string()}));
             // The status bar's job count follows the Workbench queue.
             let jobs = (op == "workbench.status")
                 .then(|| {
@@ -468,6 +472,9 @@ impl qobject::AppController {
                 .flatten();
             let reply = reply.to_string();
             let _ = thread.queue(move |mut app| {
+                if project.is_some_and(|id| app.project_id.to_string() != id) {
+                    return;
+                }
                 if let Some((solving, queued)) = jobs {
                     app.as_mut().set_active_jobs(solving as i32);
                     app.as_mut().set_queued_jobs(queued as i32);
