@@ -487,7 +487,8 @@ fn a_dead_worker_is_reported_instead_of_solving_forever() {
     let dead = if cfg!(windows) {
         r"C:\Windows\System32\whoami.exe"
     } else {
-        "/bin/false"
+        // macOS has no /bin/false; /usr/bin/false is on every Unix.
+        "/usr/bin/false"
     };
     // SAFETY: ENV_LOCK is held by the fixture.
     unsafe { std::env::set_var("STUDIO_WORKBENCH_ENGINE", dead) };
