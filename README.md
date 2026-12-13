@@ -135,13 +135,21 @@ project and its runs intact.
 Models, Datasets, Runs, Experiments and Artifacts are always available, newest
 first, whichever projects are open.
 
-To let local Hermes work with a dataset, select it under **Settings →
+To let local Hermes work with Studio, choose what to share under **Settings →
 Connections → Agent access**. Confirm the grant, then confirm registration
-separately. This shares the dataset, its plans and its run history across the
-local Hermes profile. Other conversations using that profile can use the tools.
-The adapter accepts no file paths. It can evaluate, queue a solve with a time
-limit of up to 60 seconds, inspect and explain results, label runs and cancel
-jobs on that dataset. The Runs view updates while the agent works.
+separately. Registration makes the tools available to every conversation in
+that local Hermes profile.
+
+- **One dataset** shares that dataset, its plans and its run history. The
+  agent can evaluate it, queue solves of up to 60 seconds, inspect and explain
+  results, label runs and cancel jobs. It gets no file access.
+- **Workbench catalog** shares every model, dataset, profile and run: the same
+  operations the Workbench pages offer. The agent can only read or write files
+  inside the project folder. Before Studio builds a project, removes a model or
+  deletes a dataset or profile, it asks you under **Waiting for you**. The
+  status bar shows how many requests are waiting.
+
+The Runs view updates while the agent works.
 
 **Revoke access** blocks the next tool request, including retries. It does not
 stop jobs you already started or remove the server entry from Hermes. A revoked

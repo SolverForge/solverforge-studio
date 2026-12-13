@@ -444,7 +444,11 @@ impl qobject::AppController {
         if !(scoped
             || matches!(
                 op.as_str(),
-                "project.list" | "conversation.list" | "artifact.list"
+                "project.list"
+                    | "conversation.list"
+                    | "artifact.list"
+                    | "grant.requests"
+                    | "grant.decide"
             )
             || op.starts_with("workbench.")
             || op.starts_with("settings."))

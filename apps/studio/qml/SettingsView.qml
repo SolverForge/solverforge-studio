@@ -15,7 +15,10 @@ Item {
     required property AppController app
     required property Conversation conversation
     required property AppController project
+    /// Agent requests waiting for the user, across every project.
+    property var requests: []
     signal retryHermes()
+    signal decide(string request, bool approve)
 
     property string current: "appearance"
     property string query: ""
@@ -61,7 +64,7 @@ Item {
             row("roads_cache", "data", qsTr("Road cache"), qsTr("location storage clear size")),
             row("import", "data", qsTr("Import from the Workbench plugin"), qsTr("earlier previous migrate")),
             row("hermes", "connections", qsTr("Hermes"), qsTr("backend gateway connect")),
-            row("access", "connections", qsTr("Agent access"), qsTr("grant revoke MCP tools dataset")),
+            row("access", "connections", qsTr("Agent access"), qsTr("grant revoke MCP tools dataset catalog requests allow decline")),
             row("version", "about", qsTr("Version"), qsTr("build service")),
             row("license", "about", qsTr("License"), qsTr("apache notice copyright")),
             row("fonts", "about", qsTr("Fonts and icons"), qsTr("license ofl lucide"))
@@ -666,12 +669,22 @@ Item {
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             text: !settings.project.projectId ? qsTr("Select a project first.")
+                                  : settings.grant?.scope === "catalog" || (!settings.grant && sharedScope.currentIndex === 1)
+                                  ? qsTr("Share the whole Workbench catalog: every model, dataset, profile and run. Files are limited to %1. Building a project, removing a model or deleting anything waits for you to confirm here. Revoking stops new requests; existing jobs continue.").arg(settings.project.projectPath)
                                   : qsTr("Share one dataset and all its plans and runs. Tools can evaluate, solve locally (up to 60 seconds per solve), explain, rename and cancel runs. No file access. Revoking stops new requests; existing jobs continue.")
+                        }
+                        ComboBox {
+                            id: sharedScope
+                            Layout.fillWidth: true
+                            visible: !!settings.project.projectId && !settings.grant
+                            enabled: !settings.accessBusy && !settings.granting
+                            Accessible.name: qsTr("What to share")
+                            model: [qsTr("One dataset"), qsTr("Workbench catalog")]
                         }
                         ComboBox {
                             id: sharedDataset
                             Layout.fillWidth: true
-                            visible: !!settings.project.projectId && !settings.grant
+                            visible: !!settings.project.projectId && !settings.grant && sharedScope.currentIndex === 0
                             enabled: !settings.accessBusy && !settings.granting
                             Accessible.name: qsTr("Dataset to share")
                             model: settings.choices.map(d => d.model + " · " + d.name + " · " + d.id)
@@ -680,7 +693,9 @@ Item {
                         Caption {
                             Layout.fillWidth: true
                             visible: !!settings.grant
-                            text: settings.grant ? settings.grant.model + " · " + settings.grant.name + " · " + settings.grant.dataset : ""
+                            text: !settings.grant ? ""
+                                  : settings.grant.scope === "catalog" ? qsTr("Workbench catalog · files in %1").arg(settings.project.projectPath)
+                                  : settings.grant.model + " · " + settings.grant.name + " · " + settings.grant.dataset
                         }
                         Caption {
                             Layout.fillWidth: true
@@ -694,12 +709,14 @@ Item {
                             enabled: !settings.accessBusy
                             StudioButton {
                                 visible: !settings.grant
-                                enabled: sharedDataset.currentIndex >= 0
+                                enabled: sharedScope.currentIndex === 1 || sharedDataset.currentIndex >= 0
                                 text: settings.granting ? qsTr("Confirm grant") : qsTr("Grant access…")
                                 onClicked: {
                                     if (!settings.granting) { settings.granting = true; return }
                                     settings.accessBusy = true
-                                    settings.call("grant", "grant.issue", {confirmed: true, dataset: settings.choices[sharedDataset.currentIndex].id})
+                                    settings.call("grant", "grant.issue", sharedScope.currentIndex === 1
+                                                  ? {confirmed: true, scope: "catalog"}
+                                                  : {confirmed: true, dataset: settings.choices[sharedDataset.currentIndex].id})
                                 }
                             }
                             StudioButton {
@@ -724,6 +741,47 @@ Item {
                                 onClicked: {
                                     settings.accessBusy = true
                                     settings.call("grant", "grant.revoke", {grant: settings.grant.id})
+                                }
+                            }
+                        }
+                        Heading {
+                            Layout.topMargin: Theme.space(4)
+                            text: qsTr("Waiting for you")
+                        }
+                        Caption {
+                            visible: settings.requests.length === 0
+                            text: qsTr("No agent requests.")
+                        }
+                        Repeater {
+                            model: settings.requests
+                            delegate: RowLayout {
+                                id: requestRow
+                                required property var modelData
+                                Layout.fillWidth: true
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Text {
+                                        Layout.fillWidth: true
+                                        color: Theme.text
+                                        font.pixelSize: Theme.sizeUi
+                                        wrapMode: Text.WordWrap
+                                        text: requestRow.modelData.text
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideMiddle
+                                        text: requestRow.modelData.project + " · " + requestRow.modelData.path + " · " + Theme.when(requestRow.modelData.created_at)
+                                    }
+                                }
+                                StudioButton {
+                                    kind: "secondary"
+                                    text: qsTr("Decline")
+                                    onClicked: settings.decide(requestRow.modelData.id, false)
+                                }
+                                StudioButton {
+                                    kind: "primary"
+                                    text: qsTr("Allow")
+                                    onClicked: settings.decide(requestRow.modelData.id, true)
                                 }
                             }
                         }

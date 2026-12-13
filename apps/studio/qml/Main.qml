@@ -22,6 +22,8 @@ ApplicationWindow {
     property string listError: ""
     property int listGeneration: 0
     property int historyGeneration: 0
+    /// Agent requests waiting for the user's yes or no, newest first.
+    property var agentRequests: []
     function refreshProjects() {
         controller.workbench("projects:" + (++listGeneration), "project.list", "{}")
     }
@@ -162,6 +164,12 @@ ApplicationWindow {
         id: controller
         onUserSettingsChanged: root.syncConnections()
         onWorkbenchReply: (tag, text) => {
+            if (tag === "requests") {
+                const pending = JSON.parse(text)
+                if (pending.ok) root.agentRequests = pending.requests
+                return
+            }
+            if (tag === "decide") { controller.workbench("requests", "grant.requests", "{}"); return }
             if (tag !== "projects:" + root.listGeneration && tag !== "sessions:" + root.historyGeneration) return
             const reply = JSON.parse(text)
             if (!reply.ok) root.listError = reply.error
@@ -174,6 +182,14 @@ ApplicationWindow {
             root.refreshSessions()
             if (launchPath) (workspaceFactory.createObject(root) as AppController).selectFolder(launchPath)
         }
+    }
+    // Agents wait while the user decides; keep the list current.
+    Timer {
+        interval: 2000
+        repeat: true
+        running: true
+        triggeredOnStart: true
+        onTriggered: controller.workbench("requests", "grant.requests", "{}")
     }
 
     FolderDialog {
@@ -895,6 +911,9 @@ ApplicationWindow {
                             project: root.focused
                             conversation: root.chats.find(c => c.owner === root.focused.projectId) ?? idleChat
                             onRetryHermes: root.resumeChat(root.focused.projectId, root.focused.projectPath, "", false, false)
+                            requests: root.agentRequests
+                            onDecide: (request, approve) => controller.workbench("decide", "grant.decide",
+                                                                                  JSON.stringify({request: request, approve: approve}))
                         }
                     }
                     Component {
@@ -1124,6 +1143,16 @@ ApplicationWindow {
                     tone: root.activeChat.approvalMode === "off" ? Theme.amber : Theme.faint
                     value: root.activeChat.approvalMode
                     visible: root.activeChat.backendState === "ready"
+                }
+
+                StatusItem {
+                    filled: true
+                    label: qsTr("Agent requests")
+                    tone: Theme.amber
+                    value: String(root.agentRequests.length)
+                    visible: root.agentRequests.length > 0
+                    link: true
+                    onClicked: root.openSettings("connections")
                 }
 
                 StatusItem {
