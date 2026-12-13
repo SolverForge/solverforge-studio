@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.impl
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import ai.solverforge.studio
@@ -21,6 +22,7 @@ ApplicationWindow {
     function showSessions() {
         controller.collapseRail(false)
         refreshSessions()
+        historySearch.expanded = true
         Qt.callLater(() => { historySearch.forceActiveFocus(); historySearch.selectAll() })
     }
     property var projects: []
@@ -541,37 +543,76 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         Layout.margins: Theme.space(3)
                         spacing: 5
-                        NavItem {
+                        RowLayout {
                             Layout.fillWidth: true
-                            iconName: "messages-square"
-                            collapsed: rail.collapsed
-                            text: rail.collapsed ? qsTr("Sessions") : qsTr("New session")
-                            selected: rail.collapsed && root.section === "chat"
-                            onClicked: {
-                                if (rail.collapsed) root.showSessions()
-                                else {
-                                    const project = root.projects.find(p => p.id === root.sessionFilter)
-                                    root.resumeChat(project?.id ?? "", project?.data_dir ?? "", "", true, true)
+                            spacing: 2
+                            NavItem {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                iconName: "messages-square"
+                                collapsed: rail.collapsed
+                                text: rail.collapsed ? qsTr("Sessions") : qsTr("New session")
+                                selected: rail.collapsed && root.section === "chat"
+                                onClicked: {
+                                    if (rail.collapsed) root.showSessions()
+                                    else {
+                                        const project = root.projects.find(p => p.id === root.sessionFilter)
+                                        root.resumeChat(project?.id ?? "", project?.data_dir ?? "", "", true, true)
+                                    }
                                 }
+                            }
+                            NavItem {
+                                visible: !rail.collapsed
+                                collapsed: true
+                                iconName: "search"
+                                selected: historySearch.expanded
+                                text: selected ? qsTr("Close session search") : qsTr("Search sessions")
+                                onClicked: {
+                                    if (historySearch.expanded) {
+                                        historySearch.clear()
+                                        historySearch.expanded = false
+                                    } else root.showSessions()
+                                }
+                            }
+                            ComboBox {
+                                id: projectFilter
+                                visible: !rail.collapsed
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 32
+                                padding: 0
+                                hoverEnabled: true
+                                Accessible.name: qsTr("Filter sessions by project: %1").arg(currentText)
+                                ToolTip.visible: hovered && !down
+                                ToolTip.delay: 400
+                                ToolTip.text: Accessible.name
+                                model: [qsTr("All projects"), qsTr("No project")].concat(root.projects.map(p => p.name + " · " + p.data_dir))
+                                currentIndex: root.sessionFilter === "" ? 0 : root.projects.findIndex(p => p.id === root.sessionFilter) + 2
+                                onActivated: index => root.sessionFilter = index === 0 ? "" : index === 1 ? "none" : root.projects[index - 2].id
+                                indicator: null
+                                contentItem: Item {
+                                    IconImage {
+                                        anchors.centerIn: parent
+                                        source: "../assets/icons/list-filter.svg"
+                                        sourceSize: Qt.size(18, 18)
+                                        color: projectFilter.currentIndex || projectFilter.down ? Theme.mint : projectFilter.hovered ? Theme.text : Theme.muted
+                                    }
+                                }
+                                background: Rectangle {
+                                    radius: Theme.radius
+                                    color: projectFilter.down || projectFilter.currentIndex ? Theme.raised : projectFilter.hovered ? Theme.hover : "transparent"
+                                    border.color: projectFilter.visualFocus ? Theme.mint : "transparent"
+                                }
+                                popup.width: 360
                             }
                         }
                         TextField {
                             id: historySearch
-                            visible: !rail.collapsed
+                            property bool expanded: false
+                            visible: !rail.collapsed && expanded
                             Layout.fillWidth: true
                             placeholderText: qsTr("Search sessions")
                             Accessible.name: placeholderText
                             onAccepted: if (history.count) root.openSession(history.model[0])
-                        }
-                        ComboBox {
-                            id: projectFilter
-                            visible: !rail.collapsed
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            Accessible.name: qsTr("Filter sessions by project")
-                            model: [qsTr("All projects"), qsTr("No project")].concat(root.projects.map(p => p.name + " · " + p.data_dir))
-                            currentIndex: root.sessionFilter === "" ? 0 : root.projects.findIndex(p => p.id === root.sessionFilter) + 2
-                            onActivated: index => root.sessionFilter = index === 0 ? "" : index === 1 ? "none" : root.projects[index - 2].id
                         }
                         ListView {
                             id: history

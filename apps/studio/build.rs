@@ -59,6 +59,7 @@ fn main() {
         "assets/wallpaper/serio-frost.jpg",
         "assets/icons/activity.svg",
         "assets/icons/search.svg",
+        "assets/icons/list-filter.svg",
         "assets/icons/archive.svg",
         "assets/icons/box.svg",
         "assets/icons/database.svg",
