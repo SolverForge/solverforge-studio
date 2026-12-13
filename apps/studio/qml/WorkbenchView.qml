@@ -32,6 +32,37 @@ Item {
     property string pane: ""
     property bool removing
     readonly property bool live: runs.some(r => r.status === "queued" || r.status === "solving")
+    /// The list searches: models, a model's datasets and its runs.
+    property string modelQuery: ""
+    property string datasetQuery: ""
+    property string runQuery: ""
+    readonly property var shownModels: found(models, modelQuery, m => [m.name, m.summary ?? "", m.source ?? ""])
+    readonly property var shownDatasets: found(card?.datasets ?? [], datasetQuery,
+                                              d => [d.name, (d.tags ?? []).join(" "), d.origin ?? ""])
+    readonly property var shownRuns: found(runs, runQuery, r => [r.label || r.kind, r.status, r.score ?? ""])
+    /// Asks Main to show another rail place ("g" then a letter).
+    signal navigate(string section)
+
+    /// `items` that match every term of `query`, best first; all of them,
+    /// in order, when it is empty (the desktop search's rules).
+    function found(items: var, query: string, words: var): var {
+        if (!query.trim())
+            return items
+        const keyed = items.map((item, i) => {
+            const [title, group, detail] = words(item)
+            return {title: title, group: group, detail: detail, i: i}
+        })
+        return JSON.parse(app.search(query, JSON.stringify(keyed))).map(hit => items[hit.item.i])
+    }
+    /// Whether a text field has the keyboard: single-key actions wait.
+    readonly property bool typing: {
+        const focused = Window.activeFocusItem
+        return !!focused && (focused instanceof TextInput || focused instanceof TextEdit)
+    }
+    function focusSearch() {
+        const field = modelId === "" ? modelSearch : datasetSearch
+        field.grab()
+    }
 
     function call(tag: string, op: string, args: var) { app.workbench(tag, op, JSON.stringify(args)) }
     function refresh() {
@@ -104,6 +135,29 @@ Item {
             inspector.inspect(datasetId, "", card.datasets.find(d => d.id === datasetId)?.name ?? card.name, op)
     }
     Shortcut { sequence: "Ctrl+Shift+R"; enabled: planButton.enabled && planButton.visible && !inspector.visible; onActivated: view.inspect("edits") }
+    // The page's own keys while no field has focus (the plugin's
+    // PAGE_KEYS): / search, n new dataset, s solve, r replan, and g then
+    // o d r p h to go to the overview, datasets, runs, profiles or models.
+    Shortcut { sequence: "/"; enabled: view.visible && !view.typing; onActivated: view.focusSearch() }
+    Shortcut { sequence: "N"; enabled: view.visible && !view.typing && view.modelId !== ""; onActivated: uploadDialog.open() }
+    Shortcut {
+        sequence: "S"
+        enabled: view.visible && !view.typing && view.runId === "" && view.datasetId !== "" && !!view.roads && !view.roads.needs_permission
+        onActivated: view.start(true)
+    }
+    Shortcut { sequence: "R"; enabled: view.visible && !view.typing && planButton.enabled && planButton.visible && !inspector.visible; onActivated: view.inspect("edits") }
+    Shortcut { sequence: "G,O"; enabled: view.visible && !view.typing && view.modelId !== ""; onActivated: view.showDataset(view.datasetId) }
+    Shortcut { sequence: "G,D"; enabled: view.visible && !view.typing; onActivated: view.navigate("datasets") }
+    Shortcut { sequence: "G,R"; enabled: view.visible && !view.typing; onActivated: view.navigate("runs") }
+    Shortcut { sequence: "G,P"; enabled: view.visible && !view.typing; onActivated: view.navigate("profiles") }
+    Shortcut {
+        sequence: "G,H"
+        enabled: view.visible && !view.typing
+        onActivated: {
+            view.modelId = ""
+            view.navigate("models")
+        }
+    }
     function start(solving: bool) {
         notice = ""
         const args = {dataset: datasetId}
@@ -240,13 +294,23 @@ Item {
         implicitHeight: 52
         color: selected ? Theme.raised : hover.hovered ? Theme.hover : "transparent"
         Accessible.role: Accessible.Button
+        // Tab reaches each row; Enter or Space opens it, as a click does.
+        activeFocusOnTab: true
+        Keys.onReturnPressed: row2.clicked()
+        Keys.onEnterPressed: row2.clicked()
+        Keys.onSpacePressed: row2.clicked()
+        border.color: activeFocus ? Theme.mint : "transparent"
         Rectangle { width: 2; height: parent.height; color: Theme.mint; visible: row2.selected }
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.separator }
         Accessible.name: titleText.text
         HoverHandler { id: hover }
         // One handler: a tap on the tick's strip picks, anywhere else opens.
         TapHandler {
-            onTapped: point => row2.pickable && point.position.x > row2.width - 40 ? row2.pickToggled() : row2.clicked()
+            onTapped: point => {
+                row2.forceActiveFocus()
+                if (row2.pickable && point.position.x > row2.width - 40) row2.pickToggled()
+                else row2.clicked()
+            }
         }
         Column {
             anchors.verticalCenter: parent.verticalCenter
@@ -292,6 +356,32 @@ Item {
         Accessible.name: text
         HoverHandler { id: crumbHover; enabled: !crumb.current; cursorShape: Qt.PointingHandCursor }
         TapHandler { enabled: !crumb.current; onTapped: crumb.clicked() }
+    }
+    /// A search over a list: "N of M" while searching, Escape clears.
+    component ListSearch: RowLayout {
+        id: search
+        property alias text: searchField.text
+        property int shown
+        property int total
+        property string noun
+        property string nouns
+        function grab() { searchField.forceActiveFocus() }
+        Layout.fillWidth: true
+        spacing: Theme.space(2)
+        TextField {
+            id: searchField
+            Layout.fillWidth: true
+            placeholderText: qsTr("Search %1  ( / )").arg(search.nouns)
+            Accessible.name: qsTr("Search %1").arg(search.nouns)
+            Keys.onEscapePressed: event => {
+                if (text === "") { event.accepted = false; return }
+                clear()
+            }
+        }
+        Meta {
+            text: searchField.text.trim() ? qsTr("%1 of %2").arg(search.shown).arg(search.total)
+                                         : view.count(search.total, search.noun, search.nouns)
+        }
     }
     component Cell: Text {
         Layout.preferredWidth: 140
@@ -377,6 +467,15 @@ Item {
                       : view.place === "profiles" ? qsTr("Choose a model to see its profiles.")
                       : qsTr("Choose a model to see its runs.")
             }
+            ListSearch {
+                id: modelSearch
+                Layout.topMargin: Theme.space(3)
+                noun: qsTr("model")
+                nouns: qsTr("models")
+                shown: view.shownModels.length
+                total: view.models.length
+                onTextChanged: view.modelQuery = text
+            }
             RowLayout {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 36
@@ -387,14 +486,24 @@ Item {
                 Meta { Layout.preferredWidth: 240; text: qsTr("Latest solve") }
             }
             Rule {}
+            Caption {
+                Layout.topMargin: Theme.space(3)
+                visible: view.models.length > 0 && view.shownModels.length === 0
+                text: qsTr("No model matches “%1”.").arg(view.modelQuery.trim())
+            }
             Repeater {
-                model: view.models
+                model: view.shownModels
                 delegate: Rectangle {
                     id: modelRow
                     required property var modelData
                     Layout.fillWidth: true
                     implicitHeight: 52
                     color: rowHover.hovered ? Theme.hover : "transparent"
+                    activeFocusOnTab: true
+                    border.color: activeFocus ? Theme.mint : "transparent"
+                    Keys.onReturnPressed: view.openModel(modelRow.modelData.id)
+                    Keys.onEnterPressed: view.openModel(modelRow.modelData.id)
+                    Keys.onSpacePressed: view.openModel(modelRow.modelData.id)
                     Accessible.role: Accessible.Button
                     Accessible.name: modelData.name
                     HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
@@ -499,8 +608,20 @@ Item {
                             StudioButton { kind: "quiet"; text: qsTr("Profiles"); onClicked: { view.runId = ""; view.run = null; view.comparison = null; view.pane = "profiles" } }
                             StudioButton { kind: "quiet"; text: qsTr("Import…"); onClicked: uploadDialog.open() }
                         }
+                        ListSearch {
+                            id: datasetSearch
+                            noun: qsTr("dataset")
+                            nouns: qsTr("datasets")
+                            shown: view.shownDatasets.length
+                            total: view.card?.datasets?.length ?? 0
+                            onTextChanged: view.datasetQuery = text
+                        }
+                        Caption {
+                            visible: (view.card?.datasets?.length ?? 0) > 0 && view.shownDatasets.length === 0
+                            text: qsTr("No dataset matches “%1”.").arg(view.datasetQuery.trim())
+                        }
                         Repeater {
-                            model: view.card?.datasets ?? []
+                            model: view.shownDatasets
                             delegate: Row2 {
                                 required property var modelData
                                 selected: view.datasetId === modelData.id && view.runId === "" && view.pane === "" && !view.comparison
@@ -582,8 +703,20 @@ Item {
                             }
                         }
                         Caption { visible: view.runs.length === 0; text: qsTr("No runs yet.") }
+                        ListSearch {
+                            visible: view.runs.length > 0
+                            noun: qsTr("run")
+                            nouns: qsTr("runs")
+                            shown: view.shownRuns.length
+                            total: view.runs.length
+                            onTextChanged: view.runQuery = text
+                        }
+                        Caption {
+                            visible: view.runs.length > 0 && view.shownRuns.length === 0
+                            text: qsTr("No run matches “%1”.").arg(view.runQuery.trim())
+                        }
                         Repeater {
-                            model: view.runs
+                            model: view.shownRuns
                             delegate: Row2 {
                                 required property var modelData
                                 selected: view.runId === modelData.id && !view.comparison
