@@ -155,7 +155,8 @@ runner, opens the fixture project there, and uninstalls it again.
 - `crates/agent` — the Hermes gateway client: sessions, approvals, recovery.
 
 The four stock Workbench models and the pinned Workbench host are consumed
-unchanged from `/srv/lab/tools/hermes-solverforge-workbench` at revision
+unchanged from
+[hermes-solverforge-workbench](https://github.com/blackopsrepl/hermes-solverforge-workbench) at revision
 `e8510a2`. Studio ports their behavior; it does not fork their engine.
 
 ## Architecture
@@ -190,3 +191,9 @@ artifact-tamper regressions. Next on the queue: the full Workbench behavior
 parity port (37 operations) and the shipped-optimizer export with clean-machine
 replay. The release examination in section 10 of the plan defines what "done"
 means, and it has not been reached yet.
+
+## License
+
+Apache-2.0; see [LICENSE](LICENSE). Copyright 2026 Vittorio Distefano. The
+license covers every revision of this repository, including the commits made
+before the LICENSE file was added.
