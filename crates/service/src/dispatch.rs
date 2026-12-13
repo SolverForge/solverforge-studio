@@ -72,6 +72,8 @@ pub struct Service {
     /// Set when a command queued Workbench solves: the queue is kicked
     /// once it commits.
     pub(crate) wb_kick: Option<std::path::PathBuf>,
+    /// Custom model builds a command queued: started once it commits.
+    pub(crate) wb_builds: Vec<String>,
 }
 
 impl Service {
@@ -82,6 +84,7 @@ impl Service {
         let artifacts = ArtifactStore::open(data_dir.join("artifacts"))
             .map_err(|e| ServiceError::new("storage", e.to_string()))?;
         crate::workbench::interrupt_orphans(&conn)?;
+        crate::workbench::interrupt_builds(&conn)?;
         Ok(Self {
             conn,
             artifacts,
@@ -89,6 +92,7 @@ impl Service {
             wb_describes: std::sync::Mutex::new(std::collections::HashMap::new()),
             queue: crate::workbench::Queue::new(0),
             wb_kick: None,
+            wb_builds: Vec::new(),
         })
     }
 
@@ -135,6 +139,7 @@ impl Service {
             self.conn.execute_batch("ROLLBACK")?;
         }
         self.workbench_committed(result.is_ok());
+        self.builds_committed(result.is_ok());
         result
     }
 
@@ -151,8 +156,17 @@ impl Service {
             "events.replay" => return self.replay(cmd),
             // Workbench reads answer current state: a retried run listing
             // must show the solve that started in between.
-            "workbench.status" | "workbench.models" | "workbench.model" | "workbench.run"
-            | "workbench.runs" | "workbench.compare" | "workbench.roads" => {
+            "workbench.status"
+            | "workbench.models"
+            | "workbench.model"
+            | "workbench.run"
+            | "workbench.runs"
+            | "workbench.compare"
+            | "workbench.roads"
+            | "workbench.datasets"
+            | "workbench.dataset"
+            | "workbench.dataset_check"
+            | "workbench.model_build" => {
                 return self.workbench(cmd);
             }
             _ => {}
@@ -212,20 +226,7 @@ impl Service {
             "project.create" => self.project_create(cmd),
             "project.open" => self.open_folder(cmd),
             "project.list" => self.project_list(),
-            "workbench.status"
-            | "workbench.models"
-            | "workbench.model"
-            | "workbench.solve"
-            | "workbench.evaluate"
-            | "workbench.run"
-            | "workbench.runs"
-            | "workbench.run_update"
-            | "workbench.cancel"
-            | "workbench.explain"
-            | "workbench.compare"
-            | "workbench.export"
-            | "workbench.roads"
-            | "workbench.roads_allow" => self.workbench(cmd),
+            op if op.starts_with("workbench.") => self.workbench(cmd),
             "dispatch.inspect" | "preview_move" | "apply" | "discard" | "dispatch.capture" => {
                 self.investigate(cmd)
             }

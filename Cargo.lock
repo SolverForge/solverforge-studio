@@ -1518,12 +1518,14 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "libc",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2",
  "studio-project",
  "thiserror 2.0.21",
+ "toml",
  "ureq",
  "windows-sys 0.61.2",
 ]

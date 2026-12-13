@@ -4,6 +4,11 @@
 //! state the S04 operations answer from. Engine semantics are upstream's;
 //! nothing here reformulates a model or re-scores a plan (PLAN §3).
 
+mod custom;
+mod datasets;
+mod guards;
+mod patching;
+mod profiles;
 mod settings;
 
 use crate::dispatch::{Command, Service, ServiceError, now};
@@ -171,6 +176,59 @@ fn run_sync(
     Ok(run)
 }
 
+/// The engine that runs `model`: a custom model's own build, else the
+/// stock engine.
+fn engine_for(conn: &rusqlite::Connection, model: &str) -> Result<PathBuf, ServiceError> {
+    let custom: Option<String> = conn
+        .query_row(
+            "SELECT engine FROM wb_models WHERE id=?1",
+            params![model],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match custom {
+        Some(engine) => {
+            let path = PathBuf::from(engine);
+            if path.is_file() {
+                Ok(path)
+            } else {
+                Err(ServiceError::new(
+                    "engine_missing",
+                    format!("the engine of {model} is missing; register it again"),
+                ))
+            }
+        }
+        None => engine_path().ok_or_else(engine_missing),
+    }
+}
+
+/// One engine request: its answer (the last event) or the engine's own
+/// refusal with every detail it gave, such as a dataset's issues.
+fn engine_reply(
+    exe: &Path,
+    request: &Value,
+    timeout: Duration,
+) -> Result<Result<Value, Value>, ServiceError> {
+    let mut run = run_sync(exe, &[], Some(request), timeout)?;
+    if let Some(error) = run.event("error") {
+        return Ok(Err(error["error"].clone()));
+    }
+    run.events
+        .pop()
+        .map(Ok)
+        .ok_or_else(|| ServiceError::new("engine_failed", "the engine answered nothing"))
+}
+
+/// One engine request answered by its last event; a refusal is the error.
+fn engine_answer(exe: &Path, request: &Value, timeout: Duration) -> Result<Value, ServiceError> {
+    engine_reply(exe, request, timeout)?.map_err(|error| {
+        ServiceError::new(
+            error["code"].as_str().unwrap_or("engine_error"),
+            error["message"].as_str().unwrap_or("engine refused"),
+        )
+    })
+}
+
 fn wait_for(child: &mut Child, timeout: Duration) -> Result<i32, ServiceError> {
     let start = Instant::now();
     loop {
@@ -234,96 +292,70 @@ fn describes(service: &mut Service) -> Result<Vec<Value>, ServiceError> {
     Ok(describes)
 }
 
+/// Every model: the stock engine's, then the user's custom ones with the
+/// description their own engine gave when they were registered.
+fn catalog(service: &mut Service) -> Result<Vec<Value>, ServiceError> {
+    let mut models = describes(service)?;
+    models.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    let mut stmt = service
+        .conn
+        .prepare("SELECT manifest FROM wb_models ORDER BY name")?;
+    let custom: Vec<String> = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    models.extend(
+        custom
+            .iter()
+            .filter_map(|m| serde_json::from_str::<Value>(m).ok()),
+    );
+    Ok(models)
+}
+
 fn described(service: &mut Service, model: &str) -> Result<Value, ServiceError> {
-    describes(service)?
+    catalog(service)?
         .into_iter()
         .find(|d| d["model"].as_str() == Some(model))
-        .ok_or_else(|| ServiceError::new("unknown_model", format!("no model is named {model:?}")))
+        .ok_or_else(|| {
+            let known: Vec<String> = catalog(service)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|d| d["model"].as_str().map(str::to_string))
+                .collect();
+            ServiceError::new(
+                "unknown_model",
+                format!(
+                    "no model is named {model:?}; models are {}",
+                    known.join(", ")
+                ),
+            )
+        })
 }
 
-/// Demos are datasets from the start: each model demo gets a stable
-/// dataset row on first sight. (A deleted demo never reappears — the
-/// tombstone for that lands with the S05 delete operation.)
+/// Demos are datasets from the start: each model demo becomes a dataset
+/// once, and one the user deleted stays deleted (ledger behavior
+/// `demo_lifecycle`).
 fn ensure_demo_datasets(service: &mut Service, model: &str) -> Result<(), ServiceError> {
     let described = described(service, model)?;
+    service.ensure_standard_profile(model)?;
     let demos: Vec<String> = described["demos"]
         .as_array()
-        .map(|d| {
-            d.iter()
-                .map(|v| v.as_str().unwrap_or_default().to_string())
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
-    if demos.is_empty() {
-        return Ok(());
-    }
-    // The model's Standard profile: read-only, model defaults.
-    service.conn.execute(
-        "INSERT INTO wb_profiles (model, name, settings, readonly, revision, created_at)
-         VALUES (?1, 'Standard', ?2, 1, 1, ?3)
-         ON CONFLICT(model, name) DO UPDATE SET settings=excluded.settings WHERE readonly=1",
-        params![model, settings::standard().to_string(), now()],
-    )?;
-    let exe = engine_path().ok_or_else(engine_missing)?;
-    let now_ts = now();
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|d| !d.is_empty())
+        .map(str::to_string)
+        .collect();
     for demo in demos {
-        let id = format!("wb-ds-{model}-{demo}");
-        let exists: bool = service
-            .conn
-            .query_row(
-                "SELECT count(*) FROM wb_datasets WHERE id=?1",
-                params![id],
-                |r| r.get::<_, i64>(0),
-            )
-            .map(|n| n > 0)
-            .unwrap_or(false);
-        if exists {
-            continue;
+        let made: bool = service.conn.query_row(
+            "SELECT count(*) > 0 FROM wb_demos_made WHERE model=?1 AND demo=?2",
+            params![model, demo],
+            |r| r.get(0),
+        )?;
+        if !made {
+            service.dataset_from_demo(model, Some(&demo), "", &[], &json!({}))?;
         }
-        let run = run_sync(
-            &exe,
-            &[],
-            Some(&json!({"command": "demo", "model": model, "demo": demo})),
-            DESCRIBE_TIMEOUT,
-        )?;
-        if let Some(error) = run.refusal() {
-            return Err(error);
-        }
-        let demo_event = run
-            .event("demo")
-            .ok_or_else(|| ServiceError::new("engine_failed", "no demo event"))?;
-        let bytes = serde_json::to_vec(&demo_event["plan"])
-            .map_err(|e| ServiceError::new("storage", e.to_string()))?;
-        let digest = service
-            .artifacts
-            .put(&bytes)
-            .map_err(|e| ServiceError::new("storage", e.to_string()))?;
-        service.conn.execute(
-            "INSERT OR IGNORE INTO artifacts VALUES (?1, ?2, ?3)",
-            params![digest, bytes.len(), now_ts],
-        )?;
-        service.conn.execute(
-            "INSERT OR IGNORE INTO wb_datasets (id, model, name, tags, settings, plan_digest, demo, created_at)
-             VALUES (?1, ?2, ?3, '[]', '{}', ?4, ?5, ?6)",
-            params![id, model, format!("{demo} demo"), digest, demo, now_ts],
-        )?;
     }
     Ok(())
-}
-
-fn profile_settings(service: &Service, model: &str, profile: &str) -> Result<Value, ServiceError> {
-    let settings: String = service
-        .conn
-        .query_row(
-            "SELECT settings FROM wb_profiles WHERE model=?1 AND name=?2",
-            params![model, profile],
-            |r| r.get(0),
-        )
-        .optional()?
-        .ok_or_else(|| ServiceError::new("unknown_profile", format!("no profile {profile:?}")))?;
-    serde_json::from_str(&settings)
-        .map_err(|e| ServiceError::new("storage", format!("profile settings: {e}")))
 }
 
 /// Every stored field of a run, JSON columns parsed.
@@ -338,8 +370,10 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
             "SELECT r.id, r.dataset, r.model, r.kind, r.status, r.priority, r.profile, r.label,
                     r.plan_digest, r.initial_score, r.score, r.feasible, r.config, r.overrides,
                     r.telemetry, r.analysis, r.kpis, r.issues, r.error, r.created_at,
-                    r.started_at, r.finished_at, d.name
-             FROM wb_runs r LEFT JOIN wb_datasets d ON d.id = r.dataset WHERE r.id = ?1",
+                    r.started_at, r.finished_at, d.name, p.name
+             FROM wb_runs r LEFT JOIN wb_datasets d ON d.id = r.dataset
+                            LEFT JOIN wb_profiles p ON p.id = r.profile
+             WHERE r.id = ?1",
             params![id],
             |r| {
                 Ok(json!({
@@ -367,6 +401,7 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
                     "started_at": r.get::<_, Option<String>>(20)?,
                     "finished_at": r.get::<_, Option<String>>(21)?,
                     "dataset_name": r.get::<_, Option<String>>(22)?,
+                    "profile_name": r.get::<_, Option<String>>(23)?,
                 }))
             },
         )
@@ -406,7 +441,7 @@ fn run_brief(record: &Value) -> Value {
         "seconds".into(),
         record["config"]["solve"]["seconds"].clone(),
     );
-    brief.insert("profile_name".into(), record["profile"].clone());
+    brief.insert("profile_name".into(), record["profile_name"].clone());
     Value::Object(brief)
 }
 
@@ -490,6 +525,10 @@ fn run_view(
     ] {
         view[key] = record[key].clone();
     }
+    // Where the engine sits on this computer is no part of a run's settings.
+    if let Some(config) = view["config"].as_object_mut() {
+        config.remove("engine");
+    }
     view["points"] = run_points(service, id)?;
     view["analysis"] = Value::Array(
         record["analysis"]
@@ -506,6 +545,7 @@ fn run_view(
             .collect(),
     );
     view["previous"] = previous_run(service, &record)?;
+    view["lineage"] = service.lineage(record["dataset"].as_str().unwrap_or_default())?;
     if include_plan {
         view["plan"] = match record["plan_digest"].as_str() {
             Some(digest) => service.artifact_json(digest)?,
@@ -775,7 +815,10 @@ impl RunWork {
             .map(|cache| (PathBuf::from(cache), demo));
         Ok(Self {
             run_id: run_id.to_string(),
-            exe: engine_path().ok_or_else(engine_missing)?,
+            exe: match config["engine"].as_str() {
+                Some(engine) => PathBuf::from(engine),
+                None => engine_for(store.conn, &model)?,
+            },
             request,
             dataset,
             plan_digest,
@@ -863,6 +906,8 @@ fn run_worker(queue: Arc<Queue>, db_path: PathBuf, run_id: String) {
 /// A service that opens drives no solve yet, so a run still marked solving
 /// lost its worker with the service before it (a crash or a kill): it fails
 /// as interrupted instead of solving forever and holding a queue slot.
+pub(crate) use custom::interrupt_builds;
+
 pub(crate) fn interrupt_orphans(conn: &rusqlite::Connection) -> Result<(), ServiceError> {
     conn.execute(
         "UPDATE wb_runs SET status='failed', error=?1, finished_at=?2 WHERE status='solving'",
@@ -1301,7 +1346,14 @@ impl Service {
         let judge = runs[0]["config"]["weights"].clone();
         let rejudged = runs.iter().any(|r| r["config"]["weights"] != judge);
         if rejudged {
-            let exe = engine_path().ok_or_else(engine_missing)?;
+            let model = runs[0]["model"].as_str().unwrap_or_default().to_string();
+            if runs.iter().any(|r| r["model"] != *model) {
+                return Err(ServiceError::new(
+                    "mixed_models",
+                    "runs of different models do not compare",
+                ));
+            }
+            let exe = engine_for(&self.conn, &model)?;
             for run in &mut runs {
                 let plan = self.dataset_plan(run["plan_digest"].as_str())?;
                 let request = json!({
@@ -1390,12 +1442,8 @@ impl Service {
         }
         let described = described(self, &model)?;
         let travels = described["roads"] == true;
-        let profile = if profile.is_empty() {
-            "Standard"
-        } else {
-            profile
-        };
-        let profile_settings = profile_settings(self, &model, profile)?;
+        // No profile named: the model's default.
+        let (profile, _, profile_settings) = self.profile_settings(&model, Some(profile))?;
         let parent: Option<String> = self
             .conn
             .query_row(
@@ -1428,7 +1476,9 @@ impl Service {
             .path()
             .map(PathBuf::from)
             .ok_or_else(|| ServiceError::new("storage", "no service database"))?;
-        engine_path().ok_or_else(engine_missing)?;
+        // The run keeps the engine it was started with: a custom model
+        // registered again later builds a new one.
+        config["engine"] = json!(engine_for(&self.conn, &model)?);
         let run_id = studio_project::RunId::generate().0;
         self.conn.execute(
             "INSERT INTO wb_runs (id, dataset, model, kind, profile, config, overrides, priority,
@@ -1478,8 +1528,11 @@ impl Service {
     }
 
     pub(super) fn workbench(&mut self, cmd: &Command) -> Result<Value, ServiceError> {
-        let args = &cmd.args;
-        match cmd.op.as_str() {
+        self.workbench_op(cmd.op.as_str(), &cmd.args)
+    }
+
+    pub(super) fn workbench_op(&mut self, op: &str, args: &Value) -> Result<Value, ServiceError> {
+        match op {
             "workbench.status" => {
                 let exe = engine_path().ok_or_else(engine_missing)?;
                 let version = run_sync(&exe, &["--version"], None, DESCRIBE_TIMEOUT)
@@ -1534,37 +1587,16 @@ impl Service {
                 Ok(json!({"ok": true, "roads": self.roads_status(dataset)?}))
             }
             "workbench.models" => {
-                let describes = describes(self)?;
-                for described in &describes {
+                let catalog = catalog(self)?;
+                for described in &catalog {
                     ensure_demo_datasets(self, described["model"].as_str().unwrap_or_default())?;
                 }
                 let mut out = Vec::new();
-                for described in &describes {
+                for described in &catalog {
                     let id = described["model"].as_str().unwrap_or_default();
-                    let datasets: i64 = self.conn.query_row(
-                        "SELECT count(*) FROM wb_datasets WHERE model=?1",
-                        params![id],
-                        |r| r.get(0),
-                    )?;
-                    let constraints = described["constraints"]
-                        .as_array()
-                        .map_or(&[][..], Vec::as_slice);
-                    let level =
-                        |level: &str| constraints.iter().filter(|c| c["level"] == level).count();
-                    out.push(json!({
-                        "id": id,
-                        "kind": "stock",
-                        "name": described["name"],
-                        "summary": described["summary"],
-                        "demo_info": described["demo_info"],
-                        "latest_run": latest_solve(self, id)?,
-                        "view": described["view"],
-                        "constraints": constraints.len(),
-                        "levels": {"hard": level("hard"), "medium": level("medium"), "soft": level("soft")},
-                        "demos": described["demos"],
-                        "weights": described["weights"],
-                        "datasets": datasets,
-                    }));
+                    let mut card = self.model_card(described)?;
+                    card["latest_run"] = latest_solve(self, id)?;
+                    out.push(card);
                 }
                 Ok(json!({"ok": true, "models": out}))
             }
@@ -1576,55 +1608,44 @@ impl Service {
                 let described = described(self, &model)?;
                 ensure_demo_datasets(self, &model)?;
                 let mut datasets = Vec::new();
-                let mut stmt = self.conn.prepare(
-                    "SELECT id, name, tags, created_at FROM wb_datasets WHERE model=?1 ORDER BY rowid DESC",
-                )?;
-                let rows = stmt.query_map(params![model], |r| {
-                    Ok(json!({
-                        "id": r.get::<_, String>(0)?,
-                        "name": r.get::<_, String>(1)?,
-                        "tags": serde_json::from_str::<Value>(&r.get::<_, String>(2)?).unwrap_or(json!([])),
-                        "created_at": r.get::<_, String>(3)?,
-                    }))
-                })?;
-                for row in rows {
-                    datasets.push(row?);
+                let mut stmt = self
+                    .conn
+                    .prepare("SELECT id FROM wb_datasets WHERE model=?1 ORDER BY created_at DESC, rowid DESC")?;
+                let ids: Vec<String> = stmt
+                    .query_map(params![model], |r| r.get(0))?
+                    .collect::<Result<_, _>>()?;
+                drop(stmt);
+                for id in ids {
+                    let record = self.dataset_record(&id)?;
+                    datasets.push(self.dataset_view(&record, false)?);
                 }
-                let mut profiles = Vec::new();
-                let mut stmt = self.conn.prepare(
-                    "SELECT name, settings, readonly, revision FROM wb_profiles WHERE model=?1 ORDER BY readonly DESC, name",
-                )?;
-                let rows = stmt.query_map(params![model], |r| {
-                    Ok(json!({
-                        "name": r.get::<_, String>(0)?,
-                        "settings": serde_json::from_str::<Value>(&r.get::<_, String>(1)?).unwrap_or(json!({})),
-                        "readonly": r.get::<_, bool>(2)?,
-                        "revision": r.get::<_, i64>(3)?,
-                    }))
-                })?;
-                for row in rows {
-                    profiles.push(row?);
+                let profiles: Vec<Value> = self
+                    .profiles_of(&model)?
+                    .iter()
+                    .map(profiles::profile_view)
+                    .collect();
+                let default_profile = self.profile_record(&model, None)?.id;
+                let mut card = self.model_card(&described)?;
+                for key in [
+                    "constraints",
+                    "parameters",
+                    "tables",
+                    "kpis",
+                    "size",
+                    "roads",
+                    "edits",
+                ] {
+                    card[key] = described[key].clone();
                 }
-                let latest = latest_solve(self, &model)?;
-                Ok(json!({"ok": true, "model": json!({
-                    "id": described["model"],
-                    "name": described["name"],
-                    "summary": described["summary"],
-                    "constraints": described["constraints"],
-                    "parameters": described["parameters"],
-                    "kpis": described["tables"],
-                    "demos": described["demo_info"],
-                    "demo_ids": described["demos"],
-                    "size": described["size"],
-                    "view": described["view"],
-                    "roads": described["roads"],
-                    "datasets": datasets,
-                    "profiles": profiles,
-                    "latest_run": latest,
-                })}))
+                card["demo_ids"] = described["demos"].clone();
+                card["datasets"] = Value::Array(datasets);
+                card["profiles"] = Value::Array(profiles);
+                card["default_profile"] = json!(default_profile);
+                card["latest_run"] = latest_solve(self, &model)?;
+                Ok(json!({"ok": true, "model": card}))
             }
             "workbench.solve" | "workbench.evaluate" => {
-                let solving = cmd.op == "workbench.solve";
+                let solving = op == "workbench.solve";
                 let dataset = args["dataset"]
                     .as_str()
                     .ok_or_else(|| invalid_argument("a dataset id"))?
@@ -1877,7 +1898,12 @@ impl Service {
                 let path = args["path"]
                     .as_str()
                     .ok_or_else(|| invalid_argument("an export path"))?;
-                export_guard(path)?;
+                if args["run"].is_string() == args["dataset"].is_string() {
+                    return Err(ServiceError::new(
+                        "one_source",
+                        "give exactly one of run or dataset",
+                    ));
+                }
                 let payload = if let Some(run) = args["run"].as_str() {
                     let run = run_record(self, run)?;
                     let digest = run["plan_digest"].as_str().unwrap_or_default().to_string();
@@ -1887,65 +1913,62 @@ impl Service {
                             "this run has no plan yet",
                         ));
                     }
-                    self.artifact_bytes(&digest)?
-                } else if let Some(dataset) = args["dataset"].as_str() {
-                    let (_, _, _, digest) = self.wb_dataset(dataset)?;
-                    let plan = self.dataset_plan(digest.as_deref())?;
-                    serde_json::to_vec(&plan)
-                        .map_err(|e| ServiceError::new("storage", e.to_string()))?
+                    self.artifact_json(&digest)?
                 } else {
-                    return Err(invalid_argument("a run id or a dataset id"));
+                    let dataset =
+                        self.dataset_record(args["dataset"].as_str().unwrap_or_default())?;
+                    self.dataset_plan(dataset.plan_digest.as_deref())?
                 };
-                std::fs::write(path, payload)
-                    .map_err(|e| ServiceError::new("invalid_path", e.to_string()))?;
-                Ok(json!({"ok": true, "path": path}))
+                Ok(json!({"ok": true, "path": self.write_json(path, &payload)?}))
             }
-            _ => Err(ServiceError::new(
-                "unknown_op",
-                format!("unknown op {}", cmd.op),
-            )),
+            op if op.starts_with("workbench.dataset") => self.datasets_op(op, args),
+            op if op.starts_with("workbench.profile_") => self.profiles_op(op, args),
+            "workbench.model_register" | "workbench.model_build" | "workbench.model_remove" => {
+                self.custom_op(op, args)
+            }
+            _ => Err(ServiceError::new("unknown_op", format!("unknown op {op}"))),
         }
     }
-}
 
-/// Export paths end in .json and stay out of hidden, system and service
-/// directories (ledger behavior `path_guards`).
-fn export_guard(path: &str) -> Result<(), ServiceError> {
-    let path = Path::new(path);
-    if path.extension().and_then(|e| e.to_str()) != Some("json") {
-        return Err(ServiceError::new("invalid_path", "exports end in .json"));
+    /// What the catalog shows of a model: its kind, summary, levels, demos
+    /// and how many datasets it has.
+    fn model_card(&self, described: &Value) -> Result<Value, ServiceError> {
+        let id = described["model"].as_str().unwrap_or_default();
+        let datasets: i64 = self.conn.query_row(
+            "SELECT count(*) FROM wb_datasets WHERE model=?1",
+            params![id],
+            |r| r.get(0),
+        )?;
+        let custom: Option<(String, String, String)> = self
+            .conn
+            .query_row(
+                "SELECT source, version, warnings FROM wb_models WHERE id=?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let constraints = described["constraints"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let level = |level: &str| constraints.iter().filter(|c| c["level"] == level).count();
+        Ok(json!({
+            "id": id,
+            "kind": if custom.is_some() { "custom" } else { "stock" },
+            "name": described["name"],
+            "version": described["version"],
+            "source": custom.as_ref().map(|c| c.0.clone()),
+            "changed": custom.as_ref().map(|(source, version, _)| custom::changed_since(source, version)),
+            "warnings": custom.as_ref().and_then(|c| serde_json::from_str::<Value>(&c.2).ok()),
+            "summary": described["summary"],
+            "demo_info": datasets::demo_info(described),
+            "view": described["view"],
+            "constraints": constraints.len(),
+            "levels": {"hard": level("hard"), "medium": level("medium"), "soft": level("soft")},
+            "demos": described["demos"],
+            "weights": described["weights"],
+            "datasets": datasets,
+        }))
     }
-    if path
-        .components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return Err(ServiceError::new(
-            "protected_path",
-            "paths may not escape their directory",
-        ));
-    }
-    for component in path.components() {
-        if let std::path::Component::Normal(part) = component
-            && part.to_string_lossy().starts_with('.')
-        {
-            return Err(ServiceError::new(
-                "protected_path",
-                "hidden paths are protected",
-            ));
-        }
-    }
-    let protected = [
-        "/etc", "/usr", "/bin", "/sbin", "/boot", "/dev", "/proc", "/sys", "/var",
-    ];
-    if let Ok(absolute) = std::path::absolute(path)
-        && protected.iter().any(|root| absolute.starts_with(root))
-    {
-        return Err(ServiceError::new(
-            "protected_path",
-            "system paths are protected",
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

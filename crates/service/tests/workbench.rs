@@ -74,6 +74,13 @@ fn fixture(name: &str) -> Fixture {
 }
 
 impl Fixture {
+    /// Where exports go: beside the service's data, which refuses them.
+    fn exports(&self) -> std::path::PathBuf {
+        let dir = self.dir.with_extension("exports");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     fn call(&mut self, id: &str, op: &str, args: serde_json::Value) -> Value {
         let out = self.service.dispatch(&cmd(id, op, args));
         assert_eq!(out["ok"], true, "{op} -> {out}");
@@ -158,7 +165,7 @@ fn every_stock_model_runs_the_full_matrix() {
         );
         assert!(card["profiles"].as_array().is_some_and(|p| {
             p.iter()
-                .any(|p| p["name"] == "Standard" && p["readonly"] == true)
+                .any(|p| p["name"] == "Standard" && p["read_only"] == true)
         }));
 
         // demo: seeded as a dataset with a stored plan.
@@ -206,7 +213,7 @@ fn every_stock_model_runs_the_full_matrix() {
         assert!(finished["score"].as_str().is_some());
         assert!(finished["plan_digest"].as_str().is_some(), "{finished}");
         if card["roads"] == true {
-            let problem = f.dir.join("export").join("problem.json");
+            let problem = f.exports().join("problem.json");
             std::fs::create_dir_all(problem.parent().unwrap()).unwrap();
             f.call(
                 "xd",
@@ -324,7 +331,7 @@ fn every_stock_model_runs_the_full_matrix() {
         assert_eq!(code(&limited), "invalid_limit");
 
         // export: the solved plan lands on disk as JSON.
-        let path = f.dir.join("export").join("plan.json");
+        let path = f.exports().join("plan.json");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let exported = f.call(
             "xe",
@@ -525,7 +532,7 @@ fn runs_survive_a_service_reopen_and_exports_are_guarded() {
     f.call(
         "x3",
         "workbench.export",
-        json!({"dataset": dataset, "path": f.dir.join("problem.json").to_str().unwrap()}),
+        json!({"dataset": dataset, "path": f.exports().join("problem.json").to_str().unwrap()}),
     );
     // A fresh service on the same data dir: datasets, runs and history read
     // back from the store.
@@ -651,7 +658,7 @@ fn a_model_card_carries_its_levels_demos_and_latest_solve() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|p| (&p["name"], &p["readonly"]))
+        .map(|p| (&p["name"], &p["read_only"]))
         .collect();
     assert_eq!(profiles, [(&json!("Standard"), &json!(true))]);
 

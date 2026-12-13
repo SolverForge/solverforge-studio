@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 6;
+pub const SCHEMA_VERSION: u32 = 7;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -134,6 +134,53 @@ pub fn migrations() -> &'static [&'static str] {
         "CREATE TABLE wb_road_grants (
             key TEXT PRIMARY KEY, dataset TEXT NOT NULL, granted_at TEXT NOT NULL
          );",
+        // v7: datasets, profiles and custom models as Workbench keeps them
+        // (S05). Profiles get stable ids so a rename keeps its runs; a
+        // dataset records where it came from, its size and the patch that
+        // made it; a model demo becomes a dataset once and one the user
+        // deleted stays deleted; custom models and their builds.
+        "CREATE TABLE wb_profiles_next (
+            id TEXT PRIMARY KEY, model TEXT NOT NULL, name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '', settings TEXT NOT NULL DEFAULT '{}',
+            readonly INTEGER NOT NULL DEFAULT 0, is_default INTEGER NOT NULL DEFAULT 0,
+            revision INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL, UNIQUE (model, name)
+         );
+         INSERT INTO wb_profiles_next
+           SELECT CASE WHEN readonly = 1 THEN model || '-standard' ELSE lower(hex(randomblob(6))) END,
+                  model, name, CASE WHEN readonly = 1 THEN 'The model''s own weights and solve settings.' ELSE '' END,
+                  settings, readonly, 0, revision, created_at, created_at
+           FROM wb_profiles;
+         UPDATE wb_runs SET profile = (SELECT p.id FROM wb_profiles_next p
+                                       WHERE p.model = wb_runs.model AND p.name = wb_runs.profile)
+           WHERE EXISTS (SELECT 1 FROM wb_profiles_next p
+                         WHERE p.model = wb_runs.model AND p.name = wb_runs.profile);
+         DROP TABLE wb_profiles;
+         ALTER TABLE wb_profiles_next RENAME TO wb_profiles;
+         ALTER TABLE wb_datasets ADD COLUMN origin TEXT NOT NULL DEFAULT 'upload'
+           CHECK (origin IN ('demo','upload','patch','input','run','fill','copy','import'));
+         UPDATE wb_datasets SET origin = 'demo' WHERE demo IS NOT NULL;
+         ALTER TABLE wb_datasets ADD COLUMN size TEXT;
+         ALTER TABLE wb_datasets ADD COLUMN patch TEXT;
+         CREATE INDEX wb_datasets_parent ON wb_datasets(parent);
+         CREATE TABLE wb_demos_made (
+            model TEXT NOT NULL, demo TEXT NOT NULL, PRIMARY KEY (model, demo)
+         );
+         INSERT OR IGNORE INTO wb_demos_made SELECT model, demo FROM wb_datasets WHERE demo IS NOT NULL;
+         CREATE TABLE wb_models (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL,
+            engine TEXT NOT NULL, version TEXT NOT NULL, manifest TEXT NOT NULL,
+            warnings TEXT NOT NULL DEFAULT '[]', registered_at TEXT NOT NULL
+         );
+         CREATE TABLE wb_builds (
+            id TEXT PRIMARY KEY, model TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('queued','building','done','failed')),
+            phase TEXT NOT NULL DEFAULT '', compiled INTEGER NOT NULL DEFAULT 0,
+            total INTEGER NOT NULL DEFAULT 0, log TEXT NOT NULL DEFAULT '',
+            warnings TEXT NOT NULL DEFAULT '[]', error TEXT, created_at TEXT NOT NULL,
+            started_at TEXT, finished_at TEXT
+         );
+         CREATE INDEX wb_builds_model ON wb_builds(model, created_at);",
     ]
 }
 

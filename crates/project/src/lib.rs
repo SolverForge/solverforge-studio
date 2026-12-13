@@ -9,5 +9,8 @@ pub use candidate::{
     Assignment, Candidate, DecisionId, MappingEntry, Severity, SourceSpan, ValidationReport,
     Verdict, Violation,
 };
-pub use id::{CandidateId, IdKind, IdKindLabel, JobId, ProjectId, RequestId, RevisionId, RunId};
+pub use id::{
+    BuildId, CandidateId, DatasetId, IdKind, IdKindLabel, JobId, ProfileId, ProjectId, RequestId,
+    RevisionId, RunId,
+};
 pub use revision::{Change, Part, Revision, RevisionDigest, RevisionGraph};

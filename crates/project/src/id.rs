@@ -72,6 +72,9 @@ define_id!(RunId, RunKind, "run");
 define_id!(JobId, JobKind, "job");
 define_id!(CandidateId, CandidateKind, "cnd");
 define_id!(RequestId, RequestKind, "req");
+define_id!(DatasetId, DatasetKind, "wb-ds");
+define_id!(ProfileId, ProfileKind, "wb-pf");
+define_id!(BuildId, BuildKind, "wb-build");
 
 fn hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
