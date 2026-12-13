@@ -1050,6 +1050,17 @@ fn build(
     .map_err(|e| refuse("build_failed", e.to_string()))?;
     let cargo = cargo()?;
     let mut env = build_env();
+    // Cargo found outside PATH (~/.cargo/bin under a desktop launch) runs
+    // rustc from beside itself: that directory leads the build's PATH.
+    if let Some(dir) = cargo.parent() {
+        let rest = std::env::var_os("PATH").unwrap_or_default();
+        let joined = std::env::join_paths(
+            std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&rest)),
+        )
+        .unwrap_or(rest);
+        env.retain(|(k, _)| k != "PATH");
+        env.push(("PATH".into(), joined));
+    }
     env.push(("CARGO_TARGET_DIR".into(), target_dir.as_os_str().to_owned()));
     progress.report(
         Some("Fetching dependencies"),

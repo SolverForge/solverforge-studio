@@ -103,16 +103,8 @@ pub fn ensure_service(data: &Path) -> io::Result<PathBuf> {
             exe.set_extension("exe");
         }
         let mut command = std::process::Command::new(&exe);
-        // The service inherits no environment (no credentials, no tokens);
-        // Windows still needs its system root to load system libraries.
         command.env_clear();
-        for keep in ["SystemRoot", "WINDIR"] {
-            if cfg!(windows)
-                && let Some(value) = std::env::var_os(keep)
-            {
-                command.env(keep, value);
-            }
-        }
+        command.envs(service_env(std::env::vars_os()));
         let mut child = command
             .arg("--data-dir")
             .arg(data)
@@ -148,6 +140,48 @@ pub fn request(data: &Path, op: &str, project: Option<&str>, args: Value) -> io:
         &socket,
         &serde_json::json!({"v": 1, "actor": "ui", "op": op, "id": RequestId::generate(), "project": project, "args": args}),
     )
+}
+
+/// What the service may know of the desktop's environment: where the
+/// user's files, tools and Hermes live, and how to reach the network.
+/// Nothing else passes, so no credential or token reaches it. Without these
+/// it could find neither cargo for a custom build nor the Workbench plugin's
+/// database to import.
+const SERVICE_ENV: [&str; 26] = [
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "SystemRoot",
+    "WINDIR",
+    "HERMES_HOME",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+    "RUSTUP_TOOLCHAIN",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "LANG",
+    "LC_ALL",
+    "XDG_DATA_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "https_proxy",
+    "no_proxy",
+];
+
+fn service_env(
+    vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    vars.into_iter()
+        .filter(|(key, _)| SERVICE_ENV.iter().any(|k| key.as_os_str() == *k))
+        .collect()
 }
 
 /// How long a reply may take. The timeout only tells a dead service from a
@@ -192,6 +226,24 @@ pub fn call(socket: &Path, command: &Value) -> io::Result<Value> {
 mod tests {
     use super::reply_timeout;
     use std::time::Duration;
+
+    #[test]
+    fn the_service_gets_where_things_are_and_no_credentials() {
+        let vars = [
+            ("PATH", "/usr/bin"),
+            ("HOME", "/home/a"),
+            ("OPENAI_API_KEY", "sk-x"),
+            ("GITHUB_TOKEN", "t"),
+            ("HERMES_HOME", "/h"),
+            ("AWS_SECRET_ACCESS_KEY", "s"),
+        ]
+        .map(|(k, v)| (k.into(), v.into()));
+        let kept: Vec<String> = super::service_env(vars)
+            .into_iter()
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(kept, ["PATH", "HOME", "HERMES_HOME"]);
+    }
 
     #[test]
     fn work_that_reads_or_copies_data_gets_the_time_it_takes() {
