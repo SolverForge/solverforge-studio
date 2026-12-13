@@ -83,6 +83,7 @@ ApplicationWindow {
         }
         chat.start()
         if (show) {
+            Qt.callLater(() => composer.forceActiveFocus())
             if (activeChat === chat) {
                 if (chatMode !== "hud") chatMode = "full"
                 return
@@ -575,6 +576,7 @@ ApplicationWindow {
                         width: parent.width
                         AbstractButton {
                             id: choose
+                            RunningBorder { running: !!result.live?.busy; reduced: controller.reduceMotion }
                             Layout.fillWidth: true
                             Layout.preferredHeight: 54
                             hoverEnabled: true
@@ -853,6 +855,7 @@ ApplicationWindow {
                             model: rail.collapsed ? [] : root.sessions.slice(0, Math.min(3, Math.max(0, Math.floor((rail.height - (root.focused.dispatchCase ? 535 : 500)) / 34))))
                             delegate: NavItem {
                                 id: recent
+                                RunningBorder { running: !!recent.live?.busy; reduced: controller.reduceMotion }
                                 required property var modelData
                                 readonly property var live: root.chats.find(c => (c.bindingId || c.request) === modelData.request_id)
                                 Layout.fillWidth: true
@@ -1081,15 +1084,32 @@ ApplicationWindow {
                         }
                     }
                 }
+                Repeater {
+                    model: chatSurface.floating ? 9 : 0
+                    delegate: Rectangle {
+                        required property int index
+                        x: chatSurface.x - index * 2
+                        y: chatSurface.y + 6 - index * 2
+                        width: chatSurface.width + index * 4
+                        height: chatSurface.height + index * 4
+                        radius: Theme.radius + index * 2
+                        color: Qt.rgba(0, 0, 0, 0.095 - index * 0.01)
+                    }
+                }
                 ChatSurface {
                     id: chatSurface
                     mode: root.chatMode
                     title: root.chatTitle
-                    status: root.chatStatus
+                    running: root.activeChat.busy
+                    reduced: controller.reduceMotion
+                    compact: !transcript.count && !root.activeChat.pendingApproval && !root.activeChat.question && !skillHints.visible && composer.contentHeight < 54
+                    readonly property string contextName: root.projects.find(p => p.id === root.activeChat.owner)?.name || root.activeChat.folderPath.split(/[\\/]/).pop() || qsTr("No project")
+                    status: [contextName, root.activeChat.model, root.activeChat.backendState === "unavailable" ? qsTr("Offline") : root.chatStatus].filter(Boolean).join("  ·  ")
                     onChangeMode: next => root.chatMode = next
                     Rectangle {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 56
+                        visible: !chatSurface.floating
+                        Layout.preferredHeight: 48
                         color: "transparent"
 
                         RowLayout {
@@ -1269,7 +1289,7 @@ ApplicationWindow {
                         Column {
                             anchors.centerIn: parent
                             spacing: Theme.space(2)
-                            visible: transcript.count === 0
+                            visible: !chatSurface.floating && transcript.count === 0
 
                             Text {
                                 anchors.horizontalCenter: parent.horizontalCenter
@@ -1412,46 +1432,49 @@ ApplicationWindow {
 
                     // Anchored multiline composer.
                     Rectangle {
-                        Layout.bottomMargin: Theme.space(4)
+                        Layout.bottomMargin: chatSurface.floating ? 12 : Theme.space(4)
                         Layout.fillWidth: true
-                        Layout.leftMargin: Theme.space(6)
+                        Layout.leftMargin: chatSurface.floating ? 12 : Theme.space(6)
                         Layout.maximumWidth: 960
                         Layout.alignment: Qt.AlignHCenter
-                        Layout.preferredHeight: Math.max(96, composer.implicitHeight + 52)
-                        Layout.rightMargin: Theme.space(6)
-                        visible: root.activeChat.backendState === "ready"
-                        border.color: composer.activeFocus ? Theme.mint : Theme.separator
+                        Layout.preferredHeight: Math.min(chatSurface.height * 0.64, Math.max(110, composer.contentHeight + 78))
+                        Layout.rightMargin: chatSurface.floating ? 12 : Theme.space(6)
+                        border.color: chatSurface.floating ? "transparent" : composer.activeFocus ? Theme.mint : Theme.separator
                         border.width: 1
-                        color: Theme.surface
+                        color: Theme.raised
                         radius: Theme.radius
+                        RunningBorder { running: root.activeChat.busy && !chatSurface.floating; reduced: controller.reduceMotion }
 
-                        TextArea {
-                            id: composer
-
+                        ScrollView {
                             anchors.bottom: send.top
                             anchors.left: parent.left
-                            anchors.margins: Theme.space(3)
+                            anchors.margins: Theme.space(2)
                             anchors.right: parent.right
                             anchors.top: parent.top
-                            Accessible.name: qsTr("Message")
-                            background: null
-                            color: Theme.text
-                            font.pixelSize: Theme.sizeBody
-                            enabled: root.activeChat.backendState === "ready"
-                            placeholderText: !enabled ? qsTr("Hermes is offline")
-                                             : root.activeChat.question !== "" ? qsTr("Answer the question…")
-                                             : qsTr("Ask about the model, a run, or a decision · / for skills")
-                            Keys.onReturnPressed: event => {
-                                if (event.modifiers & Qt.ShiftModifier) {
-                                    event.accepted = false
-                                } else {
-                                    root.sendDraft()
+                            clip: true
+                            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                            TextArea {
+                                id: composer
+                                    Accessible.name: qsTr("Message")
+                                    background: null
+                                    color: Theme.text
+                                    font.pixelSize: Theme.sizeBody
+                                    enabled: root.activeChat !== idleChat
+                                    placeholderText: root.activeChat.backendState !== "ready" ? qsTr("Write a draft…")
+                                                     : root.activeChat.question !== "" ? qsTr("Answer the question…")
+                                                     : qsTr("Ask about the model, a run, or a decision · / for skills")
+                                    Keys.onReturnPressed: event => {
+                                        if (event.modifiers & Qt.ShiftModifier) {
+                                            event.accepted = false
+                                        } else {
+                                            root.sendDraft()
+                                        }
+                                    }
+                                    placeholderTextColor: Theme.faint
+                                    selectedTextColor: Theme.mintInk
+                                    selectionColor: Theme.mint
+                                    wrapMode: TextArea.Wrap
                                 }
-                            }
-                            placeholderTextColor: Theme.faint
-                            selectedTextColor: Theme.mintInk
-                            selectionColor: Theme.mint
-                            wrapMode: TextArea.Wrap
                         }
 
                         Text {
@@ -1459,24 +1482,36 @@ ApplicationWindow {
                             anchors.leftMargin: Theme.space(4)
                             anchors.verticalCenter: send.verticalCenter
                             font.pixelSize: Theme.sizeMeta
-                            color: root.activeChat.backendState === "unavailable" || root.activeChat.backendState === "disconnected"
-                                   ? Theme.coral : Theme.faint
+                            color: Theme.muted
                             elide: Text.ElideRight
                             text: root.activeChat.busy ? qsTr("Hermes is working…")
                                   : root.activeChat.backendState === "ready" ? qsTr("Enter to send · Shift+Enter for a new line")
-                                  : root.activeChat.backendDetail
+                                  : root.activeChat.backendState === "unavailable" ? qsTr("Draft only · Hermes is unavailable") : root.activeChat.backendDetail
                             width: send.x - Theme.space(8)
                         }
 
-                        StudioButton {
+                        AbstractButton {
                             id: send
 
                             anchors.bottom: parent.bottom
                             anchors.margins: Theme.space(2)
                             anchors.right: parent.right
                             enabled: root.activeChat.backendState === "ready" && (root.activeChat.busy && root.activeChat.question === "" || composer.text.trim() !== "")
-                            implicitHeight: 30
-                            kind: root.activeChat.busy && composer.text.trim() === "" ? "secondary" : "primary"
+                            width: 34
+                            height: 34
+                            hoverEnabled: true
+                            Accessible.name: text
+                            ToolTip.visible: hovered
+                            ToolTip.text: text
+                            background: Rectangle { radius: Theme.radius; color: send.enabled ? (send.hovered ? Qt.lighter(Theme.mint, 1.12) : Theme.mint) : Theme.separator }
+                            contentItem: Item {
+                                IconImage {
+                                    anchors.centerIn: parent
+                                    source: send.text === qsTr("Stop") ? "../assets/icons/square.svg" : "../assets/icons/arrow-up.svg"
+                                    sourceSize: Qt.size(19, 19)
+                                    color: send.enabled ? Theme.mintInk : Theme.muted
+                                }
+                            }
                             text: root.activeChat.question !== "" ? qsTr("Answer")
                                   : root.activeChat.busy && composer.text.trim() === "" ? qsTr("Stop") : qsTr("Send")
                             onClicked: text === qsTr("Stop") ? root.activeChat.stop() : root.sendDraft()
@@ -1485,6 +1520,7 @@ ApplicationWindow {
                 }
                 AbstractButton {
                     id: pill
+                    RunningBorder { running: root.activeChat.busy; reduced: controller.reduceMotion }
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     anchors.margins: 16

@@ -9,24 +9,28 @@ Rectangle {
     required property string mode
     required property string title
     required property string status
+    property bool running: false
+    property bool reduced: false
+    property bool compact: false
     signal changeMode(string next)
     default property alias body: layout.data
     property real panelLeft: -1
     property real panelTop: -1
-    property real requestedWidth: 520
-    property real requestedHeight: 610
+    property real requestedWidth: 720
+    property real requestedHeight: -1
     readonly property bool floating: mode === "hud"
     readonly property real gap: floating ? 12 : 0
     visible: mode === "full" || floating
     clip: true
     width: floating ? Math.min(parent.width - 24, requestedWidth) : parent.width
-    height: floating ? Math.min(parent.height - 24, requestedHeight) : parent.height
-    x: floating ? Math.min(parent.width - width - gap, panelLeft < 0 ? parent.width : panelLeft) : 0
-    y: floating ? Math.min(parent.height - height - gap, panelTop < 0 ? parent.height : panelTop) : 0
-    color: floating ? Theme.surface : Theme.canvas
-    border.color: floating ? Theme.separator : "transparent"
+    height: floating ? Math.min(parent.height - 24, requestedHeight > 0 ? Math.max(compact ? 184 : 340, requestedHeight) : compact ? 184 : 410) : parent.height
+    x: floating ? Math.min(parent.width - width - gap, panelLeft < 0 ? Math.round((parent.width - width) / 2) : panelLeft) : 0
+    y: floating ? Math.min(parent.height - height - gap, panelTop < 0 ? Math.round((parent.height - height) / 2) : panelTop) : 0
+    color: floating ? "#fa171c23" : Theme.canvas
+    border.color: floating ? Qt.rgba(Theme.mint.r, Theme.mint.g, Theme.mint.b, 0.36) : "transparent"
     radius: floating ? Theme.radius : 0
 
+    RunningBorder { running: hud.floating && hud.running; reduced: hud.reduced }
     // Keep pointer events inside the panel from reaching workspace controls.
     MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: wheel => wheel.accepted = true }
     ColumnLayout {
@@ -41,6 +45,14 @@ Rectangle {
             Layout.preferredHeight: 48
             Layout.maximumHeight: 48
             spacing: 4
+            Image {
+                source: "../assets/brand/symbol-dark.svg"
+                sourceSize: Qt.size(48, 48)
+                Layout.preferredWidth: 24
+                Layout.preferredHeight: 24
+                Layout.rightMargin: 8
+                fillMode: Image.PreserveAspectFit
+            }
             Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -64,12 +76,13 @@ Rectangle {
                     }
                 }
             }
-            StudioButton {
-                kind: "quiet"
+            NavItem {
+                collapsed: true
+                iconName: hud.floating ? "maximize-2" : "panels-top-left"
                 text: hud.floating ? qsTr("Full chat") : qsTr("HUD")
                 onClicked: hud.changeMode(hud.floating ? "full" : "hud")
             }
-            StudioButton { kind: "quiet"; text: qsTr("Minimize"); onClicked: hud.changeMode("pill") }
+            NavItem { collapsed: true; iconName: "minus"; text: qsTr("Minimize"); onClicked: hud.changeMode("pill") }
         }
     }
     MouseArea {
@@ -89,7 +102,7 @@ Rectangle {
             if (!pressed) return
             const pt = mapToItem(hud, mouse.x, mouse.y)
             hud.requestedWidth = Math.max(420, Math.min(pt.x + offset.x, hud.parent.width - hud.panelLeft - hud.gap))
-            hud.requestedHeight = Math.max(380, Math.min(pt.y + offset.y, hud.parent.height - hud.panelTop - hud.gap))
+            hud.requestedHeight = Math.max(hud.compact ? 184 : 340, Math.min(pt.y + offset.y, hud.parent.height - hud.panelTop - hud.gap))
         }
         Repeater {
             model: 3
