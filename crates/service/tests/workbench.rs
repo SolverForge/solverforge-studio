@@ -359,10 +359,57 @@ fn every_stock_model_runs_the_full_matrix() {
                 );
             }
             assert!(view["unassigned"].is_array());
+            // Every stop is on one vehicle or left unplanned, never both
+            // or twice, and every point is a place on Earth.
+            let mut stops: Vec<&Value> = Vec::new();
+            for route in routes {
+                assert!(
+                    route["color"].as_str().is_some_and(|c| c.starts_with('#')),
+                    "{route}"
+                );
+                stops.extend(route["stops"].as_array().unwrap());
+                for point in [&route["start"], &route["end"]]
+                    .into_iter()
+                    .chain(route["stops"].as_array().unwrap())
+                    .filter(|p| !p.is_null())
+                {
+                    let (lat, lon) = (
+                        point["lat"].as_f64().unwrap(),
+                        point["lon"].as_f64().unwrap(),
+                    );
+                    assert!((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon));
+                }
+            }
+            stops.extend(view["unassigned"].as_array().unwrap());
+            let mut ids: Vec<&str> = stops.iter().map(|s| s["id"].as_str().unwrap()).collect();
+            let all = ids.len();
+            ids.sort_unstable();
+            ids.dedup();
+            assert_eq!(ids.len(), all, "{model}: a stop is drawn twice");
             &view["timeline"]
         } else {
             view
         };
+        if model == "employee-scheduling" {
+            // The roster: open shifts on top, then one row per employee;
+            // a broken rule is a badge on its row, never a red shift.
+            let lanes = view["model"]["lanes"].as_array().unwrap();
+            assert_eq!(lanes[0]["id"], "open", "{}", lanes[0]);
+            let plan = f.call(
+                "rp",
+                "workbench.run",
+                json!({"run": run, "include_plan": true}),
+            )["run"]["plan"]["employees"]
+                .as_array()
+                .map(Vec::len);
+            assert_eq!(Some(lanes.len() - 1), plan);
+            assert!(
+                lanes
+                    .iter()
+                    .flat_map(|l| l["items"].as_array().into_iter().flatten())
+                    .all(|i| i["tone"] != "red")
+            );
+        }
         assert!(
             timeline["model"]["lanes"]
                 .as_array()
