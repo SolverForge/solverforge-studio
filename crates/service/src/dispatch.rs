@@ -277,6 +277,7 @@ impl Service {
             "conversation.current" => self.conversation_current(cmd),
             "conversation.reserve" => self.conversation_reserve(cmd),
             "conversation.bind" => self.conversation_bind(cmd),
+            "conversation.title" => self.conversation_title(cmd),
             _ => Err(ServiceError::new(
                 "unknown_op",
                 format!("unknown op {}", cmd.op),
@@ -305,7 +306,7 @@ impl Service {
     /// Only Studio-created bindings, never the gateway's other conversations.
     fn conversation_list(&self) -> Result<Value> {
         let mut query = self.conn.prepare(
-            "SELECT c.request_id,c.session_id,c.gateway_profile,c.project_id,p.name,p.data_dir,c.created_at
+            "SELECT c.request_id,c.session_id,c.gateway_profile,c.project_id,p.name,p.data_dir,c.created_at,c.title
              FROM conversations c LEFT JOIN projects p ON p.id=c.project_id
              WHERE c.session_id IS NOT NULL
              ORDER BY CAST(c.created_at AS INTEGER) DESC,c.rowid DESC",
@@ -315,11 +316,33 @@ impl Service {
                 "request_id":r.get::<_,String>(0)?, "session_id":r.get::<_,String>(1)?,
                 "profile":r.get::<_,String>(2)?, "project":r.get::<_,Option<String>>(3)?,
                 "name":r.get::<_,Option<String>>(4)?, "path":r.get::<_,Option<String>>(5)?,
-                "created_at":r.get::<_,String>(6)?
+                "created_at":r.get::<_,String>(6)?, "title":r.get::<_,Option<String>>(7)?
             }))
         })?;
         let sessions = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(serde_json::json!({"ok":true,"sessions":sessions}))
+    }
+
+    /// Records the title Hermes reports for one of Studio's sessions.
+    fn conversation_title(&mut self, cmd: &Command) -> Result<Value> {
+        let (project, gateway) = self.project_and_gateway(cmd)?;
+        let (Some(request_id), Some(title)) =
+            (cmd.args["request_id"].as_str(), cmd.args["title"].as_str())
+        else {
+            return Err(ServiceError::new(
+                "invalid_argument",
+                "request_id and title required",
+            ));
+        };
+        let changed = self.conn.execute(
+            "UPDATE conversations SET title=?1, updated_at=?2
+             WHERE request_id=?3 AND project_id IS ?4 AND gateway_profile=?5",
+            rusqlite::params![title, now(), request_id, project, gateway],
+        )?;
+        if changed != 1 {
+            return Err(ServiceError::new("not_found", "Unknown conversation"));
+        }
+        Ok(serde_json::json!({"ok":true}))
     }
 
     /// The project's latest conversation on one gateway profile, if any.

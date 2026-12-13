@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 12;
+pub const SCHEMA_VERSION: u32 = 13;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -252,6 +252,8 @@ pub fn migrations() -> &'static [&'static str] {
             status TEXT NOT NULL CHECK (status IN ('pending','approved','denied')),
             result TEXT, created_at TEXT NOT NULL, decided_at TEXT
          );",
+        // v13: the session's title, as Hermes last reported it, for the list.
+        "ALTER TABLE conversations ADD COLUMN title TEXT;",
     ]
 }
 

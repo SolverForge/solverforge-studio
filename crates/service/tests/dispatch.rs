@@ -305,14 +305,31 @@ fn conversations_reserve_bind_and_resume() {
         service.dispatch(&cmd(
             "wrong",
             "conversation.current",
-            Some(project),
+            Some(project.to_owned()),
             binding.clone()
         ))["code"],
         "not_found"
     );
     assert_eq!(
-        service.dispatch(&cmd("exact", "conversation.current", None, binding))["conversation"]["session_id"],
+        service.dispatch(&cmd("exact", "conversation.current", None, binding.clone()))["conversation"]
+            ["session_id"],
         "local-2"
     );
+    let mut titled = binding;
+    titled["title"] = serde_json::json!("Van check");
+    assert_eq!(
+        service.dispatch(&cmd("title", "conversation.title", None, titled.clone()))["ok"],
+        true
+    );
+    assert_eq!(
+        service.dispatch(&cmd(
+            "title-wrong",
+            "conversation.title",
+            Some(project),
+            titled
+        ))["code"],
+        "not_found"
+    );
+    assert_eq!(service.dispatch(&list)["sessions"][0]["title"], "Van check");
     std::fs::remove_dir_all(&dir).ok();
 }
