@@ -660,6 +660,43 @@ fn a_replan_applies_the_models_own_changes_and_records_each_in_words() {
 }
 
 #[test]
+fn the_editor_reads_tables_addresses_rows_and_saves_a_staged_change() {
+    let mut wb = bench("editor");
+    let dataset = wb.demo(json!({}));
+    // The toy describes no tables: they are read from the plan.
+    let read = wb.call("workbench.dataset_table", json!({"dataset": dataset["id"]}));
+    let tables: Vec<(Value, Value)> = read["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["id"].clone(), t["count"].clone()))
+        .collect();
+    assert_eq!(
+        tables,
+        [(json!("nurses"), json!(3)), (json!("shifts"), json!(6))]
+    );
+    assert_eq!(read["table"]["id"], "nurses");
+    assert_eq!(read["rows"][0]["address"], "/nurses/[id=0]");
+    assert_eq!(read["rows"][0]["title"], "nurse-0");
+    let shifts = wb.call(
+        "workbench.dataset_table",
+        json!({"dataset": dataset["id"], "table": "shifts", "query": "4"}),
+    );
+    assert_eq!(shifts["total"], 1);
+    let row = shifts["rows"][0].clone();
+    assert_eq!(row["address"], "/shifts/[id=4]");
+    assert_eq!(row["hits"], json!([0]));
+    // A staged change goes back as JSON Patch against the address.
+    let child = wb.patch(&dataset, json!({"name": "Pinned", "operations": [
+        {"op": "add", "path": format!("{}/pinned", row["address"].as_str().unwrap()), "value": true}]}));
+    let again = wb.call(
+        "workbench.dataset_table",
+        json!({"dataset": child["id"], "table": "shifts", "query": "4"}),
+    );
+    assert_eq!(again["rows"][0]["fields"]["pinned"], true);
+}
+
+#[test]
 fn a_duplicate_is_a_copy_of_its_parent() {
     let mut wb = bench("duplicate");
     let parent = wb.demo(json!({"name": "Week"}));

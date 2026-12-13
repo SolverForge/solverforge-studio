@@ -458,8 +458,16 @@ impl Service {
                 for (i, c) in columns.iter().enumerate() {
                     words[format!("c{i}")] = json!(cell_text(c, &hit.row[c["name"].as_str().unwrap_or_default()]));
                 }
+                // Every column in words, for read-only solver outputs.
+                let texts: serde_json::Map<String, Value> = columns
+                    .iter()
+                    .filter_map(|c| {
+                        let name = c["name"].as_str()?;
+                        Some((name.to_string(), json!(cell_text(c, &hit.row[name]))))
+                    })
+                    .collect();
                 json!({"address": hit.address, "title": words["title"], "parent": parent,
-                       "cells": cells, "fields": hit.row, "words": words})
+                       "cells": cells, "texts": texts, "fields": hit.row, "words": words})
             })
             .collect();
         let mut fields: Vec<(String, f64)> = vec![("title".into(), 1.0), ("id".into(), 0.9)];

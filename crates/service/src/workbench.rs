@@ -1948,13 +1948,14 @@ impl Service {
                 };
                 Ok(json!({"ok": true, "path": self.write_json(path, &payload)?}))
             }
+            // Before the dataset prefix, which would take it.
+            "workbench.dataset_table" => self.dataset_table(args),
             op if op.starts_with("workbench.dataset") => self.datasets_op(op, args),
             op if op.starts_with("workbench.profile_") => self.profiles_op(op, args),
             "workbench.model_register" | "workbench.model_build" | "workbench.model_remove" => {
                 self.custom_op(op, args)
             }
             "workbench.import_preview" | "workbench.import" => self.import_op(op, args),
-            "workbench.dataset_table" => self.dataset_table(args),
             "workbench.settings" => self.effective_settings(args),
             _ => Err(ServiceError::new("unknown_op", format!("unknown op {op}"))),
         }
