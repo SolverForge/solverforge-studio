@@ -36,6 +36,13 @@ Item {
     property string modelQuery: ""
     property string datasetQuery: ""
     property string runQuery: ""
+    /// Every run of the project, for Runs with no model open.
+    property var allRuns: []
+    property string allRunQuery: ""
+    readonly property bool everyRun: place === "runs" && modelId === ""
+    readonly property var shownAllRuns: found(allRuns, allRunQuery, r => [
+        (r.dataset_name ?? "") + " " + (r.label || r.kind),
+        (models.find(m => m.id === r.model)?.name ?? r.model) + " " + r.status, r.score ?? ""])
     readonly property var shownModels: found(models, modelQuery, m => [m.name, m.summary ?? "", m.source ?? ""])
     readonly property var shownDatasets: found(card?.datasets ?? [], datasetQuery,
                                               d => [d.name, (d.tags ?? []).join(" "), d.origin ?? ""])
@@ -60,13 +67,15 @@ Item {
         return !!focused && (focused instanceof TextInput || focused instanceof TextEdit)
     }
     function focusSearch() {
-        const field = modelId === "" ? modelSearch : datasetSearch
+        const field = everyRun ? allRunSearch : modelId === "" ? modelSearch : datasetSearch
         field.grab()
     }
 
     function call(tag: string, op: string, args: var) { app.workbench(tag, op, JSON.stringify(args)) }
     function refresh() {
         call("status", "workbench.status", {})
+        if (everyRun)
+            call("allRuns", "workbench.runs", {})
         if (modelId !== "")
             call("runs", "workbench.runs", {model: modelId})
         if (runId !== "")
@@ -122,6 +131,7 @@ Item {
         }
     }
     onPlaceChanged: arrive()
+    onEveryRunChanged: if (everyRun) call("allRuns", "workbench.runs", {})
     PlanInspector {
         id: inspector
         app: view.app
@@ -214,6 +224,7 @@ Item {
                     view.openDataset(reply.model.datasets[0].id)
                 break
             case "roads": if (reply.roads.dataset === view.datasetId) view.roads = reply.roads; break
+            case "allRuns": view.allRuns = reply.runs; break
             case "runs":
                 view.runs = reply.runs
                 if (view.place === "runs" && view.runId === "" && reply.runs.length > 0 && !view.comparison)
@@ -403,7 +414,7 @@ Item {
             Layout.rightMargin: Theme.space(6)
             spacing: Theme.space(2)
             Crumb {
-                text: qsTr("Models")
+                text: view.place === "runs" ? qsTr("Runs") : qsTr("Models")
                 current: view.modelId === ""
                 onClicked: {
                     view.modelId = ""
@@ -462,13 +473,60 @@ Item {
             spacing: 0
             Caption {
                 Layout.topMargin: Theme.space(3)
-                visible: view.place !== "models"
+                visible: view.place !== "models" && !view.everyRun
                 text: view.place === "datasets" ? qsTr("Choose a model to see its datasets.")
                       : view.place === "profiles" ? qsTr("Choose a model to see its profiles.")
                       : qsTr("Choose a model to see its runs.")
             }
+            // Runs with no model open: every run of the project.
+            ListSearch {
+                id: allRunSearch
+                Layout.topMargin: Theme.space(3)
+                visible: view.everyRun
+                noun: qsTr("run")
+                nouns: qsTr("runs")
+                shown: view.shownAllRuns.length
+                total: view.allRuns.length
+                onTextChanged: view.allRunQuery = text
+            }
+            Caption {
+                Layout.topMargin: Theme.space(3)
+                visible: view.everyRun && view.allRuns.length === 0
+                text: qsTr("No runs yet. Solve a dataset from a model.")
+            }
+            Caption {
+                Layout.topMargin: Theme.space(3)
+                visible: view.everyRun && view.allRuns.length > 0 && view.shownAllRuns.length === 0
+                text: qsTr("No run matches “%1”.").arg(view.allRunQuery.trim())
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: view.everyRun
+                contentWidth: availableWidth
+                clip: true
+                ColumnLayout {
+                    width: parent.width
+                    spacing: 0
+                    Repeater {
+                        model: view.everyRun ? view.shownAllRuns : []
+                        delegate: Row2 {
+                            required property var modelData
+                            tone: view.tone(modelData.status)
+                            title: (modelData.dataset_name ?? qsTr("Dataset")) + "  ·  " + (modelData.label || modelData.kind) + "  ·  " + modelData.status
+                            detail: (view.models.find(m => m.id === modelData.model)?.name ?? modelData.model) + "  ·  "
+                                    + (modelData.score ?? "") + (modelData.elapsed_ms ? "  ·  " + view.seconds(modelData.elapsed_ms) : "")
+                            onClicked: {
+                                view.openModel(modelData.model)
+                                view.openRun(modelData.id)
+                            }
+                        }
+                    }
+                }
+            }
             ListSearch {
                 id: modelSearch
+                visible: !view.everyRun
                 Layout.topMargin: Theme.space(3)
                 noun: qsTr("model")
                 nouns: qsTr("models")
@@ -479,20 +537,21 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 36
+                visible: !view.everyRun
                 spacing: Theme.space(4)
                 Meta { Layout.fillWidth: true; leftPadding: Theme.space(3); text: qsTr("Model") }
                 Meta { Layout.preferredWidth: 220; text: qsTr("Constraints  hard / medium / soft") }
                 Meta { Layout.preferredWidth: 80; text: qsTr("Datasets") }
                 Meta { Layout.preferredWidth: 240; text: qsTr("Latest solve") }
             }
-            Rule {}
+            Rule { visible: !view.everyRun }
             Caption {
                 Layout.topMargin: Theme.space(3)
-                visible: view.models.length > 0 && view.shownModels.length === 0
+                visible: !view.everyRun && view.models.length > 0 && view.shownModels.length === 0
                 text: qsTr("No model matches “%1”.").arg(view.modelQuery.trim())
             }
             Repeater {
-                model: view.shownModels
+                model: view.everyRun ? [] : view.shownModels
                 delegate: Rectangle {
                     id: modelRow
                     required property var modelData
@@ -534,7 +593,7 @@ Item {
                     }
                 }
             }
-            Item { Layout.fillHeight: true }
+            Item { Layout.fillHeight: true; visible: !view.everyRun }
         }
 
         RowLayout {

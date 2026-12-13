@@ -812,11 +812,17 @@ ApplicationWindow {
                     value: controller.executionHost
                 }
 
+                // The activity chip: solves running and waiting; it opens
+                // the project's runs.
                 StatusItem {
                     filled: controller.activeJobs > 0
                     label: qsTr("Jobs")
-                    tone: controller.activeJobs > 0 ? Theme.amber : Theme.faint
-                    value: controller.activeJobs
+                    tone: controller.activeJobs + controller.queuedJobs > 0 ? Theme.amber : Theme.faint
+                    value: controller.queuedJobs > 0
+                           ? qsTr("%1 solving · %2 waiting").arg(controller.activeJobs).arg(controller.queuedJobs)
+                           : controller.activeJobs > 0 ? qsTr("%1 solving").arg(controller.activeJobs) : "0"
+                    link: root.hasProject
+                    onClicked: root.section = "runs"
                 }
 
                 Item {

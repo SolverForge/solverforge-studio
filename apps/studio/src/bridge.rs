@@ -18,6 +18,7 @@ pub mod qobject {
         #[qproperty(QString, project_status, cxx_name = "projectStatus")]
         #[qproperty(QString, execution_host, cxx_name = "executionHost")]
         #[qproperty(i32, active_jobs, cxx_name = "activeJobs")]
+        #[qproperty(i32, queued_jobs, cxx_name = "queuedJobs")]
         #[qproperty(QString, investigation)]
         #[qproperty(bool, inspecting)]
         #[qproperty(bool, dispatch_case, cxx_name = "dispatchCase")]
@@ -90,6 +91,7 @@ pub struct AppControllerRust {
     generation: u64,
     execution_host: QString,
     active_jobs: i32,
+    queued_jobs: i32,
     investigation: QString,
     inspecting: bool,
     dispatch_case: bool,
@@ -246,13 +248,17 @@ impl qobject::AppController {
                     |e| json!({"ok": false, "code": "service", "error": e.to_string()}),
                 );
             // The status bar's job count follows the Workbench queue.
-            let solving = (op == "workbench.status")
-                .then(|| reply["status"]["solving"].as_i64())
+            let jobs = (op == "workbench.status")
+                .then(|| {
+                    let status = &reply["status"];
+                    Some((status["solving"].as_i64()?, status["queued"].as_i64()?))
+                })
                 .flatten();
             let reply = reply.to_string();
             let _ = thread.queue(move |mut app| {
-                if let Some(solving) = solving {
+                if let Some((solving, queued)) = jobs {
                     app.as_mut().set_active_jobs(solving as i32);
+                    app.as_mut().set_queued_jobs(queued as i32);
                 }
                 app.workbench_reply(QString::from(tag.as_str()), QString::from(reply.as_str()));
             });

@@ -9,9 +9,18 @@ Row {
     property string value: ""
     property color tone: Theme.faint
     property bool filled: false
+    /// A status that leads somewhere: clicking (or Enter) goes there.
+    property bool link: false
+    signal clicked
 
     Accessible.name: label + " " + value
-    Accessible.role: Accessible.StaticText
+    Accessible.role: link ? Accessible.Link : Accessible.StaticText
+    activeFocusOnTab: link
+    Keys.onReturnPressed: if (link) clicked()
+    Keys.onSpacePressed: if (link) clicked()
+
+    HoverHandler { id: hover; enabled: item.link; cursorShape: Qt.PointingHandCursor }
+    TapHandler { enabled: item.link; onTapped: item.clicked() }
     spacing: Theme.space(2)
 
     Rectangle {
@@ -26,8 +35,9 @@ Row {
 
     Text {
         anchors.verticalCenter: parent.verticalCenter
-        color: Theme.muted
+        color: item.link && (hover.hovered || item.activeFocus) ? Theme.text : Theme.muted
         font.pixelSize: Theme.sizeMeta
+        font.underline: item.link && item.activeFocus
         text: item.label + (item.value === "" ? "" : "  " + item.value)
     }
 }
