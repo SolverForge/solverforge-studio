@@ -68,8 +68,23 @@ ApplicationWindow {
 
     // Carries out a palette entry: a destination, a command, or a
     // Workbench model, dataset or run opened in the Models view.
+    /// Whether the Workbench is open beside the conversation.
+    property bool besideOpen: false
+    /// Opens the Workbench beside the chat, on a run when one is named.
+    function openBeside(model: string, run: string) {
+        if (workbench.active || root.section === "dispatch")
+            root.section = "sessions"
+        root.besideOpen = true
+        if (model === "")
+            return
+        const view = beside.item as WorkbenchView
+        view.openModel(model)
+        if (run !== "")
+            view.openRun(run)
+    }
     function go(action: var) {
         switch (action.kind) {
+        case "beside": root.openBeside("", ""); break
         case "section": root.section = action.section; break
         case "open": folder.open(); break
         case "dispatch": controller.tryDispatch(); break
@@ -121,6 +136,7 @@ ApplicationWindow {
                 command("open", qsTr("Open project…"), "folder"),
                 command("dispatch", qsTr("Try dispatch"), "box"),
                 command("appearance", qsTr("Appearance…"), "palette"),
+                command("beside", qsTr("Open models beside the chat"), "panel-left-open"),
                 command("rail", controller.railCollapsed ? qsTr("Expand sidebar") : qsTr("Collapse sidebar"),
                         controller.railCollapsed ? "panel-left-open" : "panel-left-close", "Ctrl+B")
             ])
@@ -536,7 +552,10 @@ ApplicationWindow {
                     ListView {
                         id: transcript
 
-                        anchors.fill: parent
+                        anchors.bottom: parent.bottom
+                        anchors.left: parent.left
+                        anchors.right: beside.active ? besideRule.left : parent.right
+                        anchors.top: parent.top
                         anchors.topMargin: Theme.space(4)
                         Accessible.name: qsTr("Conversation")
                         Accessible.role: Accessible.List
@@ -558,14 +577,15 @@ ApplicationWindow {
                             required property string kind
                             required property string text
                             required property bool streaming
-                            // Runs the reply names as ::solverforge-workbench{run="…"}
-                            // directives: drawn as cards once the reply is complete,
-                            // untrusted ids dropped rather than guessed.
+                            // Runs the reply names as ::solverforge-studio{run="…"}
+                            // directives (or the form earlier conversations used):
+                            // drawn as cards once the reply is complete, untrusted
+                            // ids dropped rather than guessed.
                             readonly property var runs: {
                                 if (kind === "user" || streaming)
                                     return []
                                 const found = []
-                                const directive = /::solverforge-workbench\{([^}]*)\}/g
+                                const directive = /::solverforge-(?:studio|workbench)\{([^}]*)\}/g
                                 for (let m = directive.exec(text); m !== null; m = directive.exec(text)) {
                                     const attr = /\b(?:run|id)="([^"]*)"/.exec(m[1])
                                     if (attr && /^(?:[0-9a-f]{12}|run-[0-9a-f]{32})$/.test(attr[1]) && !found.includes(attr[1]))
@@ -574,7 +594,7 @@ ApplicationWindow {
                                 return found
                             }
                             readonly property string shown: kind === "user" ? text
-                                : text.replace(/::solverforge-workbench\{[^}]*\}\n?/g, "").trim()
+                                : text.replace(/::solverforge-(?:studio|workbench)\{[^}]*\}\n?/g, "").trim()
 
                             height: bubble.height
                             width: ListView.view.width
@@ -644,6 +664,7 @@ ApplicationWindow {
                                             app: controller
                                             runId: modelData
                                             onOpen: (model, run) => root.go({kind: "run", model: model, run: run})
+                                            onOpenBeside: (model, run) => root.openBeside(model, run)
                                         }
                                     }
                                 }
@@ -664,6 +685,44 @@ ApplicationWindow {
                         active: ["models", "datasets", "profiles", "runs"].includes(root.section)
                         visible: active
                         sourceComponent: WorkbenchView { app: controller; place: root.section; onNavigate: section => root.section = section }
+                    }
+                    // The Workbench open beside the conversation: the chat stays
+                    // on the left, models, datasets and runs on the right.
+                    Rectangle {
+                        id: besideRule
+
+                        anchors.bottom: parent.bottom
+                        anchors.right: beside.left
+                        anchors.top: parent.top
+                        color: Theme.separator
+                        visible: beside.active
+                        width: 1
+                    }
+                    Loader {
+                        id: beside
+
+                        anchors.bottom: parent.bottom
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        active: root.besideOpen && root.hasProject && !workbench.active && root.section !== "dispatch"
+                        visible: active
+                        width: Math.round(parent.width * 0.52)
+                        sourceComponent: WorkbenchView {
+                            app: controller
+                            place: "models"
+                            onNavigate: section => { root.besideOpen = false; root.section = section }
+                        }
+                    }
+                    StudioButton {
+                        anchors.bottom: beside.bottom
+                        anchors.bottomMargin: Theme.space(2)
+                        anchors.right: beside.right
+                        anchors.rightMargin: Theme.space(2)
+                        visible: beside.active
+                        kind: "quiet"
+                        text: qsTr("Close")
+                        Accessible.name: qsTr("Close the models beside the chat")
+                        onClicked: root.besideOpen = false
                     }
                     // Project open, no turns yet.
                     Column {

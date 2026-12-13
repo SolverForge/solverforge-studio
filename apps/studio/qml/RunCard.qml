@@ -4,13 +4,14 @@ import QtQuick.Layouts
 import ai.solverforge.studio
 
 // A run named in the conversation, in brief: what was solved, how it ended,
-// what costs score, and a way to open it (the plugin's transcript card).
+// what costs score, and a way to open it in Studio.
 Rectangle {
     id: card
     required property AppController app
     /// The run id the message named: a Studio id or the plugin's own.
     required property string runId
     signal open(string model, string run)
+    signal openBeside(string model, string run)
     property var run: null
     property string error: ""
     readonly property string tag: "card:" + runId
@@ -84,11 +85,19 @@ Rectangle {
                 Meta { font.family: card.app.monoFamily; text: cost.modelData.score }
             }
         }
-        StudioButton {
+        RowLayout {
             visible: !!card.run
-            kind: "quiet"
-            text: qsTr("Open in the Workbench")
-            onClicked: card.open(card.run.model, card.run.id)
+            spacing: Theme.space(2)
+            StudioButton {
+                kind: "quiet"
+                text: qsTr("Open run")
+                onClicked: card.open(card.run.model, card.run.id)
+            }
+            StudioButton {
+                kind: "quiet"
+                text: qsTr("Open beside the chat")
+                onClicked: card.openBeside(card.run.model, card.run.id)
+            }
         }
     }
 }
