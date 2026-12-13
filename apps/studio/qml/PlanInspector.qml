@@ -23,6 +23,9 @@ Popup {
     readonly property var source: run ? {run: run} : {dataset: dataset}
     readonly property var edit: answer?.edits?.[operation.currentIndex] ?? null
     readonly property bool saving: pending.endsWith(":fill_apply") || pending.endsWith(":dataset_patch")
+    // The last complete drawing stays on screen, labelled with its own
+    // revision, until the next one arrives; edits wait for the swap.
+    readonly property bool redrawing: pending.endsWith(":view")
     function request(op: string, args: var) {
         if (saving) return
         error = ""
@@ -42,7 +45,6 @@ Popup {
         run = runId
         title = label
         profile = card.default_profile
-        drawing = null
         open()
         show(op, "")
     }
@@ -81,11 +83,11 @@ Popup {
         spacing: 12
         RowLayout {
             Heading { Layout.fillWidth: true; text: inspector.title }
-            Meta { text: inspector.drawing ? inspector.drawing.revision.slice(0, 10) : "" }
+            Meta { text: inspector.drawing ? inspector.drawing.revision.slice(0, 10) + (inspector.redrawing ? qsTr("  ·  redrawing…") : "") : "" }
             StudioButton { text: qsTr("Close"); enabled: !inspector.saving; onClicked: inspector.close() }
         }
         RowLayout {
-            enabled: !inspector.saving
+            enabled: !inspector.saving && !inspector.redrawing
             Repeater {
                 model: [{op:"view", label:qsTr("Plan")}, {op:"fill", label:qsTr("Fill")}, {op:"edits", label:qsTr("Replan")}, {op:"changes", label:qsTr("Changes")}]
                 delegate: StudioButton {
