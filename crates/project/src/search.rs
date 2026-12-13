@@ -271,4 +271,25 @@ mod tests {
         assert_eq!(cdo.hits.iter().map(|&h| text[h]).collect::<String>(), "Cdo");
         assert_eq!(fuzzy_match("ab", "xaxb"), None);
     }
+
+    /// Upstream's assignments-filter cases (test_views.py): every term
+    /// must match, so a board filter agrees with the desktop search.
+    #[test]
+    fn the_assignments_filter_matches_like_the_desktop_search() {
+        let matches = |query: &str, hay: &str| {
+            !search(&[json!({ "name": hay })], query, &[("name", 1.0)]).is_empty()
+        };
+        let cases = [
+            ("rst btwn", "Rest between shifts", true),
+            ("cdo", "Consecutive days off", true),
+            ("fair", "Rest between shifts", false),
+            ("elc jb", "electrical job 4", true),
+            ("ecl", "electrical", true),
+            ("ti", "Rest between", false),
+            ("xyz", "electrical job", false),
+        ];
+        for (query, hay, want) in cases {
+            assert_eq!(matches(query, hay), want, "{query:?} in {hay:?}");
+        }
+    }
 }
