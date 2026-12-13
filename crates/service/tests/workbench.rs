@@ -600,3 +600,42 @@ fn queued_solves_start_by_priority_within_the_parallel_limit() {
     let finished = f.wait_finished(&high, Duration::from_secs(60));
     assert_eq!(finished["status"], "incomplete", "{finished}");
 }
+
+// Upstream test_a_dead_worker_is_reported_instead_of_solving_forever: a
+// run whose worker died with the service before it fails as interrupted
+// when the service opens again, and frees its queue slot.
+#[test]
+fn a_solve_orphaned_by_a_dead_service_fails_as_interrupted() {
+    let mut f = fixture("orphan");
+    f.service.set_parallel_solves(1);
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let run = f.call("e", "workbench.evaluate", json!({"dataset": dataset}))["run"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    f.wait_finished(&run, Duration::from_secs(60));
+    // The service died mid-solve: the store still says solving.
+    rusqlite::Connection::open(f.dir.join("service.db"))
+        .unwrap()
+        .execute(
+            "UPDATE wb_runs SET status='solving', kind='solve', finished_at=NULL WHERE id=?1",
+            [&run],
+        )
+        .unwrap();
+    f.service = Service::open(&f.dir).unwrap();
+    f.service.set_parallel_solves(1);
+    let orphan = f.call("r", "workbench.run", json!({"run": run}))["run"].clone();
+    assert_eq!(orphan["status"], "failed", "{}", orphan["error"]);
+    assert_eq!(orphan["error"]["code"], "solve_interrupted", "{orphan}");
+    let next = f.call(
+        "s",
+        "workbench.solve",
+        json!({"dataset": dataset, "overrides": {"solve": {"seconds": 1}}}),
+    )["run"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let status = f.call("n", "workbench.run", json!({"run": next}))["run"]["status"].clone();
+    assert_eq!(status, "solving", "the orphan still holds the only slot");
+    f.wait_finished(&next, Duration::from_secs(60));
+}

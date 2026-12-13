@@ -860,6 +860,22 @@ fn run_worker(queue: Arc<Queue>, db_path: PathBuf, run_id: String) {
     kick(&queue, &db_path);
 }
 
+/// A service that opens drives no solve yet, so a run still marked solving
+/// lost its worker with the service before it (a crash or a kill): it fails
+/// as interrupted instead of solving forever and holding a queue slot.
+pub(crate) fn interrupt_orphans(conn: &rusqlite::Connection) -> Result<(), ServiceError> {
+    conn.execute(
+        "UPDATE wb_runs SET status='failed', error=?1, finished_at=?2 WHERE status='solving'",
+        params![
+            json!({"code": "solve_interrupted",
+                   "message": "the solve stopped before it finished"})
+            .to_string(),
+            now()
+        ],
+    )?;
+    Ok(())
+}
+
 /// Starts queued solves, highest priority first, until every slot is busy.
 /// Called when a solve is queued and whenever a run ends.
 fn kick(queue: &Arc<Queue>, db_path: &Path) {

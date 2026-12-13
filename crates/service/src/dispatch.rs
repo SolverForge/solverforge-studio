@@ -81,6 +81,7 @@ impl Service {
             .map_err(|e| ServiceError::new("storage", e.to_string()))?;
         let artifacts = ArtifactStore::open(data_dir.join("artifacts"))
             .map_err(|e| ServiceError::new("storage", e.to_string()))?;
+        crate::workbench::interrupt_orphans(&conn)?;
         Ok(Self {
             conn,
             artifacts,
