@@ -274,7 +274,13 @@ studio_surface = "Changes card on run pages"
 native_route = "crates/service command workbench.changes"
 agent_route = "MCP tool solverforge_workbench_changes, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_replan_applies_the_models_own_changes_and_records_each_in_words", "test_workbench.py::test_a_run_knows_the_solve_before_it_and_a_dataset_its_lineage"]
-evidence = "pending"
+[tool.evidence]
+slice = "S06"
+revision = "1ff07462236295dfd3be26c09c70cbc1d2305297"
+native = ["crates/service/tests/insight.rs::a_replan_reports_what_stayed_moved_opened_or_was_added", "crates/service/tests/datasets.rs::a_replan_applies_the_models_own_changes_and_records_each_in_words", "crates/service/tests/datasets.rs::a_run_knows_the_solve_before_it_and_a_dataset_its_lineage"]
+desktop = "apps/studio/qml/PlanInspector.qml Changes tab; verified in Lumen: Turin two-day replan frozen before 2027-02-02T00:00 kept all 119 Monday visits on the same technician and times (pinned) and listed the 39 Tuesday reassignments"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_edits"
@@ -289,7 +295,13 @@ studio_surface = "Replan dialog edit catalogue"
 native_route = "crates/service command workbench.edits"
 agent_route = "MCP tool solverforge_workbench_edits, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_a_replan_applies_the_models_own_changes_and_records_each_in_words", "test_workbench.py::test_replanning_starts_from_a_solved_run"]
-evidence = "pending"
+[tool.evidence]
+slice = "S06"
+revision = "1ff07462236295dfd3be26c09c70cbc1d2305297"
+native = ["crates/service/tests/datasets.rs::a_replan_applies_the_models_own_changes_and_records_each_in_words", "crates/service/tests/datasets.rs::replanning_starts_from_a_solved_run"]
+desktop = "apps/studio/qml/PlanInspector.qml Replan tab (model edit catalogue with plan-read options, Create replan; Ctrl+Shift+R); verified in Lumen on field service routing"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_dataset_patch"
@@ -598,7 +610,13 @@ studio_surface = "Fill panel ranked options with rule deltas"
 native_route = "crates/service command workbench.fill"
 agent_route = "MCP tool solverforge_workbench_fill, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_fill_ranks_each_open_shift_and_applying_one_makes_a_child_dataset", "test_workbench.py::test_fill_reads_a_runs_plan"]
-evidence = "pending"
+[tool.evidence]
+slice = "S06"
+revision = "1ff07462236295dfd3be26c09c70cbc1d2305297"
+native = ["crates/service/tests/insight.rs::fill_ranks_each_open_shift_and_applying_one_makes_a_child_dataset", "crates/service/tests/insight.rs::fill_reads_a_runs_plan", "crates/service/tests/insight.rs::placements_require_one_source_and_reject_changed_data"]
+desktop = "apps/studio/qml/PlanInspector.qml Fill tab (ranked options, score and per-constraint delta); verified in Lumen on employee scheduling open shifts"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_fill_apply"
@@ -613,7 +631,13 @@ studio_surface = "Fill apply to child dataset"
 native_route = "crates/service command workbench.fill_apply"
 agent_route = "MCP tool solverforge_workbench_fill_apply, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_fill_ranks_each_open_shift_and_applying_one_makes_a_child_dataset", "test_workbench.py::test_fill_reads_a_runs_plan"]
-evidence = "pending"
+[tool.evidence]
+slice = "S06"
+revision = "1ff07462236295dfd3be26c09c70cbc1d2305297"
+native = ["crates/service/tests/insight.rs::fill_ranks_each_open_shift_and_applying_one_makes_a_child_dataset", "crates/service/tests/insight.rs::placements_require_one_source_and_reject_changed_data"]
+desktop = "apps/studio/qml/PlanInspector.qml Apply to copy; verified in Lumen: child dataset \"eda at priority 3 (filled)\" with its parent lineage"
+agent = "pending: S07"
+open = []
 
 [[tool]]
 key = "solverforge_workbench_experiment_create"
