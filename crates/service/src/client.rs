@@ -150,14 +150,56 @@ pub fn request(data: &Path, op: &str, project: Option<&str>, args: Value) -> io:
     )
 }
 
+/// How long a reply may take. The timeout only tells a dead service from a
+/// busy one, so commands that read large files, run the engine or copy a
+/// database get the time that work takes; everything else answers at once.
+fn reply_timeout(op: &str) -> Duration {
+    const SLOW: [&str; 10] = [
+        "workbench.import",
+        "workbench.import_preview",
+        "workbench.dataset_create",
+        "workbench.dataset_check",
+        "workbench.dataset_patch",
+        "workbench.evaluate",
+        "workbench.compare",
+        "workbench.export",
+        "workbench.model_register",
+        "workbench.profile_import",
+    ];
+    if SLOW.contains(&op) {
+        Duration::from_secs(30 * 60)
+    } else {
+        Duration::from_secs(5)
+    }
+}
+
 pub fn call(socket: &Path, command: &Value) -> io::Result<Value> {
     let mut stream = crate::ipc::connect(socket)?;
     if !crate::ipc::peer_is_owner(&stream)? {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    crate::ipc::set_timeouts(&stream, Duration::from_secs(5))?;
+    crate::ipc::set_timeouts(
+        &stream,
+        reply_timeout(command["op"].as_str().unwrap_or_default()),
+    )?;
     writeln!(stream, "{command}")?;
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line)?;
     serde_json::from_str(&line).map_err(io::Error::other)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reply_timeout;
+    use std::time::Duration;
+
+    #[test]
+    fn work_that_reads_or_copies_data_gets_the_time_it_takes() {
+        assert_eq!(reply_timeout("workbench.import"), Duration::from_secs(1800));
+        assert_eq!(
+            reply_timeout("workbench.dataset_create"),
+            Duration::from_secs(1800)
+        );
+        assert_eq!(reply_timeout("workbench.status"), Duration::from_secs(5));
+    }
 }
