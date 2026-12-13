@@ -513,7 +513,7 @@ Item {
                         Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: disclosure.implicitHeight + Theme.space(6)
-                            visible: !!view.roads?.travels && !view.roads.cached && !view.roads.allowed
+                            visible: !!view.roads?.travels && !view.roads.allowed && (!view.roads.cached || !!view.roads.source?.modes)
                             color: Theme.surface
                             border.color: Theme.amber
                             ColumnLayout {
@@ -526,11 +526,16 @@ Item {
                                     Layout.fillWidth: true
                                     wrapMode: Text.WrapAnywhere
                                     elide: Text.ElideNone
-                                    text: view.roads?.source?.kind === "demo"
-                                          ? qsTr("Download %1 MB from %2\nArea %3\nsha256 %4")
-                                            .arg(((view.roads.source.bytes ?? 0) / 1e6).toFixed(1)).arg(view.roads.source.url)
-                                            .arg((view.roads.source.bbox ?? []).join(", ")).arg(view.roads.source.sha256)
-                                          : qsTr("Fetch %1 from %2").arg(view.roads?.source?.area ?? "").arg(view.roads?.source?.url ?? "")
+                                    text: [view.roads?.cached ? ""
+                                           : view.roads?.source?.kind === "demo"
+                                           ? qsTr("Download %1 MB from %2\nArea %3\nsha256 %4")
+                                             .arg(((view.roads.source.bytes ?? 0) / 1e6).toFixed(1)).arg(view.roads.source.url)
+                                             .arg((view.roads.source.bbox ?? []).join(", ")).arg(view.roads.source.sha256)
+                                           : qsTr("Fetch %1 from %2").arg(view.roads?.source?.area ?? "").arg(view.roads?.source?.url ?? ""),
+                                           view.roads?.source?.modes
+                                           ? qsTr("Fetch %1 roads around the dataset's places from %2")
+                                             .arg(view.roads.source.modes.travel.join(", ")).arg(view.roads.source.modes.url)
+                                           : ""].filter(line => line !== "").join("\n")
                                 }
                                 Meta { text: view.roads?.attribution ?? "" }
                                 StudioButton {
