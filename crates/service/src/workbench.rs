@@ -1602,7 +1602,14 @@ impl Service {
                 artifacts: &self.artifacts,
             };
             run_now(&store, &run_id, &self.queue);
-            return Ok(json!({"ok": true, "run": run_view(self, &run_id, false, 3)?}));
+            let run = run_view(self, &run_id, false, 3)?;
+            // Commit the failed evaluation and its receipt, but report the refusal to the caller.
+            if let Some(code) = run["error"]["code"].as_str() {
+                return Ok(
+                    json!({"ok":false,"code":code,"error":run["error"]["message"],"run":run}),
+                );
+            }
+            return Ok(json!({"ok": true, "run": run}));
         }
         // Workers use their own connections, so queued solves start once
         // this command's transaction commits (`workbench_committed`).
