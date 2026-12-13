@@ -99,7 +99,7 @@ Item {
         call("runs", "workbench.runs", {model: id})
     }
     function openDataset(id: string) {
-        if (datasetId !== id) freeze.clear()
+        if (datasetId !== id) { freeze.clear(); resetLimits() }
         datasetId = id
         roads = null
         if (id !== "")
@@ -168,12 +168,31 @@ Item {
             view.navigate("models")
         }
     }
+    function resetLimits() {
+        limit.clear()
+        idleLimit.clear()
+        priority.value = 5
+        profileChoice.currentIndex = 0
+    }
     function start(solving: bool) {
         notice = ""
         const args = {dataset: datasetId}
         if (freeze.visible && freeze.text.trim()) {
             const until = freeze.text.trim().replace(/^[0-9]{4}-[0-9]{2}-[0-9]{2}[tT ]([0-9]{2}):?([0-9]{2})$/, (all, hour, minute) => all.slice(0, 10) + "T" + hour + ":" + minute)
             args.overrides = {solve: {freeze_before: until}}
+        }
+        if (solving) {
+            if ((limit.text && !limit.acceptableInput) || (idleLimit.text && !idleLimit.acceptableInput)) {
+                notice = qsTr("Enter positive whole seconds or leave the limit blank.")
+                return
+            }
+            const solve = args.overrides?.solve ?? {}
+            if (limit.text) solve.seconds = Number(limit.text)
+            if (idleLimit.text) solve.unimproved_seconds = Number(idleLimit.text)
+            args.overrides = {solve: solve}
+            args.priority = priority.value
+            if (profileChoice.currentIndex > 0)
+                args.profile = card.profiles[profileChoice.currentIndex - 1].id
         }
         call("started", solving ? "workbench.solve" : "workbench.evaluate", args)
     }
@@ -237,6 +256,8 @@ Item {
                 }
                 break
             case "started":
+                if (reply.run.dataset !== view.datasetId) return
+                if (reply.run.kind === "solve") view.resetLimits()
                 view.openRun(reply.run.id)
                 view.refresh()
                 break
@@ -723,6 +744,38 @@ Item {
                                     onClicked: view.call("roads", "workbench.roads_allow", {dataset: view.datasetId})
                                 }
                             }
+                        }
+                        Meta { visible: !!view.datasetId; text: qsTr("Next solve only · blank limits use the profile") }
+                        ComboBox {
+                            id: profileChoice
+                            Layout.fillWidth: true
+                            visible: !!view.datasetId
+                            Accessible.name: qsTr("Run profile")
+                            model: [qsTr("Model default · %1").arg(view.card?.profiles?.find(p => p.id === view.card.default_profile)?.name ?? "Standard")].concat((view.card?.profiles ?? []).map(p => p.name))
+                        }
+                        RowLayout {
+                            visible: !!view.datasetId
+                            TextField {
+                                id: limit
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                Accessible.name: placeholderText
+                                placeholderText: qsTr("Time limit (s)")
+                                validator: IntValidator { bottom: 1; locale: "C" }
+                            }
+                            TextField {
+                                id: idleLimit
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                Accessible.name: placeholderText
+                                placeholderText: qsTr("No improvement (s)")
+                                validator: IntValidator { bottom: 1; locale: "C" }
+                            }
+                        }
+                        RowLayout {
+                            visible: !!view.datasetId
+                            Caption { Layout.fillWidth: true; text: qsTr("Queue priority · 10 first") }
+                            SpinBox { id: priority; from: 0; to: 10; value: 5; Accessible.name: qsTr("Queue priority") }
                         }
                         TextField {
                             id: freeze

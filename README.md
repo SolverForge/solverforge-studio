@@ -57,9 +57,12 @@ Press Ctrl+P (⌘P on macOS) anywhere to search everything: models, datasets,
 constraints, runs and commands. The search forgives missing letters, so "rst
 btwn" finds "Rest between shifts".
 
-Everything you can change lives in Settings (Ctrl+,): the interface font and
-density, every keyboard shortcut, how many solves run at once and for how
-long, whether Studio may download road maps, where your data sits and how
+Choose a profile, time limits and priority for the next solve beside the dataset.
+Use Profiles to change the default for one model.
+
+Settings (Ctrl+,) covers the interface font and
+density, every keyboard shortcut, whether Studio may download road maps,
+where your data sits and how
 much room it takes. Each setting shows whether you changed it and resets on
 its own.
 

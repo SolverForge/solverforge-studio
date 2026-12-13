@@ -176,7 +176,6 @@ ApplicationWindow {
                 Object.assign(setting("appearance", qsTr("Settings"), "settings"), {group: qsTr("Go to"), detail: root.keyLabel("settings.open")}),
                 setting("appearance", qsTr("Appearance"), "palette"),
                 Object.assign(setting("keyboard", qsTr("Keyboard shortcuts"), "keyboard"), {detail: root.keyLabel("settings.keyboard")}),
-                setting("solving", qsTr("Solving"), "cpu"),
                 setting("network", qsTr("Network"), "globe"),
                 setting("data", qsTr("Data"), "hard-drive"),
                 setting("connections", qsTr("Connections"), "plug"),

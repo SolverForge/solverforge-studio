@@ -1,88 +1,25 @@
-//! The user's preferences the service applies (PLAN §8 Settings): how many
-//! solves run at once, the solve limits every model starts from, and what
-//! the network may be used for. Each key has a default; a stored value wins
-//! and a reset removes it, so every answer says where its value came from.
+//! Network preferences, permissions and local cache management.
 
 use crate::dispatch::{Service, ServiceError, now};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 use std::path::Path;
 
-enum Kind {
-    /// A whole number from `min` to `max`.
-    Count {
-        min: u64,
-        max: u64,
-    },
-    Flag,
-}
-
 struct Preference {
     key: &'static str,
-    kind: Kind,
-    /// The default: a count, or 0/1 for a flag.
-    default: u64,
+    default: bool,
 }
 
-const PREFERENCES: [Preference; 5] = [
-    // 0 is upstream's automatic policy: a quarter of the logical CPUs.
-    Preference {
-        key: "solving.parallel_solves",
-        kind: Kind::Count { min: 0, max: 256 },
-        default: 0,
-    },
-    Preference {
-        key: "solving.seconds",
-        kind: Kind::Count {
-            min: 1,
-            max: 86_400,
-        },
-        default: 60,
-    },
-    Preference {
-        key: "solving.unimproved_seconds",
-        kind: Kind::Count {
-            min: 0,
-            max: 86_400,
-        },
-        default: 20,
-    },
-    // Offline: no road network is downloaded; cached ones still measure.
+const PREFERENCES: [Preference; 2] = [
     Preference {
         key: "network.offline",
-        kind: Kind::Flag,
-        default: 0,
+        default: false,
     },
-    // OpenStreetMap's Overpass service may be asked for roads.
     Preference {
         key: "network.openstreetmap",
-        kind: Kind::Flag,
-        default: 1,
+        default: true,
     },
 ];
-
-impl Preference {
-    fn default_value(&self) -> Value {
-        match self.kind {
-            Kind::Count { .. } => json!(self.default),
-            Kind::Flag => json!(self.default == 1),
-        }
-    }
-
-    fn accepts(&self, value: &Value) -> bool {
-        match self.kind {
-            Kind::Count { min, max } => value.as_u64().is_some_and(|n| (min..=max).contains(&n)),
-            Kind::Flag => value.is_boolean(),
-        }
-    }
-
-    fn expected(&self) -> String {
-        match self.kind {
-            Kind::Count { min, max } => format!("a whole number from {min} to {max}"),
-            Kind::Flag => "true or false".to_string(),
-        }
-    }
-}
 
 fn find(key: &str) -> Result<&'static Preference, ServiceError> {
     PREFERENCES
@@ -124,25 +61,8 @@ impl Service {
             .optional()?;
         Ok(stored
             .and_then(|v| serde_json::from_str(&v).ok())
-            .filter(|v| preference.accepts(v))
-            .unwrap_or_else(|| preference.default_value()))
-    }
-
-    /// Applies the preferences the service holds in memory: the queue's
-    /// parallel solves.
-    pub(crate) fn apply_preferences(&self) -> Result<(), ServiceError> {
-        let parallel = self.preference("solving.parallel_solves")?;
-        self.queue
-            .set_parallel(parallel.as_u64().unwrap_or_default() as usize);
-        Ok(())
-    }
-
-    /// The solve limits every model starts from, the user's where set.
-    pub(crate) fn solve_defaults(&self) -> Result<Value, ServiceError> {
-        Ok(json!({"solve": {
-            "seconds": self.preference("solving.seconds")?,
-            "unimproved_seconds": self.preference("solving.unimproved_seconds")?,
-        }}))
+            .filter(Value::is_boolean)
+            .unwrap_or_else(|| json!(preference.default)))
     }
 
     /// Whether a road download the user allowed may happen now: offline
@@ -173,9 +93,9 @@ impl Service {
             values.push(json!({
                 "key": preference.key,
                 "value": self.preference(preference.key)?,
-                "default": preference.default_value(),
+                "default": json!(preference.default),
                 "source": if stored { "user" } else { "default" },
-                "expected": preference.expected(),
+                "expected": "true or false",
             }));
         }
         let mut grants = self.conn.prepare(
@@ -230,13 +150,13 @@ impl Service {
                 let key = args["key"].as_str().unwrap_or_default();
                 let preference = find(key)?;
                 let value = &args["value"];
-                if !preference.accepts(value) {
+                if !value.is_boolean() {
                     return Err(ServiceError::new(
                         "invalid_setting",
-                        format!("{key} takes {}", preference.expected()),
+                        format!("{key} takes true or false"),
                     ));
                 }
-                if *value == preference.default_value() {
+                if *value == json!(preference.default) {
                     self.conn
                         .execute("DELETE FROM preferences WHERE key=?1", params![key])?;
                 } else {
@@ -247,10 +167,9 @@ impl Service {
                         params![key, value.to_string(), now()],
                     )?;
                 }
-                self.apply_preferences()?;
                 self.preferences_view()
             }
-            // One key, one section ("solving"), or everything.
+            // One key, one section ("network"), or everything.
             "settings.reset" => {
                 match (args["key"].as_str(), args["section"].as_str()) {
                     (Some(key), _) => {
@@ -275,7 +194,6 @@ impl Service {
                         self.conn.execute("DELETE FROM preferences", [])?;
                     }
                 }
-                self.apply_preferences()?;
                 self.preferences_view()
             }
             "settings.road_revoke" => {

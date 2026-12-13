@@ -948,9 +948,6 @@ fn a_solve_orphaned_by_a_dead_service_fails_as_interrupted() {
     f.wait_finished(&next, Duration::from_secs(60));
 }
 
-/// Settings the service applies (PLAN §8): solve limits every model starts
-/// from, parallel solves kept across a reopen, and network settings that
-/// refuse road downloads the user had allowed, until they change again.
 #[test]
 fn settings_change_solves_parallel_slots_and_road_downloads() {
     let mut f = fixture("settings");
@@ -962,58 +959,32 @@ fn settings_change_solves_parallel_slots_and_road_downloads() {
             .cloned()
             .unwrap_or_else(|| panic!("no {key} in {view}"))
     };
-    assert_eq!(value(&start, "solving.seconds")["value"], 60);
-    assert_eq!(value(&start, "solving.seconds")["source"], "default");
-    assert_eq!(value(&start, "network.openstreetmap")["value"], true);
-
-    let refused = f.service.dispatch(&cmd(
-        "bad",
-        "settings.set",
-        json!({"key": "solving.seconds", "value": 0}),
-    ));
-    assert_eq!(code(&refused), "invalid_setting");
-    let unknown = f.service.dispatch(&cmd(
-        "unk",
-        "settings.set",
-        json!({"key": "solving.nope", "value": 1}),
-    ));
-    assert_eq!(code(&unknown), "unknown_setting");
-
-    // A user solve limit replaces the model's own, so the Standard profile
-    // solves with it; a saved profile's own limit still wins.
-    let changed = f.call(
-        "s1",
-        "settings.set",
-        json!({"key": "solving.seconds", "value": 5}),
-    );
-    assert_eq!(value(&changed, "solving.seconds")["source"], "user");
+    assert_eq!(value(&start, "network.offline")["source"], "default");
+    for key in [
+        "solving.seconds",
+        "solving.unimproved_seconds",
+        "solving.parallel_solves",
+    ] {
+        let refused = f
+            .service
+            .dispatch(&cmd(key, "settings.set", json!({"key":key,"value":5})));
+        assert_eq!(code(&refused), "unknown_setting");
+    }
     let dataset = f.first_demo_dataset("employee-scheduling");
-    let effective = f.call("eff", "workbench.settings", json!({"dataset": dataset}));
-    assert_eq!(effective["settings"]["solve"]["seconds"], 5, "{effective}");
-    assert_eq!(effective["profile_name"], "Standard", "{effective}");
-    f.call(
-        "p",
-        "workbench.profile_save",
-        json!({"model": "employee-scheduling", "name": "Quick", "settings": {"solve": {"seconds": 2}}}),
+    let run = f.call(
+        "one",
+        "workbench.solve",
+        json!({"dataset": dataset,
+        "overrides":{"solve":{"seconds":2,"unimproved_seconds":1}}, "priority":7}),
     );
-    let own = f.call(
-        "eff2",
-        "workbench.settings",
-        json!({"dataset": dataset, "profile": "Quick"}),
-    );
-    assert_eq!(own["settings"]["solve"]["seconds"], 2, "{own}");
-
-    // Parallel solves apply at once and survive a reopen.
-    f.call(
-        "s2",
-        "settings.set",
-        json!({"key": "solving.parallel_solves", "value": 3}),
-    );
-    let status = f.call("st", "workbench.status", json!({}));
-    assert_eq!(status["status"]["parallel_solves"], 3);
-    f.service = Service::open(&f.dir).unwrap();
-    let status = f.call("st2", "workbench.status", json!({}));
-    assert_eq!(status["status"]["parallel_solves"], 3);
+    assert_eq!(run["run"]["priority"], 7);
+    let finished = f.wait_finished(run["run"]["id"].as_str().unwrap(), Duration::from_secs(60));
+    assert_eq!(finished["status"], "completed", "{finished}");
+    assert_eq!(finished["config"]["solve"]["seconds"], 2);
+    assert_eq!(finished["config"]["solve"]["unimproved_seconds"], 1);
+    let next = f.call("next", "workbench.settings", json!({"dataset":dataset}));
+    assert_eq!(next["settings"]["solve"]["seconds"], 60);
+    assert_eq!(next["settings"]["solve"]["unimproved_seconds"], 20);
 
     // An allowed road download is refused offline, and its grant is listed
     // and revocable.
@@ -1041,12 +1012,8 @@ fn settings_change_solves_parallel_slots_and_road_downloads() {
     assert_eq!(revoked["road_grants"].as_array().map(Vec::len), Some(0));
 
     // Reset a section, then everything.
-    let solving = f.call("rs", "settings.reset", json!({"section": "solving"}));
-    assert_eq!(value(&solving, "solving.seconds")["source"], "default");
-    assert_eq!(
-        value(&solving, "solving.parallel_solves")["source"],
-        "default"
-    );
+    let network = f.call("rs", "settings.reset", json!({"section":"network"}));
+    assert_eq!(value(&network, "network.offline")["source"], "default");
     let all = f.call("ra2", "settings.reset", json!({}));
     assert!(
         all["values"]

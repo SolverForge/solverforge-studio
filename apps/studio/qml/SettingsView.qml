@@ -8,8 +8,7 @@ import ai.solverforge.studio
 // Settings (PLAN §8): every preference in one place, searchable with the
 // palette's matcher. Each value says where it came from and resets on its
 // own, by section or all at once; changes apply at once. The desktop keeps
-// its own (appearance, keys); the service keeps what it applies (solving,
-// network, data).
+// its own (appearance, keys); the service keeps network preferences.
 Item {
     id: settings
 
@@ -22,8 +21,6 @@ Item {
     property var service: null
     property var status: null
     property var actions: []
-    property var models: []
-    property var profiles: ({})
     property var about: JSON.parse(app.about())
     property var problems: ({})
     property string notice: ""
@@ -35,7 +32,6 @@ Item {
     readonly property var sections: [
         {key: "appearance", title: qsTr("Appearance"), icon: "palette"},
         {key: "keyboard", title: qsTr("Keyboard"), icon: "keyboard"},
-        {key: "solving", title: qsTr("Solving"), icon: "cpu"},
         {key: "network", title: qsTr("Network"), icon: "globe"},
         {key: "data", title: qsTr("Data"), icon: "hard-drive"},
         {key: "connections", title: qsTr("Connections"), icon: "plug"},
@@ -50,9 +46,6 @@ Item {
             row("density", "appearance", qsTr("Density"), qsTr("compact comfortable spacing")),
             row("reduce_motion", "appearance", qsTr("Reduce motion"), qsTr("animation transitions")),
             row("rail_collapsed", "appearance", qsTr("Collapsed sidebar"), qsTr("rail icons")),
-            row("solving.parallel_solves", "solving", qsTr("Parallel solves"), qsTr("cpu processors queue")),
-            row("solving.seconds", "solving", qsTr("Time limit"), qsTr("seconds termination")),
-            row("solving.unimproved_seconds", "solving", qsTr("Stop when nothing improves"), qsTr("unimproved seconds termination")),
             row("network.offline", "network", qsTr("Offline"), qsTr("download internet")),
             row("network.openstreetmap", "network", qsTr("OpenStreetMap roads"), qsTr("overpass map download")),
             row("road_grants", "network", qsTr("Allowed road downloads"), qsTr("permission revoke grant")),
@@ -66,8 +59,6 @@ Item {
         ]
         for (const a of settings.actions)
             all.push(row("key:" + a.id, "keyboard", a.title, a.group + " " + a.sequences.join(" ")))
-        for (const m of settings.models)
-            all.push(row("profile:" + m.id, "solving", qsTr("Default profile · %1").arg(m.name), qsTr("profile model")))
         return all
     }
     readonly property var matched: {
@@ -93,7 +84,6 @@ Item {
         actions = JSON.parse(app.keyActions())
         call("get", "settings.get", {})
         call("status", "workbench.status", {})
-        call("models", "workbench.models", {})
     }
     function call(tag: string, op: string, args: var) {
         app.workbench("settings:" + tag, op, JSON.stringify(args))
@@ -133,9 +123,6 @@ Item {
         problems = ({})
         actions = JSON.parse(app.keyActions())
         call("set", "settings.reset", {})
-        for (const m of models)
-            if (profiles[m.id]?.some(p => p.is_default && !p.read_only))
-                call("set", "workbench.profile_default", {model: m.id, profile: m.id + "-standard"})
         notice = problem
         confirmingReset = false
     }
@@ -160,18 +147,9 @@ Item {
                     settings.service = reply
                 if (tag === "settings:set") {
                     settings.call("get", "settings.get", {})
-                    settings.call("models", "workbench.models", {})
                 }
             } else if (tag === "settings:status") {
                 settings.status = reply.status
-            } else if (tag === "settings:models") {
-                settings.models = reply.models ?? []
-                for (const m of settings.models)
-                    settings.call("model:" + m.id, "workbench.model", {model: m.id})
-            } else if (tag.startsWith("settings:model:")) {
-                const next = Object.assign({}, settings.profiles)
-                next[reply.model.id] = reply.model.profiles ?? []
-                settings.profiles = next
             }
         }
     }
@@ -498,98 +476,6 @@ Item {
                                 text: qsTr("Cancel")
                                 visible: settings.recording === keyRow.modelData.id
                                 onClicked: settings.recording = ""
-                            }
-                        }
-                    }
-
-                    // Solving ----------------------------------------------
-                    SectionTitle {
-                        detail: qsTr("Limits every model starts from; a profile's own limits still win.")
-                        section: "solving"
-                        onReset: settings.call("set", "settings.reset", {section: "solving"})
-                    }
-
-                    SettingRow {
-                        detail: settings.value("solving.parallel_solves")?.value === 0
-                                ? qsTr("Automatic uses a quarter of this computer's processors: %1 at once here.")
-                                  .arg(settings.service?.parallel_solves ?? "…")
-                                : qsTr("Solves beyond this wait in the queue by priority.")
-                        source: settings.value("solving.parallel_solves")?.source ?? ""
-                        title: qsTr("Parallel solves")
-                        visible: settings.sectionShown("solving") && settings.shows("solving.parallel_solves")
-                        onReset: settings.call("set", "settings.reset", {key: "solving.parallel_solves"})
-
-                        SpinBox {
-                            Accessible.name: qsTr("Parallel solves")
-                            editable: true
-                            from: 0
-                            textFromValue: (v, locale) => v === 0 ? qsTr("Automatic") : Number(v).toLocaleString(locale, "f", 0)
-                            valueFromText: (text, locale) => text === qsTr("Automatic") ? 0 : Number.fromLocaleString(locale, text)
-                            to: 256
-                            value: settings.value("solving.parallel_solves")?.value ?? 0
-                            onValueModified: settings.change("solving.parallel_solves", value)
-                        }
-                    }
-
-                    SettingRow {
-                        detail: qsTr("How long a solve may run, in seconds.")
-                        source: settings.value("solving.seconds")?.source ?? ""
-                        title: qsTr("Time limit")
-                        visible: settings.sectionShown("solving") && settings.shows("solving.seconds")
-                        onReset: settings.call("set", "settings.reset", {key: "solving.seconds"})
-
-                        SpinBox {
-                            Accessible.name: qsTr("Time limit in seconds")
-                            editable: true
-                            from: 1
-                            to: 86400
-                            value: settings.value("solving.seconds")?.value ?? 60
-                            onValueModified: settings.change("solving.seconds", value)
-                        }
-                    }
-
-                    SettingRow {
-                        detail: qsTr("A solve stops once its best score has not improved for this many seconds; 0 never stops early.")
-                        source: settings.value("solving.unimproved_seconds")?.source ?? ""
-                        title: qsTr("Stop when nothing improves")
-                        visible: settings.sectionShown("solving") && settings.shows("solving.unimproved_seconds")
-                        onReset: settings.call("set", "settings.reset", {key: "solving.unimproved_seconds"})
-
-                        SpinBox {
-                            Accessible.name: qsTr("Seconds without improvement")
-                            editable: true
-                            from: 0
-                            to: 86400
-                            value: settings.value("solving.unimproved_seconds")?.value ?? 20
-                            onValueModified: settings.change("solving.unimproved_seconds", value)
-                        }
-                    }
-
-                    Repeater {
-                        model: settings.models
-
-                        delegate: SettingRow {
-                            id: profileRow
-
-                            required property var modelData
-                            readonly property var choices: settings.profiles[modelData.id] ?? []
-                            readonly property var chosen: choices.find(p => p.is_default) ?? choices.find(p => p.read_only)
-
-                            detail: qsTr("The profile a solve of this model uses when none is named.")
-                            source: chosen && !chosen.read_only ? "user" : "default"
-                            title: qsTr("Default profile · %1").arg(modelData.name)
-                            visible: settings.sectionShown("solving") && settings.shows("profile:" + modelData.id)
-                            onReset: settings.call("set", "workbench.profile_default",
-                                                   {model: modelData.id, profile: modelData.id + "-standard"})
-
-                            ComboBox {
-                                Accessible.name: qsTr("Default profile for %1").arg(profileRow.modelData.name)
-                                Layout.preferredWidth: 220
-                                currentIndex: profileRow.choices.indexOf(profileRow.chosen)
-                                model: profileRow.choices.map(p => p.name)
-                                onActivated: index => settings.call("set", "workbench.profile_default",
-                                                                    {model: profileRow.modelData.id,
-                                                                     profile: profileRow.choices[index].id})
                             }
                         }
                     }

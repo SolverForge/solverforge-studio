@@ -85,7 +85,7 @@ impl Service {
             .map_err(|e| ServiceError::new("storage", e.to_string()))?;
         crate::workbench::interrupt_orphans(&conn)?;
         crate::workbench::interrupt_builds(&conn)?;
-        let service = Self {
+        Ok(Self {
             conn,
             artifacts,
             graphs: std::collections::HashMap::new(),
@@ -93,9 +93,7 @@ impl Service {
             queue: crate::workbench::Queue::new(0),
             wb_kick: None,
             wb_builds: Vec::new(),
-        };
-        service.apply_preferences()?;
-        Ok(service)
+        })
     }
 
     /// How many Workbench solves run at once; 0 is upstream's automatic

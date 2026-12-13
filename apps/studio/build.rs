@@ -75,7 +75,6 @@ fn main() {
         "assets/icons/hard-drive.svg",
         "assets/icons/plug.svg",
         "assets/icons/info.svg",
-        "assets/icons/cpu.svg",
     ])
     .build();
     println!("cargo::rerun-if-changed=cpp/native.h");
