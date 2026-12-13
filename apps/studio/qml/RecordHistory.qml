@@ -65,8 +65,11 @@ ColumnLayout {
         Layout.fillHeight: true
         clip: true
         spacing: Theme.space(2)
-        model: view.artifacts ? view.records : view.records.filter(r =>
-            [r.name, r.model, r.id].join(" ").toLowerCase().includes(filter.text.trim().toLowerCase()))
+        model: {
+            if (view.artifacts || !filter.text.trim()) return view.records
+            const items = view.records.map(r => ({title:r.name, group:r.model, detail:r.id, record:r}))
+            return JSON.parse(view.app.search(filter.text, JSON.stringify(items))).map(hit => hit.item.record)
+        }
         ScrollBar.vertical: ScrollBar {}
         delegate: RowLayout {
             id: row
