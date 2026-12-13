@@ -14,7 +14,13 @@ pub struct Action {
     pub defaults: &'static [&'static str],
 }
 
-pub const ACTIONS: [Action; 14] = [
+pub const ACTIONS: [Action; 15] = [
+    Action {
+        id: "sessions.open",
+        title: "Search Studio sessions",
+        group: "Everywhere",
+        defaults: &["Ctrl+J"],
+    },
     Action {
         id: "palette.open",
         title: "Open the command palette",

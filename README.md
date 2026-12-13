@@ -125,8 +125,15 @@ flags that row.
 
 Projects lists the folders you’ve added. Open as many as you like; each keeps
 its formulation, revision history and conversations while you work in another.
-The lower sidebar lists only [Hermes](https://hermes-agent.nousresearch.com)
-conversations started in Studio, newest first. Search by title or filter by project.
+Switch projects at the top of the sidebar. The three most recent Studio chats
+stay within reach. Open **Sessions** (`Ctrl+J`) to search all your Studio
+conversations, pin a favorite or filter by project. Other [Hermes](https://hermes-agent.nousresearch.com)
+conversations stay out of the list.
+
+Choose **HUD** to keep chatting while you work. Drag the title to move the chat
+or the bottom-right corner to resize it. **Minimize** leaves a status pill you
+can click to restore the chat. **Full chat** expands the same conversation.
+
 **New session** uses the filtered project. With **All projects** or **No project**
 selected, it starts a conversation without a project. Turn on automatic resume in
 **Settings → Connections** for each project where you want it. When Hermes asks

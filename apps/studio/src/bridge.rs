@@ -67,6 +67,10 @@ pub mod qobject {
         #[cxx_name = "collapseRail"]
         fn collapse_rail(self: Pin<&mut Self>, collapsed: bool);
 
+        #[qinvokable]
+        #[cxx_name = "pinSession"]
+        fn pin_session(self: Pin<&mut Self>, binding: &QString, pinned: bool);
+
         /// Swap states directly instead of animating them; remembered per user.
         #[qinvokable]
         #[cxx_name = "chooseReduceMotion"]
@@ -252,6 +256,12 @@ impl qobject::AppController {
                 .set_project_status(QString::from(message.as_str()));
         }
         self.show_settings();
+    }
+
+    pub fn pin_session(self: Pin<&mut Self>, binding: &QString, pinned: bool) {
+        if !binding.is_empty() {
+            self.remember(&format!("pin:{binding}"), pinned.into());
+        }
     }
 
     pub fn collapse_rail(self: Pin<&mut Self>, collapsed: bool) {

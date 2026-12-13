@@ -11,6 +11,7 @@ fn main() {
             .qml_file(QmlFile::from("qml/Theme.qml").singleton(true))
             .qml_files([
                 "qml/Main.qml",
+                "qml/ChatSurface.qml",
                 "qml/RecordHistory.qml",
                 "qml/DispatchView.qml",
                 "qml/WorkbenchView.qml",
