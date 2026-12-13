@@ -16,6 +16,41 @@ fn cmd(id: &str, op: &str, project: Option<ProjectId>, args: serde_json::Value) 
 }
 
 #[test]
+fn rename_survives_reopen_without_moving_the_folder() {
+    let dir = std::env::temp_dir().join(format!(
+        "studio-rename-{}",
+        studio_project::RequestId::generate()
+    ));
+    let mut service = Service::open(&dir).unwrap();
+    let open = |id| {
+        cmd(
+            id,
+            "project.open",
+            None,
+            serde_json::json!({"path":dir,"files":{}}),
+        )
+    };
+    let first = service.dispatch(&open("first"));
+    let id = &first["project"]["id"];
+    assert!(id.is_string());
+    let rename = cmd(
+        "rename",
+        "project.rename",
+        None,
+        serde_json::json!({"id":id,"name":" Packing "}),
+    );
+    assert_eq!(service.dispatch(&rename)["ok"], true);
+    drop(service);
+    let mut service = Service::open(&dir).unwrap();
+    let next = service.dispatch(&open("again"));
+    assert_eq!(&next["project"]["id"], id);
+    assert_eq!(next["project"]["name"], "Packing");
+    assert_eq!(next["project"]["path"], serde_json::json!(dir));
+    drop(service);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn handshake_and_unknown_ops() {
     let dir = std::env::temp_dir().join(format!("studio-dispatch-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();

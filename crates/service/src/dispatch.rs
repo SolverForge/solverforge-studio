@@ -266,6 +266,26 @@ impl Service {
             "project.create" => self.project_create(cmd),
             "project.open" => self.open_folder(cmd),
             "project.list" => self.project_list(),
+            "project.rename" if cmd.actor == "ui" => {
+                let id = cmd.args["id"]
+                    .as_str()
+                    .ok_or_else(|| ServiceError::new("invalid_argument", "Project required"))?;
+                let name = cmd.args["name"].as_str().unwrap_or_default().trim();
+                if name.is_empty() || name.chars().any(char::is_control) {
+                    return Err(ServiceError::new(
+                        "invalid_argument",
+                        "Enter a project name",
+                    ));
+                }
+                if self
+                    .conn
+                    .execute("UPDATE projects SET name=?1 WHERE id=?2", [name, id])?
+                    == 0
+                {
+                    return Err(ServiceError::new("not_found", "Unknown project"));
+                }
+                Ok(serde_json::json!({"ok": true, "id": id, "name": name}))
+            }
             op if op.starts_with("workbench.") => self.workbench(cmd),
             op if op.starts_with("settings.") => self.preferences_op(op, &cmd.args),
             "dispatch.inspect" | "preview_move" | "apply" | "discard" | "dispatch.capture" => {
@@ -464,19 +484,21 @@ impl Service {
             .ok_or_else(|| ServiceError::new("invalid_path", "Select a project folder"))?;
         let id = self
             .conn
-            .query_row("SELECT id FROM projects WHERE data_dir=?1", [path], |r| {
-                r.get::<_, String>(0)
-            })
+            .query_row(
+                "SELECT id,name FROM projects WHERE data_dir=?1",
+                [path],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
             .optional()?;
-        let project = match id {
-            Some(id) => ProjectId(id),
+        let (project, name) = match id {
+            Some((id, saved)) => (ProjectId(id), saved),
             None => {
                 let id = ProjectId::generate();
                 self.conn.execute(
                     "INSERT INTO projects(id,name,data_dir,created_at) VALUES (?1,?2,?3,?4)",
                     rusqlite::params![id.as_str(), name, path, now()],
                 )?;
-                id
+                (id, name.to_owned())
             }
         };
         let mut files = std::collections::BTreeMap::new();
