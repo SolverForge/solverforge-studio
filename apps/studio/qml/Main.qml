@@ -1350,7 +1350,7 @@ ApplicationWindow {
                     text: root.chatStatus + " · " + root.chatTitle
                     Accessible.name: qsTr("Restore chat: %1").arg(text)
                     onClicked: root.chatMode = "hud"
-                    background: Rectangle { radius: 20; color: pill.hovered ? Theme.hover : Theme.surface; border.color: Theme.mint }
+                    background: Rectangle { radius: Theme.radius; color: pill.hovered ? Theme.hover : Theme.surface; border.color: Theme.mint }
                     contentItem: Caption { id: label; text: pill.text; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; leftPadding: 12; rightPadding: 12; color: Theme.text }
                 }
             }

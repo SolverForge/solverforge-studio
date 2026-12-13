@@ -17,7 +17,7 @@ Switch {
         border.width: 1
         color: control.checked ? Theme.mint : Theme.raised
         height: 20
-        radius: 10
+        radius: Theme.radius
         width: 36
         x: control.leftPadding
         y: (control.height - height) / 2
@@ -25,7 +25,7 @@ Switch {
         Rectangle {
             color: control.checked ? Theme.mintInk : Theme.muted
             height: 14
-            radius: 7
+            radius: Theme.radius
             width: 14
             x: control.checked ? parent.width - width - 3 : 3
             y: 3
