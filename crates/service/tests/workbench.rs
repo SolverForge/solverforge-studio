@@ -949,7 +949,7 @@ fn a_solve_orphaned_by_a_dead_service_fails_as_interrupted() {
 }
 
 #[test]
-fn settings_change_solves_parallel_slots_and_road_downloads() {
+fn solve_limits_are_one_off_and_network_preferences_persist() {
     let mut f = fixture("settings");
     let start = f.call("g", "settings.get", json!({}));
     let value = |view: &Value, key: &str| -> Value {
