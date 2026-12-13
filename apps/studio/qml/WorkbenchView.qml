@@ -31,7 +31,7 @@ Item {
     /// The right-hand pane when no run is open: the dataset, or "profiles".
     property string pane: ""
     property bool removing
-    readonly property bool live: runs.some(r => r.status === "queued" || r.status === "solving")
+    readonly property bool live: (everyRun ? allRuns : runs).some(r => r.status === "queued" || r.status === "solving")
     /// The list searches: models, a model's datasets and its runs.
     property string modelQuery: ""
     property string datasetQuery: ""
@@ -272,9 +272,11 @@ Item {
     }
 
     Timer {
-        interval: 1000
+        // An external client can enqueue work while this list is idle.
+        readonly property bool activeRun: view.live || view.run?.status === "solving" || view.run?.status === "queued"
+        interval: activeRun ? 1000 : 5000
         repeat: true
-        running: view.visible && (view.live || view.run?.status === "solving" || view.run?.status === "queued")
+        running: view.visible && (activeRun || view.everyRun)
         onTriggered: view.refresh()
     }
 
