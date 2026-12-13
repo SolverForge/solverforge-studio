@@ -108,12 +108,15 @@ ApplicationWindow {
     function sendDraft() {
         if (root.activeChat.backendState !== "ready" || composer.text.trim() === "")
             return
-        root.activeChat.send(composer.text)
+        if (root.activeChat.question !== "")
+            root.activeChat.answer(composer.text.trim())
+        else
+            root.activeChat.send(composer.text)
         composer.clear()
         transcript.following = true
     }
 
-    Conversation { id: idleChat; property string draft: ""; property string owner: "" }
+    Conversation { id: idleChat; property string draft: ""; property string owner: ""; property string folderPath: "" }
     Component {
         id: chatFactory
         Conversation {
@@ -302,7 +305,7 @@ ApplicationWindow {
                                           place("experiments", qsTr("Experiments"), "flask-conical"),
                                           place("artifacts", qsTr("Artifacts"), "archive")])
             for (const session of root.sessions)
-                entries.push({title: (session.name ?? qsTr("No project")) + " · " + Theme.when(session.created_at),
+                entries.push({title: (session.title || session.name || qsTr("No project")) + " · " + Theme.when(session.created_at),
                               group: qsTr("Sessions"), detail: session.path ?? session.session_id,
                               icon: "messages-square", action: {kind: "session", session: session}})
             for (const project of root.projects)
@@ -646,6 +649,68 @@ ApplicationWindow {
                     }
                 }
 
+                // The open conversation: its title, folder and model.
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 56
+                    color: "transparent"
+                    visible: root.section === "chat"
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: Theme.space(6)
+                        anchors.rightMargin: Theme.space(6)
+                        spacing: Theme.space(3)
+
+                        Text {
+                            visible: !renaming.visible
+                            color: Theme.text
+                            elide: Text.ElideRight
+                            Layout.maximumWidth: 520
+                            font.pixelSize: Theme.sizeUi
+                            font.weight: Font.DemiBold
+                            text: root.activeChat.title || qsTr("Untitled conversation")
+                        }
+                        TextField {
+                            id: renaming
+                            visible: false
+                            Layout.preferredWidth: 360
+                            Accessible.name: qsTr("Conversation title")
+                            onAccepted: {
+                                root.activeChat.rename(text)
+                                visible = false
+                            }
+                            Keys.onEscapePressed: visible = false
+                        }
+                        StudioButton {
+                            kind: "quiet"
+                            text: renaming.visible ? qsTr("Cancel") : qsTr("Rename")
+                            enabled: root.activeChat.backendState === "ready"
+                            onClicked: {
+                                renaming.text = root.activeChat.title
+                                renaming.visible = !renaming.visible
+                                if (renaming.visible) renaming.forceActiveFocus()
+                            }
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            elide: Text.ElideMiddle
+                            text: root.activeChat.folderPath || qsTr("No project")
+                        }
+                        Meta {
+                            visible: root.activeChat.model !== ""
+                            text: root.activeChat.model
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.bottom: parent.bottom
+                        color: Theme.separator
+                        height: 1
+                        width: parent.width
+                    }
+                }
+
                 Item {
                     id: contentArea
                     Layout.fillHeight: true
@@ -703,7 +768,7 @@ ApplicationWindow {
                             model: root.sessions.filter(s => {
                                 if (projectFilter.currentIndex === 1 && s.project) return false
                                 if (projectFilter.currentIndex > 1 && s.project !== root.projects[projectFilter.currentIndex - 2]?.id) return false
-                                const text = [s.session_id, s.name, s.path, s.profile, Theme.when(s.created_at)].join(" ").toLowerCase()
+                                const text = [s.title, s.session_id, s.name, s.path, s.profile, Theme.when(s.created_at)].join(" ").toLowerCase()
                                 return text.includes(historySearch.text.trim().toLowerCase())
                             })
                             Caption { visible: history.count === 0; text: root.sessions.length ? qsTr("No matching sessions") : qsTr("Start a session with or without a project.") }
@@ -714,13 +779,13 @@ ApplicationWindow {
                                 width: ListView.view.width
                                 StudioButton {
                                     kind: "secondary"
-                                    text: sessionRow.modelData.name ?? qsTr("No project")
+                                    text: sessionRow.modelData.title || sessionRow.modelData.name || qsTr("No project")
                                     onClicked: root.resumeChat(sessionRow.modelData.project ?? "", sessionRow.modelData.path ?? "", sessionRow.modelData.request_id, false, true)
                                 }
                                 Caption {
                                     Layout.fillWidth: true
                                     elide: Text.ElideMiddle
-                                    text: [sessionRow.modelData.path, sessionRow.modelData.session_id].filter(Boolean).join(" · ")
+                                    text: [sessionRow.modelData.title ? sessionRow.modelData.name : "", sessionRow.modelData.path, sessionRow.modelData.session_id].filter(Boolean).join(" · ")
                                 }
                                 Meta { text: sessionRow.live?.pendingApproval ? qsTr("Approval needed") : sessionRow.live?.busy ? qsTr("Working") : "" }
                                 Meta { text: Theme.when(sessionRow.modelData.created_at) }
@@ -1036,6 +1101,82 @@ ApplicationWindow {
                     }
                 }
 
+                // The agent's open question: pick a choice or answer in words.
+                Rectangle {
+                    id: questionCard
+                    readonly property var asked: root.activeChat.question ? JSON.parse(root.activeChat.question) : null
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.bottomMargin: Theme.space(2)
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Theme.space(6)
+                    Layout.maximumWidth: 960
+                    Layout.preferredHeight: questionColumn.implicitHeight + Theme.space(6)
+                    Layout.rightMargin: Theme.space(6)
+                    Accessible.name: qsTr("Question: %1").arg(asked?.question ?? "")
+                    border.color: Theme.mint
+                    border.width: 1
+                    color: Theme.surface
+                    radius: Theme.radius
+                    visible: !!asked && root.section === "chat"
+
+                    ColumnLayout {
+                        id: questionColumn
+                        anchors.fill: parent
+                        anchors.margins: Theme.space(3)
+                        spacing: Theme.space(2)
+                        Text {
+                            Layout.fillWidth: true
+                            color: Theme.text
+                            font.pixelSize: Theme.sizeUi
+                            wrapMode: Text.WordWrap
+                            text: questionCard.asked?.question ?? ""
+                        }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: Theme.space(2)
+                            Repeater {
+                                model: questionCard.asked?.choices ?? []
+                                delegate: StudioButton {
+                                    required property string modelData
+                                    kind: "secondary"
+                                    text: modelData
+                                    onClicked: root.activeChat.answer(modelData)
+                                }
+                            }
+                        }
+                        Caption { text: qsTr("Or type an answer below and press Enter.") }
+                    }
+                }
+
+                // Skills the backend advertises, offered while typing a /command.
+                Flow {
+                    id: skillHints
+                    readonly property string typed: composer.text.startsWith("/") && !composer.text.includes(" ")
+                                                    ? composer.text.slice(1).toLowerCase() : ""
+                    readonly property var matches: !composer.text.startsWith("/") || composer.text.includes(" ") ? []
+                        : JSON.parse(root.activeChat.skills || "[]").filter(n => n.includes(typed)).slice(0, 8)
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Theme.space(6)
+                    Layout.maximumWidth: 960
+                    Layout.rightMargin: Theme.space(6)
+                    spacing: Theme.space(2)
+                    visible: matches.length > 0 && root.section === "chat"
+                    Repeater {
+                        model: skillHints.matches
+                        delegate: StudioButton {
+                            required property string modelData
+                            kind: "quiet"
+                            text: "/" + modelData
+                            onClicked: {
+                                composer.text = "/" + modelData + " "
+                                composer.cursorPosition = composer.text.length
+                                composer.forceActiveFocus()
+                            }
+                        }
+                    }
+                }
+
                 // Anchored multiline composer.
                 Rectangle {
                     Layout.bottomMargin: Theme.space(4)
@@ -1064,8 +1205,9 @@ ApplicationWindow {
                         color: Theme.text
                         font.pixelSize: Theme.sizeBody
                         enabled: root.activeChat.backendState === "ready"
-                        placeholderText: enabled ? qsTr("Ask about the model, a run, or a decision…")
-                                                 : qsTr("Hermes is offline")
+                        placeholderText: !enabled ? qsTr("Hermes is offline")
+                                         : root.activeChat.question !== "" ? qsTr("Answer the question…")
+                                         : qsTr("Ask about the model, a run, or a decision · / for skills")
                         Keys.onReturnPressed: event => {
                             if (event.modifiers & Qt.ShiftModifier) {
                                 event.accepted = false
@@ -1099,11 +1241,12 @@ ApplicationWindow {
                         anchors.bottom: parent.bottom
                         anchors.margins: Theme.space(2)
                         anchors.right: parent.right
-                        enabled: root.activeChat.backendState === "ready" && composer.text.trim() !== ""
+                        enabled: root.activeChat.backendState === "ready" && (root.activeChat.busy && root.activeChat.question === "" || composer.text.trim() !== "")
                         implicitHeight: 30
-                        kind: "primary"
-                        text: qsTr("Send")
-                        onClicked: root.sendDraft()
+                        kind: root.activeChat.busy && composer.text.trim() === "" ? "secondary" : "primary"
+                        text: root.activeChat.question !== "" ? qsTr("Answer")
+                              : root.activeChat.busy && composer.text.trim() === "" ? qsTr("Stop") : qsTr("Send")
+                        onClicked: text === qsTr("Stop") ? root.activeChat.stop() : root.sendDraft()
                     }
                 }
             }

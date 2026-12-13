@@ -29,6 +29,12 @@ pub mod qobject {
         #[qproperty(QString, binding_id, cxx_name = "bindingId")]
         #[qproperty(bool, busy)]
         #[qproperty(QString, pending_approval, cxx_name = "pendingApproval")]
+        /// The agent's open question as JSON `{question, choices, multi}`, or empty.
+        #[qproperty(QString, question)]
+        #[qproperty(QString, title)]
+        #[qproperty(QString, model)]
+        /// Skill names the backend advertises, as a JSON array.
+        #[qproperty(QString, skills)]
         #[namespace = "studio"]
         type Conversation = super::ConversationRust;
     }
@@ -100,6 +106,17 @@ pub mod qobject {
         #[qinvokable]
         fn respond(self: Pin<&mut Conversation>, choice: &QString);
 
+        /// Answer the agent's open question.
+        #[qinvokable]
+        fn answer(self: Pin<&mut Conversation>, text: &QString);
+
+        /// Stop the running turn.
+        #[qinvokable]
+        fn stop(self: Pin<&mut Conversation>);
+
+        #[qinvokable]
+        fn rename(self: Pin<&mut Conversation>, title: &QString);
+
         #[qinvokable]
         #[cxx_name = "disconnectBackend"]
         fn disconnect_backend(self: Pin<&mut Conversation>);
@@ -140,6 +157,10 @@ pub struct ConversationRust {
     binding_id: QString,
     busy: bool,
     pending_approval: QString,
+    question: QString,
+    title: QString,
+    model: QString,
+    skills: QString,
     commands: Option<mpsc::Sender<Command>>,
     generation: u64,
 }
@@ -147,6 +168,9 @@ pub struct ConversationRust {
 enum Command {
     Send { text: String, submission_id: String },
     Respond { choice: String },
+    Answer { text: String },
+    Stop,
+    Rename { title: String },
     Disconnect,
 }
 
@@ -304,6 +328,54 @@ impl qobject::Conversation {
         }
     }
 
+    pub fn answer(mut self: Pin<&mut Self>, text: &QString) {
+        let text = text.to_string();
+        if self.question.is_empty() {
+            return;
+        }
+        if let Some(commands) = &self.commands
+            && commands
+                .send(Command::Answer { text: text.clone() })
+                .is_ok()
+        {
+            self.as_mut().set_question(QString::default());
+            // The reply so far stops streaming; the turn continues below it.
+            if self
+                .rows
+                .last()
+                .is_some_and(|r| r.kind == "assistant" && r.streaming)
+            {
+                if self.rows.last().is_some_and(|r| r.text.is_empty()) {
+                    let mut rows = std::mem::take(&mut self.as_mut().rust_mut().rows);
+                    rows.pop();
+                    self.as_mut().replace_rows(rows);
+                } else {
+                    self.as_mut().update_last(|row| row.streaming = false);
+                }
+            }
+            self.push(Row {
+                kind: "user".into(),
+                text,
+                streaming: false,
+            });
+        }
+    }
+
+    pub fn stop(self: Pin<&mut Self>) {
+        if let Some(commands) = &self.commands {
+            let _ = commands.send(Command::Stop);
+        }
+    }
+
+    pub fn rename(self: Pin<&mut Self>, title: &QString) {
+        let title = title.to_string().trim().to_owned();
+        if let Some(commands) = &self.commands
+            && !title.is_empty()
+        {
+            let _ = commands.send(Command::Rename { title });
+        }
+    }
+
     pub fn disconnect_backend(mut self: Pin<&mut Self>) {
         // Invalidate queued replies before another project can reuse this model.
         self.as_mut().rust_mut().generation += 1;
@@ -312,6 +384,7 @@ impl qobject::Conversation {
         }
         self.as_mut().replace_rows(Vec::new());
         self.as_mut().set_pending_approval(QString::default());
+        self.as_mut().set_question(QString::default());
         self.as_mut().set_approval_mode(QString::default());
         self.as_mut().set_busy(false);
         self.as_mut().set_backend_detail(QString::default());
@@ -391,7 +464,7 @@ fn project_session(
     gateway: &mut Gateway,
     link: &Link,
     thread: &Thread,
-) -> Result<String, AgentError> {
+) -> Result<(String, String), AgentError> {
     let profile = gateway.endpoint.profile_id.to_owned();
     let mut args = json!({"gateway_profile":profile});
     if !link.binding.is_empty() {
@@ -417,7 +490,7 @@ fn project_session(
         conv.set_binding_id(QString::from(bound.as_str()))
     });
     if let Some(sid) = conversation["session_id"].as_str() {
-        return Ok(sid.to_owned());
+        return Ok((sid.to_owned(), request_id.to_owned()));
     }
     let cwd = (!link.cwd.as_os_str().is_empty()).then_some(link.cwd.as_path());
     let created = gateway.create_session(request_id, cwd)?;
@@ -430,7 +503,7 @@ fn project_session(
         "conversation.bind",
         json!({"gateway_profile": profile, "request_id": request_id, "session_id": sid}),
     )?;
-    Ok(sid)
+    Ok((sid, request_id.to_owned()))
 }
 
 fn approval_text(prompt: &Value) -> String {
@@ -447,30 +520,38 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
     let mut gateway = Gateway::connect(&hermes)?;
     let profile = gateway.endpoint.profile_id.clone();
     let stale = gateway.stale_owner;
-    let sid = project_session(&mut gateway, link, thread)?;
+    let (sid, request) = project_session(&mut gateway, link, thread)?;
     let snapshot = gateway.resume(&sid)?;
     let info = gateway.call("session.info", json!({"session_id": sid}))?;
+    let mut revision = snapshot["revision"].as_i64().unwrap_or(0);
     let rows = snapshot_rows(&snapshot);
-    let mut pending: Option<Value> = snapshot["prompts"]
-        .as_array()
-        .and_then(|p| p.iter().find(|p| p["kind"] == "approval"))
-        .cloned();
+    let mut pending = prompt_of(&snapshot, "approval");
+    let mut asked = prompt_of(&snapshot, "clarify");
     let mode = info["approval_mode"]
         .as_str()
         .unwrap_or("unknown")
         .to_owned();
     let pending_text = pending.as_ref().map(approval_text).unwrap_or_default();
+    let question = asked.as_ref().map(question_json).unwrap_or_default();
+    let model = info["model"].as_str().unwrap_or_default().to_owned();
+    let skills = skill_names(&info["skills"]).to_string();
+    let title = info["title"].as_str().unwrap_or_default().to_owned();
+    remember_title(link, &profile, &request, &title);
+    let detail = if stale {
+        format!("{profile} · gateway predates the installed Hermes; restart it")
+    } else {
+        profile.to_owned()
+    };
     post(thread, move |mut conv| {
         conv.as_mut().replace_rows(rows);
         conv.as_mut()
             .set_approval_mode(QString::from(mode.as_str()));
         conv.as_mut()
             .set_pending_approval(QString::from(pending_text.as_str()));
-        let detail = if stale {
-            format!("{profile} · gateway predates the installed Hermes; restart it")
-        } else {
-            profile
-        };
+        conv.as_mut().set_question(QString::from(question.as_str()));
+        conv.as_mut().set_model(QString::from(model.as_str()));
+        conv.as_mut().set_skills(QString::from(skills.as_str()));
+        conv.as_mut().set_title(QString::from(title.as_str()));
         conv.as_mut()
             .set_backend_detail(QString::from(detail.as_str()));
         conv.set_backend_state(QString::from("ready"));
@@ -483,8 +564,16 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
                     text,
                     submission_id,
                 } => {
-                    if let Err(err) = gateway.submit(&sid, &submission_id, &text) {
-                        let message = format!("Not sent: {err}");
+                    let sent = if text.starts_with('/') {
+                        slash(&mut gateway, &sid, &submission_id, &text, thread)
+                    } else {
+                        gateway.submit(&sid, &submission_id, &text).map(drop)
+                    };
+                    if let Err(err) = sent {
+                        let message = match err {
+                            AgentError::Protocol(message) => message,
+                            err => format!("Not sent: {err}"),
+                        };
                         post(thread, move |mut conv| {
                             conv.as_mut().set_busy(false);
                             conv.notice(message);
@@ -502,6 +591,55 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
                         post(thread, move |conv| conv.notice(message.into()));
                     }
                 }
+                Command::Answer { text } => {
+                    if let Some(prompt) = asked.take() {
+                        gateway.call(
+                            "clarify.respond",
+                            json!({
+                                "session_id": sid,
+                                "prompt_id": prompt["prompt_id"],
+                                "execution_generation": prompt["execution_generation"],
+                                "answer": text,
+                            }),
+                        )?;
+                    }
+                }
+                Command::Stop => {
+                    if let Err(err) = gateway.interrupt(&sid) {
+                        let message = format!("Not stopped: {err}");
+                        post(thread, move |conv| conv.notice(message));
+                    }
+                }
+                Command::Rename { title } => {
+                    let renamed = gateway.call(
+                        "session.mutate",
+                        json!({
+                            "session_id": sid,
+                            "request_id": format!("studio-{}", studio_project::RequestId::generate()),
+                            "expected_revision": revision,
+                            "operation": "rename",
+                            "payload": {"title": title},
+                        }),
+                    );
+                    match renamed {
+                        Ok(reply) => {
+                            revision = reply["revision"].as_i64().unwrap_or(revision + 1);
+                            remember_title(link, &profile, &request, &title);
+                            post(thread, move |conv| {
+                                conv.set_title(QString::from(title.as_str()))
+                            });
+                        }
+                        Err(err) => {
+                            let message = match &err {
+                                AgentError::Rpc { code: -32601, .. } => {
+                                    "This Hermes backend cannot rename sessions.".to_owned()
+                                }
+                                _ => format!("Not renamed: {err}"),
+                            };
+                            post(thread, move |conv| conv.notice(message));
+                        }
+                    }
+                }
                 Command::Disconnect => {
                     gateway.close();
                     return Ok(());
@@ -514,21 +652,114 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
         if event.session_id != sid && !event.session_id.is_empty() {
             continue;
         }
-        if event.kind == "approval.request" {
-            let snapshot = gateway.resume(&sid)?;
-            pending = snapshot["prompts"]
-                .as_array()
-                .and_then(|p| p.iter().find(|p| p["kind"] == "approval"))
-                .cloned();
-            let text = pending.as_ref().map(approval_text).unwrap_or_default();
-            post(thread, move |mut conv| {
-                conv.as_mut()
-                    .set_pending_approval(QString::from(text.as_str()))
-            });
-            continue;
+        match event.kind.as_str() {
+            "approval.request" | "clarify.request" | "approval.settled" | "clarify.settled" => {
+                let snapshot = gateway.resume(&sid)?;
+                revision = snapshot["revision"].as_i64().unwrap_or(revision);
+                pending = prompt_of(&snapshot, "approval");
+                asked = prompt_of(&snapshot, "clarify");
+                let text = pending.as_ref().map(approval_text).unwrap_or_default();
+                let question = asked.as_ref().map(question_json).unwrap_or_default();
+                post(thread, move |mut conv| {
+                    conv.as_mut()
+                        .set_pending_approval(QString::from(text.as_str()));
+                    conv.set_question(QString::from(question.as_str()));
+                });
+            }
+            _ => apply(thread, event),
         }
-        apply(thread, event);
     }
+}
+
+/// The open prompt of one kind (`approval` or `clarify`) in a snapshot.
+fn prompt_of(snapshot: &Value, kind: &str) -> Option<Value> {
+    snapshot["prompts"]
+        .as_array()
+        .and_then(|p| p.iter().find(|p| p["kind"] == kind))
+        .cloned()
+}
+
+fn question_json(prompt: &Value) -> String {
+    json!({
+        "question": prompt["question"],
+        "choices": prompt["choices"],
+        "multi": prompt["multi_select"] == true,
+    })
+    .to_string()
+}
+
+/// Every advertised skill name, from the catalog grouped by category.
+fn skill_names(catalog: &Value) -> Value {
+    let mut names: Vec<&str> = catalog
+        .as_object()
+        .into_iter()
+        .flat_map(|groups| groups.values())
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    json!(names)
+}
+
+/// A `/command`: the backend resolves skills to a message Studio submits,
+/// runs the read commands it allows and refuses the rest.
+fn slash(
+    gateway: &mut Gateway,
+    sid: &str,
+    submission_id: &str,
+    text: &str,
+    thread: &Thread,
+) -> Result<(), AgentError> {
+    let reply = match gateway.call("slash.exec", json!({"session_id": sid, "command": text})) {
+        Ok(reply) => reply,
+        // A backend without slash commands takes the text as a prompt.
+        Err(AgentError::Rpc { code: -32601, .. }) => {
+            return gateway.submit(sid, submission_id, text).map(drop);
+        }
+        Err(AgentError::Rpc { message, .. }) if message.contains("unsupported_command") => {
+            return Err(AgentError::Protocol(format!(
+                "Hermes has no command {} it runs from Studio",
+                text.split_whitespace().next().unwrap_or(text)
+            )));
+        }
+        Err(err) => return Err(err),
+    };
+    match reply["type"].as_str() {
+        Some("skill") => {
+            let message = reply["message"].as_str().unwrap_or_default();
+            gateway.submit(sid, submission_id, message).map(drop)
+        }
+        Some("exec") => {
+            let output = reply["output"].as_str().unwrap_or_default().to_owned();
+            post(thread, move |mut conv| {
+                conv.as_mut().set_busy(false);
+                conv.push(Row {
+                    kind: "assistant".into(),
+                    text: output,
+                    streaming: false,
+                });
+            });
+            Ok(())
+        }
+        _ => Err(AgentError::Protocol(format!(
+            "Hermes does not run {} from Studio",
+            text.split_whitespace().next().unwrap_or(text)
+        ))),
+    }
+}
+
+/// Keeps the session's title beside Studio's record, for the Sessions list.
+fn remember_title(link: &Link, profile: &str, request: &str, title: &str) {
+    if title.is_empty() {
+        return;
+    }
+    let _ = service(
+        link,
+        "conversation.title",
+        json!({"gateway_profile": profile, "request_id": request, "title": title}),
+    );
 }
 
 fn apply(thread: &Thread, event: SessionEvent) {
@@ -597,6 +828,16 @@ fn apply(thread: &Thread, event: SessionEvent) {
             if let Some(mode) = payload["approval_mode"].as_str().map(str::to_owned) {
                 post(thread, move |conv| {
                     conv.set_approval_mode(QString::from(mode.as_str()))
+                });
+            }
+            if let Some(title) = payload["title"].as_str().map(str::to_owned) {
+                post(thread, move |conv| {
+                    conv.set_title(QString::from(title.as_str()))
+                });
+            }
+            if let Some(model) = payload["model"].as_str().map(str::to_owned) {
+                post(thread, move |conv| {
+                    conv.set_model(QString::from(model.as_str()))
                 });
             }
         }
