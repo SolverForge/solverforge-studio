@@ -143,18 +143,28 @@ fn date(text: &str) -> bool {
 
 /// Merges settings section by section; a later layer wins key by key.
 pub fn merge(layers: &[Option<&Value>]) -> Value {
+    let named: Vec<(&str, Option<&Value>)> = layers.iter().map(|l| ("", *l)).collect();
+    merge_traced(&named).0
+}
+
+/// [`merge`], also answering which layer each field's value came from:
+/// `{"weights": {"Late visit": "profile"}, "solve": {"seconds": "dataset"}}`.
+pub fn merge_traced(layers: &[(&str, Option<&Value>)]) -> (Value, Value) {
     let mut merged = json!({"weights": {}, "params": {}, "solve": {}});
-    for layer in layers.iter().flatten() {
+    let mut sources = json!({"weights": {}, "params": {}, "solve": {}});
+    for (name, layer) in layers {
+        let Some(layer) = layer else { continue };
         for section in SECTIONS {
-            if let (Some(into), Some(from)) = (
-                merged[section].as_object_mut(),
-                layer.get(section).and_then(Value::as_object),
-            ) {
-                into.extend(from.iter().map(|(k, v)| (k.clone(), v.clone())));
+            let Some(from) = layer.get(section).and_then(Value::as_object) else {
+                continue;
+            };
+            for (key, value) in from {
+                merged[section][key] = value.clone();
+                sources[section][key] = json!(name);
             }
         }
     }
-    merged
+    (merged, sources)
 }
 
 /// Weights name the model's own constraints, and only a model with

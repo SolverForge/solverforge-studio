@@ -167,7 +167,9 @@ impl Service {
             | "workbench.dataset"
             | "workbench.dataset_check"
             | "workbench.model_build"
-            | "workbench.import_preview" => {
+            | "workbench.import_preview"
+            | "workbench.dataset_table"
+            | "workbench.settings" => {
                 return self.workbench(cmd);
             }
             _ => {}

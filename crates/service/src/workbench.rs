@@ -11,6 +11,7 @@ mod import;
 mod patching;
 mod profiles;
 mod settings;
+mod tables;
 
 use crate::dispatch::{Command, Service, ServiceError, now};
 use rusqlite::{OptionalExtension, params};
@@ -1418,6 +1419,49 @@ impl Service {
         }))
     }
 
+    /// Model defaults < parent dataset < profile < overrides < the dataset's
+    /// own settings, later wins; with the layer each field came from.
+    fn layered(
+        &self,
+        dataset: &str,
+        profile: &Value,
+        overrides: &Value,
+        own: &Value,
+    ) -> Result<(Value, Value), ServiceError> {
+        let parent: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT p.settings FROM wb_datasets d JOIN wb_datasets p ON p.id = d.parent
+                 WHERE d.id=?1",
+                params![dataset],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let parent = parent.and_then(|p| serde_json::from_str::<Value>(&p).ok());
+        Ok(settings::merge_traced(&[
+            ("model", Some(&settings::standard())),
+            ("parent", parent.as_ref()),
+            ("profile", Some(profile)),
+            ("overrides", Some(overrides)),
+            ("dataset", Some(own)),
+        ]))
+    }
+
+    /// The settings a solve of `dataset` would use, and where each field
+    /// came from, without starting it.
+    fn effective_settings(&mut self, args: &Value) -> Result<Value, ServiceError> {
+        let dataset = args["dataset"]
+            .as_str()
+            .ok_or_else(|| invalid_argument("a dataset id"))?;
+        let (model, _demo, own, _digest) = self.wb_dataset(dataset)?;
+        let overrides = settings::check(Some(&args["overrides"]).filter(|o| !o.is_null()))?;
+        let (profile, name, profile_settings) =
+            self.profile_settings(&model, args["profile"].as_str().filter(|p| !p.is_empty()))?;
+        let (config, sources) = self.layered(dataset, &profile_settings, &overrides, &own)?;
+        Ok(json!({"ok": true, "settings": config, "sources": sources,
+                  "profile": profile, "profile_name": name}))
+    }
+
     /// Records a run and starts it: an evaluate at once, a solve through the
     /// queue by priority. The run worker reads the dataset when it starts,
     /// measures roads, runs the engine and records the outcome.
@@ -1445,25 +1489,7 @@ impl Service {
         let travels = described["roads"] == true;
         // No profile named: the model's default.
         let (profile, _, profile_settings) = self.profile_settings(&model, Some(profile))?;
-        let parent: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT p.settings FROM wb_datasets d JOIN wb_datasets p ON p.id = d.parent
-                 WHERE d.id=?1",
-                params![dataset],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let parent = parent.and_then(|p| serde_json::from_str::<Value>(&p).ok());
-        // Model defaults < parent dataset < profile < overrides < the
-        // dataset's own settings.
-        let mut config = settings::merge(&[
-            Some(&settings::standard()),
-            parent.as_ref(),
-            Some(&profile_settings),
-            Some(&overrides),
-            Some(&own),
-        ]);
+        let (mut config, _) = self.layered(dataset, &profile_settings, &overrides, &own)?;
         settings::check_weight_names(&described, &config["weights"])?;
         settings::check_params(&described, &config["params"])?;
         if travels {
@@ -1928,6 +1954,8 @@ impl Service {
                 self.custom_op(op, args)
             }
             "workbench.import_preview" | "workbench.import" => self.import_op(op, args),
+            "workbench.dataset_table" => self.dataset_table(args),
+            "workbench.settings" => self.effective_settings(args),
             _ => Err(ServiceError::new("unknown_op", format!("unknown op {op}"))),
         }
     }

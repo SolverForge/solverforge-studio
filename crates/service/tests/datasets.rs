@@ -297,6 +297,28 @@ fn settings_apply_in_order_and_the_datasets_own_settings_win() {
         child["config"],
         json!({"weights": {"Unassigned shift": 3}, "params": {}, "solve": {}})
     );
+    // The editor shows which layer each field came from.
+    let traced = wb.call(
+        "workbench.settings",
+        json!({"dataset": child["id"], "profile": "Doubled", "overrides": {"solve": {"seconds": 9}}}),
+    );
+    assert_eq!(
+        traced["settings"]["weights"],
+        json!({"Unassigned shift": 3})
+    );
+    assert_eq!(
+        traced["sources"],
+        json!({"weights": {"Unassigned shift": "dataset"}, "params": {},
+               "solve": {"seconds": "overrides", "unimproved_seconds": "model"}})
+    );
+    let plain_traced = wb.call(
+        "workbench.settings",
+        json!({"dataset": plain["id"], "profile": "Doubled"}),
+    );
+    assert_eq!(
+        plain_traced["sources"]["weights"],
+        json!({"Unassigned shift": "profile"})
+    );
     // The default profile applies when none is named.
     let doubled = wb.call(
         "workbench.profile_default",
