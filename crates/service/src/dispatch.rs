@@ -149,9 +149,26 @@ impl Service {
             return Err(ServiceError::new("invalid_version", "v must be 1"));
         }
         // Revoke takes effect even for an otherwise valid receipt replay.
-        if cmd.actor != "ui" && cmd.op != "service.handshake" {
-            self.authorize_agent(cmd)?;
-        }
+        let resolved;
+        let cmd = if cmd.actor != "ui" && cmd.op != "service.handshake" {
+            match self.authorize_agent(cmd)? {
+                Some(args) => {
+                    resolved = Command {
+                        v: cmd.v,
+                        id: cmd.id.to_owned(),
+                        project: cmd.project.to_owned(),
+                        expected_revision: cmd.expected_revision.to_owned(),
+                        op: cmd.op.to_owned(),
+                        args,
+                        actor: cmd.actor.to_owned(),
+                    };
+                    &resolved
+                }
+                None => cmd,
+            }
+        } else {
+            cmd
+        };
         // Reads answer from current state; only writes carry receipts.
         match cmd.op.as_str() {
             "service.handshake" | "project.list" | "artifact.get" | "conversation.current" => {
@@ -161,6 +178,7 @@ impl Service {
             "artifact.list" => return self.artifact_list(cmd),
             "workbench.experiments" => return self.experiment_list(cmd),
             "grant.current" | "grant.scope" => return self.grant(cmd),
+            "grant.request" | "grant.requests" => return self.grant_requests(cmd),
             "dispatch.current" => return self.investigate(cmd),
             "settings.get" => return self.preferences_op(&cmd.op, &cmd.args),
             "events.replay" => return self.replay(cmd),
@@ -233,6 +251,9 @@ impl Service {
     }
 
     fn run(&mut self, cmd: &Command) -> Result<Value> {
+        if cmd.actor.starts_with("mcp:") && grants::CONFIRMED.contains(&cmd.op.as_str()) {
+            return self.request_confirmation(cmd);
+        }
         match cmd.op.as_str() {
             "service.handshake" => Ok(serde_json::json!({
                 "ok": true,
@@ -241,6 +262,7 @@ impl Service {
                 "build": crate::server::BUILD,
             })),
             "grant.issue" | "grant.revoke" => self.grant(cmd),
+            "grant.decide" => self.grant_decide(cmd),
             "project.create" => self.project_create(cmd),
             "project.open" => self.open_folder(cmd),
             "project.list" => self.project_list(),

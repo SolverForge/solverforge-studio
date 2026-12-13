@@ -4,7 +4,40 @@ use crate::client;
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 use studio_project::RequestId;
+
+/// The Workbench catalog's tools, ported from the plugin's schemas.
+fn catalog() -> &'static [Value] {
+    static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
+    TOOLS.get_or_init(|| serde_json::from_str(include_str!("mcp_catalog.json")).unwrap_or_default())
+}
+
+/// Top-level shape only; the service checks every value itself.
+fn fits(schema: &Value, args: &Value) -> bool {
+    let (Some(map), Some(properties)) = (args.as_object(), schema["properties"].as_object()) else {
+        return false;
+    };
+    let required = schema["required"].as_array().into_iter().flatten();
+    required
+        .filter_map(Value::as_str)
+        .all(|k| map.contains_key(k))
+        && map.iter().all(|(key, value)| {
+            properties
+                .get(key)
+                .is_some_and(|p| match p["type"].as_str() {
+                    Some("string") => value.as_str().is_some_and(|s| {
+                        key != "request_id" || (!s.trim().is_empty() && s.len() <= 128)
+                    }),
+                    Some("integer") => value.is_i64() || value.is_u64(),
+                    Some("boolean") => value.is_boolean(),
+                    Some("array") => value.is_array(),
+                    Some("object") => value.is_object(),
+                    _ => true,
+                })
+        })
+}
 
 struct Adapter<'a> {
     data: &'a Path,
@@ -113,6 +146,9 @@ impl Adapter<'_> {
             .unwrap_or_else(|_|json!({"ok":false,"code":"transport","error":"Studio unavailable. Check run history before retrying a write."}))
     }
     fn invoke(&self, params: &mut Value, scope: Value) -> Value {
+        if scope["grant"]["scope"] == "catalog" {
+            return self.invoke_catalog(params);
+        }
         let Some(tool) = tools().find(|t| params["name"] == t.name()) else {
             return json!({"ok":false,"code":"denied","error":"Tool outside grant"});
         };
@@ -137,6 +173,51 @@ impl Adapter<'_> {
         }
         self.request(&format!("workbench.{}", tool.suffix), id, args)
     }
+    fn invoke_catalog(&self, params: &mut Value) -> Value {
+        let Some(tool) = catalog().iter().find(|t| t["name"] == params["name"]) else {
+            return json!({"ok":false,"code":"denied","error":"Tool outside grant"});
+        };
+        let mut args = params
+            .get_mut("arguments")
+            .map(Value::take)
+            .unwrap_or_else(|| json!({}));
+        if !fits(&tool["inputSchema"], &args) {
+            return json!({"ok":false,"code":"invalid_argument","error":"Expected only the declared fields"});
+        }
+        let key = args.as_object_mut().and_then(|o| o.remove("request_id"));
+        let request = RequestId::generate();
+        let id = key
+            .as_ref()
+            .and_then(Value::as_str)
+            .unwrap_or(request.as_str());
+        let reply = self.request(tool["op"].as_str().unwrap_or_default(), id, args);
+        if reply["code"] == "awaiting_confirmation" {
+            return self.await_user(reply);
+        }
+        reply
+    }
+    /// Waits while the user decides, like an approval prompt; a retry with
+    /// the same request_id resumes waiting on the same request.
+    fn await_user(&self, pending: Value) -> Value {
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(300) {
+            let state = self.request(
+                "grant.request",
+                "request",
+                json!({"request": pending["request"]}),
+            );
+            match state["status"].as_str() {
+                Some("pending") => std::thread::sleep(Duration::from_secs(1)),
+                Some(_) => return state["result"].to_owned(),
+                None => return state,
+            }
+        }
+        let mut waiting = pending;
+        waiting["error"] = json!(
+            "Still waiting for the user to confirm in Studio; retry with the same request_id to keep waiting"
+        );
+        waiting
+    }
     fn answer(&self, mut req: Value) -> Option<Value> {
         let id = req.get("id")?;
         let method = req["method"].as_str().unwrap_or_default();
@@ -153,10 +234,16 @@ impl Adapter<'_> {
             "tools/list" | "tools/call" => {
                 let scope = self.request("grant.scope", "scope", json!({}));
                 if method == "tools/list" {
-                    let available: Vec<_> = tools()
-                        .filter(|_| scope["ok"] == true)
-                        .map(|t| t.schema())
-                        .collect();
+                    let available: Vec<_> = if scope["ok"] != true {
+                        Vec::new()
+                    } else if scope["grant"]["scope"] == "catalog" {
+                        catalog()
+                            .iter()
+                            .map(|t| json!({"name":t["name"],"description":t["description"],"inputSchema":t["inputSchema"]}))
+                            .collect()
+                    } else {
+                        tools().map(|t| t.schema()).collect()
+                    };
                     json!({"tools":available})
                 } else {
                     let reply = if scope["ok"] == true {

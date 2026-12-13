@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 11;
+pub const SCHEMA_VERSION: u32 = 12;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -228,6 +228,30 @@ pub fn migrations() -> &'static [&'static str] {
          DROP TABLE conversations;
          ALTER TABLE studio_sessions RENAME TO conversations;
          CREATE INDEX conversations_project ON conversations(project_id,gateway_profile);",
+        // v12: a grant shares one dataset or the Workbench catalog. Deleting,
+        // removing or building on an agent's behalf waits for the user.
+        "CREATE TABLE grants_v12 (
+            id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES projects(id),
+            scope TEXT NOT NULL CHECK (scope IN ('dataset','catalog')),
+            dataset TEXT, created_at TEXT NOT NULL, revoked_at TEXT,
+            CHECK ((scope = 'dataset') = (dataset IS NOT NULL))
+         );
+         INSERT INTO grants_v12 SELECT id,project,'dataset',dataset,created_at,revoked_at
+            FROM agent_grants ORDER BY rowid;
+         DROP TRIGGER revoke_dataset;
+         DROP TABLE agent_grants;
+         ALTER TABLE grants_v12 RENAME TO agent_grants;
+         CREATE UNIQUE INDEX active_grant ON agent_grants(project) WHERE revoked_at IS NULL;
+         CREATE TRIGGER revoke_dataset BEFORE DELETE ON wb_datasets BEGIN
+            UPDATE agent_grants SET revoked_at=CURRENT_TIMESTAMP
+            WHERE dataset=OLD.id AND revoked_at IS NULL;
+         END;
+         CREATE TABLE agent_requests (
+            id TEXT PRIMARY KEY, grant_id TEXT NOT NULL REFERENCES agent_grants(id),
+            op TEXT NOT NULL, args TEXT NOT NULL, text TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('pending','approved','denied')),
+            result TEXT, created_at TEXT NOT NULL, decided_at TEXT
+         );",
     ]
 }
 
