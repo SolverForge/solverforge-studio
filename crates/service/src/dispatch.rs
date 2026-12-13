@@ -158,6 +158,8 @@ impl Service {
                 return self.run(cmd);
             }
             "conversation.list" => return self.conversation_list(),
+            "artifact.list" => return self.artifact_list(cmd),
+            "workbench.experiments" => return self.experiment_list(cmd),
             "grant.current" | "grant.scope" => return self.grant(cmd),
             "dispatch.current" => return self.investigate(cmd),
             "settings.get" => return self.preferences_op(&cmd.op, &cmd.args),
@@ -613,6 +615,37 @@ impl Service {
 
     /// Store a payload by content; the returned SHA-256 addresses it from
     /// events and revisions (payload_ref). Used by jobs for evidence.
+    fn experiment_list(&self, cmd: &Command) -> Result<Value> {
+        let mut query = self.conn.prepare(
+            "SELECT e.id,e.name,e.model,e.created_at,e.repeats,count(r.id),
+                    count(CASE WHEN r.status='completed' THEN 1 END)
+             FROM wb_experiments e LEFT JOIN wb_runs r ON r.experiment=e.id
+             WHERE ?1 IS NULL OR e.model=?1 GROUP BY e.rowid
+             ORDER BY CAST(e.created_at AS INTEGER) DESC,e.rowid DESC",
+        )?;
+        let rows=query.query_map([cmd.args["model"].as_str()],|r|Ok(serde_json::json!({
+            "id":r.get::<_,String>(0)?, "name":r.get::<_,String>(1)?, "model":r.get::<_,String>(2)?,
+            "created_at":r.get::<_,String>(3)?, "repeats":r.get::<_,i64>(4)?,
+            "runs":r.get::<_,i64>(5)?, "completed":r.get::<_,i64>(6)?
+        })))?;
+        let experiments = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(serde_json::json!({"ok":true,"experiments":experiments}))
+    }
+
+    fn artifact_list(&self, cmd: &Command) -> Result<Value> {
+        let mut query = self.conn.prepare(
+            "SELECT sha256,size,created_at FROM artifacts WHERE instr(sha256,lower(?1))>0
+             ORDER BY CAST(created_at AS INTEGER) DESC,rowid DESC LIMIT 101 OFFSET ?2",
+        )?;
+        let rows=query.query_map(rusqlite::params![cmd.args["query"].as_str().unwrap_or_default(),cmd.args["offset"].as_u64().unwrap_or_default()],|r|Ok(serde_json::json!({
+            "sha256":r.get::<_,String>(0)?, "size":r.get::<_,i64>(1)?, "created_at":r.get::<_,String>(2)?
+        })))?;
+        let mut artifacts = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let more = artifacts.len() > 100;
+        artifacts.truncate(100);
+        Ok(serde_json::json!({"ok":true,"artifacts":artifacts,"more":more}))
+    }
+
     fn artifact_put(&mut self, cmd: &Command) -> Result<Value> {
         let bytes = cmd
             .args
@@ -624,6 +657,10 @@ impl Service {
             .artifacts
             .put(bytes)
             .map_err(|e| ServiceError::new("storage", e.to_string()))?;
+        self.conn.execute(
+            "INSERT OR IGNORE INTO artifacts VALUES (?1,?2,?3)",
+            rusqlite::params![sha, bytes.len(), now()],
+        )?;
         Ok(serde_json::json!({ "ok": true, "sha256": sha }))
     }
 

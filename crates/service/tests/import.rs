@@ -210,6 +210,12 @@ fn a_current_plugin_database_imports_with_ids_lineage_points_and_judging_kept() 
                "runs": 2, "run_points": 2, "builds": 2})
     );
     let id = |source: &str| format!("imp-{ns}-{source}");
+    let history = wb.call("workbench.experiments", json!({}));
+    assert_eq!(history["experiments"][0]["id"], id("e1"));
+    assert_eq!(
+        wb.call("workbench.experiments", json!({"model":"other"}))["experiments"],
+        json!([])
+    );
     let copy = wb.call(
         "workbench.dataset",
         json!({"dataset": id("d2"), "include_plan": true}),

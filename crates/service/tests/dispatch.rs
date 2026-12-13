@@ -164,6 +164,14 @@ fn artifacts_are_content_addressed_and_refuse_unknown_digests() {
     ));
     assert_eq!(put["ok"], true);
     let sha = put["sha256"].as_str().unwrap().to_owned();
+    let index = service.dispatch(&cmd(
+        "index",
+        "artifact.list",
+        None,
+        serde_json::json!({"query":sha}),
+    ));
+    assert_eq!(index["artifacts"][0]["sha256"], sha);
+    assert_eq!(index["artifacts"][0]["size"], "evidence payload".len());
     let get = service.dispatch(&cmd(
         "a2",
         "artifact.get",
