@@ -1799,7 +1799,75 @@ impl Service {
     }
 
     pub(super) fn workbench(&mut self, cmd: &Command) -> Result<Value, ServiceError> {
-        self.workbench_op(cmd.op.as_str(), &cmd.args)
+        // Run links written before an import name the plugin's own ids;
+        // the arguments are rewritten only when one of them does.
+        let mut legacy: Vec<(String, String)> = Vec::new();
+        let named = ["run", "from_run"]
+            .iter()
+            .filter_map(|key| cmd.args[*key].as_str())
+            .chain(
+                cmd.args["runs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str),
+            );
+        for id in named {
+            if let Some(local) = self.imported_run(id)? {
+                legacy.push((id.to_string(), local));
+            }
+        }
+        if legacy.is_empty() {
+            return self.workbench_op(cmd.op.as_str(), &cmd.args);
+        }
+        let mut args = cmd.args.clone();
+        let local = |id: &str| {
+            legacy
+                .iter()
+                .find(|(from, _)| from == id)
+                .map(|(_, to)| json!(to))
+        };
+        for key in ["run", "from_run"] {
+            if let Some(to) = args[key].as_str().and_then(local) {
+                args[key] = to;
+            }
+        }
+        for run in args["runs"].as_array_mut().into_iter().flatten() {
+            if let Some(to) = run.as_str().and_then(local) {
+                *run = to;
+            }
+        }
+        self.workbench_op(cmd.op.as_str(), &args)
+    }
+
+    /// The imported run a plugin run id names, when it is not a run here:
+    /// the one imported source that has that id. Several sources having it
+    /// is refused rather than guessed.
+    fn imported_run(&self, id: &str) -> Result<Option<String>, ServiceError> {
+        let here: bool = self.conn.query_row(
+            "SELECT count(*) > 0 FROM wb_runs WHERE id=?1",
+            params![id],
+            |r| r.get(0),
+        )?;
+        if here {
+            return Ok(None);
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT local_id FROM wb_import_records WHERE kind='runs' AND source_id=?1")?;
+        let mut found: Vec<String> = stmt
+            .query_map(params![id], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        match found.len() {
+            0 | 1 => Ok(found.pop()),
+            n => Err(ServiceError::new(
+                "ambiguous_run",
+                format!(
+                    "run {id:?} was imported from {n} sources: {}",
+                    found.join(", ")
+                ),
+            )),
+        }
     }
 
     pub(super) fn workbench_op(&mut self, op: &str, args: &Value) -> Result<Value, ServiceError> {

@@ -228,6 +228,12 @@ fn a_current_plugin_database_imports_with_ids_lineage_points_and_judging_kept() 
     );
 
     let run = wb.call("workbench.run", json!({"run": id("r1")}))["run"].clone();
+    // A run link written in the plugin names its own id: it opens the
+    // imported run.
+    assert_eq!(
+        wb.call("workbench.run", json!({"run": "r1"}))["run"]["id"],
+        id("r1")
+    );
     assert_eq!(
         (run["score"].clone(), run["label"].clone()),
         (json!("0hard/-1soft"), json!("First try"))
@@ -311,6 +317,14 @@ fn a_current_plugin_database_imports_with_ids_lineage_points_and_judging_kept() 
     let again = wb.import(&path);
     assert_eq!(again["unchanged"], true);
     assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    // A second source with the same run id: the old link is ambiguous and
+    // refused rather than guessed.
+    let other = path.with_file_name("other-workbench.db");
+    std::fs::copy(&path, &other).unwrap();
+    wb.import(&other);
+    let refused = wb.send("workbench.run", json!({"run": "r1"}));
+    assert_eq!(refused["code"], "ambiguous_run", "{refused}");
 }
 
 #[test]
