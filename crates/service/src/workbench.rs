@@ -1379,13 +1379,7 @@ impl Service {
         } else {
             Vec::new()
         };
-        let granted = |key: &str| -> Result<bool, ServiceError> {
-            Ok(self.conn.query_row(
-                "SELECT count(*) > 0 FROM wb_road_grants WHERE key=?1",
-                params![key],
-                |r| r.get(0),
-            )?)
-        };
+        let granted = |key: &str| self.road_download_allowed(key);
         let roads_allowed = granted(&roads_grant(dataset, pinned))?;
         let modes_allowed = modes.is_empty() || granted(&roads_grant(dataset, None))?;
         let allowed = roads_allowed && modes_allowed;
@@ -1411,13 +1405,28 @@ impl Service {
         } else {
             json!({"kind": "openstreetmap", "url": overpass, "travel": modes})
         };
+        let needs_permission = due && !((cached || roads_allowed) && modes_allowed);
+        // What the user's network settings refuse, so allowing the download
+        // alone would not help.
+        let blocked = if !needs_permission {
+            Value::Null
+        } else if self.preference("network.offline")? == true {
+            json!("offline")
+        } else if (pinned.is_none() || !modes.is_empty())
+            && self.preference("network.openstreetmap")? != true
+        {
+            json!("openstreetmap_off")
+        } else {
+            Value::Null
+        };
         Ok(json!({
             "dataset": dataset,
             "travels": travels,
             "due": due,
             "cached": cached,
             "allowed": allowed,
-            "needs_permission": due && !((cached || roads_allowed) && modes_allowed),
+            "needs_permission": needs_permission,
+            "blocked": blocked,
             "source": if travels { source } else { Value::Null },
             "attribution": if travels { json!(MAP_ATTRIBUTION) } else { Value::Null },
         }))
@@ -1499,13 +1508,7 @@ impl Service {
             .roads_cache()
             .ok_or_else(|| ServiceError::new("storage", "no road cache"))?;
         let pinned = self.inherited_roads(Some(parent.to_string()), described, &plan)?;
-        let granted = |key: &str| -> Result<bool, ServiceError> {
-            Ok(self.conn.query_row(
-                "SELECT count(*) > 0 FROM wb_road_grants WHERE key=?1",
-                params![key],
-                |r| r.get(0),
-            )?)
-        };
+        let granted = |key: &str| self.road_download_allowed(key);
         let anywhere = granted(&roads_grant(parent, None))?;
         let cached = pinned
             .as_ref()
@@ -1708,6 +1711,18 @@ impl Service {
         let (model, _demo, own, digest) = self.wb_dataset(dataset)?;
         let overrides = settings::check(overrides)?;
         let roads = self.roads_status(dataset)?;
+        if let Some(blocked) = roads["blocked"].as_str() {
+            return Err(ServiceError::new(
+                blocked,
+                if blocked == "offline" {
+                    "this dataset travels on roads not yet on this computer, and Studio is \
+                     offline; turn offline mode off in Settings → Network"
+                } else {
+                    "this dataset travels on roads read from OpenStreetMap, which is turned \
+                     off in Settings → Network"
+                },
+            ));
+        }
         if roads["needs_permission"] == true {
             return Err(ServiceError::new(
                 "roads_access_required",

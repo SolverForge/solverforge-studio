@@ -78,10 +78,19 @@ impl Service {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {PROFILE_COLUMNS} FROM wb_profiles WHERE model=?1 ORDER BY readonly DESC, name"
         ))?;
-        let rows = stmt
+        let rows: Vec<Profile> = stmt
             .query_map(params![model], profile_row)?
             .collect::<Result<_, _>>()?;
-        Ok(rows)
+        rows.into_iter().map(|p| self.with_user_limits(p)).collect()
+    }
+
+    /// The Standard profile solves with the user's default limits where
+    /// Settings set them, the model's otherwise.
+    fn with_user_limits(&self, mut profile: Profile) -> Result<Profile, ServiceError> {
+        if profile.readonly {
+            profile.settings["solve"] = self.solve_defaults()?["solve"].take();
+        }
+        Ok(profile)
     }
 
     /// A model's profile by id or name; its default when `reference` is
@@ -116,22 +125,25 @@ impl Service {
                 )
                 .optional()?,
         };
-        found.ok_or_else(|| {
-            let names: Vec<String> = self
-                .profiles_of(model)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|p| p.name)
-                .collect();
-            ServiceError::new(
-                "unknown_profile",
-                format!(
-                    "model {model} has no profile {:?}; it has {}",
-                    reference.unwrap_or_default(),
-                    names.join(", ")
-                ),
-            )
-        })
+        found
+            .map(|p| self.with_user_limits(p))
+            .transpose()?
+            .ok_or_else(|| {
+                let names: Vec<String> = self
+                    .profiles_of(model)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| p.name)
+                    .collect();
+                ServiceError::new(
+                    "unknown_profile",
+                    format!(
+                        "model {model} has no profile {:?}; it has {}",
+                        reference.unwrap_or_default(),
+                        names.join(", ")
+                    ),
+                )
+            })
     }
 
     /// `(id, name, settings)` of the profile a run or check reads.

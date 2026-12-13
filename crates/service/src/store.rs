@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 9;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -202,6 +202,11 @@ pub fn migrations() -> &'static [&'static str] {
          ALTER TABLE wb_runs ADD COLUMN judged_score TEXT;
          ALTER TABLE wb_runs ADD COLUMN judged_feasible INTEGER;
          CREATE INDEX wb_runs_experiment ON wb_runs(experiment);",
+        // v9: the user's preferences the service applies (PLAN §8
+        // Settings); a key without a row has its default.
+        "CREATE TABLE preferences (
+            key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL
+         );",
     ]
 }
 

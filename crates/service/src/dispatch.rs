@@ -85,7 +85,7 @@ impl Service {
             .map_err(|e| ServiceError::new("storage", e.to_string()))?;
         crate::workbench::interrupt_orphans(&conn)?;
         crate::workbench::interrupt_builds(&conn)?;
-        Ok(Self {
+        let service = Self {
             conn,
             artifacts,
             graphs: std::collections::HashMap::new(),
@@ -93,7 +93,9 @@ impl Service {
             queue: crate::workbench::Queue::new(0),
             wb_kick: None,
             wb_builds: Vec::new(),
-        })
+        };
+        service.apply_preferences()?;
+        Ok(service)
     }
 
     /// How many Workbench solves run at once; 0 is upstream's automatic
@@ -153,6 +155,7 @@ impl Service {
                 return self.run(cmd);
             }
             "dispatch.current" => return self.investigate(cmd),
+            "settings.get" => return self.preferences_op(&cmd.op, &cmd.args),
             "events.replay" => return self.replay(cmd),
             // Workbench reads answer current state: a retried run listing
             // must show the solve that started in between.
@@ -234,6 +237,7 @@ impl Service {
             "project.open" => self.open_folder(cmd),
             "project.list" => self.project_list(),
             op if op.starts_with("workbench.") => self.workbench(cmd),
+            op if op.starts_with("settings.") => self.preferences_op(op, &cmd.args),
             "dispatch.inspect" | "preview_move" | "apply" | "discard" | "dispatch.capture" => {
                 self.investigate(cmd)
             }
