@@ -4,7 +4,6 @@ pub mod bridge;
 pub mod conversation;
 pub mod fonts;
 pub mod native;
-pub mod search;
 pub mod settings;
 
 use cxx_qt::casting::Upcast;

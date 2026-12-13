@@ -263,7 +263,7 @@ impl qobject::AppController {
         let items: Vec<serde_json::Value> =
             serde_json::from_str(&items.to_string()).unwrap_or_default();
         let fields = [("title", 1.0), ("group", 0.6), ("detail", 0.4)];
-        let ranked = crate::search::search(&items, &query.to_string(), &fields);
+        let ranked = studio_project::search::search(&items, &query.to_string(), &fields);
         QString::from(serde_json::Value::from(ranked).to_string().as_str())
     }
 

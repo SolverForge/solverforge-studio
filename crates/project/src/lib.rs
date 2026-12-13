@@ -4,6 +4,7 @@
 pub mod candidate;
 pub mod id;
 pub mod revision;
+pub mod search;
 
 pub use candidate::{
     Assignment, Candidate, DecisionId, MappingEntry, Severity, SourceSpan, ValidationReport,
