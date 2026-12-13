@@ -49,7 +49,28 @@ ColumnLayout {
         }
         return result
     }
-    onPlanDataChanged: { day = 0; boardIndex = 0; detail = ""; mapMode = true; boardFilter.clear() }
+    onPlanDataChanged: {
+        before = current
+        current = places(planData)
+        day = 0; boardIndex = 0; detail = ""; mapMode = true; boardFilter.clear()
+    }
+    // Transitions: where each item sat in the drawing before this one. An
+    // item whose lane or start changed slides from there and keeps a mint
+    // outline; nothing else moves. Reduce motion swaps directly.
+    property var before: ({})
+    property var current: ({})
+    readonly property bool still: !app || app.reduceMotion
+    function places(data: var): var {
+        const at = {}
+        const line = data.kind === "routes" ? data.timeline : data
+        const groups = data.kind === "assignments"
+            ? (data.boards ?? []).flatMap(b => [{id: "open", items: b.unassigned ?? []}].concat(b.lanes ?? []))
+            : (line?.model?.lanes ?? [])
+        for (const lane of groups)
+            for (const item of lane.items ?? [])
+                at[String(item.id)] = {lane: lane.id, start: item.startMinute ?? null}
+        return at
+    }
     readonly property int shownItems: board ? lanes.reduce((n, l) => n + spans(l).length, 0) : 0
     readonly property int allItems: board ? lanes.reduce((n, l) => n + (l.items ?? []).length, 0) : 0
     RowLayout {
@@ -161,6 +182,18 @@ ColumnLayout {
                         id: task
                         required property var modelData
                         required property int index
+                        readonly property var was: drawing.before[String(modelData.id)]
+                        readonly property bool moved: !!was && (was.lane !== (lane.open && drawing.board ? "open" : lane.modelData.id)
+                                                                || (!drawing.board && was.start !== modelData.startMinute))
+                        property real shift: 0
+                        transform: Translate { x: task.shift }
+                        NumberAnimation { id: slide; target: task; property: "shift"; to: 0; duration: 420; easing.type: Easing.OutCubic }
+                        Component.onCompleted: {
+                            if (!moved || drawing.still || drawing.board || was.start === null)
+                                return
+                            shift = (was.start - modelData.startMinute) * space.width / 1440
+                            slide.start()
+                        }
                         readonly property color ink: lane.open || modelData.tone === "rose" || modelData.broken?.length ? Theme.coral : modelData.tone === "amber" ? Theme.amber : Theme.mint
                         x: drawing.board ? index % lane.columns * space.width / lane.columns : (modelData.startMinute - drawing.first) * space.width / 1440
                         y: 6 + 31 * (drawing.board ? Math.floor(index / lane.columns) : modelData.track)
@@ -172,7 +205,12 @@ ColumnLayout {
                         ToolTip.visible: hovered
                         ToolTip.text: drawing.describe(modelData)
                         onClicked: { drawing.detail = drawing.describe(modelData); if (lane.open) drawing.rank(String(modelData.id)) }
-                        background: Rectangle { color: Qt.alpha(task.ink, task.hovered || task.visualFocus ? 0.35 : 0.15); Rectangle { width: 2; height: parent.height; color: task.ink } }
+                        background: Rectangle {
+                            color: Qt.alpha(task.ink, task.hovered || task.visualFocus ? 0.35 : 0.15)
+                            border.color: task.moved ? Theme.mint : "transparent"
+                            border.width: 1
+                            Rectangle { width: 2; height: parent.height; color: task.ink }
+                        }
                         contentItem: Caption { color: task.ink; leftPadding: 6; verticalAlignment: Text.AlignVCenter; text: task.text }
                     }
                 }

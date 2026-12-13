@@ -33,6 +33,7 @@ pub mod qobject {
         #[qproperty(QString, mono_family, cxx_name = "monoFamily")]
         #[qproperty(QStringList, font_families, cxx_name = "fontFamilies")]
         #[qproperty(bool, rail_collapsed, cxx_name = "railCollapsed")]
+        #[qproperty(bool, reduce_motion, cxx_name = "reduceMotion")]
         #[namespace = "studio"]
         type AppController = super::AppControllerRust;
 
@@ -54,6 +55,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "collapseRail"]
         fn collapse_rail(self: Pin<&mut Self>, collapsed: bool);
+
+        /// Swap states directly instead of animating them; remembered per user.
+        #[qinvokable]
+        #[cxx_name = "chooseReduceMotion"]
+        fn choose_reduce_motion(self: Pin<&mut Self>, reduce: bool);
 
         #[qinvokable]
         #[cxx_name = "tryDispatch"]
@@ -104,6 +110,7 @@ pub struct AppControllerRust {
     mono_family: QString,
     font_families: QStringList,
     rail_collapsed: bool,
+    reduce_motion: bool,
     project_id: QString,
     data_dir: QString,
     data_path: Option<PathBuf>,
@@ -113,7 +120,9 @@ impl qobject::AppController {
     pub fn initialize(mut self: Pin<&mut Self>) {
         let (data_dir, project) = launcher_options();
         let faces = crate::fonts::Faces::new(crate::fonts::saved_family(&data_dir));
-        let collapsed = crate::settings::read(&data_dir)["rail_collapsed"] == true;
+        let settings = crate::settings::read(&data_dir);
+        let collapsed = settings["rail_collapsed"] == true;
+        let reduce_motion = settings["reduce_motion"] == true;
         self.as_mut()
             .set_data_dir(QString::from(data_dir.to_string_lossy().as_ref()));
         self.as_mut().rust_mut().data_path = Some(data_dir);
@@ -122,6 +131,7 @@ impl qobject::AppController {
             .set_mono_family(QString::from(crate::fonts::MONO));
         self.as_mut().set_font_families(crate::fonts::families());
         self.as_mut().set_rail_collapsed(collapsed);
+        self.as_mut().set_reduce_motion(reduce_motion);
         self.as_mut().set_execution_host(QString::from("local"));
         if let Some(path) = project {
             self.load(Some(path));
@@ -142,6 +152,13 @@ impl qobject::AppController {
             let _ = crate::settings::write(data, "rail_collapsed", collapsed.into());
         }
         self.as_mut().set_rail_collapsed(collapsed);
+    }
+
+    pub fn choose_reduce_motion(mut self: Pin<&mut Self>, reduce: bool) {
+        if let Some(data) = self.data_path.as_deref() {
+            let _ = crate::settings::write(data, "reduce_motion", reduce.into());
+        }
+        self.as_mut().set_reduce_motion(reduce);
     }
 
     pub fn choose_font(self: Pin<&mut Self>, family: &QString) {

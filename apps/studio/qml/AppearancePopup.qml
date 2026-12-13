@@ -56,6 +56,13 @@ Popup {
             onActivated: index => popup.controller.chooseFont(index === 0 ? "" : currentText)
         }
 
+        CheckBox {
+            Accessible.name: text
+            checked: popup.controller.reduceMotion
+            text: qsTr("Reduce motion: changes swap in place instead of sliding")
+            onToggled: popup.controller.chooseReduceMotion(checked)
+        }
+
         StudioButton {
             Layout.alignment: Qt.AlignRight
             kind: "secondary"
