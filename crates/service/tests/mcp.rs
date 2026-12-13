@@ -560,6 +560,25 @@ fn every_catalog_tool_answers_through_the_adapter() {
             assert_eq!(reply["code"], "denied", "{tool}: {reply}");
         }
     }
+    // A deleted demo stays deleted when the catalog is read again.
+    let demos = mcp.call("datasets", json!({"model":"task-scheduling"}));
+    let demo = &demos["datasets"][0];
+    assert_eq!(demo["origin"], "demo", "{demos}");
+    let user = bench.answer(true, false);
+    let gone = mcp.call(
+        "dataset_delete",
+        json!({"dataset":demo["id"],"request_id":"demo"}),
+    );
+    user.join().unwrap();
+    assert_eq!(gone["ok"], true, "{gone}");
+    let models = mcp.call("models", json!({}));
+    let card = models["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "task-scheduling")
+        .unwrap();
+    assert_eq!(card["datasets"], 0, "{card}");
     let listed = mcp.rpc("tools/list", json!({}));
     let advertised: std::collections::BTreeSet<String> = listed["tools"]
         .as_array()
@@ -568,5 +587,77 @@ fn every_catalog_tool_answers_through_the_adapter() {
         .map(|t| t["name"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(advertised, used);
+    mcp.close();
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if path.file_name().is_some_and(|n| n == "target") {
+            continue;
+        }
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&path, &to.join(entry.file_name()));
+        } else {
+            std::fs::copy(&path, to.join(entry.file_name())).unwrap();
+        }
+    }
+}
+
+/// An agent registers a solverforge-cli project in the project folder once
+/// the user allows the build, follows it, and removes the model the same way.
+#[test]
+#[ignore = "builds a custom engine with cargo; make acceptance runs it"]
+fn an_agent_builds_and_removes_a_custom_model_with_the_users_yes() {
+    let bench = Catalog::new("custom");
+    copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/custom/crew-tasks"),
+        &bench.folder.join("crew-tasks"),
+    );
+    let mut mcp = bench.mcp();
+    let user = bench.answer(true, false);
+    let started = mcp.call(
+        "model_register",
+        json!({"path":"crew-tasks","name":"Crew tasks","request_id":"reg"}),
+    );
+    assert!(
+        user.join()
+            .unwrap()
+            .starts_with("Build the solverforge-cli project at ")
+    );
+    assert_eq!(started["ok"], true, "{started}");
+    let model = "crew-tasks";
+    if let Some(build) = started["build"]["id"].as_str() {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1800);
+        loop {
+            let state = mcp.call("model_build", json!({"build":build}));
+            match state["build"]["status"].as_str() {
+                Some("done") => break,
+                Some("failed") => panic!("{state}"),
+                _ => {}
+            }
+            assert!(std::time::Instant::now() < deadline, "{state}");
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    }
+    let card = mcp.call("model", json!({"model":model}));
+    assert_eq!(card["ok"], true, "{card}");
+    let user = bench.answer(true, false);
+    let removed = mcp.call("model_remove", json!({"model":model,"request_id":"rm"}));
+    assert!(
+        user.join()
+            .unwrap()
+            .starts_with("Remove the custom model “Crew tasks”")
+    );
+    assert_eq!(removed["ok"], true, "{removed}");
+    assert!(
+        bench
+            .folder
+            .join("crew-tasks/solverforge.app.toml")
+            .is_file()
+    );
+    assert_eq!(mcp.call("model", json!({"model":model}))["ok"], false);
     mcp.close();
 }
