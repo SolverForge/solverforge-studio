@@ -3,7 +3,8 @@ resolver = "3"
 members = ["docs/studio/case", "crates/project", "crates/service", "apps/studio", "workers/highs", "crates/validation", "crates/agent", "workers/solverforge/dispatch"]
 # The vendored Workbench engine keeps its own workspace, lockfile and pinned
 # solverforge 0.31.1; absorbing it here would change what upstream built.
-exclude = ["workers/workbench"]
+# Custom-model fixtures are solverforge-cli projects of their own.
+exclude = ["workers/workbench", "crates/service/tests/fixtures"]
 
 [workspace.package]
 version = "0.1.0"

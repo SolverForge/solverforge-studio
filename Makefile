@@ -29,9 +29,11 @@ WORKBENCH_EXE := target/workbench/solverforge-workbench
 
 $(WORKBENCH_EXE):
 	cargo build --locked --release --manifest-path workers/workbench/engine/Cargo.toml \
-	  --target-dir target/workbench-build -p solverforge-workbench
+	  --target-dir target/workbench-build -p solverforge-workbench -p solverforge-workbench-testkit
 	mkdir -p target/workbench target/debug
 	cp target/workbench-build/release/solverforge-workbench $@
+	# Upstream's own test model, which the dataset and profile tests run on.
+	cp target/workbench-build/release/workbench-testkit target/workbench/
 	# A development studio-service finds the engine beside itself, as an
 	# installed one does.
 	cp $@ target/debug/
@@ -76,6 +78,8 @@ acceptance: case
 	cargo test --locked -p studio-agent --test live_gateway -- --ignored --test-threads 1
 	cargo test --locked -p studio-service --test ipc
 	cargo test --locked -p studio-service --test workbench
+	# Custom models: generated engines built with cargo, one at a time.
+	cargo test --locked -p studio-service --test custom -- --include-ignored --test-threads 1
 
 # Windows build from Linux (PLAN §9 S01b, exercised under Wine). Needs:
 #   rustup target add x86_64-pc-windows-gnullvm

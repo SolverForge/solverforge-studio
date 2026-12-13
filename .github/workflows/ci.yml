@@ -87,9 +87,10 @@ jobs:
           exe=""; [[ $RUNNER_OS == Windows ]] && exe=.exe
           # The vendored engine builds in its own workspace, outside its tree.
           cargo build --locked --release --manifest-path workers/workbench/engine/Cargo.toml \
-            --target-dir target/workbench-build -p solverforge-workbench
+            --target-dir target/workbench-build -p solverforge-workbench -p solverforge-workbench-testkit
           mkdir -p target/workbench
-          cp "target/workbench-build/release/solverforge-workbench$exe" target/workbench/
+          cp "target/workbench-build/release/solverforge-workbench$exe" \
+            "target/workbench-build/release/workbench-testkit$exe" target/workbench/
           if [[ $RUNNER_OS == Windows ]]; then
             # The service starts its worker with an empty environment, so on
             # Windows HiGHS must sit beside the worker, as it does installed.
