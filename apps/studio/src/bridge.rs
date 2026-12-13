@@ -53,6 +53,18 @@ pub mod qobject {
         fn select_folder(self: Pin<&mut Self>, path: &QString);
 
         #[qinvokable]
+        #[cxx_name = "createFolder"]
+        fn create_folder(self: Pin<&mut Self>, name: &QString, parent: &QUrl) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "rememberWorkspace"]
+        fn remember_workspace(self: Pin<&mut Self>, id: &QString, page: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "lastWorkspace"]
+        fn last_workspace(self: &Self) -> QString;
+
+        #[qinvokable]
         #[cxx_name = "enableHermes"]
         fn enable_hermes(self: Pin<&mut Self>, project: &QString, enabled: bool);
 
@@ -199,6 +211,57 @@ impl qobject::AppController {
             self.as_mut()
                 .set_project_status(QString::from("Select a local folder"));
         }
+    }
+
+    pub fn last_workspace(&self) -> QString {
+        let Some(data) = self.data_path.as_deref() else {
+            return QString::default();
+        };
+        QString::from(
+            crate::settings::read(data)["workspace"]
+                .to_string()
+                .as_str(),
+        )
+    }
+
+    pub fn remember_workspace(self: Pin<&mut Self>, id: &QString, page: &QString) {
+        let value = if id.is_empty() {
+            serde_json::json!(false)
+        } else {
+            serde_json::json!({"id":id.to_string(),"page":page.to_string()})
+        };
+        self.remember("workspace", value);
+    }
+
+    pub fn create_folder(
+        self: Pin<&mut Self>,
+        name: &QString,
+        parent: &cxx_qt_lib::QUrl,
+    ) -> QString {
+        let name = name.to_string();
+        let name = name.trim();
+        if matches!(name, "" | "." | "..")
+            || name.contains(['/', '\\', ':'])
+            || name.chars().any(char::is_control)
+        {
+            return QString::from("Use a project name, not a path.");
+        }
+        let base = if parent.is_empty() {
+            let Some(data) = self.data_path.as_deref() else {
+                return QString::from("Studio isn't ready.");
+            };
+            data.join("projects").join("managed")
+        } else if let Some(path) = parent.to_local_file() {
+            PathBuf::from(path.to_string())
+        } else {
+            return QString::from("Select a local folder.");
+        };
+        let path = base.join(name);
+        if let Err(e) = std::fs::create_dir_all(&base).and_then(|_| std::fs::create_dir(&path)) {
+            return QString::from(format!("Cannot create {name}: {e}").as_str());
+        }
+        self.load(Some(path));
+        QString::default()
     }
 
     pub fn select_folder(self: Pin<&mut Self>, path: &QString) {
@@ -455,6 +518,7 @@ impl qobject::AppController {
             || matches!(
                 op.as_str(),
                 "project.list"
+                    | "project.rename"
                     | "conversation.list"
                     | "artifact.list"
                     | "grant.requests"

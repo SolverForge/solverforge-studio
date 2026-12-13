@@ -12,7 +12,7 @@ import ai.solverforge.studio
 ApplicationWindow {
     id: root
 
-    property string section: "projects"
+    property string section: "home"
     property string sessionFilter: ""
     readonly property var waitingChats: chats.filter(c => c.pendingApproval || c.question)
     readonly property var workingChats: chats.filter(c => c.busy)
@@ -24,6 +24,10 @@ ApplicationWindow {
     function navigate(place: string) {
         if (chatMode === "full") chatMode = "pill"
         section = place
+        if (hasProject && place !== "settings") {
+            focused.lastPage = place
+            controller.rememberWorkspace(focused.projectId, place)
+        }
     }
     function openSession(s: var) {
         switcher.close()
@@ -54,7 +58,7 @@ ApplicationWindow {
     }
     function focusProject(space: var) {
         focused = space
-        navigate(space.dispatchCase ? "dispatch" : "projects")
+        navigate(space.lastPage || (space.dispatchCase ? "dispatch" : "models"))
     }
     function selectProject(project: var) {
         const existing = workspaces.find(w => w.projectId === project.id)
@@ -64,7 +68,8 @@ ApplicationWindow {
     function closeProject(space: var) {
         if (focused === space) {
             focused = workspaces.find(w => w !== space) ?? controller
-            navigate("projects")
+            if (hasProject) focusProject(focused)
+            else { controller.rememberWorkspace("", ""); navigate("home") }
         }
         workspaces = workspaces.filter(w => w !== space)
         if (space.analysis) { space.analysis.destroy(); space.analysis = null }
@@ -100,9 +105,6 @@ ApplicationWindow {
             space.automatic = enabled
         }
     }
-    onSectionChanged: {
-        if (section === "projects") refreshProjects()
-    }
 
 
     color: Theme.canvas
@@ -126,7 +128,7 @@ ApplicationWindow {
     height: 900
     minimumHeight: 600
     minimumWidth: 960
-    title: hasProject ? qsTr("%1 — SolverForge Studio").arg(root.focused.projectName)
+    title: hasProject ? qsTr("%1 — SolverForge Studio").arg(root.workspaceName)
                       : qsTr("SolverForge Studio")
     visible: true
     width: 1440
@@ -165,13 +167,14 @@ ApplicationWindow {
         AppController {
             id: space
             property bool automatic: false
+            property string lastPage: ""
             property var analysis: null
             Component.onDestruction: if (analysis) analysis.destroy()
             Component.onCompleted: space.initialize()
             onProjectLoaded: success => {
                 if (!success) {
                     root.listError = space.projectStatus
-                    root.navigate("projects")
+                    root.navigate("home")
                     space.destroy()
                     return
                 }
@@ -184,6 +187,8 @@ ApplicationWindow {
                 if (space.dispatchCase) space.analysis = analysisFactory.createObject(contentArea, {app: space})
                 root.workspaces = root.workspaces.concat([space])
                 root.listError = ""
+                if (root.restore?.id === space.projectId && ["models", "datasets", "profiles", "runs", "experiments", "artifacts"].includes(root.restore.page)) space.lastPage = root.restore.page
+                root.restore = null
                 root.focusProject(space)
                 root.refreshProjects()
                 root.syncConnections()
@@ -194,6 +199,15 @@ ApplicationWindow {
         id: controller
         onUserSettingsChanged: root.syncConnections()
         onWorkbenchReply: (tag, text) => {
+            if (tag === "rename") {
+                const renamed = JSON.parse(text)
+                if (!renamed.ok) { root.listError = renamed.error; root.navigate("home"); return }
+                const space = root.workspaces.find(w => w.projectId === renamed.id)
+                if (space) space.projectName = renamed.name
+                root.refreshProjects()
+                root.refreshSessions()
+                return
+            }
             if (tag === "requests") {
                 const pending = JSON.parse(text)
                 if (pending.ok) root.agentRequests = pending.requests
@@ -203,11 +217,17 @@ ApplicationWindow {
             if (tag !== "projects:" + root.listGeneration && tag !== "sessions:" + root.historyGeneration) return
             const reply = JSON.parse(text)
             if (!reply.ok) root.listError = reply.error
-            else if (reply.projects) root.projects = reply.projects
+            else if (reply.projects) {
+                root.projects = reply.projects
+                const previous = root.projects.find(p => p.id === root.restore?.id)
+                if (previous && root.section === "home" && root.chatMode === "hidden") root.selectProject(previous)
+                else root.restore = null
+            }
             else root.sessions = reply.sessions
         }
         Component.onCompleted: {
             const launchPath = controller.initialize()
+            if (!launchPath) root.restore = JSON.parse(controller.lastWorkspace() || "null")
             root.refreshProjects()
             root.refreshSessions()
             if (launchPath) (workspaceFactory.createObject(root) as AppController).selectFolder(launchPath)
@@ -222,10 +242,130 @@ ApplicationWindow {
         onTriggered: controller.workbench("requests", "grant.requests", "{}")
     }
 
+    readonly property string workspaceName: projects.find(p => p.id === focused.projectId)?.name || focused.projectName
+    property var restore: null
+    function projectActions(project: var): var {
+        const space = workspaces.find(w => w.projectId === project.id)
+        const action = (kind, title, icon) => ({title: title, icon: icon, detail: project.name, group: qsTr("Project"), action: {kind: kind, project: project}})
+        const actions = [action("newChat", qsTr("New session"), "messages-square"),
+                         action("rename", qsTr("Rename project"), "folder"),
+                         action("reveal", qsTr("Show in file manager"), "hard-drive")]
+        if (space) actions.push(action("close", qsTr("Close project"), "panel-left-close"))
+        return actions
+    }
+    function findProjects() {
+        refreshProjects()
+        finder.open()
+    }
+    Shortcut { sequences: root.keys("projects.switch"); onActivated: root.findProjects() }
+    CommandPalette {
+        id: finder
+        parent: Overlay.overlay
+        controller: controller
+        prompt: qsTr("Switch project or type a command…")
+        localOnly: true
+        commands: {
+            const entries = []
+            for (const project of root.projects) {
+                const live = root.workspaces.find(w => w.projectId === project.id)
+                entries.push({title: project.name, detail: project.data_dir, icon: "folder",
+                              group: live === root.focused ? qsTr("Active") : live ? qsTr("Open") : qsTr("Recent"),
+                              action: {kind: "project", project: project}})
+            }
+            entries.sort((a, b) => Number(b.group !== qsTr("Recent")) - Number(a.group !== qsTr("Recent")))
+            entries.push({title: qsTr("New project"), detail: qsTr("Create a workspace"), icon: "folder", group: qsTr("Create"), action: {kind: "new"}},
+                         {title: qsTr("Open folder"), detail: root.keyLabel("project.open"), icon: "hard-drive", group: qsTr("Open"), action: {kind: "open"}},
+                         {title: qsTr("Explore van loading"), detail: qsTr("Two vans · 100 crates"), icon: "box", group: qsTr("Example"), action: {kind: "dispatch"}})
+            if (root.hasProject) entries.push(...root.projectActions({id: root.focused.projectId, name: root.workspaceName, data_dir: root.focused.projectPath}))
+            return entries
+        }
+        onActivated: action => root.go(action)
+        onContextRequested: project => {
+            contextMenu.project = project
+            contextMenu.popup()
+        }
+        Menu {
+            id: contextMenu
+            property var project: null
+            Repeater {
+                model: contextMenu.project ? root.projectActions(contextMenu.project) : []
+                delegate: MenuItem {
+                    required property var modelData
+                    text: modelData.title
+                    onTriggered: { finder.close(); root.go(modelData.action) }
+                }
+            }
+        }
+    }
+    FolderDialog {
+        id: location
+        title: qsTr("Create project inside…")
+        onAccepted: naming.base = selectedFolder
+    }
+    Popup {
+        id: naming
+        property var project: null
+        property url base: ""
+        property string error: ""
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: 540
+        padding: 18
+        modal: true
+        focus: true
+        background: Rectangle { color: Theme.surface; radius: Theme.radius; border.color: Theme.separator }
+        function begin(p: var) {
+            project = p
+            base = ""
+            error = ""
+            nameField.text = p?.name ?? ""
+            open()
+        }
+        onOpened: { nameField.forceActiveFocus(); nameField.selectAll() }
+        function accept() {
+            const name = nameField.text.trim()
+            if (!name) return
+            if (project) controller.workbench("rename", "project.rename", JSON.stringify({id:project.id, name:name}))
+            else {
+                const space = workspaceFactory.createObject(root) as AppController
+                error = space.createFolder(name, base)
+                if (error) { space.destroy(); return }
+            }
+            close()
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            RowLayout {
+                TextField {
+                    id: nameField
+                    Layout.fillWidth: true
+                    color: Theme.text
+                    font.pixelSize: 18
+                    placeholderText: qsTr("Project name")
+                    Accessible.name: placeholderText
+                    background: null
+                    onAccepted: naming.accept()
+                }
+                StudioButton {
+                    text: naming.project ? qsTr("Rename") : qsTr("Create")
+                    enabled: nameField.text.trim() !== ""
+                    kind: "primary"
+                    onClicked: naming.accept()
+                }
+            }
+            RowLayout {
+                visible: !naming.project
+                Meta { Layout.fillWidth: true; elide: Text.ElideMiddle; text: naming.base.toString() || qsTr("Managed by Studio") }
+                StudioButton { kind: "quiet"; text: qsTr("Choose location…"); onClicked: location.open() }
+            }
+            Caption { visible: text !== ""; text: naming.error; Layout.fillWidth: true; color: Theme.coral }
+        }
+    }
+
     FolderDialog {
         id: folder
 
-        title: qsTr("Add project folder")
+        title: qsTr("Open folder")
         onAccepted: (workspaceFactory.createObject(root) as AppController).openProject(selectedFolder)
     }
 
@@ -241,7 +381,20 @@ ApplicationWindow {
     function go(action: var) {
         switch (action.kind) {
         case "beside": root.openBeside("", ""); break
-        case "section": if (action.section === "sessions") root.showSessions(); else root.navigate(action.section); break
+        case "section": if (action.section === "sessions") root.showSessions(); else if (action.section === "projects") root.findProjects(); else root.navigate(action.section); break
+        case "new": naming.begin(null); break
+        case "rename": naming.begin(action.project); break
+        case "reveal": {
+            const path = action.project.data_dir.replace(/\\/g, "/")
+            Qt.openUrlExternally("file://" + (path.startsWith("/") ? "" : "/") + encodeURI(path).replace(/#/g, "%23").replace(/\?/g, "%3F"))
+            break
+        }
+        case "close": {
+            const space = workspaces.find(w => w.projectId === action.project.id)
+            if (space) closeProject(space)
+            break
+        }
+        case "newChat": root.resumeChat(action.project?.id ?? "", action.project?.data_dir ?? "", "", true, true); root.chatMode = "hud"; break
         case "open": folder.open(); break
         case "project": root.selectProject(action.project); break
         case "session": root.openSession(action.session); break
@@ -392,10 +545,13 @@ ApplicationWindow {
                 clip: true
                 ScrollBar.vertical: ScrollBar {}
                 model: {
-                    const matches = root.sessions.filter(s => {
-                        if (root.sessionFilter && root.sessionFilter !== (s.project || "none")) return false
-                        return [s.title, s.name, s.path, s.session_id, s.profile, Theme.when(s.created_at)].join(" ").toLowerCase().includes(historySearch.text.trim().toLowerCase())
-                    })
+                    const rows = root.sessions.filter(s => !root.sessionFilter || root.sessionFilter === (s.project || "none"))
+                    const query = historySearch.text.trim()
+                    if (query) {
+                        const items = rows.map(s => ({title:s.title || qsTr("Untitled conversation"), group:s.name || qsTr("No project"), detail:[s.path, s.session_id, s.profile, Theme.when(s.created_at)].join(" "), session:s}))
+                        return JSON.parse(controller.search(query, JSON.stringify(items))).map(r => Object.assign({}, r.item.session, {hits:r.hits}))
+                    }
+                    const matches = rows
                     const pinned = s => controller.userSettings.includes("pin:" + s.request_id)
                     return matches.filter(pinned).concat(matches.filter(s => !pinned(s)))
                 }
@@ -411,7 +567,7 @@ ApplicationWindow {
                     Meta {
                         height: 32
                         verticalAlignment: Text.AlignVCenter
-                        visible: result.index === 0 || result.group !== switcher.groupFor(history.model[result.index - 1])
+                        visible: !historySearch.text.trim() && (result.index === 0 || result.group !== switcher.groupFor(history.model[result.index - 1]))
                         text: result.group
                         color: Theme.mint
                     }
@@ -431,7 +587,7 @@ ApplicationWindow {
                             }
                             contentItem: ColumnLayout {
                                 spacing: 0
-                                Caption { Layout.leftMargin: 10; Layout.fillWidth: true; text: choose.text; color: Theme.text }
+                                Caption { Layout.leftMargin: 10; Layout.fillWidth: true; text: palette.marked(choose.text, result.modelData.hits ?? []); textFormat: Text.StyledText; color: Theme.text }
                                 Meta {
                                     id: details
                                     Layout.leftMargin: 10
@@ -487,7 +643,9 @@ ApplicationWindow {
                 entries.push({title: project.name, group: qsTr("Projects"), detail: project.data_dir,
                               icon: "folder", action: {kind: "project", project: project}})
             return entries.concat([
-                command("open", qsTr("Add project folder…"), "folder", root.keyLabel("project.open")),
+                command("open", qsTr("Open folder…"), "folder", root.keyLabel("project.open")),
+                command("new", qsTr("New project"), "folder"),
+                command("newChat", qsTr("Start chat"), "messages-square"),
                 command("dispatch", qsTr("Try the van loading example"), "box"),
                 command("beside", qsTr("Open models beside the chat"), "panel-left-open"),
                 command("rail", controller.railCollapsed ? qsTr("Expand sidebar") : qsTr("Collapse sidebar"),
@@ -617,26 +775,14 @@ ApplicationWindow {
                         Layout.margins: Theme.space(3)
                         spacing: 2
 
-                        ComboBox {
-                            id: projectSwitcher
+                        NavItem {
                             Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            visible: !rail.collapsed
-                            Accessible.name: qsTr("Switch project")
-                            model: [qsTr("Switch project")].concat(root.projects.map(p => p.name))
-                            currentIndex: root.projects.findIndex(p => p.id === root.focused.projectId) + 1
-                            displayText: root.hasProject ? root.focused.projectName : qsTr("Switch project")
-                            onActivated: index => {
-                                if (index === 0) root.navigate("projects")
-                                else root.selectProject(root.projects[index - 1])
-                            }
-                            popup.width: 420
-                            delegate: ItemDelegate {
-                                required property int index
-                                width: projectSwitcher.popup.width - 8
-                                text: index === 0 ? qsTr("Manage projects") : root.projects[index - 1]?.name + " · " + root.projects[index - 1]?.data_dir
-                                highlighted: projectSwitcher.highlightedIndex === index
-                            }
+                            iconName: "folder"
+                            collapsed: rail.collapsed
+                            text: root.hasProject ? root.workspaceName : qsTr("Switch project")
+                            detail: root.keyLabel("projects.switch")
+                            selected: finder.visible
+                            onClicked: root.findProjects()
                         }
 
                         NavItem {
@@ -646,16 +792,6 @@ ApplicationWindow {
                             iconName: "search"
                             text: qsTr("Search")
                             onClicked: palette.open()
-                        }
-
-                        NavItem {
-                            Layout.fillWidth: true
-                            collapsed: rail.collapsed
-                            iconName: "folder"
-                            visible: rail.collapsed
-                            selected: root.chatMode !== "full" && root.section === "projects"
-                            text: qsTr("Projects")
-                            onClicked: root.navigate("projects")
                         }
                     }
 
@@ -784,7 +920,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 56
                         color: "transparent"
-                        visible: root.hasProject && ["projects", "dispatch", "settings"].includes(root.section)
+                        visible: root.hasProject && ["dispatch", "settings"].includes(root.section)
 
                         RowLayout {
                             anchors.fill: parent
@@ -792,7 +928,7 @@ ApplicationWindow {
                             anchors.rightMargin: Theme.space(6)
                             spacing: Theme.space(3)
 
-                            Caption { Layout.maximumWidth: 300; text: root.focused.projectName }
+                            Caption { Layout.maximumWidth: 300; text: root.workspaceName }
 
                             Rectangle {
                                 Layout.preferredHeight: 22
@@ -854,50 +990,59 @@ ApplicationWindow {
                         }
 
                         ColumnLayout {
-                            anchors.fill: parent
-                            anchors.margins: Theme.space(6)
-                            visible: root.section === "projects"
-                            spacing: Theme.space(3)
-                            Heading { text: qsTr("Projects") }
-                            Caption { text: qsTr("A project keeps a folder’s formulation and revision history together.") }
-                            Caption { text: qsTr("Keep several projects open. Switching preserves each analysis and its conversations.") }
+                            id: landing
+                            visible: root.section === "home" && root.chatMode !== "hud"
+                            anchors.centerIn: parent
+                            width: Math.min(680, parent.width - 80)
+                            spacing: 14
                             RowLayout {
-                                StudioButton { text: qsTr("Add folder…"); onClicked: folder.open() }
-                                StudioButton { kind: "secondary"; text: qsTr("Try the van loading example"); onClicked: (workspaceFactory.createObject(root) as AppController).tryDispatch() }
+                                Layout.leftMargin: 4
+                                spacing: 10
+                                Image { source: "../assets/brand/symbol-dark.svg"; sourceSize: Qt.size(32,32); Layout.preferredWidth: 32; Layout.preferredHeight: 32; fillMode: Image.PreserveAspectFit }
+                                Text { color: Theme.text; font.pixelSize: 18; font.weight: Font.DemiBold; text: qsTr("Studio") }
+                                Item { Layout.fillWidth: true }
+                                Meta { text: qsTr("LOCAL WORKSPACE"); font.letterSpacing: 1.4 }
                             }
-                            Caption { text: qsTr("Example: two vans hold 100 crates each. Find the overload and test a different assignment.") }
-                            Caption { visible: text !== ""; text: root.listError; color: Theme.coral }
-                            ListView {
+                            Rectangle {
                                 Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                clip: true
-                                spacing: Theme.space(2)
-                                model: root.projects
-                                delegate: RowLayout {
-                                    id: projectRow
-                                    required property var modelData
-                                    width: ListView.view.width
-                                    StudioButton {
-                                        kind: "secondary"
-                                        text: projectRow.modelData.name
-                                        onClicked: root.selectProject(projectRow.modelData)
+                                implicitHeight: 64
+                                radius: Theme.radius
+                                color: Theme.surface
+                                border.color: launcher.activeFocus ? Theme.mint : Theme.separator
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 12
+                                    IconImage { source: "../assets/icons/search.svg"; sourceSize: Qt.size(19,19); color: Theme.mint }
+                                    TextField {
+                                        id: launcher
+                                        Layout.fillWidth: true
+                                        background: null
+                                        placeholderText: qsTr("Find a project, start a chat or run a command…")
+                                        Accessible.name: placeholderText
+                                        color: Theme.text
+                                        placeholderTextColor: Theme.muted
+                                        font.pixelSize: 17
+                                        onTextEdited: { palette.openWith(text); clear() }
+                                        onAccepted: palette.open()
+                                        onVisibleChanged: if (visible) forceActiveFocus()
                                     }
-                                    Caption { Layout.fillWidth: true; elide: Text.ElideMiddle; text: projectRow.modelData.data_dir }
-                                    readonly property var space: root.workspaces.find(w => w.projectId === modelData.id)
-                                    Meta { visible: !!projectRow.space; text: projectRow.space === root.focused ? qsTr("Active") : qsTr("Open") }
-                                    StudioButton {
-                                        kind: "secondary"
-                                        text: qsTr("New session")
-                                        onClicked: root.resumeChat(projectRow.modelData.id, projectRow.modelData.data_dir, "", true, true)
-                                    }
-                                    StudioButton {
-                                        visible: !!projectRow.space
+                                    Meta { text: root.keyLabel("palette.open") }
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Repeater {
+                                    model: finder.commands.filter(c => ["new", "open", "dispatch"].includes(c.action.kind)).concat([{ title: qsTr("Start chat"), action: {kind:"newChat"} }])
+                                    delegate: StudioButton {
+                                        required property var modelData
+                                        text: modelData.title
                                         kind: "quiet"
-                                        text: qsTr("Close")
-                                        onClicked: root.closeProject(projectRow.space)
+                                        Layout.fillWidth: true
+                                        onClicked: root.go(modelData.action)
                                     }
                                 }
                             }
+                            Caption { visible: text !== ""; text: root.listError; color: Theme.coral; Layout.fillWidth: true }
                         }
 
                         Loader {

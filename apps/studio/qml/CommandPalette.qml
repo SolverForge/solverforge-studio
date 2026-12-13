@@ -14,16 +14,25 @@ Popup {
     required property AppController controller
     /// Static entries the window owns: destinations and commands.
     property var commands: []
+    property bool localOnly: false
+    property string prompt: qsTr("Search everything")
+    signal contextRequested(var project)
     property var models: []
     property var datasets: []
     property var constraints: []
     property var runs: []
-    readonly property var catalog: commands.concat(models, datasets, constraints, runs)
+    readonly property var catalog: localOnly ? commands : commands.concat(models, datasets, constraints, runs)
     property var results: []
 
     /// Asks the window to carry out an entry's action.
     signal activated(var action)
 
+    function openWith(query: string) {
+        open()
+        field.text = query
+        field.cursorPosition = query.length
+        rank()
+    }
     function reload() {
         controller.workbench("palette:models", "workbench.models", "{}")
         controller.workbench("palette:runs", "workbench.runs", "{}")
@@ -58,7 +67,7 @@ Popup {
 
     onAboutToShow: {
         field.text = ""
-        reload()
+        if (!localOnly) reload()
         rank()
         field.forceActiveFocus()
     }
@@ -138,11 +147,11 @@ Popup {
                 id: field
 
                 Layout.fillWidth: true
-                Accessible.name: qsTr("Search everything")
+                Accessible.name: palette.prompt
                 background: null
                 color: Theme.text
                 font.pixelSize: Theme.sizeBody + 2
-                placeholderText: qsTr("Search everything")
+                placeholderText: palette.prompt
                 placeholderTextColor: Theme.faint
                 selectByMouse: true
                 onTextEdited: palette.rank()
@@ -191,6 +200,11 @@ Popup {
 
                 HoverHandler { id: hover }
                 TapHandler { onTapped: palette.choose(entry.index) }
+                TapHandler {
+                    enabled: palette.localOnly && entry.modelData.item.action.kind === "project"
+                    acceptedButtons: Qt.RightButton
+                    onTapped: palette.contextRequested(entry.modelData.item.action.project)
+                }
 
                 Rectangle { width: 2; height: parent.height; color: Theme.mint; visible: entry.current }
 
