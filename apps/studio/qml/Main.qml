@@ -107,7 +107,7 @@ ApplicationWindow {
     }
 
     Shortcut {
-        sequences: ["Ctrl+K", "Ctrl+Shift+P"]
+        sequences: ["Ctrl+P", "Ctrl+K"]
         onActivated: palette.open()
     }
 
@@ -268,7 +268,7 @@ ApplicationWindow {
                         NavItem {
                             Layout.fillWidth: true
                             collapsed: rail.collapsed
-                            detail: "Ctrl+K"
+                            detail: "Ctrl+P"
                             iconName: "search"
                             text: qsTr("Search")
                             onClicked: palette.open()

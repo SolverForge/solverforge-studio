@@ -5,7 +5,7 @@ import QtQuick.Controls.impl
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-// The command palette (Ctrl+K): every destination, command, model, dataset,
+// The command palette (Ctrl+P): every destination, command, model, dataset,
 // constraint and run, found by the same fuzzy search as Workbench. Ranking
 // is Rust's (`AppController.search`); this file only draws and routes.
 Popup {

@@ -53,7 +53,7 @@ You can rename a run, cancel one mid-solve and keep the best plan found so
 far, or export a solved plan as JSON. Solves wait in a queue, so you can start
 several and keep working.
 
-Press Ctrl+K (⌘K on macOS) anywhere to search everything: models, datasets,
+Press Ctrl+P (⌘P on macOS) anywhere to search everything: models, datasets,
 constraints, runs and commands. The search forgives missing letters, so "rst
 btwn" finds "Rest between shifts".
 
