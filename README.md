@@ -125,9 +125,10 @@ flags that row.
 
 Projects lists the folders you’ve added. Open as many as you like; each keeps
 its formulation, revision history and conversations while you work in another.
-Sessions lists your conversations with [Hermes](https://hermes-agent.nousresearch.com),
-newest first. Filter them by project or start one with no project at all. Only
-conversations started from Studio appear there. Turn on automatic resume in
+The lower sidebar lists only [Hermes](https://hermes-agent.nousresearch.com)
+conversations started in Studio, newest first. Search by title or filter by project.
+**New session** uses the filtered project. With **All projects** or **No project**
+selected, it starts a conversation without a project. Turn on automatic resume in
 **Settings → Connections** for each project where you want it. When Hermes asks
 for approval or asks you a question, answer in the conversation. Type `/` to run
 one of your Hermes skills or read-only commands such as `/help`. **Stop** ends
