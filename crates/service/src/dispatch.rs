@@ -157,6 +157,7 @@ impl Service {
             "service.handshake" | "project.list" | "artifact.get" | "conversation.current" => {
                 return self.run(cmd);
             }
+            "conversation.list" => return self.conversation_list(),
             "grant.current" | "grant.scope" => return self.grant(cmd),
             "dispatch.current" => return self.investigate(cmd),
             "settings.get" => return self.preferences_op(&cmd.op, &cmd.args),
@@ -259,17 +260,15 @@ impl Service {
         }
     }
 
-    fn project_and_gateway<'a>(&self, cmd: &'a Command) -> Result<(&'a ProjectId, &'a str)> {
-        let project = cmd
-            .project
-            .as_ref()
-            .ok_or_else(|| ServiceError::new("missing_project", "Select a project"))?;
-        let exists: bool = self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
-            [project.as_str()],
-            |r| r.get(0),
-        )?;
-        if !exists {
+    fn project_and_gateway<'a>(&self, cmd: &'a Command) -> Result<(Option<&'a str>, &'a str)> {
+        let project = cmd.project.as_ref().map(ProjectId::as_str);
+        if let Some(id) = project
+            && !self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
             return Err(ServiceError::new("not_found", "Unknown project"));
         }
         let gateway = cmd.args["gateway_profile"]
@@ -279,30 +278,44 @@ impl Service {
         Ok((project, gateway))
     }
 
-    fn conversation_row(&self, project: &ProjectId, gateway: &str) -> Result<Option<Value>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT request_id, session_id FROM conversations
-                 WHERE project_id = ?1 AND gateway_profile = ?2
-                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
-                rusqlite::params![project.as_str(), gateway],
-                |r| {
-                    Ok(serde_json::json!({
-                        "request_id": r.get::<_, String>(0)?,
-                        "session_id": r.get::<_, Option<String>>(1)?,
-                    }))
-                },
-            )
-            .optional()?)
+    /// Only Studio-created bindings, never the gateway's other conversations.
+    fn conversation_list(&self) -> Result<Value> {
+        let mut query = self.conn.prepare(
+            "SELECT c.request_id,c.session_id,c.gateway_profile,c.project_id,p.name,p.data_dir,c.created_at
+             FROM conversations c LEFT JOIN projects p ON p.id=c.project_id
+             WHERE c.session_id IS NOT NULL
+             ORDER BY CAST(c.created_at AS INTEGER) DESC,c.rowid DESC",
+        )?;
+        let rows = query.query_map([], |r| {
+            Ok(serde_json::json!({
+                "request_id":r.get::<_,String>(0)?, "session_id":r.get::<_,String>(1)?,
+                "profile":r.get::<_,String>(2)?, "project":r.get::<_,Option<String>>(3)?,
+                "name":r.get::<_,Option<String>>(4)?, "path":r.get::<_,Option<String>>(5)?,
+                "created_at":r.get::<_,String>(6)?
+            }))
+        })?;
+        let sessions = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(serde_json::json!({"ok":true,"sessions":sessions}))
     }
 
     /// The project's latest conversation on one gateway profile, if any.
     fn conversation_current(&self, cmd: &Command) -> Result<Value> {
         let (project, gateway) = self.project_and_gateway(cmd)?;
-        Ok(
-            serde_json::json!({"ok": true, "conversation": self.conversation_row(project, gateway)?}),
-        )
+        let request = cmd.args["request_id"].as_str();
+        let row=self.conn.query_row(
+            "SELECT request_id, session_id FROM conversations
+             WHERE project_id IS ?1 AND gateway_profile=?2 AND (?3 IS NULL OR request_id=?3)
+             ORDER BY CAST(created_at AS INTEGER) DESC,rowid DESC LIMIT 1",
+            rusqlite::params![project,gateway,request],
+            |r|Ok(serde_json::json!({"request_id":r.get::<_,String>(0)?,"session_id":r.get::<_,Option<String>>(1)?})),
+        ).optional()?;
+        if request.is_some() && row.is_none() {
+            return Err(ServiceError::new(
+                "not_found",
+                "Session not found on this gateway profile and project",
+            ));
+        }
+        Ok(serde_json::json!({"ok":true,"conversation":row}))
     }
 
     /// Reserve the create request id for a new conversation. Idempotent by
@@ -313,7 +326,7 @@ impl Service {
         self.conn.execute(
             "INSERT INTO conversations (request_id, project_id, gateway_profile, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?4)",
-            rusqlite::params![request_id, project.as_str(), gateway, now()],
+            rusqlite::params![request_id, project, gateway, now()],
         )?;
         Ok(
             serde_json::json!({"ok": true, "conversation": {"request_id": request_id, "session_id": null}}),
@@ -334,8 +347,8 @@ impl Service {
             .conn
             .query_row(
                 "SELECT session_id FROM conversations
-                 WHERE request_id = ?1 AND project_id = ?2 AND gateway_profile = ?3",
-                rusqlite::params![request_id, project.as_str(), gateway],
+                 WHERE request_id = ?1 AND project_id IS ?2 AND gateway_profile = ?3",
+                rusqlite::params![request_id, project, gateway],
                 |r| r.get(0),
             )
             .optional()?;

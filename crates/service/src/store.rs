@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 10;
+pub const SCHEMA_VERSION: u32 = 11;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -217,6 +217,17 @@ pub fn migrations() -> &'static [&'static str] {
             UPDATE agent_grants SET revoked_at=CURRENT_TIMESTAMP
             WHERE dataset=OLD.id AND revoked_at IS NULL;
          END;",
+        // v11: a Studio session may start outside any formulation folder.
+        "CREATE TABLE studio_sessions (
+            request_id TEXT PRIMARY KEY,
+            project_id TEXT REFERENCES projects(id),
+            gateway_profile TEXT NOT NULL, session_id TEXT,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+         );
+         INSERT INTO studio_sessions SELECT * FROM conversations ORDER BY rowid;
+         DROP TABLE conversations;
+         ALTER TABLE studio_sessions RENAME TO conversations;
+         CREATE INDEX conversations_project ON conversations(project_id,gateway_profile);",
     ]
 }
 

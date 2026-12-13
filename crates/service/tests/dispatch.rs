@@ -261,5 +261,50 @@ fn conversations_reserve_bind_and_resume() {
         other["conversation"].is_null(),
         "profiles never share conversations"
     );
+    let list = cmd("list", "conversation.list", None, serde_json::json!({}));
+    assert_eq!(
+        service.dispatch(&list)["sessions"][0]["session_id"],
+        "local-1"
+    );
+    let loose = service.dispatch(&cmd("loose", "conversation.reserve", None, gw.clone()));
+    let key = &loose["conversation"]["request_id"];
+    assert_eq!(
+        service.dispatch(&list)["sessions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let binding = serde_json::json!({"gateway_profile":gw["gateway_profile"],"request_id":key,"session_id":"local-2"});
+    assert_eq!(
+        service.dispatch(&cmd(
+            "bind-loose",
+            "conversation.bind",
+            None,
+            binding.clone()
+        ))["ok"],
+        true
+    );
+    drop(service);
+    let mut service = Service::open(&dir).unwrap();
+    let history = service.dispatch(&list);
+    let sessions = history["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 2);
+    assert!(sessions[0]["project"].is_null());
+    assert_eq!(sessions[0]["session_id"], "local-2");
+    assert_eq!(sessions[1]["session_id"], "local-1");
+    assert_eq!(
+        service.dispatch(&cmd(
+            "wrong",
+            "conversation.current",
+            Some(project),
+            binding.clone()
+        ))["code"],
+        "not_found"
+    );
+    assert_eq!(
+        service.dispatch(&cmd("exact", "conversation.current", None, binding))["conversation"]["session_id"],
+        "local-2"
+    );
     std::fs::remove_dir_all(&dir).ok();
 }
