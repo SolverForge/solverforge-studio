@@ -15,7 +15,7 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
     let folder = if let Some(path) = path {
         path
     } else {
-        let folder = data.join("projects/dispatch");
+        let folder = data.join("projects/van-loading");
         std::fs::create_dir_all(&folder)?;
         let model = folder.join("load.lp");
         match std::fs::File::create_new(model) {

@@ -525,7 +525,7 @@ impl Service {
     fn project_list(&self) -> Result<Value> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, name, data_dir, created_at FROM projects ORDER BY created_at")
+            .prepare("SELECT id, name, data_dir, created_at FROM projects ORDER BY CAST(created_at AS INTEGER) DESC, rowid DESC")
             .map_err(|e| ServiceError::new("storage", e.to_string()))?;
         let rows = stmt
             .query_map([], |row| {

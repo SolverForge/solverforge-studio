@@ -295,14 +295,14 @@ fn describes(service: &mut Service) -> Result<Vec<Value>, ServiceError> {
     Ok(describes)
 }
 
-/// Every model: the stock engine's, then the user's custom ones with the
+/// Every model: the stock engine's, then the user's custom ones, newest first, with the
 /// description their own engine gave when they were registered.
 fn catalog(service: &mut Service) -> Result<Vec<Value>, ServiceError> {
     let mut models = describes(service)?;
     models.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    let mut stmt = service
-        .conn
-        .prepare("SELECT manifest FROM wb_models ORDER BY name")?;
+    let mut stmt = service.conn.prepare(
+        "SELECT manifest FROM wb_models ORDER BY CAST(registered_at AS INTEGER) DESC, rowid DESC",
+    )?;
     let custom: Vec<String> = stmt
         .query_map([], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
