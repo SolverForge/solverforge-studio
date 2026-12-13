@@ -481,6 +481,41 @@ fn every_catalog_tool_answers_through_the_adapter() {
         json!({"run":long["run"]["id"],"request_id":"cancel"}),
     );
 
+    // Behavior outside the keys reaches agents unchanged.
+    assert_eq!(patched["dataset"]["origin"], "copy");
+    assert_eq!(patched["dataset"]["parent_id"], dataset);
+    let check = mcp.call("dataset_check", json!({"model":model,"path":"week.json"}));
+    assert!(
+        check["size"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["count"] == 50 && s["label"] == "employees"),
+        "{check}"
+    );
+    let frozen = mcp.call(
+        "solve",
+        json!({"dataset":dataset,"overrides":{"solve":{"freeze_before":"tomorrow"}},"request_id":"freeze"}),
+    );
+    assert!(
+        frozen["error"]
+            .as_str()
+            .unwrap()
+            .contains("local date-time"),
+        "{frozen}"
+    );
+    let bad = mcp.call(
+        "dataset_patch",
+        json!({"dataset":dataset,"operations":[{"op":"replace","path":"/nobody/[id=x]/name","value":"y"}],"request_id":"bad"}),
+    );
+    assert_eq!(bad["ok"], false, "{bad}");
+    assert!(!bad["error"].as_str().unwrap().is_empty());
+    let text = mcp.call(
+        "export",
+        json!({"dataset":dataset,"path":"week.txt","request_id":"txt"}),
+    );
+    assert_eq!(text["code"], "invalid_path", "{text}");
+
     // A stock model cannot go, so there is nothing to ask.
     used.insert("solverforge_studio_model_remove".to_owned());
     let stock = mcp.call("model_remove", json!({"model":model,"request_id":"rm"}));
