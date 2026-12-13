@@ -138,7 +138,7 @@ ApplicationWindow {
                 command("appearance", qsTr("Appearance…"), "palette"),
                 command("beside", qsTr("Open models beside the chat"), "panel-left-open"),
                 command("rail", controller.railCollapsed ? qsTr("Expand sidebar") : qsTr("Collapse sidebar"),
-                        controller.railCollapsed ? "panel-left-open" : "panel-left-close", "Ctrl+B")
+                        controller.railCollapsed ? "panel-left-open" : "panel-left-close", "Ctrl+S")
             ])
         }
         onActivated: action => root.go(action)
@@ -161,7 +161,7 @@ ApplicationWindow {
             spacing: 0
 
             // Left rail: Sessions and Projects; project destinations below.
-            // The only sidebar; it collapses to its icons (Ctrl+B).
+            // The only sidebar; it collapses to its icons (Ctrl+S).
             Rectangle {
                 id: rail
 
@@ -200,7 +200,7 @@ ApplicationWindow {
                 }
 
                 Shortcut {
-                    sequence: "Ctrl+B"
+                    sequence: "Ctrl+S"
                     onActivated: controller.collapseRail(!rail.collapsed)
                 }
 
@@ -384,7 +384,7 @@ ApplicationWindow {
                             collapsed: rail.collapsed
                             iconName: rail.collapsed ? "panel-left-open" : "panel-left-close"
                             text: rail.collapsed ? qsTr("Expand sidebar") : qsTr("Collapse sidebar")
-                            detail: rail.collapsed ? "" : "Ctrl+B"
+                            detail: rail.collapsed ? "" : "Ctrl+S"
                             onClicked: controller.collapseRail(!rail.collapsed)
                         }
                     }
