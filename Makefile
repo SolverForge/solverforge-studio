@@ -1,8 +1,7 @@
-# SolverForge Studio entry points (PLAN §9, repository discipline).
-#   make check       formatting, Clippy, tests, QML lint, the supplied capacity case
-#   make acceptance  real flows: the capacity case and the live Hermes gateway
-#   make package     the Linux bundle with checksums in dist/
-
+# SolverForge Studio · native development and packaging
+.DEFAULT_GOAL := help
+.ONESHELL:
+.NOTPARALLEL:
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
 
@@ -10,40 +9,109 @@ HIGHS_LIB ?= $(CURDIR)/target/highs/lib
 export HIGHS_LIB_DIR := $(HIGHS_LIB)
 export PKG_CONFIG_PATH := $(HIGHS_LIB)/pkgconfig:$(PKG_CONFIG_PATH)
 export LD_LIBRARY_PATH := $(HIGHS_LIB):$(LD_LIBRARY_PATH)
-QMLLINT ?= qmllint6
+QMLLINT ?= $(shell command -v qmllint6 || command -v qmllint || echo qmllint6)
 QML_STAGE := target/qmllint
-VERSION := $(shell cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[] | select(.name == "studio") | .version')
+VERSION := $(shell awk '/^version *=/ {gsub(/"/, "", $$3); print $$3; exit}' Cargo.toml)
 BUNDLE := solverforge-studio-$(VERSION)-linux-$(shell uname -m)
+
+
+# Check the recipe's stdout, not make's captured $(shell ...) output.
+define palette
+if [[ -t 1 && -z $${NO_COLOR+x} ]]; then
+  mint=$$'\033[38;2;113;223;190m'; cyan=$$'\033[96m'; red=$$'\033[91m'
+  gray=$$'\033[90m'; bold=$$'\033[1m'; reset=$$'\033[0m'
+else
+  mint= cyan= red= gray= bold= reset=
+fi
+endef
+CHECK := ok
+CROSS := fail
+ARROW := =>
+
+define BANNER
+$(palette)
+printf '%s' "$$mint$$bold"
+if command -v figlet >/dev/null; then figlet -w 110 -f small 'SolverForge Studio'; else printf 'SolverForge Studio\n'; fi
+printf '%s%s  Studio v%s  /  Rust + Qt Quick%s\n\n' "$$reset" "$$gray" '$(VERSION)' "$$reset"
+endef
+
+.PHONY: banner help
+banner:
+ifeq ($(NO_BANNER),)
+	@$(BANNER)
+endif
+
+define step
+$(palette)
+printf '%s$(ARROW)  %s%s\n' "$$cyan" '$(1)' "$$reset"
+trap 'rc=$$?; if ((rc)); then printf "%s$(CROSS)  $@ (%s)%s\n" "$$red" "$$rc" "$$reset" >&2; else printf "%s$(CHECK)  $@%s\n" "$$mint" "$$reset"; fi' EXIT
+endef
+
+help: banner
+	@$(palette)
+	printf '%s%sDevelopment%s\n' "$$bold" "$$cyan" "$$reset"
+	printf '  %s%-14s%s %s\n' "$$mint" 'build' "$$reset" 'Build the desktop, service and workers'
+	printf '  %s%-14s%s %s\n' "$$mint" 'run' "$$reset" 'Launch Studio  ARGS="--project /path/to/folder"'
+	printf '  %s%-14s%s %s\n' "$$mint" 'workbench' "$$reset" 'Stage the pinned engine and test model'
+	printf '\n'
+	printf '%s%sVerification%s\n' "$$bold" "$$cyan" "$$reset"
+	printf '  %s%-14s%s %s\n' "$$mint" 'check' "$$reset" 'Run the complete local gate'
+	printf '  %s%-14s%s %s\n' "$$mint" 'fmt' "$$reset" 'Check Rust formatting'
+	printf '  %s%-14s%s %s\n' "$$mint" 'clippy' "$$reset" 'Lint all workspace targets'
+	printf '  %s%-14s%s %s\n' "$$mint" 'test' "$$reset" 'Run workspace and seeded-fault tests'
+	printf '  %s%-14s%s %s\n' "$$mint" 'qmllint' "$$reset" 'Lint QML against the generated Qt module'
+	printf '  %s%-14s%s %s\n' "$$mint" 'case' "$$reset" 'Compare the capacity probe with the expected result'
+	printf '  %s%-14s%s %s\n' "$$mint" 'acceptance' "$$reset" 'Exercise live Hermes, IPC, models and import'
+	printf '\n'
+	printf '%s%sDistribution%s\n' "$$bold" "$$cyan" "$$reset"
+	printf '  %s%-14s%s %s\n' "$$mint" 'package' "$$reset" 'Build the Linux archive and checksum'
+	printf '  %s%-14s%s %s\n' "$$mint" 'windows' "$$reset" 'Cross-build for Windows with LLVM-MinGW'
+	printf '  %s%-14s%s %s\n' "$$mint" 'win-test' "$$reset" 'Run Windows IPC tests under Wine'
+	printf '  %s%-14s%s %s\n' "$$mint" 'msi' "$$reset" 'Create the Windows installer and ZIP  WIN_STAGE=<dir>'
+	printf '\n'
 
 .PHONY: check fmt clippy test qmllint case acceptance windows win-test package
 
-check: fmt clippy test qmllint case
+check: banner fmt clippy test qmllint case
+	@$(palette)
+	printf '%s$(CHECK)  All Studio checks passed%s\n' "$$mint" "$$reset"
 
-fmt:
+.PHONY: build run
+build: banner $(HIGHS_LIB)/pkgconfig/highs.pc workbench
+	@$(call step,Build the desktop / service and workers)
+	cargo build --locked -p studio -p studio-service -p studio-validation --bins
+
+run: build
+	@$(call step,Launch Studio)
+	target/debug/studio $(ARGS)
+
+fmt: banner
+	@$(call step,Check Rust formatting)
 	cargo fmt --all -- --check
 
-clippy: $(HIGHS_LIB)/pkgconfig/highs.pc
+clippy: banner $(HIGHS_LIB)/pkgconfig/highs.pc
+	@$(call step,Lint all workspace targets)
 	cargo clippy --locked --workspace --all-targets -- -D warnings
 
 WORKBENCH_EXE := target/workbench/solverforge-workbench
 
-$(WORKBENCH_EXE):
+$(WORKBENCH_EXE): | banner
 	cargo build --locked --release --manifest-path workers/workbench/engine/Cargo.toml \
 	  --target-dir target/workbench-build -p solverforge-workbench -p solverforge-workbench-testkit
 	mkdir -p target/workbench target/debug
 	cp target/workbench-build/release/solverforge-workbench $@
 	# Upstream's own test model, which the dataset and profile tests run on.
 	cp target/workbench-build/release/workbench-testkit target/workbench/
-	# A development studio-service finds the engine beside itself, as an
-	# installed one does.
-	cp $@ target/debug/
 
 # The vendored engine keeps its own workspace and lockfile (solverforge
 # 0.31.1 as upstream pinned it); never absorb it into this workspace.
 .PHONY: workbench
-workbench: $(WORKBENCH_EXE)
+workbench: banner $(WORKBENCH_EXE)
+	@$(call step,Stage the pinned engine and test model)
+	install -D -m 755 $(WORKBENCH_EXE) target/debug/solverforge-workbench
 
-test: $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
+test: banner $(HIGHS_LIB)/pkgconfig/highs.pc workbench
+	@$(call step,Run workspace and seeded-fault tests)
 	cargo test --locked --workspace
 	cargo test --locked -p studio-validation --features seed-capacity-fault --test scenario_a
 	cargo test --locked -p dispatch --features seed-capacity-fault --test benchmark
@@ -53,9 +121,10 @@ test: $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
 
 # Lint the QML against the module the build generated: its qmldir and
 # qmltypes, with the sources it names.
-qmllint:
+qmllint: banner
+	@$(call step,Lint QML against the generated Qt module)
 	cargo build --locked -p studio
-	qmldir=$$( { ls -t target/qml_modules/ai/solverforge/studio/qmldir 2>/dev/null || true; } ; find target/debug/build -name qmldir -path '*ai/solverforge/studio*' 2>/dev/null | while read -r f; do printf '%s %s\n' "$$(stat -c %Y "$$f")" "$$f"; done | sort -rn | cut -d' ' -f2- | head -1); \
+	qmldir=$$( { ls -t target/qml_modules/ai/solverforge/studio/qmldir 2>/dev/null || true; } ; find target/debug/build -name qmldir -path '*ai/solverforge/studio*' 2>/dev/null | while read -r f; do printf '%s %s\n' "$$(stat -c %Y "$$f")" "$$f"; done | sort -rn | cut -d' ' -f2- | awk 'NR == 1'); \
 	if [ -z "$$qmldir" ]; then \
 	  echo "qmldir not produced by the studio build (cxx-qt export missing)" >&2; \
 	  find target/debug/build -maxdepth 1 -type d -name 'studio-*' >&2; \
@@ -66,15 +135,17 @@ qmllint:
 	ln -s "$(CURDIR)/apps/studio/qml" $(QML_STAGE)/ai/solverforge/studio/qml; \
 	$(QMLLINT) --max-warnings 0 -I $(QML_STAGE) apps/studio/qml/*.qml
 
-$(CURDIR)/target/highs/lib/pkgconfig/highs.pc: ci/highs.sh
+$(CURDIR)/target/highs/lib/pkgconfig/highs.pc: ci/highs.sh | banner
 	bash ci/highs.sh
 
-case: $(HIGHS_LIB)/pkgconfig/highs.pc
+case: banner $(HIGHS_LIB)/pkgconfig/highs.pc
+	@$(call step,Compare the capacity probe with the expected result)
 	RUSTFLAGS="-L native=$(HIGHS_LIB)" LD_LIBRARY_PATH="$(HIGHS_LIB)" \
 	  cargo run --locked --release -q -p studio-capacity-check -- docs/studio/case/load.lp \
 	  | diff - docs/studio/case/observed.txt
 
-acceptance: case
+acceptance: case workbench
+	@$(call step,Exercise live Hermes / IPC / models and import)
 	cargo test --locked -p studio-agent --test live_gateway -- --ignored --test-threads 1
 	cargo test --locked -p studio-service --test ipc
 	cargo test --locked -p studio-service --test workbench
@@ -92,7 +163,8 @@ WINE ?= wine
 WIN_QT ?= $(HOME)/tools/qt-windows/6.9.1/llvm-mingw_64
 WIN_TOOLS ?= $(HOME)/tools/llvm-mingw/llvm-mingw-20231128-ucrt-ubuntu-20.04-x86_64/bin
 
-windows: target/win-qmake
+windows: banner target/win-qmake
+	@$(call step,Cross-build for Windows with LLVM-MinGW)
 	PATH="$(WIN_TOOLS):$(PATH)" QMAKE="$(CURDIR)/target/win-qmake" \
 	  cargo build --locked --target x86_64-pc-windows-gnullvm -p studio -p studio-service
 	cp $(WIN_QT)/bin/libc++.dll $(WIN_QT)/bin/libunwind.dll \
@@ -117,18 +189,21 @@ target/win-target_qt.conf: Makefile
 	  "$(WIN_QT)" "$(CURDIR)/target/win-libexec" > $@
 
 win-test: windows
+	@$(call step,Run Windows IPC tests under Wine)
 	cp $(WIN_QT)/bin/libunwind.dll target/x86_64-pc-windows-gnullvm/debug/deps/
 	PATH="$(WIN_TOOLS):$(PATH)" QMAKE="$(CURDIR)/target/win-qmake" \
 	  CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUNNER="$(WINE)" \
 	  cargo test --locked --target x86_64-pc-windows-gnullvm -p studio-service --test ipc
 
 .PHONY: msi
-msi:
+msi: banner
+	@$(call step,Create the Windows installer and ZIP)
 	bash packaging/windows/msi.sh "$(WIN_STAGE)"
 
 # The service spawns studio-dispatch (HiGHS loads beside it via $$ORIGIN)
 # and the vendored Workbench engine from its own directory.
-package: $(WORKBENCH_EXE)
+package: banner $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
+	@$(call step,Build the Linux archive and checksum)
 	cargo build --locked --release -p studio -p studio-service
 	cargo build --locked --release -p studio-validation --bin studio-dispatch
 	rm -rf dist/$(BUNDLE) && mkdir -p dist/$(BUNDLE)/bin dist/$(BUNDLE)/licenses/fonts
