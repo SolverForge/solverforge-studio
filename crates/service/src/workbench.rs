@@ -353,6 +353,9 @@ fn ensure_demo_datasets(service: &mut Service, model: &str) -> Result<(), Servic
             params![model, demo],
             |r| r.get(0),
         )?;
+        if !made && adopt_demo(service, model, &demo, &described)? {
+            continue;
+        }
         if !made {
             match service.dataset_from_demo(model, Some(&demo), "", &[], &json!({})) {
                 // A model brought over without its engine (an import) makes
@@ -365,6 +368,62 @@ fn ensure_demo_datasets(service: &mut Service, model: &str) -> Result<(), Servic
         }
     }
     Ok(())
+}
+
+/// Python's `str.title()`: a capital after anything that is not a letter.
+fn title_case(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut after_letter = false;
+    for c in text.chars() {
+        if after_letter {
+            out.extend(c.to_lowercase());
+        } else {
+            out.extend(c.to_uppercase());
+        }
+        after_letter = c.is_alphabetic();
+    }
+    out
+}
+
+/// A demo dataset made before demos were datasets from the start (an
+/// earlier Workbench, or one imported from it) carries no demo: it is that
+/// demo's dataset by the name it was given then, the demo's own or
+/// "Demo Large_Month". It is adopted rather than made twice.
+fn adopt_demo(
+    service: &mut Service,
+    model: &str,
+    demo: &str,
+    described: &Value,
+) -> Result<bool, ServiceError> {
+    let own = datasets::demo_info(described)
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|d| d["id"] == demo)
+        .and_then(|d| d["name"].as_str().map(str::to_string))
+        .unwrap_or_default();
+    let earlier = format!("Demo {}", title_case(demo));
+    let adopted: Option<String> = service
+        .conn
+        .query_row(
+            "SELECT id FROM wb_datasets WHERE model=?1 AND origin='demo' AND demo IS NULL
+               AND name IN (?2, ?3) ORDER BY created_at, rowid LIMIT 1",
+            params![model, own, earlier],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(id) = adopted else {
+        return Ok(false);
+    };
+    service.conn.execute(
+        "UPDATE wb_datasets SET demo=?1 WHERE id=?2",
+        params![demo, id],
+    )?;
+    service.conn.execute(
+        "INSERT OR IGNORE INTO wb_demos_made (model, demo) VALUES (?1, ?2)",
+        params![model, demo],
+    )?;
+    Ok(true)
 }
 
 /// Every stored field of a run, JSON columns parsed.
@@ -2019,6 +2078,12 @@ impl Service {
 mod tests {
     use super::roads_due;
     use serde_json::json;
+
+    #[test]
+    fn demo_ids_title_as_python_did() {
+        assert_eq!(super::title_case("LARGE_MONTH"), "Large_Month");
+        assert_eq!(super::title_case("WEEK"), "Week");
+    }
 
     #[test]
     fn roads_are_due_until_measured_and_again_when_traffic_or_modes_change() {

@@ -181,6 +181,34 @@ fn each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted() {
 }
 
 #[test]
+fn a_demo_dataset_made_before_demos_were_datasets_is_kept_not_made_twice() {
+    let mut wb = bench("adopt");
+    let made: Vec<Value> = wb
+        .datasets(json!({"model": "toy"}))
+        .into_iter()
+        .filter(|d| d["origin"] == "demo")
+        .collect();
+    let [made] = made.as_slice() else {
+        panic!("one demo dataset")
+    };
+    // As an earlier version left it: a demo dataset with no record of its demo.
+    let db = rusqlite::Connection::open(wb.dir.join("service.db")).unwrap();
+    db.execute(
+        "UPDATE wb_datasets SET demo = NULL, name = 'Demo Week' WHERE id = ?1",
+        [made["id"].as_str().unwrap()],
+    )
+    .unwrap();
+    db.execute("DELETE FROM wb_demos_made", []).unwrap();
+    drop(db);
+    wb.service = Service::open(&wb.dir).unwrap();
+    wb.call("workbench.models", json!({}));
+    let kept = wb.datasets(json!({"model": "toy"}));
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0]["id"], made["id"]);
+    assert_eq!(kept[0]["demo"], made["demo"]);
+}
+
+#[test]
 fn the_engines_models_join_the_catalog_with_a_read_only_standard_profile() {
     let mut wb = bench("catalog");
     let models = wb.call("workbench.models", json!({}))["models"].clone();
