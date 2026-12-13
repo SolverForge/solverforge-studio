@@ -21,6 +21,11 @@ Item {
     property var run: null
     property var status: null
     property string notice: ""
+    /// Runs ticked for comparison, and the comparison when one is open.
+    property var picked: []
+    property var comparison: null
+    /// The run's explanation: one constraint's matches, or an entity's.
+    property var explained: null
     readonly property bool live: runs.some(r => r.status === "queued" || r.status === "solving")
 
     function call(tag: string, op: string, args: var) { app.workbench(tag, op, JSON.stringify(args)) }
@@ -38,6 +43,9 @@ Item {
         roads = null
         runId = ""
         run = null
+        picked = []
+        comparison = null
+        explained = null
         call("model", "workbench.model", {model: id})
         call("runs", "workbench.runs", {model: id})
     }
@@ -51,8 +59,20 @@ Item {
         call("started", solving ? "workbench.solve" : "workbench.evaluate", {dataset: datasetId})
     }
     function openRun(id: string) {
+        if (id !== runId)
+            explained = null
+        comparison = null
         runId = id
         call("run", "workbench.run", {run: id, max_matches: 3})
+    }
+    function pick(id: string) {
+        picked = picked.includes(id) ? picked.filter(p => p !== id) : picked.concat([id])
+    }
+    function compare() {
+        call("compared", "workbench.compare", {runs: picked})
+    }
+    function explain(args: var) {
+        call("explained", "workbench.explain", Object.assign({run: runId, limit: 20}, args))
     }
     function fail(reply: var) { notice = reply.error ?? qsTr("The service did not answer") }
 
@@ -88,6 +108,8 @@ Item {
                 break
             case "changed": view.refresh(); break
             case "exported": view.notice = qsTr("Exported to %1").arg(reply.path); break
+            case "compared": view.comparison = reply; break
+            case "explained": view.explained = reply; break
             }
         }
     }
@@ -120,7 +142,10 @@ Item {
         property alias title: titleText.text
         property alias detail: detailText.text
         property color tone: Theme.text
+        property bool pickable
+        property bool picked
         signal clicked
+        signal pickToggled
         Layout.fillWidth: true
         implicitHeight: 52
         color: selected ? Theme.raised : hover.hovered ? Theme.hover : "transparent"
@@ -129,14 +154,32 @@ Item {
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.separator }
         Accessible.name: titleText.text
         HoverHandler { id: hover }
-        TapHandler { onTapped: row2.clicked() }
+        // One handler: a tap on the tick's strip picks, anywhere else opens.
+        TapHandler {
+            onTapped: point => row2.pickable && point.position.x > row2.width - 40 ? row2.pickToggled() : row2.clicked()
+        }
         Column {
             anchors.verticalCenter: parent.verticalCenter
             x: Theme.space(3)
-            width: parent.width - Theme.space(6)
+            width: parent.width - Theme.space(6) - (row2.pickable ? 28 : 0)
             spacing: 2
             Text { id: titleText; width: parent.width; color: row2.tone; font.pixelSize: Theme.sizeUi; elide: Text.ElideRight; textFormat: Text.PlainText }
             Text { id: detailText; width: parent.width; color: Theme.faint; font.pixelSize: Theme.sizeMeta; elide: Text.ElideRight; textFormat: Text.PlainText }
+        }
+        // A square tick: picks the row for comparison.
+        Rectangle {
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.space(3)
+            anchors.verticalCenter: parent.verticalCenter
+            width: 14
+            height: 14
+            visible: row2.pickable
+            color: row2.picked ? Theme.mint : "transparent"
+            border.color: row2.picked ? Theme.mint : Theme.faint
+            border.width: 1
+            Accessible.role: Accessible.CheckBox
+            Accessible.checked: row2.picked
+            Accessible.name: qsTr("Compare %1").arg(titleText.text)
         }
     }
 
@@ -188,9 +231,19 @@ Item {
                 }
             }
             Meta { text: "›"; visible: view.modelId !== "" }
-            Crumb { text: view.card?.name ?? ""; visible: view.modelId !== ""; current: view.runId === ""; onClicked: { view.runId = ""; view.run = null } }
-            Meta { text: "›"; visible: view.runId !== "" }
-            Crumb { text: view.run ? (view.run.label ?? qsTr("Run of %1").arg(view.run.created_at)) : ""; visible: view.runId !== ""; current: true }
+            Crumb {
+                text: view.card?.name ?? ""
+                visible: view.modelId !== ""
+                current: view.runId === "" && !view.comparison
+                onClicked: { view.runId = ""; view.run = null; view.comparison = null }
+            }
+            Meta { text: "›"; visible: view.runId !== "" || !!view.comparison }
+            Crumb {
+                text: view.comparison ? qsTr("Comparison")
+                      : view.run ? (view.run.label ?? qsTr("Run of %1").arg(view.run.created_at)) : ""
+                visible: view.runId !== "" || !!view.comparison
+                current: true
+            }
             Item { Layout.fillWidth: true }
             Meta {
                 text: view.status ? qsTr("Engine %1  ·  %2 solving  ·  %3 queued  ·  %4")
@@ -345,13 +398,29 @@ Item {
                         }
                         Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.coral; text: view.notice; visible: view.notice !== "" }
                         Rule {}
-                        Meta { text: qsTr("Runs") }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Meta { Layout.fillWidth: true; text: qsTr("Runs") }
+                            StudioButton {
+                                visible: view.picked.length >= 2
+                                text: qsTr("Compare %1").arg(view.picked.length)
+                                onClicked: view.compare()
+                            }
+                            StudioButton {
+                                visible: view.picked.length > 0
+                                text: qsTr("Clear")
+                                onClicked: view.picked = []
+                            }
+                        }
                         Caption { visible: view.runs.length === 0; text: qsTr("No runs yet.") }
                         Repeater {
                             model: view.runs
                             delegate: Row2 {
                                 required property var modelData
-                                selected: view.runId === modelData.id
+                                selected: view.runId === modelData.id && !view.comparison
+                                pickable: modelData.status === "completed" || modelData.status === "incomplete"
+                                picked: view.picked.includes(modelData.id)
+                                onPickToggled: view.pick(modelData.id)
                                 tone: view.tone(modelData.status)
                                 title: (modelData.label || modelData.kind) + "  ·  " + modelData.status
                                 detail: (modelData.score ?? "") + (modelData.elapsed_ms ? "  ·  " + view.seconds(modelData.elapsed_ms) : "")
@@ -374,12 +443,12 @@ Item {
                     width: parent.width
                     spacing: Theme.space(3)
                     Item { Layout.preferredHeight: Theme.space(1) }
-                    Caption { Layout.margins: Theme.space(4); visible: !view.run; text: qsTr("Choose or start a run.") }
+                    Caption { Layout.margins: Theme.space(4); visible: !view.run && !view.comparison; text: qsTr("Choose or start a run, or tick runs to compare.") }
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.leftMargin: Theme.space(6)
                         Layout.rightMargin: Theme.space(6)
-                        visible: !!view.run
+                        visible: !!view.run && !view.comparison
                         spacing: Theme.space(3)
                         RowLayout {
                             Layout.fillWidth: true
@@ -469,15 +538,172 @@ Item {
                             }
                         }
                         Rule {}
-                        Meta { text: qsTr("What the plan costs") }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Meta { Layout.fillWidth: true; text: qsTr("What the plan costs") }
+                            TextField {
+                                id: entity
+                                Layout.preferredWidth: 240
+                                placeholderText: qsTr("Explain a shift, person, visit…")
+                                Accessible.name: qsTr("Explain an entity")
+                                onAccepted: if (text.trim() !== "") view.explain({entity: text.trim()})
+                            }
+                        }
                         Repeater {
                             model: (view.run?.analysis ?? []).filter(c => c.score && !/^(-?0(\.0)?[a-z]*\/?)+$/.test(c.score))
-                            delegate: RowLayout {
+                            delegate: Rectangle {
                                 id: cost
                                 required property var modelData
+                                readonly property bool open: view.explained?.constraints?.length === 1
+                                                             && !view.explained.entity
+                                                             && view.explained.constraints[0].name === modelData.name
                                 Layout.fillWidth: true
-                                Caption { Layout.fillWidth: true; text: cost.modelData.name }
-                                Text { color: Theme.muted; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeMeta; text: cost.modelData.score }
+                                implicitHeight: 30
+                                color: open ? Theme.raised : costHover.hovered ? Theme.hover : "transparent"
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("Explain %1").arg(modelData.name)
+                                HoverHandler { id: costHover; cursorShape: Qt.PointingHandCursor }
+                                TapHandler { onTapped: view.explain({constraint: cost.modelData.name}) }
+                                Rectangle { width: 2; height: parent.height; color: Theme.mint; visible: cost.open }
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Theme.space(2)
+                                    anchors.rightMargin: Theme.space(2)
+                                    Caption { Layout.fillWidth: true; text: cost.modelData.name }
+                                    Meta { text: cost.modelData.match_count !== undefined ? view.count(cost.modelData.match_count, qsTr("match"), qsTr("matches")) : "" }
+                                    Text { color: Theme.muted; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeMeta; text: cost.modelData.score }
+                                }
+                            }
+                        }
+                        // Why: the engine's own matches for one constraint or one entity.
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            visible: !!view.explained
+                            spacing: Theme.space(1)
+                            Rule {}
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Meta {
+                                    Layout.fillWidth: true
+                                    text: view.explained?.entity ? qsTr("Everything involving “%1”").arg(view.explained.entity)
+                                                                 : qsTr("Why it costs")
+                                }
+                                StudioButton { text: qsTr("Close"); onClicked: view.explained = null }
+                            }
+                            Caption { visible: (view.explained?.constraints?.length ?? 0) === 0; text: qsTr("No constraint names it.") }
+                            Repeater {
+                                model: view.explained?.constraints ?? []
+                                delegate: ColumnLayout {
+                                    id: why
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    spacing: 0
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Layout.topMargin: Theme.space(2)
+                                        Text { Layout.fillWidth: true; color: Theme.text; font.pixelSize: Theme.sizeUi; font.weight: Font.DemiBold; elide: Text.ElideRight; textFormat: Text.PlainText; text: why.modelData.name }
+                                        Text { color: Theme.muted; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeMeta; text: why.modelData.score ?? "" }
+                                    }
+                                    Repeater {
+                                        model: why.modelData.matches ?? []
+                                        delegate: RowLayout {
+                                            id: hit
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 26
+                                            Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: Theme.separator }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                leftPadding: Theme.space(2)
+                                                text: (hit.modelData.entities ?? []).map(e => e.label ?? e.id).join("  ·  ")
+                                            }
+                                            Text { color: Theme.faint; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeMeta; text: hit.modelData.score ?? "" }
+                                        }
+                                    }
+                                    Meta {
+                                        // A constraint's count covers every match; an entity's are a subset.
+                                        visible: !view.explained?.entity && (why.modelData.match_count ?? 0) > (why.modelData.matches?.length ?? 0)
+                                        leftPadding: Theme.space(2)
+                                        text: qsTr("%1 more").arg((why.modelData.match_count ?? 0) - (why.modelData.matches?.length ?? 0))
+                                    }
+                                }
+                            }
+                        }
+                        Item { Layout.preferredHeight: Theme.space(4) }
+                    }
+
+                    // Runs side by side: the service judges every plan by the
+                    // first run's weights so the scores compare.
+                    ColumnLayout {
+                        id: comparing
+                        readonly property var runs: view.comparison?.runs ?? []
+                        readonly property int column: Math.max(150, Math.min(240, (width - 300) / Math.max(1, runs.length)))
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.space(6)
+                        Layout.rightMargin: Theme.space(6)
+                        visible: !!view.comparison
+                        spacing: Theme.space(1)
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Heading { Layout.fillWidth: true; text: qsTr("Comparison") }
+                            StudioButton { text: qsTr("Close"); onClicked: view.comparison = null }
+                        }
+                        Meta {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            elide: Text.ElideNone
+                            visible: !!view.comparison?.judged_by
+                            text: qsTr("Every plan judged with the settings of the first run, so the scores compare.")
+                        }
+                        component CompareRow: RowLayout {
+                            id: line
+                            property string name
+                            property var values: []
+                            property bool strong
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 28
+                            spacing: 0
+                            Text { Layout.preferredWidth: 300; color: line.strong ? Theme.text : Theme.muted; font.pixelSize: Theme.sizeUi; elide: Text.ElideRight; textFormat: Text.PlainText; text: line.name }
+                            Repeater {
+                                model: line.values
+                                delegate: Text {
+                                    required property var modelData
+                                    required property int index
+                                    Layout.preferredWidth: comparing.column
+                                    color: line.strong ? Theme.text : index > 0 && modelData !== line.values[0] ? Theme.amber : Theme.muted
+                                    font.family: view.app.monoFamily
+                                    font.pixelSize: Theme.sizeMeta
+                                    elide: Text.ElideRight
+                                    text: modelData === null || modelData === undefined ? "—" : modelData
+                                }
+                            }
+                        }
+                        CompareRow {
+                            strong: true
+                            name: qsTr("Run")
+                            values: comparing.runs.map(r => r.label ?? ((r.kind === "solve" ? qsTr("Solve") : qsTr("Evaluate")) + " " + r.created_at))
+                        }
+                        CompareRow { name: qsTr("Profile"); values: comparing.runs.map(r => r.profile_name ?? r.profile) }
+                        CompareRow { name: qsTr("Solve time"); values: comparing.runs.map(r => view.seconds(r.elapsed_ms)) }
+                        CompareRow { strong: true; name: qsTr("Score"); values: comparing.runs.map(r => r.score) }
+                        Rule {}
+                        Meta { text: qsTr("Indicators") }
+                        Repeater {
+                            model: view.comparison?.kpis ?? []
+                            delegate: CompareRow {
+                                required property var modelData
+                                name: modelData.label + (modelData.unit ? "  (" + modelData.unit + ")" : "")
+                                values: modelData.values
+                            }
+                        }
+                        Rule {}
+                        Meta { text: qsTr("Constraints") }
+                        Repeater {
+                            model: (view.comparison?.constraints ?? []).filter(c => c.scores.some(s => s && !/^(-?0(\.0)?[a-z]*\/?)+$/.test(s)))
+                            delegate: CompareRow {
+                                required property var modelData
+                                name: modelData.name
+                                values: modelData.scores
                             }
                         }
                         Item { Layout.preferredHeight: Theme.space(4) }
