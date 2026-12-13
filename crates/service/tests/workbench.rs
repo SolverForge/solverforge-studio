@@ -601,6 +601,136 @@ fn queued_solves_start_by_priority_within_the_parallel_limit() {
     assert_eq!(finished["status"], "incomplete", "{finished}");
 }
 
+// Upstream test_a_model_card_carries_its_summary_demos_and_latest_solve and
+// test_the_engines_models_join_the_catalog_with_a_read_only_standard_profile.
+#[test]
+fn a_model_card_carries_its_levels_demos_and_latest_solve() {
+    let mut f = fixture("card");
+    let card = |f: &mut Fixture| -> Value {
+        f.call("m", "workbench.models", json!({}))["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == "employee-scheduling")
+            .unwrap()
+            .clone()
+    };
+    let before = card(&mut f);
+    assert!(before["latest_run"].is_null(), "{before}");
+    let demo_ids: Vec<&Value> = before["demo_info"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| &d["id"])
+        .collect();
+    assert_eq!(
+        demo_ids,
+        before["demos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .collect::<Vec<_>>()
+    );
+    let model = f.call(
+        "d",
+        "workbench.model",
+        json!({"model": "employee-scheduling"}),
+    )["model"]
+        .clone();
+    let constraints = model["constraints"].as_array().unwrap();
+    for level in ["hard", "medium", "soft"] {
+        let counted = constraints.iter().filter(|c| c["level"] == level).count();
+        assert_eq!(before["levels"][level], counted, "{level}");
+    }
+    assert!(
+        constraints
+            .iter()
+            .all(|c| c["group"].as_str().is_some_and(|g| !g.is_empty()))
+    );
+    let profiles: Vec<(&Value, &Value)> = model["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (&p["name"], &p["readonly"]))
+        .collect();
+    assert_eq!(profiles, [(&json!("Standard"), &json!(true))]);
+
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let run = f.call(
+        "s",
+        "workbench.solve",
+        json!({"dataset": dataset, "overrides": {"solve": {"seconds": 2}}}),
+    )["run"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    f.wait_finished(&run, Duration::from_secs(60));
+    assert_eq!(card(&mut f)["latest_run"]["id"], *run);
+}
+
+// Upstream test_a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed
+// and test_evaluate_scores_the_plan_as_it_stands.
+#[test]
+fn a_run_is_named_with_its_dataset_and_profile_and_can_be_renamed() {
+    let mut f = fixture("naming");
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let evaluated = f.call("e", "workbench.evaluate", json!({"dataset": dataset}))["run"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let evaluated = f.wait_finished(&evaluated, Duration::from_secs(60));
+    assert_eq!(evaluated["status"], "completed", "{evaluated}");
+    let first = &evaluated["analysis"][0];
+    assert!(first["match_count"].as_u64().is_some(), "{first}");
+    assert!(first["matches"].as_array().unwrap().len() <= 3, "{first}");
+
+    let run = f.call(
+        "s",
+        "workbench.solve",
+        json!({"dataset": dataset, "overrides": {"solve": {"seconds": 2}}}),
+    )["run"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    f.wait_finished(&run, Duration::from_secs(60));
+    let name = f.call("d", "workbench.runs", json!({"dataset": dataset}))["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == *run)
+        .unwrap()
+        .clone();
+    assert!(
+        name["dataset_name"].as_str().is_some_and(|n| !n.is_empty()),
+        "{name}"
+    );
+    assert_eq!(name["profile_name"], "Standard", "{name}");
+    assert!(name["label"].is_null(), "{name}");
+    assert!(name["elapsed_ms"].is_u64(), "{name}");
+    assert_eq!(name["seconds"], 2, "{name}");
+
+    let renamed = f.call(
+        "r1",
+        "workbench.run_update",
+        json!({"run": run, "label": "  First try "}),
+    );
+    assert_eq!(renamed["run"]["label"], "First try");
+    let read = f.call("r", "workbench.run", json!({"run": run}));
+    assert_eq!(read["run"]["label"], "First try");
+    let cleared = f.call(
+        "r2",
+        "workbench.run_update",
+        json!({"run": run, "label": ""}),
+    );
+    assert!(cleared["run"]["label"].is_null(), "{cleared}");
+    let long = f.service.dispatch(&cmd(
+        "r3",
+        "workbench.run_update",
+        json!({"run": run, "label": "x".repeat(121)}),
+    ));
+    assert_eq!(code(&long), "invalid_label");
+}
+
 // Upstream test_a_dead_worker_is_reported_instead_of_solving_forever: a
 // run whose worker died with the service before it fails as interrupted
 // when the service opens again, and frees its queue slot.

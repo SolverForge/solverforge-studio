@@ -369,6 +369,47 @@ mod tests {
         );
     }
 
+    // Upstream test_a_parameter_value_must_fit_its_kind_options_and_fields,
+    // message for message.
+    #[test]
+    fn a_parameter_value_must_fit_its_kind_options_and_fields() {
+        let pooling = json!({"kind": "string", "options": [
+            {"value": "ALL", "label": "Anything"}, {"value": "NONE", "label": "Nothing"}]});
+        assert_eq!(parameter_problem(&pooling, &json!("ALL")), None);
+        assert_eq!(
+            parameter_problem(&pooling, &json!("SOME")).as_deref(),
+            Some("is one of ALL, NONE")
+        );
+        let adjust = json!({"kind": "object", "fields": [
+            {"name": "multiplier", "kind": "number"}, {"name": "extraTime", "kind": "duration"}]});
+        assert_eq!(
+            parameter_problem(&adjust, &json!({"multiplier": 1.2, "extraTime": 5})),
+            None
+        );
+        assert_eq!(
+            parameter_problem(&adjust, &json!({"extraTime": 2.5})).as_deref(),
+            Some("field \"extraTime\" is a duration")
+        );
+        assert_eq!(
+            parameter_problem(&adjust, &json!({"speed": 3})).as_deref(),
+            Some("has no field \"speed\"")
+        );
+        let holidays = json!({"kind": "array", "fields": [{"name": "date", "kind": "date"}]});
+        assert_eq!(parameter_problem(&holidays, &json!(["2027-04-05"])), None);
+        assert_eq!(
+            parameter_problem(&holidays, &json!(["2027-04-05", "Easter"])).as_deref(),
+            Some("item 2 is a date")
+        );
+        assert_eq!(
+            parameter_problem(&json!({"kind": "duration"}), &Value::Null),
+            None
+        );
+        assert_eq!(
+            parameter_problem(&json!({"kind": "integer"}), &json!(true)).as_deref(),
+            Some("is an integer")
+        );
+    }
+
     #[test]
     fn parameters_must_fit_their_kind_options_and_fields() {
         let described = json!({"model": "m", "parameters": [
