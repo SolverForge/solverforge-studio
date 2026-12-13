@@ -3,6 +3,7 @@
 pub mod bridge;
 pub mod conversation;
 pub mod fonts;
+pub mod keys;
 pub mod native;
 pub mod settings;
 

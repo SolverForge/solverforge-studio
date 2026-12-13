@@ -88,7 +88,7 @@ ApplicationWindow {
         case "section": root.section = action.section; break
         case "open": folder.open(); break
         case "dispatch": controller.tryDispatch(); break
-        case "appearance": appearance.open(); break
+        case "settings": root.openSettings(action.section ?? "appearance"); break
         case "rail": controller.collapseRail(!controller.railCollapsed); break
         case "model":
         case "dataset":
@@ -106,9 +106,42 @@ ApplicationWindow {
         }
     }
 
+    /// The user's key sequences by action (Settings → Keyboard).
+    readonly property var keymap: JSON.parse(controller.keymap || "{}")
+    function keys(action: string): var {
+        return root.keymap[action] ?? []
+    }
+    /// An action's first sequence as this platform writes it.
+    function keyLabel(action: string): string {
+        return Theme.keyText(root.keys(action)[0] ?? "")
+    }
+    function openSettings(page: string) {
+        root.section = "settings"
+        const view = settingsView.item as SettingsView
+        view.show(page)
+    }
+
+    Binding {
+        target: Theme
+        property: "density"
+        value: controller.density === "compact" ? 0.75 : 1
+    }
+
     Shortcut {
-        sequences: ["Ctrl+P", "Ctrl+K"]
+        sequences: root.keys("palette.open")
         onActivated: palette.open()
+    }
+    Shortcut {
+        sequences: root.keys("settings.open")
+        onActivated: root.openSettings((settingsView.item as SettingsView)?.current ?? "appearance")
+    }
+    Shortcut {
+        sequences: root.keys("settings.keyboard")
+        onActivated: root.openSettings("keyboard")
+    }
+    Shortcut {
+        sequences: root.keys("project.open")
+        onActivated: folder.open()
     }
 
     CommandPalette {
@@ -121,6 +154,8 @@ ApplicationWindow {
                                                   action: {kind: "section", section: key}})
             const command = (kind, title, icon, detail) => ({title: title, group: qsTr("Command"), detail: detail ?? "",
                                                              icon: icon, action: {kind: kind}})
+            const setting = (page, title, icon) => ({title: title, group: qsTr("Settings"), detail: "", icon: icon,
+                                                     action: {kind: "settings", section: page}})
             let entries = [place("sessions", qsTr("Sessions"), "messages-square"),
                            place("projects", qsTr("Projects"), "folder")]
             if (controller.dispatchCase)
@@ -133,22 +168,22 @@ ApplicationWindow {
                                           place("experiments", qsTr("Experiments"), "flask-conical"),
                                           place("artifacts", qsTr("Artifacts"), "archive")])
             return entries.concat([
-                command("open", qsTr("Open project…"), "folder"),
+                command("open", qsTr("Open project…"), "folder", root.keyLabel("project.open")),
                 command("dispatch", qsTr("Try dispatch"), "box"),
-                command("appearance", qsTr("Appearance…"), "palette"),
                 command("beside", qsTr("Open models beside the chat"), "panel-left-open"),
                 command("rail", controller.railCollapsed ? qsTr("Expand sidebar") : qsTr("Collapse sidebar"),
-                        controller.railCollapsed ? "panel-left-open" : "panel-left-close", "Ctrl+S")
+                        controller.railCollapsed ? "panel-left-open" : "panel-left-close", root.keyLabel("sidebar.toggle")),
+                Object.assign(setting("appearance", qsTr("Settings"), "settings"), {group: qsTr("Go to"), detail: root.keyLabel("settings.open")}),
+                setting("appearance", qsTr("Appearance"), "palette"),
+                Object.assign(setting("keyboard", qsTr("Keyboard shortcuts"), "keyboard"), {detail: root.keyLabel("settings.keyboard")}),
+                setting("solving", qsTr("Solving"), "cpu"),
+                setting("network", qsTr("Network"), "globe"),
+                setting("data", qsTr("Data"), "hard-drive"),
+                setting("connections", qsTr("Connections"), "plug"),
+                setting("about", qsTr("About"), "info")
             ])
         }
         onActivated: action => root.go(action)
-    }
-
-    AppearancePopup {
-        id: appearance
-
-        anchors.centerIn: Overlay.overlay
-        controller: controller
     }
 
     ColumnLayout {
@@ -161,7 +196,7 @@ ApplicationWindow {
             spacing: 0
 
             // Left rail: Sessions and Projects; project destinations below.
-            // The only sidebar; it collapses to its icons (Ctrl+S).
+            // The only sidebar; it collapses to its icons (sidebar.toggle).
             Rectangle {
                 id: rail
 
@@ -200,7 +235,7 @@ ApplicationWindow {
                 }
 
                 Shortcut {
-                    sequence: "Ctrl+S"
+                    sequences: root.keys("sidebar.toggle")
                     onActivated: controller.collapseRail(!rail.collapsed)
                 }
 
@@ -268,7 +303,7 @@ ApplicationWindow {
                         NavItem {
                             Layout.fillWidth: true
                             collapsed: rail.collapsed
-                            detail: "Ctrl+P"
+                            detail: root.keyLabel("palette.open")
                             iconName: "search"
                             text: qsTr("Search")
                             onClicked: palette.open()
@@ -374,9 +409,11 @@ ApplicationWindow {
                         NavItem {
                             Layout.fillWidth: true
                             collapsed: rail.collapsed
-                            iconName: "palette"
-                            text: qsTr("Appearance")
-                            onClicked: appearance.open()
+                            detail: root.keyLabel("settings.open")
+                            iconName: "settings"
+                            selected: root.section === "settings"
+                            text: qsTr("Settings")
+                            onClicked: root.openSettings("appearance")
                         }
 
                         NavItem {
@@ -384,7 +421,7 @@ ApplicationWindow {
                             collapsed: rail.collapsed
                             iconName: rail.collapsed ? "panel-left-open" : "panel-left-close"
                             text: rail.collapsed ? qsTr("Expand sidebar") : qsTr("Collapse sidebar")
-                            detail: rail.collapsed ? "" : "Ctrl+S"
+                            detail: root.keyLabel("sidebar.toggle")
                             onClicked: controller.collapseRail(!rail.collapsed)
                         }
                     }
@@ -489,7 +526,7 @@ ApplicationWindow {
                     ColumnLayout {
                         anchors.centerIn: parent
                         spacing: Theme.space(4)
-                        visible: !root.hasProject
+                        visible: !root.hasProject && root.section !== "settings"
                         width: Math.min(520, parent.width - Theme.space(16))
 
                         Image {
@@ -563,7 +600,7 @@ ApplicationWindow {
                         clip: true
                         model: conversation
                         spacing: Theme.space(4)
-                        visible: root.hasProject && count > 0 && root.section !== "dispatch" && !workbench.active
+                        visible: root.hasProject && count > 0 && root.section !== "dispatch" && root.section !== "settings" && !workbench.active
 
                         // Follow new text only while the reader is at the end.
                         property bool following: true
@@ -672,6 +709,16 @@ ApplicationWindow {
                         }
                     }
 
+                    Loader {
+                        id: settingsView
+
+                        anchors.fill: parent
+                        // Kept once opened, so a page and its search survive
+                        // a visit elsewhere.
+                        active: root.section === "settings" || item !== null
+                        visible: root.section === "settings"
+                        sourceComponent: SettingsView { app: controller; conversation: conversation }
+                    }
                     DispatchView {
                         anchors.fill: parent
                         app: controller
@@ -704,7 +751,7 @@ ApplicationWindow {
                         anchors.bottom: parent.bottom
                         anchors.right: parent.right
                         anchors.top: parent.top
-                        active: root.besideOpen && root.hasProject && !workbench.active && root.section !== "dispatch"
+                        active: root.besideOpen && root.hasProject && !workbench.active && root.section !== "dispatch" && root.section !== "settings"
                         visible: active
                         width: Math.round(parent.width * 0.52)
                         sourceComponent: WorkbenchView {
@@ -728,7 +775,7 @@ ApplicationWindow {
                     Column {
                         anchors.centerIn: parent
                         spacing: Theme.space(2)
-                        visible: root.hasProject && transcript.count === 0 && root.section !== "dispatch" && !workbench.active
+                        visible: root.hasProject && transcript.count === 0 && root.section !== "dispatch" && root.section !== "settings" && !workbench.active
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
@@ -763,7 +810,7 @@ ApplicationWindow {
                     border.width: 1
                     color: Theme.surface
                     radius: Theme.radius
-                    visible: conversation.pendingApproval !== ""
+                    visible: conversation.pendingApproval !== "" && root.section !== "settings"
 
                     RowLayout {
                         anchors.fill: parent
@@ -802,6 +849,7 @@ ApplicationWindow {
                     Layout.alignment: Qt.AlignHCenter
                     Layout.preferredHeight: Math.max(96, composer.implicitHeight + 52)
                     Layout.rightMargin: Theme.space(6)
+                    visible: root.section !== "settings"
                     border.color: composer.activeFocus ? Theme.mint : Theme.separator
                     border.width: 1
                     color: Theme.surface

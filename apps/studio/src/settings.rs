@@ -26,6 +26,22 @@ pub fn write(data_dir: &Path, key: &str, value: Value) -> std::io::Result<()> {
     std::fs::rename(temp, path)
 }
 
+/// Forgets one key: its default applies again.
+pub fn remove(data_dir: &Path, key: &str) -> std::io::Result<()> {
+    let mut settings = read(data_dir);
+    if settings
+        .as_object_mut()
+        .and_then(|s| s.remove(key))
+        .is_none()
+    {
+        return Ok(());
+    }
+    let path = path(data_dir);
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, serde_json::to_vec_pretty(&settings)?)?;
+    std::fs::rename(temp, path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

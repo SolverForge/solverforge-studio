@@ -30,8 +30,18 @@ QtObject {
     readonly property int sizeTitle: 18
     readonly property int sizeHero: 24
 
+    /// 1 comfortable, 0.75 compact (Settings → Appearance).
+    property real density: 1
+
     function space(n) {
-        return 4 * n
+        return Math.round(4 * n * density)
+    }
+
+    /// A key sequence as this platform writes it: Qt's Ctrl is ⌘ on macOS.
+    function keyText(sequence: string): string {
+        if (Qt.platform.os !== "osx")
+            return sequence
+        return sequence.replace(/Ctrl\+/g, "⌘").replace(/Meta\+/g, "⌃").replace(/Alt\+/g, "⌥").replace(/Shift\+/g, "⇧")
     }
 
     /// A service timestamp (Unix seconds) as people read it: "13 Dec 06:45".

@@ -21,7 +21,9 @@ fn main() {
                 "qml/NavItem.qml",
                 "qml/StudioButton.qml",
                 "qml/StatusItem.qml",
-                "qml/AppearancePopup.qml",
+                "qml/SettingsView.qml",
+                "qml/SettingRow.qml",
+                "qml/Toggle.qml",
                 "qml/Caption.qml",
                 "qml/Meta.qml",
                 "qml/Heading.qml",
@@ -67,6 +69,13 @@ fn main() {
         "assets/icons/panel-left-open.svg",
         "assets/icons/shapes.svg",
         "assets/icons/sliders-horizontal.svg",
+        "assets/icons/settings.svg",
+        "assets/icons/keyboard.svg",
+        "assets/icons/globe.svg",
+        "assets/icons/hard-drive.svg",
+        "assets/icons/plug.svg",
+        "assets/icons/info.svg",
+        "assets/icons/cpu.svg",
     ])
     .build();
     println!("cargo::rerun-if-changed=cpp/native.h");

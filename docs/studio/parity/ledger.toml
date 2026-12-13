@@ -848,8 +848,8 @@ fixtures = ["test_views.py::test_the_assignments_filter_matches_like_the_desktop
 [behavior.evidence]
 slice = "S06"
 revision = "5325ebf23065325334ef01d9b3ff7f52a407c5b4"
-native = ["crates/project/src/search.rs::an_empty_query_keeps_every_constraint_in_catalog_order", "crates/project/src/search.rs::every_term_must_match_by_group_by_level_or_by_name", "crates/project/src/search.rs::matches_in_the_name_are_highlighted_at_the_letters_that_matched", "crates/service/tests/import.rs::a_current_plugin_database_imports_with_ids_lineage_points_and_judging_kept"]
-desktop = "WorkbenchView.qml list searches (N of M), page keys (/ n s r, g then o d r p h), breadcrumbs, every-run search; Main.qml activity chip linking to Runs, run cards in chat, open beside the chat, palette; DataEditor/FieldEditor typed editors (S05). Verified in Lumen"
+native = ["crates/project/src/search.rs::an_empty_query_keeps_every_constraint_in_catalog_order", "crates/project/src/search.rs::every_term_must_match_by_group_by_level_or_by_name", "crates/project/src/search.rs::matches_in_the_name_are_highlighted_at_the_letters_that_matched", "crates/service/tests/import.rs::a_current_plugin_database_imports_with_ids_lineage_points_and_judging_kept", "apps/studio/src/keys.rs::a_binding_is_kept_refused_on_conflict_and_reset", "apps/studio/src/keys.rs::the_defaults_do_not_collide", "crates/service/tests/workbench.rs::settings_change_solves_parallel_slots_and_road_downloads"]
+desktop = "WorkbenchView.qml list searches (N of M), page keys (/ n s r, g then o d r p h), breadcrumbs, every-run search; Main.qml activity chip linking to Runs, run cards in chat, open beside the chat, palette; DataEditor/FieldEditor typed editors (S05). SettingsView.qml: every key binding rebindable (a conflict refused before saving, kept after a restart, reset per action or all), searchable sections with per-item, per-section and full reset. Verified in Lumen"
 agent = "pending: S07"
 open = ["Escape clearing a search and Tab then Enter/Space opening a row need native Qt key tests: lumen-cli type cannot send those keys (S12 accessibility pass)"]
 

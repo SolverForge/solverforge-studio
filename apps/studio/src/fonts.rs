@@ -58,7 +58,11 @@ pub fn saved_family(data_dir: &Path) -> String {
         .to_owned()
 }
 
+/// The bundled face is the default: choosing it forgets the user's.
 fn save_family(data_dir: &Path, family: &str) -> std::io::Result<()> {
+    if family.is_empty() {
+        return crate::settings::remove(data_dir, "font_family");
+    }
     crate::settings::write(data_dir, "font_family", family.into())
 }
 

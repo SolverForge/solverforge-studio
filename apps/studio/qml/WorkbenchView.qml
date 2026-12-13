@@ -144,24 +144,24 @@ Item {
         else if (!runId && datasetId)
             inspector.inspect(datasetId, "", card.datasets.find(d => d.id === datasetId)?.name ?? card.name, op)
     }
-    Shortcut { sequence: "Ctrl+Shift+R"; enabled: planButton.enabled && planButton.visible && !inspector.visible; onActivated: view.inspect("edits") }
     // The page's own keys while no field has focus (the plugin's
-    // PAGE_KEYS): / search, n new dataset, s solve, r replan, and g then
-    // o d r p h to go to the overview, datasets, runs, profiles or models.
-    Shortcut { sequence: "/"; enabled: view.visible && !view.typing; onActivated: view.focusSearch() }
-    Shortcut { sequence: "N"; enabled: view.visible && !view.typing && view.modelId !== ""; onActivated: uploadDialog.open() }
+    // PAGE_KEYS), as Settings → Keyboard binds them: search, import, solve,
+    // replan, and the go-to chords.
+    readonly property var keymap: JSON.parse(app.keymap || "{}")
+    Shortcut { sequences: view.keymap["page.search"] ?? []; enabled: view.visible && !view.typing; onActivated: view.focusSearch() }
+    Shortcut { sequences: view.keymap["page.import"] ?? []; enabled: view.visible && !view.typing && view.modelId !== ""; onActivated: uploadDialog.open() }
     Shortcut {
-        sequence: "S"
+        sequences: view.keymap["page.solve"] ?? []
         enabled: view.visible && !view.typing && view.runId === "" && view.datasetId !== "" && !!view.roads && !view.roads.needs_permission
         onActivated: view.start(true)
     }
-    Shortcut { sequence: "R"; enabled: view.visible && !view.typing && planButton.enabled && planButton.visible && !inspector.visible; onActivated: view.inspect("edits") }
-    Shortcut { sequence: "G,O"; enabled: view.visible && !view.typing && view.modelId !== ""; onActivated: view.showDataset(view.datasetId) }
-    Shortcut { sequence: "G,D"; enabled: view.visible && !view.typing; onActivated: view.navigate("datasets") }
-    Shortcut { sequence: "G,R"; enabled: view.visible && !view.typing; onActivated: view.navigate("runs") }
-    Shortcut { sequence: "G,P"; enabled: view.visible && !view.typing; onActivated: view.navigate("profiles") }
+    Shortcut { sequences: view.keymap["page.replan"] ?? []; enabled: view.visible && !view.typing && planButton.enabled && planButton.visible && !inspector.visible; onActivated: view.inspect("edits") }
+    Shortcut { sequences: view.keymap["go.dataset"] ?? []; enabled: view.visible && !view.typing && view.modelId !== ""; onActivated: view.showDataset(view.datasetId) }
+    Shortcut { sequences: view.keymap["go.datasets"] ?? []; enabled: view.visible && !view.typing; onActivated: view.navigate("datasets") }
+    Shortcut { sequences: view.keymap["go.runs"] ?? []; enabled: view.visible && !view.typing; onActivated: view.navigate("runs") }
+    Shortcut { sequences: view.keymap["go.profiles"] ?? []; enabled: view.visible && !view.typing; onActivated: view.navigate("profiles") }
     Shortcut {
-        sequence: "G,H"
+        sequences: view.keymap["go.models"] ?? []
         enabled: view.visible && !view.typing
         onActivated: {
             view.modelId = ""

@@ -34,6 +34,9 @@ pub mod qobject {
         #[qproperty(QStringList, font_families, cxx_name = "fontFamilies")]
         #[qproperty(bool, rail_collapsed, cxx_name = "railCollapsed")]
         #[qproperty(bool, reduce_motion, cxx_name = "reduceMotion")]
+        #[qproperty(QString, density)]
+        #[qproperty(QString, keymap)]
+        #[qproperty(QStringList, user_settings, cxx_name = "userSettings")]
         #[namespace = "studio"]
         type AppController = super::AppControllerRust;
 
@@ -61,14 +64,52 @@ pub mod qobject {
         #[cxx_name = "chooseReduceMotion"]
         fn choose_reduce_motion(self: Pin<&mut Self>, reduce: bool);
 
+        /// Interface density, "comfortable" or "compact"; remembered per user.
+        #[qinvokable]
+        #[cxx_name = "chooseDensity"]
+        fn choose_density(self: Pin<&mut Self>, density: &QString);
+
+        /// Forgets one of the desktop's settings (font_family, density,
+        /// reduce_motion, rail_collapsed), or all of them when empty.
+        #[qinvokable]
+        #[cxx_name = "resetSetting"]
+        fn reset_setting(self: Pin<&mut Self>, key: &QString);
+
+        /// Every keyboard action with its defaults and current sequences.
+        #[qinvokable]
+        #[cxx_name = "keyActions"]
+        fn key_actions(self: &Self) -> QString;
+
+        /// Binds a JSON array of sequences to an action; answers why not,
+        /// or an empty string.
+        #[qinvokable]
+        #[cxx_name = "bindKeys"]
+        fn bind_keys(self: Pin<&mut Self>, action: &QString, sequences: &QString) -> QString;
+
+        /// Restores an action's default sequences, or every action's when
+        /// empty; answers why not, or an empty string.
+        #[qinvokable]
+        #[cxx_name = "resetKeys"]
+        fn reset_keys(self: Pin<&mut Self>, action: &QString) -> QString;
+
+        /// The stroke a key press makes ("Ctrl+P"), empty for a modifier.
+        #[qinvokable]
+        #[cxx_name = "keyStroke"]
+        fn key_stroke(self: &Self, key: i32, modifiers: i32) -> QString;
+
+        /// Version, license and notices for Settings → About.
+        #[qinvokable]
+        fn about(self: &Self) -> QString;
+
         #[qinvokable]
         #[cxx_name = "tryDispatch"]
         fn try_dispatch(self: Pin<&mut Self>);
         #[qinvokable]
         fn investigate(self: Pin<&mut Self>, operation: &QString, args: &QString);
 
-        /// One Workbench operation, answered by `workbenchReply` with the
-        /// caller's `tag`. Only `workbench.*` operations pass.
+        /// One Workbench or settings operation, answered by `workbenchReply`
+        /// with the caller's `tag`. Only `workbench.*` and `settings.*`
+        /// operations pass.
         #[qinvokable]
         fn workbench(self: Pin<&mut Self>, tag: &QString, operation: &QString, args: &QString);
 
@@ -111,6 +152,9 @@ pub struct AppControllerRust {
     font_families: QStringList,
     rail_collapsed: bool,
     reduce_motion: bool,
+    density: QString,
+    keymap: QString,
+    user_settings: QStringList,
     project_id: QString,
     data_dir: QString,
     data_path: Option<PathBuf>,
@@ -120,9 +164,6 @@ impl qobject::AppController {
     pub fn initialize(mut self: Pin<&mut Self>) {
         let (data_dir, project) = launcher_options();
         let faces = crate::fonts::Faces::new(crate::fonts::saved_family(&data_dir));
-        let settings = crate::settings::read(&data_dir);
-        let collapsed = settings["rail_collapsed"] == true;
-        let reduce_motion = settings["reduce_motion"] == true;
         self.as_mut()
             .set_data_dir(QString::from(data_dir.to_string_lossy().as_ref()));
         self.as_mut().rust_mut().data_path = Some(data_dir);
@@ -130,8 +171,7 @@ impl qobject::AppController {
         self.as_mut()
             .set_mono_family(QString::from(crate::fonts::MONO));
         self.as_mut().set_font_families(crate::fonts::families());
-        self.as_mut().set_rail_collapsed(collapsed);
-        self.as_mut().set_reduce_motion(reduce_motion);
+        self.as_mut().show_settings();
         self.as_mut().set_execution_host(QString::from("local"));
         if let Some(path) = project {
             self.load(Some(path));
@@ -147,18 +187,134 @@ impl qobject::AppController {
         }
     }
 
-    pub fn collapse_rail(mut self: Pin<&mut Self>, collapsed: bool) {
-        if let Some(data) = self.data_path.as_deref() {
-            let _ = crate::settings::write(data, "rail_collapsed", collapsed.into());
+    /// Shows the desktop settings as stored: each one's value, which the
+    /// user set, and the keymap.
+    fn show_settings(mut self: Pin<&mut Self>) {
+        let Some(data) = self.data_path.as_deref().map(std::path::Path::to_path_buf) else {
+            return;
+        };
+        let settings = crate::settings::read(&data);
+        let mut set = QStringList::default();
+        for key in settings.as_object().into_iter().flat_map(|s| s.keys()) {
+            set.append(QString::from(key.as_str()));
         }
-        self.as_mut().set_rail_collapsed(collapsed);
+        self.as_mut()
+            .set_rail_collapsed(settings["rail_collapsed"] == true);
+        self.as_mut()
+            .set_reduce_motion(settings["reduce_motion"] == true);
+        self.as_mut().set_density(QString::from(
+            settings["density"].as_str().unwrap_or("comfortable"),
+        ));
+        self.as_mut().set_user_settings(set);
+        self.set_keymap(QString::from(
+            crate::keys::keymap(&data).to_string().as_str(),
+        ));
     }
 
-    pub fn choose_reduce_motion(mut self: Pin<&mut Self>, reduce: bool) {
-        if let Some(data) = self.data_path.as_deref() {
-            let _ = crate::settings::write(data, "reduce_motion", reduce.into());
+    /// Stores a desktop setting; its default is forgotten instead, so the
+    /// setting reads as default again.
+    fn remember(mut self: Pin<&mut Self>, key: &str, value: serde_json::Value) {
+        let default = match key {
+            "density" => serde_json::json!("comfortable"),
+            _ => serde_json::json!(false),
+        };
+        let saved = self.data_path.as_deref().map(|data| {
+            if value == default {
+                crate::settings::remove(data, key)
+            } else {
+                crate::settings::write(data, key, value)
+            }
+        });
+        if let Some(Err(err)) = saved {
+            let message = format!("Setting not saved: {err}");
+            self.as_mut()
+                .set_project_status(QString::from(message.as_str()));
         }
-        self.as_mut().set_reduce_motion(reduce);
+        self.show_settings();
+    }
+
+    pub fn collapse_rail(self: Pin<&mut Self>, collapsed: bool) {
+        self.remember("rail_collapsed", collapsed.into());
+    }
+
+    pub fn choose_reduce_motion(self: Pin<&mut Self>, reduce: bool) {
+        self.remember("reduce_motion", reduce.into());
+    }
+
+    pub fn choose_density(self: Pin<&mut Self>, density: &QString) {
+        let density = density.to_string();
+        if matches!(density.as_str(), "comfortable" | "compact") {
+            self.remember("density", density.into());
+        }
+    }
+
+    pub fn reset_setting(mut self: Pin<&mut Self>, key: &QString) {
+        let Some(data) = self.data_path.as_deref().map(std::path::Path::to_path_buf) else {
+            return;
+        };
+        let key = key.to_string();
+        let single = [key.as_str()];
+        let keys: &[&str] = match key.as_str() {
+            "" => &["font_family", "density", "reduce_motion", "rail_collapsed"],
+            "font_family" | "density" | "reduce_motion" | "rail_collapsed" => &single,
+            _ => &[],
+        };
+        for key in keys {
+            let _ = crate::settings::remove(&data, key);
+        }
+        if keys.contains(&"font_family") {
+            self.as_mut().choose_font(&QString::default());
+        }
+        self.show_settings();
+    }
+
+    pub fn key_actions(&self) -> QString {
+        self.data_path
+            .as_deref()
+            .map_or_else(QString::default, |data| {
+                QString::from(crate::keys::actions(data).to_string().as_str())
+            })
+    }
+
+    pub fn bind_keys(self: Pin<&mut Self>, action: &QString, sequences: &QString) -> QString {
+        let Some(data) = self.data_path.as_deref().map(std::path::Path::to_path_buf) else {
+            return QString::default();
+        };
+        let sequences: Vec<String> =
+            serde_json::from_str(&sequences.to_string()).unwrap_or_default();
+        let outcome = crate::keys::bind(&data, &action.to_string(), &sequences);
+        self.show_settings();
+        QString::from(outcome.err().unwrap_or_default().as_str())
+    }
+
+    pub fn reset_keys(self: Pin<&mut Self>, action: &QString) -> QString {
+        let Some(data) = self.data_path.as_deref().map(std::path::Path::to_path_buf) else {
+            return QString::default();
+        };
+        let outcome = crate::keys::reset(&data, &action.to_string());
+        self.show_settings();
+        QString::from(outcome.err().unwrap_or_default().as_str())
+    }
+
+    pub fn key_stroke(&self, key: i32, modifiers: i32) -> QString {
+        QString::from(crate::keys::stroke_of(key, modifiers).as_str())
+    }
+
+    pub fn about(&self) -> QString {
+        let about = serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "service": studio_service::server::BUILD,
+            "schema": studio_service::store::SCHEMA_VERSION,
+            "data_dir_option": std::env::args().any(|a| a == "--data-dir"),
+            "license": include_str!("../../../LICENSE"),
+            "notice": include_str!("../../../NOTICE"),
+            "fonts": [
+                {"name": "Mona Sans", "license": include_str!("../fonts/licenses/MonaSans-OFL.txt")},
+                {"name": "JetBrains Mono", "license": include_str!("../fonts/licenses/JetBrainsMono-OFL.txt")},
+            ],
+            "icons": include_str!("../assets/icons/LICENSE"),
+        });
+        QString::from(about.to_string().as_str())
     }
 
     pub fn choose_font(self: Pin<&mut Self>, family: &QString) {
@@ -243,7 +399,7 @@ impl qobject::AppController {
         use serde_json::{Value, json};
         use studio_service::client;
         let op = operation.to_string();
-        if !op.starts_with("workbench.") {
+        if !(op.starts_with("workbench.") || op.starts_with("settings.")) {
             return;
         }
         let Some(data) = self.data_path.as_deref().map(std::path::Path::to_path_buf) else {
