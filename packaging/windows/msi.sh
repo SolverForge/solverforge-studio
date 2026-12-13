@@ -11,6 +11,7 @@ cp -R "${1:?windeployqt directory}" "$stage/payload"
 cp apps/studio/assets/brand/studio.ico "$stage/payload/"
 mkdir -p "$stage/payload/licenses"
 cp -R apps/studio/fonts/licenses "$stage/payload/licenses/fonts"
+cp LICENSE NOTICE "$stage/payload/licenses/"
 cp packaging/windows/Studio.wxs "$stage/"
 cd "$stage"
 find payload -depth -type d -empty -delete

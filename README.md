@@ -196,3 +196,7 @@ The four ready models come from
 Apache-2.0; see [LICENSE](LICENSE). Copyright 2026 Vittorio Distefano. The
 license covers every revision of this repository, including the commits made
 before the LICENSE file was added.
+
+Redistributions keep the attribution in [NOTICE](NOTICE). The SolverForge and
+SolverForge Studio names and logo are trademarks and are not licensed: a fork
+or derived product ships under its own name.

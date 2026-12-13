@@ -10,6 +10,7 @@ mkdir -p "$contents/MacOS" "$contents/Resources/licenses" "$icons" dist
 cp target/release/{studio,studio-service,studio-dispatch} target/workbench/solverforge-workbench "$contents/MacOS/"
 cp -P target/highs/lib/libhighs*.dylib "$contents/MacOS/"
 cp -R apps/studio/fonts/licenses "$contents/Resources/licenses/fonts"
+cp LICENSE NOTICE "$contents/Resources/licenses/"
 for size in 16 32 128 256 512; do
     cp "apps/studio/assets/brand/icon-$size.png" "$icons/icon_${size}x$size.png"
     if [[ $size != 512 ]]; then

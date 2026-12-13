@@ -135,6 +135,7 @@ package: $(WORKBENCH_EXE)
 	install -m 0755 target/release/studio target/release/studio-service target/release/studio-dispatch $(WORKBENCH_EXE) dist/$(BUNDLE)/bin/
 	cp -P $(HIGHS_LIB)/libhighs.so* dist/$(BUNDLE)/bin/
 	install -m 0644 apps/studio/fonts/licenses/*.txt dist/$(BUNDLE)/licenses/fonts/
+	install -m 0644 LICENSE NOTICE dist/$(BUNDLE)/licenses/
 	cd dist && tar --owner=0 --group=0 --sort=name -czf $(BUNDLE).tar.gz $(BUNDLE) \
 	  && sha256sum $(BUNDLE).tar.gz > $(BUNDLE).tar.gz.sha256
 	@echo "dist/$(BUNDLE).tar.gz"
