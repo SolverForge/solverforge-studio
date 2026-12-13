@@ -1,4 +1,4 @@
-//! Thin client over the local socket. The desktop app and the future agent
+//! Thin client over the local socket. The desktop app and the agent
 //! adapter are both clients of the same operations (PLAN §3/§4).
 
 use crate::server;
@@ -78,6 +78,16 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
 /// The socket of a service of this exact build, started if needed; a
 /// service from another build is asked to stop first.
 pub fn ensure_service(data: &Path) -> io::Result<PathBuf> {
+    // Folder load, catalog discovery and MCP can all arrive at startup.
+    // Only one caller may retire a stale service and claim its replacement.
+    std::fs::create_dir_all(data)?;
+    let startup = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(data.join("service-start.lock"))?;
+    startup.lock()?;
     let socket = data.join("ipc/service.sock");
     let build = server::BUILD;
     let running = server::probe(&socket);
