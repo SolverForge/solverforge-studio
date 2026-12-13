@@ -1,6 +1,7 @@
 //! Command dispatch: one authority for every operation. The same handler
 //! serves a button and an agent; effects persist identically (PLAN §4).
 
+mod grants;
 mod investigation;
 use crate::{artifact::ArtifactStore, store};
 use rusqlite::{Connection, OptionalExtension};
@@ -147,11 +148,16 @@ impl Service {
         if cmd.v != 1 {
             return Err(ServiceError::new("invalid_version", "v must be 1"));
         }
+        // Revoke takes effect even for an otherwise valid receipt replay.
+        if cmd.actor != "ui" && cmd.op != "service.handshake" {
+            self.authorize_agent(cmd)?;
+        }
         // Reads answer from current state; only writes carry receipts.
         match cmd.op.as_str() {
             "service.handshake" | "project.list" | "artifact.get" | "conversation.current" => {
                 return self.run(cmd);
             }
+            "grant.current" | "grant.scope" => return self.grant(cmd),
             "dispatch.current" => return self.investigate(cmd),
             "settings.get" => return self.preferences_op(&cmd.op, &cmd.args),
             "events.replay" => return self.replay(cmd),
@@ -231,6 +237,7 @@ impl Service {
                 "schema_version": store::SCHEMA_VERSION,
                 "build": crate::server::BUILD,
             })),
+            "grant.issue" | "grant.revoke" => self.grant(cmd),
             "project.create" => self.project_create(cmd),
             "project.open" => self.open_folder(cmd),
             "project.list" => self.project_list(),

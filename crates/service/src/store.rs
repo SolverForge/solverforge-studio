@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 9;
+pub const SCHEMA_VERSION: u32 = 10;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -207,6 +207,16 @@ pub fn migrations() -> &'static [&'static str] {
         "CREATE TABLE preferences (
             key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL
          );",
+        // v10: agent access is explicitly tied to a project and one dataset.
+        "CREATE TABLE agent_grants (
+            id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES projects(id),
+            dataset TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT
+         );
+         CREATE UNIQUE INDEX active_grant ON agent_grants(project) WHERE revoked_at IS NULL;
+         CREATE TRIGGER revoke_dataset BEFORE DELETE ON wb_datasets BEGIN
+            UPDATE agent_grants SET revoked_at=CURRENT_TIMESTAMP
+            WHERE dataset=OLD.id AND revoked_at IS NULL;
+         END;",
     ]
 }
 

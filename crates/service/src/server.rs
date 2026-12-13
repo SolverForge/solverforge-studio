@@ -96,7 +96,7 @@ fn handle_connection(stream: Stream, service: Arc<Mutex<Service>>) -> std::io::R
             continue;
         }
         let command = serde_json::from_str::<Command>(&line);
-        if matches!(&command, Ok(cmd) if cmd.op == "service.shutdown") {
+        if matches!(&command, Ok(cmd) if cmd.op == "service.shutdown" && cmd.actor == "ui") {
             // Hold the lock so no command is mid-transaction, then exit.
             let _quiet = service.lock();
             writer.write_all(b"{\"ok\":true}\n")?;

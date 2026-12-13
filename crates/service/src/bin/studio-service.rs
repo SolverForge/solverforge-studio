@@ -23,6 +23,18 @@ fn main() {
                     .map(std::path::PathBuf::from)
                     .unwrap_or(data_dir)
             }
+            "--mcp" => {
+                let (Some(project), Some(grant), None) = (args.next(), args.next(), args.next())
+                else {
+                    eprintln!("Expected --data-dir DIR --mcp PROJECT GRANT");
+                    std::process::exit(2);
+                };
+                if studio_service::mcp::serve(&data_dir, project, grant).is_err() {
+                    eprintln!("Studio MCP transport closed");
+                    std::process::exit(1);
+                }
+                return;
+            }
             "--socket" => socket = args.next().map(std::path::PathBuf::from).unwrap_or(socket),
             _ => {}
         }
