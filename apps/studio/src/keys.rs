@@ -41,7 +41,7 @@ pub const ACTIONS: [Action; 14] = [
     },
     Action {
         id: "project.open",
-        title: "Open a project",
+        title: "Add a project folder",
         group: "Everywhere",
         defaults: &["Ctrl+O"],
     },

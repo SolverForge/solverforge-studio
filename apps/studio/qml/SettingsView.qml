@@ -119,6 +119,7 @@ Item {
     }
     function resetEverything() {
         app.resetSetting("")
+        app.resetSetting("connections")
         const problem = app.resetKeys("")
         problems = ({})
         actions = JSON.parse(app.keyActions())
@@ -597,24 +598,29 @@ Item {
                     // Connections ------------------------------------------
                     SectionTitle {
                         section: "connections"
+                        onReset: settings.app.enableHermes(false)
                     }
 
                     SettingRow {
-                        detail: settings.conversation.backendState === "ready"
-                                ? qsTr("Connected to %1.").arg(settings.conversation.backendDetail)
-                                : settings.app.projectPath === "" ? qsTr("Open a project to connect.")
-                                : settings.conversation.backendDetail || qsTr("Not connected.")
+                        readonly property bool automatic: settings.app.userSettings.includes("hermes:" + settings.app.projectId)
+                        id: hermesRow
+                        source: automatic ? "user" : "default"
+                        onReset: settings.app.enableHermes(false)
+                        detail: !settings.app.projectId ? qsTr("Select a project first.")
+                                : qsTr("Resume the session automatically for %1.").arg(settings.app.projectName)
+                                  + (automatic ? " · " + (settings.conversation.backendDetail || settings.conversation.backendState) : "")
                         title: qsTr("Hermes")
                         visible: settings.sectionShown("connections") && settings.shows("hermes")
-
                         StudioButton {
-                            enabled: settings.app.projectPath !== "" && settings.conversation.backendState !== "connecting"
-                            kind: "secondary"
-                            text: settings.conversation.backendState === "ready" ? qsTr("Disconnect") : qsTr("Connect")
-                            onClicked: settings.conversation.backendState === "ready"
-                                       ? settings.conversation.disconnectBackend()
-                                       : settings.conversation.connectBackend(settings.app.dataDir, settings.app.projectId,
-                                                                              settings.app.projectPath)
+                            visible: hermesRow.automatic && !["ready", "connecting"].includes(settings.conversation.backendState)
+                            text: qsTr("Retry")
+                            onClicked: settings.conversation.connectBackend(settings.app.dataDir, settings.app.projectId, settings.app.projectPath)
+                        }
+                        Toggle {
+                            enabled: !!settings.app.projectId
+                            checked: hermesRow.automatic
+                            Accessible.name: qsTr("Resume Hermes automatically")
+                            onClicked: settings.app.enableHermes(!hermesRow.automatic)
                         }
                     }
 
@@ -742,7 +748,7 @@ Item {
             StudioButton {
                 kind: "quiet"
                 text: qsTr("Reset section")
-                visible: title.section !== "data" && title.section !== "connections" && title.section !== "about"
+                visible: title.section !== "data" && title.section !== "about"
                 onClicked: title.reset()
             }
         }

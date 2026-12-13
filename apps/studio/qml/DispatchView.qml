@@ -37,7 +37,7 @@ ScrollView {
             spacing: 16
             RowLayout {
                 Layout.fillWidth: true
-                Heading { text: qsTr("Dispatch  /  Load analysis"); font.pixelSize: 23 }
+                Heading { text: qsTr("Van loading  /  Capacity check"); font.pixelSize: 23 }
                 Item { Layout.fillWidth: true }
                 Caption { text: view.data ? "HiGHS " + view.data.highs + "   ·   SolverForge   ·   Independent count" : "" }
             }

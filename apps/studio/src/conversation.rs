@@ -137,6 +137,7 @@ pub struct ConversationRust {
     busy: bool,
     pending_approval: QString,
     commands: Option<mpsc::Sender<Command>>,
+    generation: u64,
 }
 
 enum Command {
@@ -228,7 +229,10 @@ impl qobject::Conversation {
         self.as_mut().rust_mut().commands = Some(tx);
         self.as_mut().set_backend_state(QString::from("connecting"));
         self.as_mut().set_backend_detail(QString::default());
-        let thread = self.qt_thread();
+        let thread = Thread {
+            handle: self.qt_thread(),
+            generation: self.generation,
+        };
         let link = Link {
             data: PathBuf::from(data_dir.to_string()),
             project: project_id.to_string(),
@@ -236,7 +240,7 @@ impl qobject::Conversation {
         };
         std::thread::spawn(move || {
             let outcome = run(&thread, &rx, &link);
-            let _ = thread.queue(move |mut conv| {
+            post(&thread, move |mut conv| {
                 conv.as_mut().rust_mut().commands = None;
                 conv.as_mut().set_busy(false);
                 conv.as_mut().set_pending_approval(QString::default());
@@ -292,10 +296,18 @@ impl qobject::Conversation {
         }
     }
 
-    pub fn disconnect_backend(self: Pin<&mut Self>) {
-        if let Some(commands) = &self.commands {
+    pub fn disconnect_backend(mut self: Pin<&mut Self>) {
+        // Invalidate queued replies before another project can reuse this model.
+        self.as_mut().rust_mut().generation += 1;
+        if let Some(commands) = self.as_mut().rust_mut().commands.take() {
             let _ = commands.send(Command::Disconnect);
         }
+        self.as_mut().replace_rows(Vec::new());
+        self.as_mut().set_pending_approval(QString::default());
+        self.as_mut().set_approval_mode(QString::default());
+        self.as_mut().set_busy(false);
+        self.as_mut().set_backend_detail(QString::default());
+        self.set_backend_state(QString::from("offline"));
     }
 }
 
@@ -305,10 +317,18 @@ struct Link {
     cwd: PathBuf,
 }
 
-type Thread = cxx_qt::CxxQtThread<qobject::Conversation>;
+struct Thread {
+    handle: cxx_qt::CxxQtThread<qobject::Conversation>,
+    generation: u64,
+}
 
 fn post(thread: &Thread, f: impl FnOnce(Pin<&mut qobject::Conversation>) + Send + 'static) {
-    let _ = thread.queue(f);
+    let generation = thread.generation;
+    let _ = thread.handle.queue(move |conv| {
+        if conv.generation == generation {
+            f(conv);
+        }
+    });
 }
 
 /// The text of a stored message, whether its content is a string or parts.

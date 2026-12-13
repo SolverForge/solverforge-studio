@@ -14,6 +14,30 @@ ApplicationWindow {
     property string section: "projects"
     readonly property bool hasProject: controller.projectPath !== ""
 
+    property var projects: []
+    property string listError: ""
+    property int listGeneration: 0
+    property bool selectingSession: false
+    readonly property bool autoConnect: hasProject && controller.userSettings.includes("hermes:" + controller.projectId)
+    function projectTitle(name: string, id: string): string {
+        return id === controller.projectId && controller.dispatchCase ? qsTr("Van loading · %1").arg(name) : name
+    }
+    function refreshProjects() {
+        controller.workbench("projects:" + (++listGeneration), "project.list", "{}")
+    }
+    function selectProject(project: var) {
+        selectingSession = section === "sessions"
+        controller.selectFolder(project.data_dir)
+    }
+    function syncConnection() {
+        if (autoConnect)
+            conversation.connectBackend(controller.dataDir, controller.projectId, controller.projectPath)
+        else
+            conversation.disconnectBackend()
+    }
+    onAutoConnectChanged: Qt.callLater(syncConnection)
+    onSectionChanged: if (section === "projects") refreshProjects()
+
     color: Theme.canvas
     font.family: controller.bodyFamily
 
@@ -55,14 +79,32 @@ ApplicationWindow {
     AppController {
         id: controller
 
-        onDispatchCaseChanged: root.section = dispatchCase ? "dispatch" : "projects"
-        Component.onCompleted: controller.initialize()
+        onProjectIdChanged: {
+            conversation.disconnectBackend()
+            composer.clear()
+            root.besideOpen = false
+            Qt.callLater(root.syncConnection)
+        }
+        onProjectLoaded: success => {
+            if (success) {
+                root.refreshProjects()
+                root.section = root.selectingSession ? "sessions" : dispatchCase ? "dispatch" : "models"
+            }
+            root.selectingSession = false
+        }
+        onWorkbenchReply: (tag, text) => {
+            if (tag !== "projects:" + root.listGeneration) return
+            const reply = JSON.parse(text)
+            root.listError = reply.ok ? "" : reply.error
+            if (reply.ok) root.projects = reply.projects
+        }
+        Component.onCompleted: { controller.initialize(); root.refreshProjects() }
     }
 
     FolderDialog {
         id: folder
 
-        title: qsTr("Open project")
+        title: qsTr("Add project folder")
         onAccepted: controller.openProject(selectedFolder)
     }
 
@@ -72,7 +114,8 @@ ApplicationWindow {
     property bool besideOpen: false
     /// Opens the Workbench beside the chat, on a run when one is named.
     function openBeside(model: string, run: string) {
-        if (workbench.active || root.section === "dispatch")
+        if (!root.hasProject) { root.section = "projects"; return }
+        if (root.section !== "sessions")
             root.section = "sessions"
         root.besideOpen = true
         if (model === "")
@@ -87,6 +130,7 @@ ApplicationWindow {
         case "beside": root.openBeside("", ""); break
         case "section": root.section = action.section; break
         case "open": folder.open(); break
+        case "project": root.selectProject(action.project); break
         case "dispatch": controller.tryDispatch(); break
         case "settings": root.openSettings(action.section ?? "appearance"); break
         case "rail": controller.collapseRail(!controller.railCollapsed); break
@@ -167,9 +211,12 @@ ApplicationWindow {
                                           place("runs", qsTr("Runs"), "activity"),
                                           place("experiments", qsTr("Experiments"), "flask-conical"),
                                           place("artifacts", qsTr("Artifacts"), "archive")])
+            for (const project of root.projects)
+                entries.push({title: root.projectTitle(project.name, project.id), group: qsTr("Projects"), detail: project.data_dir,
+                              icon: "folder", action: {kind: "project", project: project}})
             return entries.concat([
-                command("open", qsTr("Open project…"), "folder", root.keyLabel("project.open")),
-                command("dispatch", qsTr("Try dispatch"), "box"),
+                command("open", qsTr("Add project folder…"), "folder", root.keyLabel("project.open")),
+                command("dispatch", qsTr("Try the van loading example"), "box"),
                 command("beside", qsTr("Open models beside the chat"), "panel-left-open"),
                 command("rail", controller.railCollapsed ? qsTr("Expand sidebar") : qsTr("Collapse sidebar"),
                         controller.railCollapsed ? "panel-left-open" : "panel-left-close", root.keyLabel("sidebar.toggle")),
@@ -345,7 +392,7 @@ ApplicationWindow {
                             font.letterSpacing: 1.4
                             font.pixelSize: 11
                             font.weight: Font.DemiBold
-                            text: controller.projectName
+                            text: root.projectTitle(controller.projectName, controller.projectId)
                             visible: !rail.collapsed
                         }
 
@@ -456,7 +503,7 @@ ApplicationWindow {
                             color: Theme.text
                             font.pixelSize: Theme.sizeTitle
                             font.weight: Font.DemiBold
-                            text: controller.projectName
+                            text: root.projectTitle(controller.projectName, controller.projectId)
                         }
 
                         Rectangle {
@@ -491,22 +538,6 @@ ApplicationWindow {
                             Layout.fillWidth: true
                         }
 
-                        StudioButton {
-                            kind: "secondary"
-                            text: conversation.backendState === "ready" ? qsTr("Disconnect")
-                                  : conversation.backendState === "connecting" ? qsTr("Connecting…")
-                                  : qsTr("Connect Hermes")
-                            enabled: conversation.backendState !== "connecting"
-                            onClicked: conversation.backendState === "ready"
-                                       ? conversation.disconnectBackend()
-                                       : conversation.connectBackend(controller.dataDir, controller.projectId, controller.projectPath)
-                        }
-
-                        StudioButton {
-                            kind: "quiet"
-                            text: qsTr("Open project…")
-                            onClicked: folder.open()
-                        }
                     }
 
                     Rectangle {
@@ -521,66 +552,38 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     Layout.fillWidth: true
 
-                    // First launch: what Studio is and the three ways in.
                     ColumnLayout {
-                        anchors.centerIn: parent
-                        spacing: Theme.space(4)
-                        visible: !root.hasProject && root.section !== "settings"
-                        width: Math.min(520, parent.width - Theme.space(16))
-
-                        Image {
-                            Accessible.ignored: true
-                            Layout.preferredHeight: 56
-                            Layout.preferredWidth: 56
-                            mipmap: true
-                            source: "../assets/brand/symbol-dark.svg"
-                            sourceSize.height: 112
-                            sourceSize.width: 112
-                        }
-
-                        Text {
-                            Accessible.role: Accessible.Heading
-                            Layout.fillWidth: true
-                            color: Theme.text
-                            font.pixelSize: Theme.sizeHero
-                            font.weight: Font.DemiBold
-                            text: qsTr("Bring a model. Keep it answerable.")
-                            wrapMode: Text.WordWrap
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            color: Theme.muted
-                            font.pixelSize: Theme.sizeBody
-                            lineHeight: 1.35
-                            text: qsTr("Open a folder with your formulation, or start from the dispatch example. Modeling, native solves and history work without a backend.")
-                            wrapMode: Text.WordWrap
-                        }
-
+                        anchors.fill: parent
+                        anchors.margins: Theme.space(6)
+                        visible: root.section === "projects" || (!root.hasProject && root.section !== "settings")
+                        spacing: Theme.space(3)
+                        Heading { text: root.section === "sessions" ? qsTr("Sessions") : qsTr("Projects") }
+                        Caption { text: qsTr("A project keeps a folder’s formulation and revision history together.") }
+                        Caption { text: qsTr("A session is a conversation with Hermes about one project. Select a project to resume it.") }
                         RowLayout {
-                            Layout.topMargin: Theme.space(2)
-                            spacing: Theme.space(2)
-
-                            StudioButton {
-                                kind: "primary"
-                                text: qsTr("Try the dispatch example")
-                                onClicked: controller.tryDispatch()
-                            }
-
-                            StudioButton {
-                                kind: "secondary"
-                                text: qsTr("Open project…")
-                                onClicked: folder.open()
-                            }
+                            StudioButton { text: qsTr("Add folder…"); onClicked: folder.open() }
+                            StudioButton { kind: "secondary"; text: qsTr("Try the van loading example"); onClicked: controller.tryDispatch() }
                         }
-
-                        Text {
+                        Caption { text: qsTr("Example: two vans hold 100 crates each. Find the overload and test a different assignment.") }
+                        Caption { visible: text !== ""; text: controller.projectStatus || root.listError; color: Theme.coral }
+                        ListView {
                             Layout.fillWidth: true
-                            color: Theme.coral
-                            font.pixelSize: Theme.sizeUi
-                            text: controller.projectStatus
-                            visible: controller.projectStatus !== ""
-                            wrapMode: Text.WordWrap
+                            Layout.fillHeight: true
+                            clip: true
+                            spacing: Theme.space(2)
+                            model: root.projects
+                            delegate: RowLayout {
+                                id: projectRow
+                                required property var modelData
+                                width: ListView.view.width
+                                StudioButton {
+                                    kind: "secondary"
+                                    text: root.projectTitle(projectRow.modelData.name, projectRow.modelData.id)
+                                    onClicked: root.selectProject(projectRow.modelData)
+                                }
+                                Caption { Layout.fillWidth: true; elide: Text.ElideMiddle; text: projectRow.modelData.data_dir }
+                                Meta { visible: controller.projectId === projectRow.modelData.id; text: qsTr("Current") }
+                            }
                         }
                     }
 
@@ -599,7 +602,7 @@ ApplicationWindow {
                         clip: true
                         model: conversation
                         spacing: Theme.space(4)
-                        visible: root.hasProject && count > 0 && root.section !== "dispatch" && root.section !== "settings" && !workbench.active
+                        visible: root.hasProject && count > 0 && root.section === "sessions" && !workbench.active
 
                         // Follow new text only while the reader is at the end.
                         property bool following: true
@@ -750,7 +753,7 @@ ApplicationWindow {
                         anchors.bottom: parent.bottom
                         anchors.right: parent.right
                         anchors.top: parent.top
-                        active: root.besideOpen && root.hasProject && !workbench.active && root.section !== "dispatch" && root.section !== "settings"
+                        active: root.besideOpen && root.hasProject && !workbench.active && root.section === "sessions"
                         visible: active
                         width: Math.round(parent.width * 0.52)
                         sourceComponent: WorkbenchView {
@@ -774,13 +777,13 @@ ApplicationWindow {
                     Column {
                         anchors.centerIn: parent
                         spacing: Theme.space(2)
-                        visible: root.hasProject && transcript.count === 0 && root.section !== "dispatch" && root.section !== "settings" && !workbench.active
+                        visible: root.hasProject && transcript.count === 0 && root.section === "sessions" && !workbench.active
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             color: Theme.muted
                             font.pixelSize: Theme.sizeBody
-                            text: qsTr("Ask about the model, a run or a decision.")
+                            text: qsTr("A session is a conversation with Hermes about this project.")
                         }
 
                         Text {
@@ -790,7 +793,7 @@ ApplicationWindow {
                             text: controller.projectStatus !== "" ? controller.projectStatus
                                   : conversation.backendState === "ready"
                                     ? qsTr("Connected to %1.").arg(conversation.backendDetail)
-                                    : qsTr("Modeling, solves and history work offline. Connect Hermes to talk.")
+                                    : qsTr("Choose Hermes in Settings → Connections. Solves work offline.")
                         }
                     }
                 }
@@ -848,7 +851,7 @@ ApplicationWindow {
                     Layout.alignment: Qt.AlignHCenter
                     Layout.preferredHeight: Math.max(96, composer.implicitHeight + 52)
                     Layout.rightMargin: Theme.space(6)
-                    visible: root.section !== "settings"
+                    visible: root.hasProject && root.section === "sessions" && conversation.backendState === "ready"
                     border.color: composer.activeFocus ? Theme.mint : Theme.separator
                     border.width: 1
                     color: Theme.surface
@@ -868,7 +871,7 @@ ApplicationWindow {
                         font.pixelSize: Theme.sizeBody
                         enabled: conversation.backendState === "ready"
                         placeholderText: enabled ? qsTr("Ask about the model, a run, or a decision…")
-                                                 : qsTr("Connect Hermes to send messages")
+                                                 : qsTr("Hermes is offline")
                         Keys.onReturnPressed: event => {
                             if (event.modifiers & Qt.ShiftModifier) {
                                 event.accepted = false

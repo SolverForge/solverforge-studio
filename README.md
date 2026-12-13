@@ -123,8 +123,10 @@ flags that row.
 
 ## Work with an agent
 
-Press Connect Hermes to chat with a [Hermes](https://hermes-agent.nousresearch.com)
-agent running on this machine or on another one. When the agent wants to run
+Projects lists the folders you’ve added. Pick one to return to its formulation
+and revision history. Sessions is where you talk to [Hermes](https://hermes-agent.nousresearch.com)
+about the selected project. Turn on automatic resume in **Settings → Connections**
+for each project where you want it. When the agent wants to run
 something, the request appears in the Sessions pane and you allow it once or
 deny it. A denied action leaves the project untouched. Plans, runs and history
 belong to the project, so you can close the chat, reopen the project next week

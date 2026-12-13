@@ -48,6 +48,14 @@ pub mod qobject {
         #[cxx_name = "openProject"]
         fn open_project(self: Pin<&mut Self>, path: &QUrl);
 
+        #[qinvokable]
+        #[cxx_name = "selectFolder"]
+        fn select_folder(self: Pin<&mut Self>, path: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "enableHermes"]
+        fn enable_hermes(self: Pin<&mut Self>, enabled: bool);
+
         /// Use an installed family for the interface; empty restores the
         /// bundled faces.
         #[qinvokable]
@@ -108,7 +116,7 @@ pub mod qobject {
         fn investigate(self: Pin<&mut Self>, operation: &QString, args: &QString);
 
         /// One Workbench or settings operation, answered by `workbenchReply`
-        /// with the caller's `tag`. Only `workbench.*` and `settings.*`
+        /// with the caller's `tag`. Only `project.list`, `workbench.*` and `settings.*`
         /// operations pass.
         #[qinvokable]
         fn workbench(self: Pin<&mut Self>, tag: &QString, operation: &QString, args: &QString);
@@ -117,6 +125,10 @@ pub mod qobject {
         /// match a title, group or detail. Answers `[{item, score, hits}]`.
         #[qinvokable]
         fn search(self: &Self, query: &QString, items: &QString) -> QString;
+
+        #[qsignal]
+        #[cxx_name = "projectLoaded"]
+        fn project_loaded(self: Pin<&mut Self>, success: bool);
 
         #[qsignal]
         #[cxx_name = "workbenchReply"]
@@ -187,6 +199,17 @@ impl qobject::AppController {
         }
     }
 
+    pub fn select_folder(self: Pin<&mut Self>, path: &QString) {
+        self.load(Some(PathBuf::from(path.to_string())));
+    }
+
+    pub fn enable_hermes(self: Pin<&mut Self>, enabled: bool) {
+        let id = self.project_id.to_string();
+        if !id.is_empty() {
+            self.remember(&format!("hermes:{id}"), enabled.into());
+        }
+    }
+
     /// Shows the desktop settings as stored: each one's value, which the
     /// user set, and the keymap.
     fn show_settings(mut self: Pin<&mut Self>) {
@@ -253,6 +276,22 @@ impl qobject::AppController {
             return;
         };
         let key = key.to_string();
+        if key == "connections" {
+            let settings = crate::settings::read(&data);
+            for name in settings
+                .as_object()
+                .into_iter()
+                .flat_map(|s| s.keys())
+                .filter(|k| k.starts_with("hermes:"))
+            {
+                if let Err(error) = crate::settings::remove(&data, name) {
+                    self.as_mut().set_project_status(QString::from(
+                        format!("Reset failed: {error}").as_str(),
+                    ));
+                    break;
+                }
+            }
+        }
         let single = [key.as_str()];
         let keys: &[&str] = match key.as_str() {
             "" => &["font_family", "density", "reduce_motion", "rail_collapsed"],
@@ -399,7 +438,7 @@ impl qobject::AppController {
         use serde_json::{Value, json};
         use studio_service::client;
         let op = operation.to_string();
-        if !(op.starts_with("workbench.") || op.starts_with("settings.")) {
+        if !(op == "project.list" || op.starts_with("workbench.") || op.starts_with("settings.")) {
             return;
         }
         let Some(data) = self.data_path.as_deref().map(std::path::Path::to_path_buf) else {
@@ -453,8 +492,7 @@ impl qobject::AppController {
         let generation = self.generation + 1;
         self.as_mut().rust_mut().generation = generation;
         self.as_mut().set_inspecting(false);
-        self.as_mut().set_dispatch_case(false);
-        self.as_mut().set_investigation(QString::default());
+
         self.as_mut()
             .set_project_status(QString::from("Opening project…"));
         let thread = self.qt_thread();
@@ -466,6 +504,8 @@ impl qobject::AppController {
                 }
                 let message = match result {
                     Ok(reply) if reply["ok"] == true => {
+                        app.as_mut().set_dispatch_case(false);
+                        app.as_mut().set_investigation(QString::default());
                         app.as_mut().set_project_name(QString::from(
                             reply["project"]["name"].as_str().unwrap_or_default(),
                         ));
@@ -492,7 +532,9 @@ impl qobject::AppController {
                     Ok(reply) => format!("Open failed: {}", reply["error"]),
                     Err(e) => format!("Open failed: {e}"),
                 };
-                app.set_project_status(QString::from(message.as_str()));
+                app.as_mut()
+                    .set_project_status(QString::from(message.as_str()));
+                app.project_loaded(message.is_empty());
             });
         });
     }
