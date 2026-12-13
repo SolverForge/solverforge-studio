@@ -45,6 +45,9 @@ test: $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
 	cargo test --locked --workspace
 	cargo test --locked -p studio-validation --features seed-capacity-fault --test scenario_a
 	cargo test --locked -p dispatch --features seed-capacity-fault --test benchmark
+	# The seeded tests leave a fault-seeded worker in target/debug, which the
+	# service refuses; put the real one back for the desktop.
+	cargo build --locked -p studio-validation --bin studio-dispatch
 
 # Lint the QML against the module the build generated: its qmldir and
 # qmltypes, with the sources it names.

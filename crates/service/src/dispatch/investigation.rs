@@ -111,9 +111,13 @@ impl Service {
                 ));
             }
             let result: Value = serde_json::from_slice(&output).map_err(storage)?;
-            if result["seeded"] != false
-                || result["source"].as_str().map(str::as_bytes) != Some(bytes)
-            {
+            if result["seeded"] != false {
+                return Err(ServiceError::new(
+                    "seeded_worker",
+                    "The dispatch worker is a fault-seeded test build",
+                ));
+            }
+            if result["source"].as_str().map(str::as_bytes) != Some(bytes) {
                 return Err(invalid());
             }
             Ok(result)
