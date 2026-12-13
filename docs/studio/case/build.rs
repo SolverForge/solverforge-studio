@@ -1,8 +1,8 @@
 fn main() {
-    // Same pinned local libhighs as workers/highs; the plan's explicit probe
-    // command keeps working and adds its own -L native path on top.
+    // Same pinned libhighs as workers/highs: the one ci/highs.sh builds into
+    // target/highs unless HIGHS_LIB_DIR names another HiGHS 1.12.0.
     let dir = std::env::var("HIGHS_LIB_DIR").unwrap_or_else(|_| {
-        "/srv/lab/dev/solverforge/solverforge-bench/build/ortools/or-tools_x86_64_openSUSE-15.6_cpp_v9.15.6755/lib64".into()
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../../target/highs/lib").into()
     });
     println!("cargo:rustc-link-search=native={dir}");
     println!("cargo:rerun-if-env-changed=HIGHS_LIB_DIR");

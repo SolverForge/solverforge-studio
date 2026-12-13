@@ -89,5 +89,5 @@ then `export QMAKE=/usr/bin/qmake6`.
   listener's queue; the accept loop closes idle connections on purpose.
 - Forgejo CI shares this disk with dind runners — never launch the heavy SolverForge
   gate while a Forgejo job is running.
-- Never bare-push to `git.local` (browser OAuth prompt); use the operate-local-forgejo
+- Never bare-push to the local Forgejo remote (browser OAuth prompt); use the operate-local-forgejo
   skill's `push-branch.sh`.

@@ -61,10 +61,10 @@ Preview the transfer as an outline at the destination with the original position
 
 ### Run the supplied native case now
 
-From the repository root on the development host, or replace `lib` with a directory containing the matching HiGHS 1.12.0 shared library (32-bit HighsInt):
+From the repository root, after `bash ci/highs.sh`, or point `lib` at another directory containing the matching HiGHS 1.12.0 shared library (32-bit HighsInt):
 
 ```sh
-lib=/srv/lab/dev/solverforge/solverforge-bench/build/ortools/or-tools_x86_64_openSUSE-15.6_cpp_v9.15.6755/lib64
+lib=$PWD/target/highs/lib
 RUSTFLAGS="-L native=$lib" LD_LIBRARY_PATH="$lib" cargo run --locked --release -p studio-capacity-check -- docs/studio/case/load.lp
 ```
 
@@ -111,7 +111,7 @@ Use a per-user service, launched on demand, with an owner-only Unix socket or Wi
 
 ### Existing code to reuse
 
-- Workbench source `~/tools/hermes-solverforge-workbench` (physical `/srv/lab/tools/hermes-solverforge-workbench`), baseline `e8510a26b783d872fb4356065cf25a6ee8b716cb`. The installed plugin checkout was `16d50167a5d7eb850e95921cf748b45ac671d7f7`; the source includes subsequent desktop fixes. Use the source as parity baseline, refresh the delta before release. The running engine reported 0.3.0 and four models. Do not edit the installed plugin.
+- Workbench source [blackopsrepl/hermes-solverforge-workbench](https://github.com/blackopsrepl/hermes-solverforge-workbench), baseline `e8510a26b783d872fb4356065cf25a6ee8b716cb`. The installed plugin checkout was `16d50167a5d7eb850e95921cf748b45ac671d7f7`; the source includes subsequent desktop fixes. Use the source as parity baseline, refresh the delta before release. The running engine reported 0.3.0 and four models. Do not edit the installed plugin.
 - Reuse the Rust `engine/host`, `engine/models/*` and `engine/app` via a pinned build from source. Start with the existing one-request stdin / JSON Lines stdout process contract. `engine/host/src/protocol.rs` defines `describe`, `demo`, `solve`, `evaluate`, `view`, `fill`, `roads`, `edits`, `edit`. Do not send Studio metadata to a request that denies unknown fields. Decode structured view data before rendering. If presentation is mixed with markup, expose typed data at the Rust host boundary; never embed the markup. Preserve compatibility for the plugin. Do not duplicate its models or maintain a fork of the search engine.
 - `~/dev/solverforge/solverforge` supplies native modeling and scoring; start at `docs/modeling.md` and `docs/constraints.md`. `solverforge new dispatch --shell cli --skip-git` is the generator entry in an isolated empty parent. Inspect the installed generator and host dependency versions before registration; do not assume the sibling checkout is the generated target. `mod.rs` and `lib.rs` contain declarations, re-exports and the planning manifest only. Construction and search use cursors and incremental scoring. Never collect every possible placement eagerly.
 - `~/dev/solverforge/solverforge-bench` supplies benchmark methodology and existing cases. Review the CVRP, employee scheduling and job-shop `solver/highs.py` formulations as evidence, not shipped dependencies. Reuse trusted data, judges and published cost conventions under their licenses. No writes to the benchmark warehouse.

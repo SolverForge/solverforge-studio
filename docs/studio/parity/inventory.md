@@ -8,8 +8,8 @@ slice that first builds against them, with license review before packaging
 
 | What | Identity | License | Notes |
 |---|---|---|---|
-| Workbench parity source | `/srv/lab/tools/hermes-solverforge-workbench` @ `e8510a26b783d872fb4356065cf25a6ee8b716cb` (HEAD verified 2026-12-12) | repo-local; not shipped | Parity baseline per PLAN §3. The installed plugin checkout `16d50167…` is **not edited**; the delta is re-inspected before each release. |
-| HiGHS shared library | `libhighs.so.1.12.0` (32-bit `HighsInt`, verified at probe start), served from `/srv/lab/dev/solverforge/solverforge-bench/build/ortools/or-tools_x86_64_openSUSE-15.6_cpp_v9.15.6755/lib64` | MIT | Local source of `libhighs` only; no OR-Tools runtime requirement. Production pins its own per-target build and generated bindings (`workers/highs/`, S02). |
+| Workbench parity source | `blackopsrepl/hermes-solverforge-workbench` @ `e8510a26b783d872fb4356065cf25a6ee8b716cb` (HEAD verified 2026-12-12) | repo-local; not shipped | Parity baseline per PLAN §3. The installed plugin checkout `16d50167…` is **not edited**; the delta is re-inspected before each release. |
+| HiGHS shared library | `libhighs.so.1.12.0` (32-bit `HighsInt`, verified at probe start), built from source by `ci/highs.sh` into `target/highs` | MIT | Local source of `libhighs` only; no OR-Tools runtime requirement. Production pins its own per-target build and generated bindings (`workers/highs/`, S02). |
 
 ## Current workspace crates
 
