@@ -59,6 +59,7 @@ Item {
         call("runs", "workbench.runs", {model: id})
     }
     function openDataset(id: string) {
+        if (datasetId !== id) freeze.clear()
         datasetId = id
         roads = null
         if (id !== "")
@@ -90,13 +91,33 @@ Item {
         }
     }
     onPlaceChanged: arrive()
+    PlanInspector {
+        id: inspector
+        app: view.app
+        card: view.card
+        onCreated: id => { view.showDataset(id); view.reloadModel() }
+    }
+    function inspect(op: string) {
+        if (runId && run?.id === runId)
+            inspector.inspect(run.dataset, runId, run.label || run.dataset_name, op)
+        else if (!runId && datasetId)
+            inspector.inspect(datasetId, "", card.datasets.find(d => d.id === datasetId)?.name ?? card.name, op)
+    }
+    Shortcut { sequence: "Ctrl+Shift+R"; enabled: planButton.enabled && planButton.visible && !inspector.visible; onActivated: view.inspect("edits") }
     function start(solving: bool) {
         notice = ""
-        call("started", solving ? "workbench.solve" : "workbench.evaluate", {dataset: datasetId})
+        const args = {dataset: datasetId}
+        if (freeze.visible && freeze.text.trim()) {
+            const until = freeze.text.trim().replace(/^[0-9]{4}-[0-9]{2}-[0-9]{2}[tT ]([0-9]{2}):?([0-9]{2})$/, (all, hour, minute) => all.slice(0, 10) + "T" + hour + ":" + minute)
+            args.overrides = {solve: {freeze_before: until}}
+        }
+        call("started", solving ? "workbench.solve" : "workbench.evaluate", args)
     }
     function openRun(id: string) {
-        if (id !== runId)
+        if (id !== runId) {
             explained = null
+            run = null
+        }
         comparison = null
         pane = ""
         runId = id
@@ -133,17 +154,23 @@ Item {
             case "models": view.models = reply.models; break
             case "status": view.status = reply.status; break
             case "model":
+                if (reply.model.id !== view.modelId) return
                 view.card = reply.model
                 if (view.datasetId === "" && reply.model.datasets.length > 0)
                     view.openDataset(reply.model.datasets[0].id)
                 break
-            case "roads": view.roads = reply.roads; break
+            case "roads": if (reply.roads.dataset === view.datasetId) view.roads = reply.roads; break
             case "runs":
                 view.runs = reply.runs
                 if (view.place === "runs" && view.runId === "" && reply.runs.length > 0 && !view.comparison)
                     view.openRun(reply.runs[0].id)
                 break
-            case "run": view.run = reply.run; break
+            case "run":
+                if (reply.run.id === view.runId) {
+                    view.run = reply.run
+                    if (view.datasetId !== reply.run.dataset) view.openDataset(reply.run.dataset)
+                }
+                break
             case "started":
                 view.openRun(reply.run.id)
                 view.refresh()
@@ -308,6 +335,13 @@ Item {
                 current: true
             }
             Item { Layout.fillWidth: true }
+            StudioButton {
+                id: planButton
+                visible: !!view.modelId && !!view.card && !view.comparison && (!!view.runId || !!view.datasetId)
+                enabled: view.runId ? view.run?.id === view.runId && !!view.run?.plan_digest : !!view.roads && !view.roads.needs_permission
+                text: qsTr("Inspect plan")
+                onClicked: view.inspect("view")
+            }
             StudioButton {
                 visible: view.modelId === ""
                 kind: "quiet"
@@ -479,7 +513,7 @@ Item {
                         Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: disclosure.implicitHeight + Theme.space(6)
-                            visible: view.roads?.needs_permission === true
+                            visible: !!view.roads?.travels && !view.roads.cached && !view.roads.allowed
                             color: Theme.surface
                             border.color: Theme.amber
                             ColumnLayout {
@@ -487,7 +521,7 @@ Item {
                                 anchors.fill: parent
                                 anchors.margins: Theme.space(3)
                                 spacing: Theme.space(1)
-                                Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.amber; text: qsTr("This dataset travels on roads not yet on this computer.") }
+                                Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.amber; text: view.roads?.due ? qsTr("Road access is needed to measure travel.") : qsTr("Drawing routes may download roads. Solving can use the stored matrix offline.") }
                                 Meta {
                                     Layout.fillWidth: true
                                     wrapMode: Text.WrapAnywhere
@@ -504,6 +538,13 @@ Item {
                                     onClicked: view.call("roads", "workbench.roads_allow", {dataset: view.datasetId})
                                 }
                             }
+                        }
+                        TextField {
+                            id: freeze
+                            Layout.fillWidth: true
+                            visible: !!view.datasetId && ["timeline", "routes"].includes(view.card?.view)
+                            Accessible.name: qsTr("Freeze before")
+                            placeholderText: qsTr("Freeze before · YYYY-MM-DDTHH:MM")
                         }
                         RowLayout {
                             visible: view.datasetId !== ""
