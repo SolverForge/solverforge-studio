@@ -34,8 +34,12 @@ ColumnLayout {
     readonly property var openRow: table?.single ? (rows[0] ?? null) : rows.find(r => r.address === open) ?? null
 
     function call(tag: string, op: string, args: var) { app.workbench("editor:" + tag, op, JSON.stringify(args)) }
+    property int generation: 0
     function load() {
-        call("table", "workbench.dataset_table", {dataset: datasetId, table: tab, query: query})
+        ++generation
+        if (!datasetId) return
+        notice = ""
+        call("table:" + generation, "workbench.dataset_table", {dataset: datasetId, table: tab, query: query})
     }
     function words(column: var, value: var): string {
         if (value === undefined || value === null || value === "")
@@ -91,7 +95,7 @@ ColumnLayout {
     Connections {
         target: editor.app
         function onWorkbenchReply(tag: string, text: string) {
-            if (!tag.startsWith("editor:"))
+            if (tag !== "editor:table:" + editor.generation && tag !== "editor:saved")
                 return
             const reply = JSON.parse(text)
             if (reply.ok !== true) {
@@ -99,7 +103,7 @@ ColumnLayout {
                 return
             }
             switch (tag) {
-            case "editor:table":
+            case "editor:table:" + editor.generation:
                 editor.tables = reply.tables
                 editor.table = reply.table
                 editor.rows = reply.rows

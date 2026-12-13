@@ -22,7 +22,7 @@ ColumnLayout {
     property string notice: ""
 
     function call(tag: string, op: string, args: var) { app.workbench("dataset:" + tag, op, JSON.stringify(args)) }
-    function load() { call("loaded", "workbench.dataset", {dataset: datasetId}) }
+    function load() { if (datasetId) call("loaded:" + datasetId, "workbench.dataset", {dataset: datasetId}) }
     function sizeText(size: var): string {
         return (size ?? []).map(s => s.count + " " + (s.count === 1 && s.one ? s.one : s.label)).join("  ·  ")
     }
@@ -46,7 +46,7 @@ ColumnLayout {
     Connections {
         target: pane.app
         function onWorkbenchReply(tag: string, text: string) {
-            if (!tag.startsWith("dataset:"))
+            if (!tag.startsWith("dataset:") || (tag.startsWith("dataset:loaded:") && tag !== "dataset:loaded:" + pane.datasetId))
                 return
             const reply = JSON.parse(text)
             if (reply.ok !== true) {
@@ -54,7 +54,7 @@ ColumnLayout {
                 return
             }
             switch (tag) {
-            case "dataset:loaded": pane.dataset = reply.dataset; break
+            case "dataset:loaded:" + pane.datasetId: pane.dataset = reply.dataset; break
             case "dataset:renamed": pane.renaming = false; pane.dataset = reply.dataset; pane.opened(pane.datasetId); break
             case "dataset:copied": pane.opened(reply.dataset.id); break
             case "dataset:deleted": pane.opened(""); break

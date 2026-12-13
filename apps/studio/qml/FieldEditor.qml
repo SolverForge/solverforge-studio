@@ -85,9 +85,9 @@ ColumnLayout {
             id: line
             Layout.preferredWidth: field.numeric ? 140 : 320
             Accessible.name: field.label
-            text: field.value === undefined || field.value === null ? "" : String(field.value)
+            text: field.value == null || typeof field.value === "object" ? "" : String(field.value)
             placeholderText: field.kind === "date_time" ? "YYYY-MM-DDTHH:MM" : field.kind === "date" ? "YYYY-MM-DD"
-                             : field.param.default !== undefined ? String(field.param.default) : ""
+                             : field.param.default != null && typeof field.param.default !== "object" ? String(field.param.default) : ""
             validator: field.kind === "integer" || field.kind === "minutes" ? integers
                        : field.kind === "number" ? decimals : null
             color: acceptableInput ? Theme.text : Theme.coral
