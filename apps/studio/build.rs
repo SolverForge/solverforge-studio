@@ -16,6 +16,7 @@ fn main() {
                 "qml/PlanInspector.qml",
                 "qml/PlanDrawing.qml",
                 "qml/RouteDrawing.qml",
+                "qml/RunCard.qml",
                 "qml/CommandPalette.qml",
                 "qml/NavItem.qml",
                 "qml/StudioButton.qml",

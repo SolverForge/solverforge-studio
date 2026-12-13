@@ -558,6 +558,23 @@ ApplicationWindow {
                             required property string kind
                             required property string text
                             required property bool streaming
+                            // Runs the reply names as ::solverforge-workbench{run="…"}
+                            // directives: drawn as cards once the reply is complete,
+                            // untrusted ids dropped rather than guessed.
+                            readonly property var runs: {
+                                if (kind === "user" || streaming)
+                                    return []
+                                const found = []
+                                const directive = /::solverforge-workbench\{([^}]*)\}/g
+                                for (let m = directive.exec(text); m !== null; m = directive.exec(text)) {
+                                    const attr = /\b(?:run|id)="([^"]*)"/.exec(m[1])
+                                    if (attr && /^(?:[0-9a-f]{12}|run-[0-9a-f]{32})$/.test(attr[1]) && !found.includes(attr[1]))
+                                        found.push(attr[1])
+                                }
+                                return found
+                            }
+                            readonly property string shown: kind === "user" ? text
+                                : text.replace(/::solverforge-workbench\{[^}]*\}\n?/g, "").trim()
 
                             height: bubble.height
                             width: ListView.view.width
@@ -571,7 +588,7 @@ ApplicationWindow {
                                 border.color: entry.kind === "notice" ? Theme.separator : "transparent"
                                 border.width: 1
                                 color: mine ? Theme.raised : "transparent"
-                                height: body.y + body.implicitHeight + (mine || entry.kind === "notice" ? Theme.space(3) : 0)
+                                height: cards.y + cards.implicitHeight + (mine || entry.kind === "notice" ? Theme.space(3) : 0)
                                 radius: Theme.radius
                                 width: Math.min(880, entry.width - Theme.space(12))
 
@@ -606,9 +623,29 @@ ApplicationWindow {
                                     selectByMouse: true
                                     selectedTextColor: Theme.mintInk
                                     selectionColor: Theme.mint
-                                    text: entry.text + (entry.streaming ? " ▍" : "")
+                                    text: entry.shown + (entry.streaming ? " ▍" : "")
                                     textFormat: TextEdit.PlainText
                                     wrapMode: TextEdit.Wrap
+                                }
+
+                                ColumnLayout {
+                                    id: cards
+
+                                    anchors.left: body.left
+                                    anchors.right: body.right
+                                    anchors.top: body.bottom
+                                    anchors.topMargin: entry.runs.length > 0 ? Theme.space(2) : 0
+                                    spacing: Theme.space(2)
+
+                                    Repeater {
+                                        model: entry.runs
+                                        delegate: RunCard {
+                                            required property string modelData
+                                            app: controller
+                                            runId: modelData
+                                            onOpen: (model, run) => root.go({kind: "run", model: model, run: run})
+                                        }
+                                    }
                                 }
                             }
                         }
