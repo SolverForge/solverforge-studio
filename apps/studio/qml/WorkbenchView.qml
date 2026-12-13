@@ -132,10 +132,6 @@ Item {
         }
     }
 
-    component Caption: Text { color: Theme.muted; font.pixelSize: Theme.sizeUi; textFormat: Text.PlainText; elide: Text.ElideRight }
-    component Meta: Text { color: Theme.faint; font.pixelSize: Theme.sizeMeta; textFormat: Text.PlainText; elide: Text.ElideRight }
-    component Heading: Text { color: Theme.text; font.pixelSize: Theme.sizeTitle; font.weight: Font.DemiBold; textFormat: Text.PlainText; elide: Text.ElideRight }
-    component Rule: Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.separator }
     component Row2: Rectangle {
         id: row2
         property bool selected

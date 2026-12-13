@@ -18,6 +18,10 @@ fn main() {
                 "qml/StudioButton.qml",
                 "qml/StatusItem.qml",
                 "qml/AppearancePopup.qml",
+                "qml/Caption.qml",
+                "qml/Meta.qml",
+                "qml/Heading.qml",
+                "qml/Rule.qml",
             ]),
     )
     .files(["src/bridge.rs", "src/conversation.rs", "src/native.rs"])
