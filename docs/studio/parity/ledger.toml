@@ -469,7 +469,7 @@ revision = "d7a163b7917fe75c3a80a59692fa5a3e2685e0d8"
 native = ["crates/service/tests/workbench.rs::every_stock_model_runs_the_full_matrix", "crates/service/tests/workbench.rs::queued_solves_start_by_priority_within_the_parallel_limit", "crates/service/tests/workbench.rs::compare_reads_two_runs_and_runs_filter"]
 desktop = "apps/studio/qml/WorkbenchView.qml Solve button; live run panel and score history"
 agent = "pending: S07"
-open = ["roads re-measured after a dataset edit changes traffic periods or travel modes, end to end (S06; dataset edits exist since S05)"]
+open = []
 
 [[tool]]
 key = "solverforge_workbench_evaluate"
