@@ -181,6 +181,27 @@ pub fn migrations() -> &'static [&'static str] {
             started_at TEXT, finished_at TEXT
          );
          CREATE INDEX wb_builds_model ON wb_builds(model, created_at);",
+        // v8: previous Workbench work imported from the plugin's database
+        // (PLAN §5.7): each source by namespace and snapshot digest, one
+        // mapping row per record so a repeated import adds only what it has
+        // not seen; experiments and judged scores, which imported runs carry.
+        "CREATE TABLE wb_imports (
+            source TEXT NOT NULL, path TEXT NOT NULL, digest TEXT NOT NULL,
+            imported_at TEXT NOT NULL, added TEXT NOT NULL, PRIMARY KEY (source, digest)
+         );
+         CREATE TABLE wb_import_records (
+            source TEXT NOT NULL, kind TEXT NOT NULL, source_id TEXT NOT NULL,
+            local_id TEXT NOT NULL, PRIMARY KEY (source, kind, source_id)
+         );
+         CREATE TABLE wb_experiments (
+            id TEXT PRIMARY KEY, model TEXT NOT NULL, name TEXT NOT NULL,
+            datasets TEXT NOT NULL, profiles TEXT NOT NULL, judge TEXT,
+            repeats INTEGER NOT NULL, overrides TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
+         );
+         ALTER TABLE wb_runs ADD COLUMN experiment TEXT REFERENCES wb_experiments(id);
+         ALTER TABLE wb_runs ADD COLUMN judged_score TEXT;
+         ALTER TABLE wb_runs ADD COLUMN judged_feasible INTEGER;
+         CREATE INDEX wb_runs_experiment ON wb_runs(experiment);",
     ]
 }
 

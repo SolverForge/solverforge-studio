@@ -7,6 +7,7 @@
 mod custom;
 mod datasets;
 mod guards;
+mod import;
 mod patching;
 mod profiles;
 mod settings;
@@ -1926,6 +1927,7 @@ impl Service {
             "workbench.model_register" | "workbench.model_build" | "workbench.model_remove" => {
                 self.custom_op(op, args)
             }
+            "workbench.import_preview" | "workbench.import" => self.import_op(op, args),
             _ => Err(ServiceError::new("unknown_op", format!("unknown op {op}"))),
         }
     }

@@ -100,6 +100,12 @@ pub fn write(path: &str, service_dir: Option<&Path>) -> Result<PathBuf, ServiceE
     Ok(real)
 }
 
+/// Refuses a canonical path that is hidden, a system path or the
+/// service's own data.
+pub fn check_path(real: &Path, service_dir: Option<&Path>) -> Result<(), ServiceError> {
+    check(real, service_dir)
+}
+
 /// The real directory of a project to register: registering grants only
 /// that project, never a protected tree.
 pub fn project_dir(path: &str, service_dir: Option<&Path>) -> Result<PathBuf, ServiceError> {
