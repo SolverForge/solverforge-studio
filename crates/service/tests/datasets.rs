@@ -268,6 +268,28 @@ fn a_demo_dataset_is_stored_with_its_size() {
 }
 
 #[test]
+fn freezing_needs_a_date_time_and_a_model_with_time() {
+    let mut wb = bench("freeze");
+    let dataset = wb.demo(json!({}));
+    for (when, code) in [
+        ("Monday", "invalid_settings"),
+        ("2027-03-01T06:00", "freeze_unsupported"),
+    ] {
+        assert_eq!(
+            wb.refused(
+                "workbench.evaluate",
+                json!({"dataset":dataset["id"],"overrides":{"solve":{"freeze_before":when}}})
+            ),
+            code
+        );
+    }
+    let history = wb.call("workbench.runs", json!({"dataset":dataset["id"]}));
+    let runs = history["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["error"]["code"], "freeze_unsupported");
+}
+
+#[test]
 fn evaluate_scores_the_plan_as_it_stands() {
     let mut wb = bench("evaluate");
     let dataset = wb.demo(json!({}));
