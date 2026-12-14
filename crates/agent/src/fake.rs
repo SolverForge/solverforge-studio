@@ -211,9 +211,47 @@ fn handle(script: &Script, line: &str) -> Vec<String> {
                     record(&mut inner, &method, &params);
                     json!({"jsonrpc": "2.0", "id": id, "result": {"ok": true}})
                 }
+                "config.set" => {
+                    record(&mut inner, &method, &params);
+                    let value = params["value"].as_str().unwrap_or_default();
+                    if params["key"] == "model"
+                        && value.contains("expensive")
+                        && params["confirm_expensive_model"] != true
+                    {
+                        json!({"jsonrpc": "2.0", "id": id, "result": {
+                            "confirm_required": true}})
+                    } else {
+                        // A landed switch publishes session.info, and that is
+                        // what re-syncs every client surface (the owner's
+                        // contract; a deferred pick publishes at turn start).
+                        let model = value
+                            .split(" --provider ")
+                            .next()
+                            .unwrap_or_default()
+                            .to_owned();
+                        let reply = json!({"jsonrpc": "2.0", "id": id, "result": {
+                            "key": params["key"], "deferred": false}});
+                        drop(inner);
+                        script.stamp_later(
+                            "session.info",
+                            json!({"model": model}),
+                            Duration::from_millis(300),
+                        );
+                        reply
+                    }
+                }
                 "config.get" => json!({"jsonrpc": "2.0", "id": id, "result": {
                     "key": params["key"],
                     "value": inner.busy_input_mode,
+                }}),
+                "model.options" => json!({"jsonrpc": "2.0", "id": id, "result": {
+                    "providers": [
+                        {"slug": "openai", "name": "OpenAI",
+                         "models": ["gpt-5.2", "gpt-5.2-expensive"],
+                         "is_current": true},
+                        {"slug": "anthropic", "name": "Anthropic",
+                         "models": ["claude-fake-4"], "is_current": false},
+                    ],
                 }}),
                 "prompt.submit" => {
                     record(&mut inner, &method, &params);

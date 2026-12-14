@@ -1173,10 +1173,56 @@ ApplicationWindow {
                                 visible: !renaming.visible
                                 text: root.activeChat.folderPath || qsTr("No project")
                             }
-                            Meta {
+                            // The model pick: the owner's catalog, session-scoped.
+                            AbstractButton {
+                                id: modelPick
+
                                 visible: !renaming.visible && root.activeChat.model !== ""
-                                Layout.maximumWidth: 140
+                                Layout.maximumWidth: 220
+                                hoverEnabled: true
                                 text: root.activeChat.model
+                                Accessible.name: qsTr("Model: %1 · pick").arg(text)
+                                onClicked: modelMenu.popup()
+                                contentItem: RowLayout {
+                                    spacing: Theme.space(1)
+                                    Meta {
+                                        color: modelPick.hovered ? Theme.text : Theme.muted
+                                        elide: Text.ElideRight
+                                        Layout.maximumWidth: 190
+                                        text: modelPick.text + " ▾"
+                                    }
+                                }
+                                background: Rectangle {
+                                    color: modelPick.hovered ? Theme.hover : "transparent"
+                                    radius: Theme.radius
+                                }
+                                Menu {
+                                    id: modelMenu
+                                    width: 320
+                                    Repeater {
+                                        model: {
+                                            try {
+                                                const catalog = JSON.parse(root.activeChat.models || "{}")
+                                                const rows = []
+                                                for (const provider of catalog.providers ?? [])
+                                                    for (const model of provider.models ?? [])
+                                                        rows.push({provider: provider.slug, name: provider.name,
+                                                                   model: model, current: root.activeChat.model === model})
+                                                return rows
+                                            } catch (err) {
+                                                return []
+                                            }
+                                        }
+                                        delegate: MenuItem {
+                                            required property var modelData
+                                            text: modelData.model
+                                            checkable: true
+                                            checked: modelData.current
+                                            Accessible.name: qsTr("%1 by %2").arg(modelData.model).arg(modelData.name)
+                                            onTriggered: root.activeChat.pickModel(modelData.provider, modelData.model)
+                                        }
+                                    }
+                                }
                             }
                         }
 

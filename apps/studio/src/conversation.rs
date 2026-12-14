@@ -37,6 +37,8 @@ pub mod qobject {
         #[qproperty(QString, skills)]
         /// The owner's queued input as JSON `{held, rows: [{id, text, status}]}`.
         #[qproperty(QString, queue)]
+        /// The model catalog as JSON `{providers: [{slug, name, models, is_current}]}`.
+        #[qproperty(QString, models, cxx_name = "models")]
         /// The backend's `display.busy_input_mode`: what text typed during a
         /// turn does (`interrupt`, `steer` or `queue`).
         #[qproperty(QString, busy_input_mode, cxx_name = "busyInputMode")]
@@ -147,6 +149,11 @@ pub mod qobject {
         #[cxx_name = "cancelQueued"]
         fn cancel_queued(self: Pin<&mut Conversation>, admission: &QString);
 
+        /// Pick the session's model (the owner may defer it to the next turn).
+        #[qinvokable]
+        #[cxx_name = "pickModel"]
+        fn pick_model(self: Pin<&mut Conversation>, provider: &QString, model: &QString);
+
         #[qinvokable]
         #[cxx_name = "disconnectBackend"]
         fn disconnect_backend(self: Pin<&mut Conversation>);
@@ -221,6 +228,7 @@ pub struct ConversationRust {
     skills: QString,
     busy_input_mode: QString,
     queue: QString,
+    models: QString,
     commands: Option<mpsc::Sender<Command>>,
     generation: u64,
     /// Turns this conversation has started, as the UI saw them.
@@ -257,6 +265,11 @@ enum Command {
     /// Withdraw one queued admission.
     CancelQueued {
         admission: String,
+    },
+    /// A model pick from the composer bar.
+    SetModel {
+        provider: String,
+        model: String,
     },
     Disconnect,
 }
@@ -636,6 +649,17 @@ impl qobject::Conversation {
         }
     }
 
+    pub fn pick_model(self: Pin<&mut Self>, provider: &QString, model: &QString) {
+        let (provider, model) = (provider.to_string(), model.to_string());
+        // MoA presets are transient orchestrations, never a persisted pick.
+        if provider.is_empty() || model.is_empty() || provider == "moa" {
+            return;
+        }
+        if let Some(commands) = &self.commands {
+            let _ = commands.send(Command::SetModel { provider, model });
+        }
+    }
+
     pub fn disconnect_backend(mut self: Pin<&mut Self>) {
         // Invalidate queued replies before another project can reuse this model.
         self.as_mut().rust_mut().generation += 1;
@@ -831,6 +855,32 @@ fn run_attached(
     let rows = snapshot_rows(&snapshot);
     let mut pending = prompt_of(&snapshot, "approval");
     let mut asked = prompt_of(&snapshot, "clarify");
+    // The composer bar's model menu reads the owner's cached catalog.
+    let models = gateway
+        .call(
+            "model.options",
+            json!({"session_id": sid, "picker_usage": true}),
+        )
+        .map(|reply| {
+            let providers: Vec<Value> = reply["providers"]
+                .as_array()
+                .map(|rows| {
+                    rows.iter()
+                        .map(|p| {
+                            json!({
+                                "slug": p["slug"],
+                                "name": p["name"],
+                                "models": p["models"],
+                                "is_current": p["is_current"],
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            json!({"providers": providers}).to_string()
+        })
+        .unwrap_or_else(|_| json!({"providers": []}).to_string());
+    let mut pending_confirm: Option<(String, String)> = None;
     let mode = info["approval_mode"]
         .as_str()
         .unwrap_or("unknown")
@@ -865,6 +915,7 @@ fn run_attached(
         conv.as_mut().set_skills(QString::from(skills.as_str()));
         conv.as_mut().set_title(QString::from(title.as_str()));
         conv.as_mut().set_busy_input_mode(QString::from(busy_input));
+        conv.as_mut().set_models(QString::from(models.as_str()));
         conv.as_mut().set_queue(QString::from(queue.as_str()));
         conv.as_mut()
             .set_backend_detail(QString::from(detail.as_str()));
@@ -1042,6 +1093,39 @@ fn run_attached(
                         post(thread, move |conv| conv.notice(message));
                     }
                     refresh_queue(&mut gateway, &sid, thread);
+                }
+                Command::SetModel { provider, model } => {
+                    // The desktop client's live-session pick: a session-scoped
+                    // config write the owner may defer to the next turn; the
+                    // session.info it publishes re-syncs the displayed name.
+                    // An expensive model asks once: the same pick again confirms.
+                    let confirmed =
+                        pending_confirm.as_ref() == Some(&(provider.clone(), model.clone()));
+                    pending_confirm = None;
+                    let switched = gateway.call(
+                        "config.set",
+                        json!({
+                            "session_id": sid,
+                            "key": "model",
+                            "value": format!("{model} --provider {provider}"),
+                            "confirm_expensive_model": confirmed,
+                        }),
+                    );
+                    match switched {
+                        Ok(reply) => {
+                            if reply["confirm_required"] == true {
+                                pending_confirm = Some((provider.clone(), model.clone()));
+                                let message = format!(
+                                    "{model} is an expensive model · pick it again to confirm."
+                                );
+                                post(thread, move |conv| conv.notice(message));
+                            }
+                        }
+                        Err(err) => {
+                            let message = format!("Not switched: {}", refusal(&err));
+                            post(thread, move |conv| conv.notice(message));
+                        }
+                    }
                 }
                 Command::Disconnect => {
                     gateway.close();

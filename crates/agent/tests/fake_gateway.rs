@@ -2,6 +2,7 @@
 //! controls and answers all name the execution Studio actually displayed,
 //! and a refused Stop stays a refusal.
 
+use serde_json::Value;
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::Duration;
@@ -230,6 +231,62 @@ fn an_attached_submission_reaches_the_owner_with_mimes() {
             {"path": "/tmp/notes.txt", "mime": "text/plain"},
         ])
     );
+}
+
+#[test]
+fn a_model_pick_switches_and_confirms_expensive_models_once() {
+    let script = Arc::new(Script::new());
+    let (mut gateway, sid) = setup(script.clone());
+
+    // The picker's catalog reaches the client.
+    let options = gateway
+        .call(
+            "model.options",
+            serde_json::json!({"session_id": sid, "picker_usage": true}),
+        )
+        .unwrap();
+    assert_eq!(options["providers"][0]["slug"], "openai");
+
+    // A plain pick writes the session-scoped model with its provider.
+    gateway
+        .call(
+            "config.set",
+            serde_json::json!({
+                "session_id": sid, "key": "model",
+                "value": "claude-fake-4 --provider anthropic",
+            }),
+        )
+        .unwrap();
+    // An expensive model asks once; the same pick again confirms.
+    let refused = gateway
+        .call(
+            "config.set",
+            serde_json::json!({
+                "session_id": sid, "key": "model",
+                "value": "gpt-5.2-expensive --provider openai",
+            }),
+        )
+        .unwrap();
+    assert_eq!(refused["confirm_required"], true);
+    let confirmed = gateway
+        .call(
+            "config.set",
+            serde_json::json!({
+                "session_id": sid, "key": "model",
+                "value": "gpt-5.2-expensive --provider openai",
+                "confirm_expensive_model": true,
+            }),
+        )
+        .unwrap();
+    assert_eq!(confirmed["deferred"], false);
+
+    let picks: Vec<(String, Value)> = script
+        .calls()
+        .into_iter()
+        .filter(|(m, _)| m == "config.set")
+        .collect();
+    assert_eq!(picks.len(), 3);
+    assert!(picks.iter().all(|(_, p)| p["session_id"] == sid));
 }
 
 #[test]
