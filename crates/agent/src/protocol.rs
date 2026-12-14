@@ -64,6 +64,21 @@ fn stamp(epoch: &Value, generation: &Value) -> Option<(String, i64)> {
     Some((epoch, generation))
 }
 
+/// Whether a correction reached no agent: refused before any turn saw it, or
+/// rejected with `delivered: false`. Only then are its words safe to admit as
+/// the next prompt; any other rejection may follow delivery and is never
+/// re-sent.
+pub fn undelivered_correction(verdict: &Result<Value, AgentError>) -> bool {
+    match verdict {
+        Ok(ack) => ack["status"] == "rejected" && ack["delivered"] == false,
+        Err(AgentError::Rpc { data, .. }) => matches!(
+            data["reason"].as_str(),
+            Some("execution_not_ready" | "stale_generation" | "unsupported_control")
+        ),
+        Err(_) => false,
+    }
+}
+
 impl Fences {
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
@@ -84,6 +99,16 @@ impl Fences {
             params["hold_queue"] = json!(true);
         }
         Ok(params)
+    }
+
+    /// `session.steer` / `session.redirect` params: a correction typed while
+    /// the execution on screen runs. It never reaches a later turn.
+    pub fn correction(&self, session_id: &str, text: &str) -> Result<Value, AgentError> {
+        Ok(json!({
+            "session_id": session_id,
+            "execution_generation": self.generation()?,
+            "text": text,
+        }))
     }
 
     /// The execution generation a control (`session.interrupt`, `.steer`,
@@ -528,5 +553,42 @@ mod tests {
         assert!(fences.answer("s", "q", "answer", json!("yes")).is_ok());
         fences.snapshot("s", &json!({"execution_generation": 2, "prompts": []}));
         assert!(fences.answer("s", "q", "answer", json!("yes")).is_err());
+    }
+
+    #[test]
+    fn a_correction_names_the_turn_on_screen() {
+        let mut fences = Fences::new("t");
+        assert!(fences.correction("s", "use Van 2").is_err());
+        fences.admit(&event("message.start", Some(4), json!({})));
+        assert_eq!(
+            fences.correction("s", "use Van 2").unwrap(),
+            json!({"session_id": "s", "execution_generation": 4, "text": "use Van 2"})
+        );
+    }
+
+    #[test]
+    fn only_a_correction_no_agent_saw_may_become_the_next_prompt() {
+        let refusal = |reason: &str| {
+            Err(AgentError::Rpc {
+                method: "session.redirect".into(),
+                code: 4009,
+                message: reason.into(),
+                data: json!({"reason": reason}),
+            })
+        };
+        assert!(undelivered_correction(&refusal("stale_generation")));
+        assert!(undelivered_correction(&refusal("execution_not_ready")));
+        assert!(!undelivered_correction(&refusal("permission_denied")));
+        assert!(undelivered_correction(&Ok(
+            json!({"status": "rejected", "delivered": false})
+        )));
+        // A plain rejection may follow delivery: never re-sent.
+        assert!(!undelivered_correction(&Ok(json!({"status": "rejected"}))));
+        assert!(!undelivered_correction(&Ok(
+            json!({"status": "redirected"})
+        )));
+        assert!(!undelivered_correction(&Err(AgentError::Timeout(
+            "session.steer".into()
+        ))));
     }
 }

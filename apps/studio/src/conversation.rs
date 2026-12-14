@@ -35,6 +35,9 @@ pub mod qobject {
         #[qproperty(QString, model)]
         /// Skill names the backend advertises, as a JSON array.
         #[qproperty(QString, skills)]
+        /// The backend's `display.busy_input_mode`: what text typed during a
+        /// turn does (`interrupt`, `steer` or `queue`).
+        #[qproperty(QString, busy_input_mode, cxx_name = "busyInputMode")]
         #[namespace = "studio"]
         type Conversation = super::ConversationRust;
     }
@@ -102,6 +105,12 @@ pub mod qobject {
         #[qinvokable]
         fn send(self: Pin<&mut Conversation>, text: &QString);
 
+        /// What sending `text` does now: `send`, `answer`, `redirect`,
+        /// `steer`, `queue` or `stop`.
+        #[qinvokable]
+        #[cxx_name = "sendAction"]
+        fn send_action(self: &Conversation, text: &QString) -> QString;
+
         /// Answer the pending approval: `once` or `deny`.
         #[qinvokable]
         fn respond(self: Pin<&mut Conversation>, choice: &QString);
@@ -134,7 +143,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
-use studio_agent::{Admission, AgentError, Fences, Gateway, SessionEvent};
+use studio_agent::{Admission, AgentError, Fences, Gateway, SessionEvent, undelivered_correction};
 
 const ROLE_KIND: i32 = 0x0101;
 const ROLE_TEXT: i32 = 0x0102;
@@ -161,17 +170,67 @@ pub struct ConversationRust {
     title: QString,
     model: QString,
     skills: QString,
+    busy_input_mode: QString,
     commands: Option<mpsc::Sender<Command>>,
     generation: u64,
 }
 
 enum Command {
-    Send { text: String, submission_id: String },
-    Respond { choice: String },
-    Answer { text: String },
+    Send {
+        text: String,
+        submission_id: String,
+    },
+    /// Text typed during a turn, delivered to that turn.
+    Correct {
+        text: String,
+        submission_id: String,
+        steer: bool,
+    },
+    Respond {
+        choice: String,
+    },
+    Answer {
+        text: String,
+    },
     Stop,
-    Rename { title: String },
+    Rename {
+        title: String,
+    },
     Disconnect,
+}
+
+/// What sending does, by the same rules as the Hermes desktop composer: an
+/// open question takes the text as its answer; during a turn, empty input
+/// stops it, a slash command or input while the turn waits on the user
+/// queues, and other text follows the backend's busy-input policy.
+fn send_action(busy: bool, waiting: bool, question: bool, mode: &str, text: &str) -> &'static str {
+    let text = text.trim();
+    if question {
+        return "answer";
+    }
+    if !busy {
+        return "send";
+    }
+    if text.is_empty() {
+        return "stop";
+    }
+    if waiting || text.starts_with('/') {
+        return "queue";
+    }
+    match busy_mode(mode) {
+        "steer" => "steer",
+        "queue" => "queue",
+        _ => "redirect",
+    }
+}
+
+/// `display.busy_input_mode` as the backend normalises it.
+fn busy_mode(value: &str) -> &'static str {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "steer" => "steer",
+        "queue" => "queue",
+        _ => "interrupt",
+    }
 }
 
 impl qobject::Conversation {
@@ -300,6 +359,23 @@ impl qobject::Conversation {
             return;
         };
         let submission_id = format!("studio-{}", studio_project::RequestId::generate());
+        let waiting = !self.pending_approval.is_empty() || !self.question.is_empty();
+        let action = send_action(
+            self.busy,
+            waiting,
+            false,
+            &self.busy_input_mode.to_string(),
+            &text,
+        );
+        if matches!(action, "redirect" | "steer") {
+            // The turn shows the correction once the owner takes it.
+            let _ = commands.send(Command::Correct {
+                text,
+                submission_id,
+                steer: action == "steer",
+            });
+            return;
+        }
         if commands
             .send(Command::Send {
                 text: text.clone(),
@@ -314,6 +390,16 @@ impl qobject::Conversation {
                 streaming: false,
             });
         }
+    }
+
+    pub fn send_action(&self, text: &QString) -> QString {
+        QString::from(send_action(
+            self.busy,
+            !self.pending_approval.is_empty() || !self.question.is_empty(),
+            !self.question.is_empty(),
+            &self.busy_input_mode.to_string(),
+            &text.to_string(),
+        ))
     }
 
     pub fn respond(mut self: Pin<&mut Self>, choice: &QString) {
@@ -539,6 +625,13 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
     let model = info["model"].as_str().unwrap_or_default().to_owned();
     let skills = skill_names(&info["skills"]).to_string();
     let title = info["title"].as_str().unwrap_or_default().to_owned();
+    // The backend's policy for text typed during a turn; an owner without
+    // the getter behaves as `interrupt`.
+    let busy_input = gateway
+        .call("config.get", json!({"key": "busy", "session_id": sid}))
+        .ok()
+        .and_then(|reply| reply["value"].as_str().map(busy_mode))
+        .unwrap_or("interrupt");
     remember_title(link, &profile, &request, &title);
     let detail = if stale {
         format!("{profile} · gateway predates the installed Hermes; restart it")
@@ -555,6 +648,7 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
         conv.as_mut().set_model(QString::from(model.as_str()));
         conv.as_mut().set_skills(QString::from(skills.as_str()));
         conv.as_mut().set_title(QString::from(title.as_str()));
+        conv.as_mut().set_busy_input_mode(QString::from(busy_input));
         conv.as_mut()
             .set_backend_detail(QString::from(detail.as_str()));
         conv.set_backend_state(QString::from("ready"));
@@ -581,6 +675,69 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
                             conv.as_mut().set_busy(false);
                             conv.notice(message);
                         });
+                    }
+                }
+                Command::Correct {
+                    text,
+                    submission_id,
+                    steer,
+                } => {
+                    let method = if steer {
+                        "session.steer"
+                    } else {
+                        "session.redirect"
+                    };
+                    let verdict = fences
+                        .correction(&sid, &text)
+                        .and_then(|params| gateway.call(method, params));
+                    let status = verdict
+                        .as_ref()
+                        .ok()
+                        .and_then(|ack| ack["status"].as_str())
+                        .unwrap_or_default();
+                    if matches!(status, "redirected" | "queued") {
+                        // The reply so far ends where the correction lands;
+                        // the turn's output after it is a new reply.
+                        post(thread, move |mut conv| {
+                            if conv
+                                .rows
+                                .last()
+                                .is_some_and(|r| r.kind == "assistant" && r.streaming)
+                            {
+                                conv.as_mut().update_last(|row| row.streaming = false);
+                            }
+                            conv.push(Row {
+                                kind: "user".into(),
+                                text,
+                                streaming: false,
+                            })
+                        });
+                    } else if verdict
+                        .as_ref()
+                        .is_ok_and(|ack| ack["voice_stopped"] == true)
+                    {
+                        // A stop phrase ended a voice chat; no turn took it.
+                    } else if undelivered_correction(&verdict) {
+                        // The turn this pane saw running is gone: the words
+                        // are the next prompt instead.
+                        let sent = gateway.submit(&sid, &submission_id, &text);
+                        post(thread, move |mut conv| match sent {
+                            Ok(_) => {
+                                conv.as_mut().set_busy(true);
+                                conv.push(Row {
+                                    kind: "user".into(),
+                                    text,
+                                    streaming: false,
+                                });
+                            }
+                            Err(err) => conv.notice(format!("Not sent: {}", refusal(&err))),
+                        });
+                    } else {
+                        let message = match verdict {
+                            Err(err) => format!("Not sent: {}", refusal(&err)),
+                            Ok(_) => "Hermes did not take the correction.".to_owned(),
+                        };
+                        post(thread, move |conv| conv.notice(message));
                     }
                 }
                 Command::Respond { choice } => {
@@ -897,5 +1054,24 @@ mod tests {
             "Delete a folder"
         );
         assert_eq!(approval_text(&json!({})), "The agent asks to run a tool.");
+    }
+
+    #[test]
+    fn sending_follows_the_desktop_composer_rules() {
+        // Idle: a plain send; an open question takes the text as its answer.
+        assert_eq!(send_action(false, false, false, "interrupt", "hi"), "send");
+        assert_eq!(send_action(true, true, true, "steer", "Van 2"), "answer");
+        // During a turn: empty stops, text follows the backend policy.
+        assert_eq!(send_action(true, false, false, "steer", "  "), "stop");
+        assert_eq!(
+            send_action(true, false, false, "interrupt", "no"),
+            "redirect"
+        );
+        assert_eq!(send_action(true, false, false, "Steer", "no"), "steer");
+        assert_eq!(send_action(true, false, false, "queue", "no"), "queue");
+        assert_eq!(send_action(true, false, false, "", "no"), "redirect");
+        // Slash commands and input while the turn waits on the user queue.
+        assert_eq!(send_action(true, false, false, "steer", "/help"), "queue");
+        assert_eq!(send_action(true, true, false, "steer", "later"), "queue");
     }
 }

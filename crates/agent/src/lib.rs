@@ -12,5 +12,5 @@ pub use attach::{Attach, Endpoint};
 pub use connection::{Connection, Frame};
 pub use error::AgentError;
 pub use gateway::{Gateway, SessionEvent};
-pub use protocol::{Admission, Fences};
+pub use protocol::{Admission, Fences, undelivered_correction};
 pub use secret::Ticket;

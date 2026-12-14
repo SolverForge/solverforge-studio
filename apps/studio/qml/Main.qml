@@ -135,9 +135,19 @@ ApplicationWindow {
     width: 1440
 
     function sendDraft() {
-        if (root.activeChat.backendState !== "ready" || composer.text.trim() === "")
+        if (root.activeChat.backendState !== "ready")
             return
-        if (root.activeChat.question !== "")
+        // Rust owns the rule (the Hermes desktop composer's): empty input
+        // during a turn stops it, other text answers, redirects, steers,
+        // queues or sends.
+        const action = root.activeChat.sendAction(composer.text)
+        if (action === "stop") {
+            root.activeChat.stop()
+            return
+        }
+        if (composer.text.trim() === "")
+            return
+        if (action === "answer")
             root.activeChat.answer(composer.text.trim())
         else
             root.activeChat.send(composer.text)
@@ -1463,6 +1473,13 @@ ApplicationWindow {
                                     placeholderText: root.activeChat.backendState !== "ready" ? qsTr("Write a draft…")
                                                      : root.activeChat.question !== "" ? qsTr("Answer the question…")
                                                      : qsTr("Ask about the model, a run, or a decision · / for skills")
+                                    // Esc halts the turn unless it waits on the user.
+                                    Keys.onEscapePressed: event => {
+                                        if (root.activeChat.busy && root.activeChat.pendingApproval === "" && root.activeChat.question === "")
+                                            root.activeChat.stop()
+                                        else
+                                            event.accepted = false
+                                    }
                                     Keys.onReturnPressed: event => {
                                         if (event.modifiers & Qt.ShiftModifier) {
                                             event.accepted = false
@@ -1484,7 +1501,11 @@ ApplicationWindow {
                             font.pixelSize: Theme.sizeMeta
                             color: Theme.muted
                             elide: Text.ElideRight
-                            text: root.activeChat.busy ? qsTr("Hermes is working…")
+                            text: send.intent === "stop" ? qsTr("Hermes is working · Enter or Esc stops")
+                                  : send.intent === "redirect" ? qsTr("Enter redirects this turn · Esc stops")
+                                  : send.intent === "steer" ? qsTr("Enter steers this turn · Esc stops")
+                                  : send.intent === "queue" ? qsTr("Enter queues it for the next turn")
+                                  : root.activeChat.busy ? qsTr("Hermes is working…")
                                   : root.activeChat.backendState === "ready" ? qsTr("Enter to send · Shift+Enter for a new line")
                                   : root.activeChat.backendState === "unavailable" ? qsTr("Draft only · Hermes is unavailable") : root.activeChat.backendDetail
                             width: send.x - Theme.space(8)
@@ -1496,7 +1517,12 @@ ApplicationWindow {
                             anchors.bottom: parent.bottom
                             anchors.margins: Theme.space(2)
                             anchors.right: parent.right
-                            enabled: root.activeChat.backendState === "ready" && (root.activeChat.busy && root.activeChat.question === "" || composer.text.trim() !== "")
+                            // Re-read whenever an input of the send rule changes.
+                            readonly property string intent: {
+                                const inputs = [root.activeChat.busy, root.activeChat.question, root.activeChat.pendingApproval, root.activeChat.busyInputMode]
+                                return inputs && root.activeChat.sendAction(composer.text)
+                            }
+                            enabled: root.activeChat.backendState === "ready" && (intent === "stop" || composer.text.trim() !== "")
                             width: 34
                             height: 34
                             hoverEnabled: true
@@ -1507,14 +1533,14 @@ ApplicationWindow {
                             contentItem: Item {
                                 IconImage {
                                     anchors.centerIn: parent
-                                    source: send.text === qsTr("Stop") ? "../assets/icons/square.svg" : "../assets/icons/arrow-up.svg"
+                                    source: send.intent === "stop" ? "../assets/icons/square.svg" : "../assets/icons/arrow-up.svg"
                                     sourceSize: Qt.size(19, 19)
                                     color: send.enabled ? Theme.mintInk : Theme.muted
                                 }
                             }
-                            text: root.activeChat.question !== "" ? qsTr("Answer")
-                                  : root.activeChat.busy && composer.text.trim() === "" ? qsTr("Stop") : qsTr("Send")
-                            onClicked: text === qsTr("Stop") ? root.activeChat.stop() : root.sendDraft()
+                            text: ({answer: qsTr("Answer"), stop: qsTr("Stop"), redirect: qsTr("Redirect"),
+                                    steer: qsTr("Steer"), queue: qsTr("Queue")})[intent] ?? qsTr("Send")
+                            onClicked: root.sendDraft()
                         }
                     }
                 }
