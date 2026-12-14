@@ -173,6 +173,11 @@ pub struct ConversationRust {
     busy_input_mode: QString,
     commands: Option<mpsc::Sender<Command>>,
     generation: u64,
+    /// Turns this conversation has started, as the UI saw them.
+    turns: u64,
+    /// The optimistic stop that still owns the pane: the row it sealed,
+    /// whether it streamed, and the turn count at the click.
+    stop_attempt: Option<(usize, bool, u64)>,
 }
 
 enum Command {
@@ -231,6 +236,13 @@ fn busy_mode(value: &str) -> &'static str {
         "queue" => "queue",
         _ => "interrupt",
     }
+}
+
+/// Whether a refused Stop may still undo its optimistic stopped state:
+/// nothing settled or started since (the turn count is unchanged) and no
+/// newer send made the pane busy again.
+fn stop_owns(busy: bool, turns: u64, attempt_turns: u64) -> bool {
+    !busy && turns == attempt_turns
 }
 
 impl qobject::Conversation {
@@ -447,9 +459,49 @@ impl qobject::Conversation {
         }
     }
 
-    pub fn stop(self: Pin<&mut Self>) {
+    pub fn stop(mut self: Pin<&mut Self>) {
+        // Read the turn as stopped at once: the owner's wind-down can lag.
+        if self.busy {
+            let turns = self.turns;
+            let row = self.rows.len().saturating_sub(1);
+            let streaming = self
+                .rows
+                .get(row)
+                .is_some_and(|r| r.kind == "assistant" && r.streaming);
+            self.as_mut().rust_mut().stop_attempt = Some((row, streaming, turns));
+            self.as_mut().set_busy(false);
+            if streaming {
+                self.as_mut().update_last(|row| row.streaming = false);
+            }
+        }
         if let Some(commands) = &self.commands {
             let _ = commands.send(Command::Stop);
+        }
+    }
+
+    /// The gateway answered the Stop. An accepted one stays stopped until the
+    /// turn settles; a refused one rolls back while it still owns the pane,
+    /// so a Stop that lost a race cannot leave the chat falsely idle — and
+    /// clicking Stop again targets the same still-running turn.
+    fn finish_stop(mut self: Pin<&mut Self>, stopped: bool, message: String) {
+        let attempt = self.as_mut().rust_mut().stop_attempt.take();
+        if stopped {
+            return;
+        }
+        match attempt {
+            Some((row, streaming, turns)) if stop_owns(self.busy, self.turns, turns) => {
+                self.as_mut().set_busy(true);
+                if streaming
+                    && self
+                        .rows
+                        .get(row)
+                        .is_some_and(|r| r.kind == "assistant" && !r.streaming)
+                {
+                    self.as_mut().update_last(|r| r.streaming = true);
+                }
+                self.notice(message);
+            }
+            _ => self.notice(message),
         }
     }
 
@@ -768,9 +820,12 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
                     let stopped = fences
                         .interrupt(&sid)
                         .and_then(|params| gateway.call("session.interrupt", params));
-                    if let Err(err) = stopped {
-                        let message = format!("Not stopped: {}", refusal(&err));
-                        post(thread, move |conv| conv.notice(message));
+                    match &stopped {
+                        Ok(_) => post(thread, |conv| conv.finish_stop(true, String::new())),
+                        Err(err) => {
+                            let message = format!("Not stopped: {}", refusal(err));
+                            post(thread, move |conv| conv.finish_stop(false, message));
+                        }
                     }
                 }
                 Command::Rename { title } => {
@@ -947,7 +1002,8 @@ fn remember_title(link: &Link, profile: &str, request: &str, title: &str) {
 fn apply(thread: &Thread, event: SessionEvent) {
     let payload = event.payload;
     match event.kind.as_str() {
-        "message.start" => post(thread, |conv| {
+        "message.start" => post(thread, |mut conv| {
+            conv.as_mut().rust_mut().turns += 1;
             conv.push(Row {
                 kind: "assistant".into(),
                 text: String::new(),
@@ -1003,6 +1059,8 @@ fn apply(thread: &Thread, event: SessionEvent) {
                 if let Some(warning) = warning {
                     conv.as_mut().notice(warning);
                 }
+                // The turn settled: no Stop attempt may touch it any more.
+                conv.as_mut().rust_mut().stop_attempt = None;
                 conv.set_busy(false);
             });
         }
@@ -1054,6 +1112,15 @@ mod tests {
             "Delete a folder"
         );
         assert_eq!(approval_text(&json!({})), "The agent asks to run a tool.");
+    }
+
+    #[test]
+    fn a_refused_stop_rolls_back_only_while_it_still_owns_the_pane() {
+        // Still the same turn, nothing else running: undo the stopped state.
+        assert!(stop_owns(false, 3, 3));
+        // The turn settled (count moved) or a newer send made it busy: keep.
+        assert!(!stop_owns(false, 4, 3));
+        assert!(!stop_owns(true, 3, 3));
     }
 
     #[test]
