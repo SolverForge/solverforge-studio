@@ -87,6 +87,17 @@ impl Fences {
         }
     }
 
+    /// Adopt the execution a receipt started (`prompt.submit` answers
+    /// `started` with its generation): controls typed before the turn's own
+    /// stamped frames arrive must still name that turn.
+    pub fn adopt_receipt(&mut self, receipt: &Value) {
+        if let Some(generation) = receipt["execution_generation"].as_i64()
+            && self.generation.is_none_or(|current| generation > current)
+        {
+            self.generation = Some(generation);
+        }
+    }
+
     /// `session.interrupt` params for the user's Stop of the execution on
     /// screen. The owner refuses it as `stale_generation` once that turn
     /// ended, so the Stop never reaches the turn after it.
@@ -553,6 +564,22 @@ mod tests {
         assert!(fences.answer("s", "q", "answer", json!("yes")).is_ok());
         fences.snapshot("s", &json!({"execution_generation": 2, "prompts": []}));
         assert!(fences.answer("s", "q", "answer", json!("yes")).is_err());
+    }
+
+    #[test]
+    fn a_receipt_starts_an_execution_before_its_frames_do() {
+        let mut fences = Fences::new("t");
+        // The submit receipt names the turn; a Stop or correction typed
+        // before any stamped frame must still target it.
+        fences.adopt_receipt(&json!({"status": "started", "execution_generation": 6}));
+        assert_eq!(fences.generation().unwrap(), 6);
+        assert_eq!(
+            fences.interrupt("s").unwrap()["execution_generation"],
+            json!(6)
+        );
+        // An older receipt never moves the fence backwards.
+        fences.adopt_receipt(&json!({"execution_generation": 2}));
+        assert_eq!(fences.generation().unwrap(), 6);
     }
 
     #[test]

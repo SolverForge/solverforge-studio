@@ -716,7 +716,10 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
                     let sent = if text.starts_with('/') {
                         slash(&mut gateway, &sid, &submission_id, &text, thread)
                     } else {
-                        gateway.submit(&sid, &submission_id, &text).map(drop)
+                        gateway
+                            .submit(&sid, &submission_id, &text)
+                            .inspect(|receipt| fences.adopt_receipt(receipt))
+                            .map(drop)
                     };
                     if let Err(err) = sent {
                         let message = match err {
@@ -741,7 +744,8 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
                     };
                     let verdict = fences
                         .correction(&sid, &text)
-                        .and_then(|params| gateway.call(method, params));
+                        .and_then(|params| gateway.call(method, params))
+                        .inspect(|ack| fences.adopt_receipt(ack));
                     let status = verdict
                         .as_ref()
                         .ok()

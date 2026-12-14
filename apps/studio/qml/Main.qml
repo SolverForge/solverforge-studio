@@ -143,6 +143,7 @@ ApplicationWindow {
         const action = root.activeChat.sendAction(composer.text)
         if (action === "stop") {
             root.activeChat.stop()
+            composer.forceActiveFocus()
             return
         }
         if (composer.text.trim() === "")
@@ -151,6 +152,7 @@ ApplicationWindow {
             root.activeChat.answer(composer.text.trim())
         else
             root.activeChat.send(composer.text)
+        composer.forceActiveFocus()
         composer.clear()
         transcript.following = true
     }
