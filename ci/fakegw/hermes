@@ -1,0 +1,11 @@
+#!/bin/sh
+# A fake `hermes` CLI for the scripted gateway (crates/agent fake module).
+# Put this directory on PATH ahead of the real one and Studio attaches to
+# the scripted owner instead of a model. `cargo build -p studio-agent
+# --example fake-gateway` builds the process this verdict points at.
+if [ "$1" = "gateway" ] && [ "$2" = "attach" ]; then
+  printf '{"state":"ready","url":"ws://127.0.0.1:%s/api/ws","protocol":"hermes-gateway-v1","ticket":"fake-ticket","endpoint":{"profile_id":"/fake","instance_id":"fake-instance","runtime_protocol":1,"capabilities":["client-identity-v1"],"code_sha":"same"},"client_code_sha":"same"}\n' "${FAKE_PORT:-9677}"
+  exit 0
+fi
+echo '{"state":"absent","message":"the fake hermes only attaches"}'
+exit 1

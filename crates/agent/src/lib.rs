@@ -4,6 +4,7 @@
 pub mod attach;
 pub mod connection;
 pub mod error;
+pub mod fake;
 pub mod gateway;
 pub mod protocol;
 pub mod secret;

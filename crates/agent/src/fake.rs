@@ -1,0 +1,354 @@
+//! A scripted fake Hermes gateway for tests and the desktop dev loop. It
+//! speaks just enough of `hermes-gateway-v1` over one loopback WebSocket:
+//! discovery, session snapshots, prompts, controls and execution-stamped
+//! events. It never talks to a model, so Studio's wire behavior is checked
+//! without spending tokens.
+//!
+//! The scenario lives in [`Script`]: which controls are refused, what
+//! `config.get` answers and the turn a `prompt.submit` starts. Every call is
+//! recorded, so tests assert on what Studio actually sent.
+
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::io::Write as _;
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tungstenite::{Message, accept_hdr};
+
+const PROTOCOL: &str = "hermes-gateway-v1";
+const SESSION: &str = "fake-session-1";
+
+/// One queued event and the moment it may leave.
+struct Due {
+    at: Instant,
+    message: String,
+}
+
+#[derive(Default)]
+struct ScriptInner {
+    refuse_interrupts: bool,
+    busy_input_mode: &'static str,
+    /// Every `prompt.submit` starts a turn spread over this duration.
+    auto_turn: Option<Duration>,
+    generation: i64,
+    busy: bool,
+    events_sent: i64,
+    outgoing: VecDeque<Due>,
+    calls: Vec<(String, Value)>,
+}
+
+/// The scenario one fake gateway runs.
+#[derive(Default)]
+pub struct Script(Mutex<ScriptInner>);
+
+impl Script {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Every `session.interrupt` is refused as `stale_generation`, as if the
+    /// turn had ended between the click and the control.
+    pub fn refuse_interrupts(&self) -> &Self {
+        self.0.lock().unwrap().refuse_interrupts = true;
+        self
+    }
+
+    /// The backend's `display.busy_input_mode` answer.
+    pub fn busy_input_mode(&self, mode: &'static str) -> &Self {
+        self.0.lock().unwrap().busy_input_mode = mode;
+        self
+    }
+
+    /// Every `prompt.submit` starts a turn spread over `spread`, so a live
+    /// dev session behaves like a real one without a model behind it.
+    pub fn auto_turn(&self, spread: Duration) -> &Self {
+        self.0.lock().unwrap().auto_turn = Some(spread);
+        self
+    }
+
+    /// Queue one execution-stamped session event.
+    pub fn stamp(&self, kind: &str, payload: Value) -> &Self {
+        self.stamp_later(kind, payload, Duration::ZERO)
+    }
+
+    /// Queue one execution-stamped session event that leaves after `delay`.
+    pub fn stamp_later(&self, kind: &str, payload: Value, delay: Duration) -> &Self {
+        let mut inner = self.0.lock().unwrap();
+        if kind == "message.start" {
+            inner.generation += 1;
+        }
+        if kind == "message.complete" || kind == "message.error" {
+            inner.busy = false;
+        }
+        inner.events_sent += 1;
+        let params = json!({
+            "type": kind,
+            "session_id": SESSION,
+            "seq": inner.events_sent,
+            "authority_epoch": 7,
+            "execution_generation": inner.generation,
+            "payload": payload,
+        });
+        let message = json!({"method": "event", "params": params}).to_string();
+        inner.outgoing.push_back(Due {
+            at: Instant::now() + delay,
+            message,
+        });
+        self
+    }
+
+    /// The turn a `prompt.submit` starts: start, one delta, then complete,
+    /// spread over `spread`. Use `Duration::ZERO` for deterministic tests.
+    pub fn turn(&self, spread: Duration) -> &Self {
+        self.stamp("message.start", json!({}))
+            .stamp_later(
+                "message.delta",
+                json!({"text": "Working on it. "}),
+                spread / 3,
+            )
+            .stamp_later(
+                "message.complete",
+                json!({"text": "Working on it. Done.", "status": "complete"}),
+                spread,
+            )
+    }
+
+    /// Every call the client made, in order.
+    pub fn calls(&self) -> Vec<(String, Value)> {
+        self.0.lock().unwrap().calls.clone()
+    }
+}
+
+fn snapshot_from(inner: &ScriptInner) -> Value {
+    json!({
+        "session_id": SESSION,
+        "revision": 1,
+        "execution_generation": inner.generation,
+        "running": inner.busy,
+        "queue_held": false,
+        "prompts": [],
+        "messages": [
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "Ready."},
+        ],
+        "title": "Scripted session",
+        "model": "fake-model",
+        "approval_mode": "once",
+        "skills": ["humanizer"],
+    })
+}
+
+fn record(inner: &mut ScriptInner, method: &str, params: &Value) {
+    inner.calls.push((method.to_owned(), params.clone()));
+    println!("CALL {method} {}", params);
+    // The example binary logs to a file, whose buffer would hide calls.
+    std::io::stdout().flush().ok();
+}
+
+/// Answer one JSON-RPC frame. Queued events leave through the pump thread.
+fn handle(script: &Script, line: &str) -> Vec<String> {
+    let frame = match serde_json::from_str::<Value>(line) {
+        Ok(frame) => frame,
+        Err(_) => return Vec::new(),
+    };
+    let Some(id) = frame.get("id").cloned() else {
+        return Vec::new();
+    };
+    let method = frame["method"].as_str().unwrap_or_default().to_owned();
+    let params = frame.get("params").cloned().unwrap_or(Value::Null);
+    let reply = {
+        let mut inner = script.0.lock().unwrap();
+        if inner.refuse_interrupts && method == "session.interrupt" {
+            record(&mut inner, &method, &params);
+            json!({
+                "jsonrpc": "2.0", "id": id,
+                "error": {"code": 4009, "message": "that turn already ended",
+                          "data": {"reason": "stale_generation"}},
+            })
+        } else {
+            match method.as_str() {
+                "runtime.describe" => json!({"jsonrpc": "2.0", "id": id, "result": {
+                    "instance_id": "fake-instance",
+                    "capabilities": ["client-identity-v1", "plugin-rpc-v1"],
+                    "session_create": {"parameters": ["client"]},
+                }}),
+                "session.create" | "session.resume" | "session.info" => {
+                    record(&mut inner, &method, &params);
+                    json!({"jsonrpc": "2.0", "id": id, "result": snapshot_from(&inner)})
+                }
+                "client.capabilities" | "session.mutate" => {
+                    record(&mut inner, &method, &params);
+                    json!({"jsonrpc": "2.0", "id": id, "result": {"ok": true}})
+                }
+                "config.get" => json!({"jsonrpc": "2.0", "id": id, "result": {
+                    "key": params["key"],
+                    "value": inner.busy_input_mode,
+                }}),
+                "prompt.submit" => {
+                    record(&mut inner, &method, &params);
+                    let auto = inner.auto_turn;
+                    if auto.is_none() {
+                        inner.generation += 1;
+                    }
+                    inner.busy = true;
+                    if let Some(spread) = auto {
+                        // Queue the turn's frames now; stamp bumps the
+                        // generation to the turn's and serve() sends each
+                        // frame when it falls due.
+                        std::mem::drop(inner);
+                        script
+                            .stamp("message.start", json!({}))
+                            .stamp_later(
+                                "message.delta",
+                                json!({"text": "Working on it. "}),
+                                spread / 3,
+                            )
+                            .stamp_later(
+                                "message.complete",
+                                json!({"text": "Working on it. Done.", "status": "complete"}),
+                                spread,
+                            );
+                        inner = script.0.lock().unwrap();
+                    }
+                    json!({"jsonrpc": "2.0", "id": id, "result": {
+                        "session_id": SESSION, "status": "started",
+                        "execution_generation": inner.generation,
+                    }})
+                }
+                "session.interrupt" => {
+                    record(&mut inner, &method, &params);
+                    if inner.busy {
+                        inner.busy = false;
+                        json!({"jsonrpc": "2.0", "id": id, "result": {
+                            "status": "interrupted", "interrupted": true}})
+                    } else {
+                        json!({"jsonrpc": "2.0", "id": id, "result": {
+                            "status": "not_interrupted", "interrupted": false}})
+                    }
+                }
+                "session.steer" | "session.redirect" => {
+                    record(&mut inner, &method, &params);
+                    json!({"jsonrpc": "2.0", "id": id, "result": {
+                        "status": "redirected",
+                        "text": params["text"],
+                        "execution_generation": inner.generation,
+                        "authority_epoch": 7,
+                    }})
+                }
+                "approval.respond" | "clarify.respond" => {
+                    record(&mut inner, &method, &params);
+                    json!({"jsonrpc": "2.0", "id": id, "result": {
+                        "status": "resolved", "prompt_id": "p1"}})
+                }
+                "slash.exec" => json!({"jsonrpc": "2.0", "id": id, "result": {
+                    "type": "exec", "output": format!("ran {}", params["command"])}}),
+                _ => json!({"jsonrpc": "2.0", "id": id, "error": {
+                    "code": -32601, "message": format!("unknown method {method}")}}),
+            }
+        }
+    };
+    vec![reply.to_string()]
+}
+
+/// Serve connections forever. Each frame's reply goes out first, then the
+/// events the call queued, each no earlier than its scheduled moment.
+pub fn serve(listener: TcpListener, script: Arc<Script>) -> std::io::Result<()> {
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else {
+            continue;
+        };
+        let script = script.clone();
+        std::thread::spawn(move || {
+            let _ = serve_one(stream, script);
+        });
+    }
+    Ok(())
+}
+
+fn serve_one(stream: TcpStream, script: Arc<Script>) -> tungstenite::Result<()> {
+    // A second socket for the scheduled events, cloned before the accept
+    // consumes the handshake.
+    let writer_socket = stream.try_clone()?;
+    let callback = |_request: &tungstenite::http::Request<()>,
+                    mut response: tungstenite::http::Response<()>| {
+        response.headers_mut().insert(
+            "Sec-WebSocket-Protocol",
+            tungstenite::http::HeaderValue::from_static(PROTOCOL),
+        );
+        Ok(response)
+    };
+    // A failed handshake is that connection's problem; the listener goes on.
+    let mut socket = match accept_hdr(stream, callback) {
+        Ok(socket) => socket,
+        Err(_) => return Ok(()),
+    };
+    // A pump sends the script's queued events as they fall due; the reader
+    // loop stays free to answer calls meanwhile.
+    let pump_script = script.clone();
+    std::thread::spawn(move || {
+        let script = pump_script;
+        let mut writer = tungstenite::WebSocket::from_raw_socket(
+            writer_socket,
+            tungstenite::protocol::Role::Server,
+            None,
+        );
+        loop {
+            std::thread::sleep(Duration::from_millis(40));
+            let now = Instant::now();
+            let mut due = Vec::new();
+            {
+                let mut inner = script.0.lock().unwrap();
+                let mut keep = VecDeque::new();
+                for item in inner.outgoing.drain(..) {
+                    if item.at <= now {
+                        due.push(item);
+                    } else {
+                        keep.push_back(item);
+                    }
+                }
+                inner.outgoing = keep;
+            }
+            for item in due {
+                if writer.send(Message::text(item.message)).is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    loop {
+        let line = match socket.read()? {
+            Message::Text(line) => line,
+            Message::Ping(payload) => {
+                socket.send(Message::Pong(payload))?;
+                continue;
+            }
+            Message::Close(_) => break,
+            _ => continue,
+        };
+        for reply in handle(&script, line.as_str()) {
+            socket.send(Message::text(reply))?;
+        }
+    }
+    Ok(())
+}
+
+/// The `hermes gateway attach --json` verdict for this gateway: the shell
+/// shim `ci/fakegw/hermes` prints it, so discovery finds the scripted owner.
+pub fn attach_verdict(port: u16, code_sha: &str) -> String {
+    json!({
+        "state": "ready",
+        "url": format!("ws://127.0.0.1:{port}/api/ws"),
+        "protocol": PROTOCOL,
+        "ticket": "fake-ticket",
+        "endpoint": {
+            "profile_id": "/fake",
+            "instance_id": "fake-instance",
+            "runtime_protocol": 1,
+            "capabilities": ["client-identity-v1"],
+            "code_sha": code_sha,
+        },
+        "client_code_sha": code_sha,
+    })
+    .to_string()
+}

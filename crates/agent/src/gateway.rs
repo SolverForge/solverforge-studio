@@ -51,7 +51,12 @@ pub struct Gateway {
 impl Gateway {
     /// Attach through the CLI, dial, describe and label the connection.
     pub fn connect(hermes: &Path) -> Result<Self, AgentError> {
-        let attach = attach::attach(hermes)?;
+        Self::open_direct(attach::attach(hermes)?)
+    }
+
+    /// Dial, describe and label from an already-built attach verdict — how
+    /// tests and the scripted fake gateway skip discovery.
+    pub fn open_direct(attach: attach::Attach) -> Result<Self, AgentError> {
         let endpoint = attach.endpoint.clone();
         let stale_owner = attach.stale_owner;
         let mut connection = Connection::open(attach)?;
