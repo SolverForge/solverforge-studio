@@ -2,10 +2,32 @@
 
 use std::io;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub type Stream = UnixStream;
+
+/// The socket for a data directory. Unix socket paths are short (104 bytes on
+/// macOS, 108 on Linux), so a deep data directory gets a digest-named socket in
+/// the per-user runtime directory instead of failing to bind.
+pub fn endpoint(data: &Path) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let local = data.join("ipc/service.sock");
+    // SAFETY: sockaddr_un is plain data; an all-zero value is valid.
+    let limit = unsafe { std::mem::zeroed::<libc::sockaddr_un>() }
+        .sun_path
+        .len();
+    if local.as_os_str().len() < limit {
+        return local;
+    }
+    let digest = Sha256::digest(data.as_os_str().as_encoded_bytes());
+    let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("solverforge-studio-{hex}/service.sock"))
+}
 
 pub struct Listener(UnixListener);
 
@@ -37,6 +59,18 @@ pub fn bind(endpoint: &Path) -> io::Result<Listener> {
 }
 
 pub fn connect(endpoint: &Path) -> io::Result<Stream> {
+    // Only a directory we own can hold our service's socket.
+    use std::os::unix::fs::MetadataExt;
+    if let Some(parent) = endpoint.parent()
+        && let Ok(meta) = parent.metadata()
+        // SAFETY: geteuid has no preconditions.
+        && meta.uid() != unsafe { libc::geteuid() }
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the service socket directory belongs to another user",
+        ));
+    }
     UnixStream::connect(endpoint)
 }
 

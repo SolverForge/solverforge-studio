@@ -14,7 +14,7 @@ impl Drop for Server {
 }
 
 fn start(data: &Path) -> Server {
-    let endpoint = data.join("ipc/service.sock");
+    let endpoint = studio_service::ipc::endpoint(data);
     let server = Server(
         Command::new(env!("CARGO_BIN_EXE_studio-service"))
             .arg("--data-dir")
@@ -284,7 +284,7 @@ impl Drop for Catalog {
 #[test]
 fn a_catalog_grant_confines_files_and_waits_for_the_user_to_delete() {
     let bench = Catalog::new("catalog");
-    let (data, folder, root) = (&bench.data, &bench.folder, &bench.root);
+    let (data, folder) = (&bench.data, &bench.folder);
     let ui = |op: &str, args: Value| bench.ui(op, args);
     let mut mcp = bench.mcp();
     let listed = mcp.rpc("tools/list", json!({}));
@@ -333,6 +333,7 @@ fn a_catalog_grant_confines_files_and_waits_for_the_user_to_delete() {
     }
     #[cfg(unix)]
     {
+        let root = &bench.root;
         std::fs::write(root.join("secret.json"), "{}").unwrap();
         std::os::unix::fs::symlink(root.join("secret.json"), folder.join("link.json")).unwrap();
         let refused = mcp.call(

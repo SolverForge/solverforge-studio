@@ -64,3 +64,43 @@ fn endpoint_roundtrip_owner_check_and_single_claim() {
     server.join().unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A data directory deeper than a Unix socket path allows still gets a
+/// service: its socket moves to a short digest-named path of our own.
+#[test]
+fn a_deep_data_directory_still_gets_a_service() {
+    let data = std::env::temp_dir()
+        .join(format!("studio-deep-{}", std::process::id()))
+        .join("a-data-directory-deep-enough-that-its-socket-path-would-not-fit-in-sun-path");
+    std::fs::remove_dir_all(data.parent().unwrap()).ok();
+    let endpoint = ipc::endpoint(&data);
+    // Windows maps any endpoint path to a fixed-length pipe name.
+    #[cfg(unix)]
+    assert!(endpoint.as_os_str().len() < 104, "{}", endpoint.display());
+    let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_studio-service"))
+        .arg("--data-dir")
+        .arg(&data)
+        .arg("--socket")
+        .arg(&endpoint)
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    let build = loop {
+        if let Some(build) = studio_service::server::probe(&endpoint) {
+            break build;
+        }
+        assert!(
+            start.elapsed().as_secs() < 10,
+            "no service on {}",
+            endpoint.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    };
+    assert_eq!(build, studio_service::server::BUILD);
+    server.kill().ok();
+    server.wait().ok();
+    std::fs::remove_dir_all(data.parent().unwrap()).ok();
+    if endpoint.parent() != Some(&data.join("ipc")) {
+        std::fs::remove_dir_all(endpoint.parent().unwrap()).ok();
+    }
+}

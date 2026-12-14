@@ -38,6 +38,12 @@ fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
 }
 
+/// The endpoint path for a data directory; `pipe_name` maps it to a pipe, so
+/// its length is never limited.
+pub fn endpoint(data: &Path) -> std::path::PathBuf {
+    data.join("ipc/service.sock")
+}
+
 /// The pipe name for an endpoint path: the path names the data directory's
 /// service, the digest keeps the pipe name short and free of separators.
 fn pipe_name(endpoint: &Path) -> String {

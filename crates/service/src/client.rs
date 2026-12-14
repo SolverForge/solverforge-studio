@@ -88,7 +88,7 @@ pub fn ensure_service(data: &Path) -> io::Result<PathBuf> {
         .write(true)
         .open(data.join("service-start.lock"))?;
     startup.lock()?;
-    let socket = data.join("ipc/service.sock");
+    let socket = crate::ipc::endpoint(data);
     let build = server::BUILD;
     let running = server::probe(&socket);
     if running.as_deref().is_some_and(|b| b != build) {
