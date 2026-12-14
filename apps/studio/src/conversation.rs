@@ -35,6 +35,8 @@ pub mod qobject {
         #[qproperty(QString, model)]
         /// Skill names the backend advertises, as a JSON array.
         #[qproperty(QString, skills)]
+        /// The owner's queued input as JSON `{held, rows: [{id, text, status}]}`.
+        #[qproperty(QString, queue)]
         /// The backend's `display.busy_input_mode`: what text typed during a
         /// turn does (`interrupt`, `steer` or `queue`).
         #[qproperty(QString, busy_input_mode, cxx_name = "busyInputMode")]
@@ -126,6 +128,16 @@ pub mod qobject {
         #[qinvokable]
         fn rename(self: Pin<&mut Conversation>, title: &QString);
 
+        /// Release the input a Stop held, so the FIFO runs.
+        #[qinvokable]
+        #[cxx_name = "resumeQueue"]
+        fn resume_queue(self: Pin<&mut Conversation>);
+
+        /// Withdraw one queued submission by admission id.
+        #[qinvokable]
+        #[cxx_name = "cancelQueued"]
+        fn cancel_queued(self: Pin<&mut Conversation>, admission: &QString);
+
         #[qinvokable]
         #[cxx_name = "disconnectBackend"]
         fn disconnect_backend(self: Pin<&mut Conversation>);
@@ -195,6 +207,7 @@ pub struct ConversationRust {
     model: QString,
     skills: QString,
     busy_input_mode: QString,
+    queue: QString,
     commands: Option<mpsc::Sender<Command>>,
     generation: u64,
     /// Turns this conversation has started, as the UI saw them.
@@ -224,6 +237,12 @@ enum Command {
     Stop,
     Rename {
         title: String,
+    },
+    /// Release the input a Stop held.
+    ResumeQueue,
+    /// Withdraw one queued admission.
+    CancelQueued {
+        admission: String,
     },
     Disconnect,
 }
@@ -549,6 +568,21 @@ impl qobject::Conversation {
         }
     }
 
+    pub fn resume_queue(self: Pin<&mut Self>) {
+        if let Some(commands) = &self.commands {
+            let _ = commands.send(Command::ResumeQueue);
+        }
+    }
+
+    pub fn cancel_queued(self: Pin<&mut Self>, admission: &QString) {
+        let admission = admission.to_string();
+        if !admission.is_empty()
+            && let Some(commands) = &self.commands
+        {
+            let _ = commands.send(Command::CancelQueued { admission });
+        }
+    }
+
     pub fn disconnect_backend(mut self: Pin<&mut Self>) {
         // Invalidate queued replies before another project can reuse this model.
         self.as_mut().rust_mut().generation += 1;
@@ -715,6 +749,7 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
         .ok()
         .and_then(|reply| reply["value"].as_str().map(busy_mode))
         .unwrap_or("interrupt");
+    let queue = queue_of(&snapshot).to_string();
     remember_title(link, &profile, &request, &title);
     let detail = if stale {
         format!("{profile} · gateway predates the installed Hermes; restart it")
@@ -732,6 +767,7 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
         conv.as_mut().set_skills(QString::from(skills.as_str()));
         conv.as_mut().set_title(QString::from(title.as_str()));
         conv.as_mut().set_busy_input_mode(QString::from(busy_input));
+        conv.as_mut().set_queue(QString::from(queue.as_str()));
         conv.as_mut()
             .set_backend_detail(QString::from(detail.as_str()));
         conv.set_backend_state(QString::from("ready"));
@@ -762,6 +798,7 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
                             conv.notice(message);
                         });
                     }
+                    refresh_queue(&mut gateway, &sid, thread);
                 }
                 Command::Correct {
                     text,
@@ -848,7 +885,11 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
                         .interrupt(&sid)
                         .and_then(|params| gateway.call("session.interrupt", params));
                     match &stopped {
-                        Ok(_) => post(thread, |conv| conv.finish_stop(true, String::new())),
+                        Ok(_) => {
+                            post(thread, |conv| conv.finish_stop(true, String::new()));
+                            // The FIFO may now be parked: read it back.
+                            refresh_queue(&mut gateway, &sid, thread);
+                        }
                         Err(err) => {
                             let message = format!("Not stopped: {}", refusal(err));
                             post(thread, move |conv| conv.finish_stop(false, message));
@@ -884,6 +925,25 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
                         }
                     }
                 }
+                Command::ResumeQueue => {
+                    let released = gateway.call("prompt.resume_queue", json!({"session_id": sid}));
+                    if let Err(err) = released {
+                        let message = format!("Not released: {}", refusal(&err));
+                        post(thread, move |conv| conv.notice(message));
+                    }
+                    refresh_queue(&mut gateway, &sid, thread);
+                }
+                Command::CancelQueued { admission } => {
+                    let cancelled = gateway.call(
+                        "prompt.cancel",
+                        json!({"session_id": sid, "admission_id": admission}),
+                    );
+                    if let Err(err) = cancelled {
+                        let message = format!("Not removed: {}", refusal(&err));
+                        post(thread, move |conv| conv.notice(message));
+                    }
+                    refresh_queue(&mut gateway, &sid, thread);
+                }
                 Command::Disconnect => {
                     gateway.close();
                     return Ok(());
@@ -913,9 +973,27 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
                     conv.set_question(QString::from(question.as_str()));
                 });
             }
-            _ => apply(thread, event),
+            other => {
+                let settled = other == "message.complete";
+                apply(thread, event);
+                // The FIFO may run on behind a settled turn.
+                if settled {
+                    refresh_queue(&mut gateway, &sid, thread);
+                }
+            }
         }
     }
+}
+
+/// Post the queue as the owner currently reports it.
+fn refresh_queue(gateway: &mut Gateway, sid: &str, thread: &Thread) {
+    let Ok(snapshot) = gateway.resume(sid) else {
+        return;
+    };
+    let queue = queue_of(&snapshot).to_string();
+    post(thread, move |conv| {
+        conv.set_queue(QString::from(queue.as_str()))
+    });
 }
 
 /// The open prompt of one kind (`approval` or `clarify`) in a snapshot.
@@ -1040,6 +1118,29 @@ fn tool_done_text(name: &str, summary: Option<&str>, duration_s: Option<f64>) ->
         Some(seconds) => format!("{name} · {:.1}s", seconds),
         None => name.to_owned(),
     }
+}
+
+/// The owner's queued input as the UI reads it: `{held, rows}` with one row
+/// per still-pending admission.
+fn queue_of(snapshot: &Value) -> Value {
+    let rows: Vec<Value> = snapshot["pending"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .map(|row| {
+                    json!({
+                        "id": row["admission_id"],
+                        "text": row["text"],
+                        "status": row["status"],
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({
+        "held": snapshot["queue_held"] == true,
+        "rows": rows,
+    })
 }
 
 fn apply(thread: &Thread, event: SessionEvent) {
@@ -1249,6 +1350,29 @@ mod tests {
         // The turn settled (count moved) or a newer send made it busy: keep.
         assert!(!stop_owns(false, 4, 3));
         assert!(!stop_owns(true, 3, 3));
+    }
+
+    #[test]
+    fn the_queue_panel_reads_the_snapshot_s_pending() {
+        let queue = queue_of(&json!({
+            "queue_held": true,
+            "pending": [
+                {"admission_id": "adm-1", "text": "then the shifts", "status": "queued"},
+                {"admission_id": "adm-2", "text": "also this", "status": "started"},
+            ],
+        }));
+        assert_eq!(
+            queue,
+            json!({
+                "held": true,
+                "rows": [
+                    {"id": "adm-1", "text": "then the shifts", "status": "queued"},
+                    {"id": "adm-2", "text": "also this", "status": "started"},
+                ],
+            })
+        );
+        // An owner without a queue reports an empty, released panel.
+        assert_eq!(queue_of(&json!({})), json!({"held": false, "rows": []}));
     }
 
     #[test]

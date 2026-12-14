@@ -121,6 +121,92 @@ fn a_refused_stop_and_a_dead_control_stay_refusals() {
 }
 
 #[test]
+fn a_queued_submission_waits_holds_and_runs_when_released() {
+    let script = Arc::new(Script::new());
+    let (mut gateway, sid) = setup(script.clone());
+    let snapshot = gateway.resume(&sid).unwrap();
+    let mut fences = Fences::new("studio-fake-test");
+    fences.snapshot(&sid, &snapshot);
+
+    // The first prompt starts a turn; a second one queues behind it.
+    let first = gateway
+        .submit(&sid, "studio-fake-1", "check the vans")
+        .unwrap();
+    assert_eq!(first["status"], "started");
+    let second = gateway
+        .submit(&sid, "studio-fake-2", "then the shifts")
+        .unwrap();
+    assert_eq!(second["status"], "queued");
+
+    let snapshot = gateway.resume(&sid).unwrap();
+    assert_eq!(snapshot["queue_held"], false);
+    assert_eq!(snapshot["pending"].as_array().map(Vec::len), Some(1));
+    assert_eq!(snapshot["pending"][0]["text"], "then the shifts");
+
+    // A Stop holds the queue: the row stays but the FIFO is parked.
+    let stopped = {
+        let params = fences.interrupt(&sid).unwrap();
+        assert_eq!(params["hold_queue"], true);
+        gateway.call("session.interrupt", params).unwrap()
+    };
+    assert_eq!(stopped["status"], "interrupted");
+    let snapshot = gateway.resume(&sid).unwrap();
+    assert_eq!(snapshot["queue_held"], true);
+    assert_eq!(snapshot["pending"].as_array().map(Vec::len), Some(1));
+
+    // Send-now releases the hold and the queued submission runs.
+    gateway
+        .call(
+            "prompt.resume_queue",
+            serde_json::json!({"session_id": sid}),
+        )
+        .unwrap();
+    let mut ran = false;
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while std::time::Instant::now() < deadline {
+        if let Some(event) = gateway.next_event(Duration::from_millis(200)).unwrap() {
+            fences.admit(&event);
+            if event.kind == "message.complete" {
+                ran = true;
+                break;
+            }
+        }
+    }
+    assert!(ran, "the released submission ran");
+    let snapshot = gateway.resume(&sid).unwrap();
+    assert_eq!(snapshot["pending"].as_array().map(Vec::len), Some(0));
+
+    let calls = script.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|(m, p)| m == "prompt.resume_queue" && p["session_id"] == sid),
+        "resume_queue reached the owner"
+    );
+}
+
+#[test]
+fn a_queued_submission_can_be_cancelled() {
+    let script = Arc::new(Script::new());
+    let (mut gateway, sid) = setup(script.clone());
+    gateway
+        .submit(&sid, "studio-fake-1", "check the vans")
+        .unwrap();
+    let second = gateway
+        .submit(&sid, "studio-fake-2", "then the shifts")
+        .unwrap();
+    let admission = second["admission_id"].as_str().unwrap().to_owned();
+    gateway
+        .call(
+            "prompt.cancel",
+            serde_json::json!({"session_id": sid, "admission_id": admission}),
+        )
+        .unwrap();
+    let snapshot = gateway.resume(&sid).unwrap();
+    assert_eq!(snapshot["pending"].as_array().map(Vec::len), Some(0));
+}
+
+#[test]
 fn snapshots_carry_the_list_fields_the_desktop_renders() {
     let script = Arc::new(Script::new());
     script.busy_input_mode("steer");

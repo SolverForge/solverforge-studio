@@ -1477,6 +1477,86 @@ ApplicationWindow {
                         }
                     }
 
+                    // The owner's queued input, paused when a Stop held it.
+                    Rectangle {
+                        id: queuePanel
+
+                        readonly property var queue: {
+                            try {
+                                return JSON.parse(root.activeChat.queue || "{}")
+                            } catch (err) {
+                                return {}
+                            }
+                        }
+                        readonly property bool held: queue.held === true
+                        readonly property var rows: queue.rows ?? []
+
+                        visible: rows.length > 0
+                        Layout.bottomMargin: Theme.space(2)
+                        Layout.fillWidth: true
+                        Layout.leftMargin: chatSurface.floating ? 12 : Theme.space(6)
+                        Layout.maximumWidth: 960
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.preferredHeight: queueColumn.implicitHeight + Theme.space(6)
+                        Layout.rightMargin: chatSurface.floating ? 12 : Theme.space(6)
+                        color: Theme.raised
+                        radius: Theme.radius
+
+                        ColumnLayout {
+                            id: queueColumn
+
+                            anchors.fill: parent
+                            anchors.margins: Theme.space(3)
+                            spacing: Theme.space(1)
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Meta {
+                                    color: Theme.text
+                                    font.weight: Font.Medium
+                                    text: qsTr("Queued · %1").arg(queuePanel.rows.length)
+                                }
+                                Meta {
+                                    color: Theme.amber
+                                    text: queuePanel.held ? qsTr("Paused") : ""
+                                }
+                                Item { Layout.fillWidth: true }
+                                StudioButton {
+                                    kind: "quiet"
+                                    text: qsTr("Send now")
+                                    visible: queuePanel.held
+                                    onClicked: root.activeChat.resumeQueue()
+                                }
+                            }
+                            Repeater {
+                                model: queuePanel.rows
+                                delegate: RowLayout {
+                                    id: queuedRow
+
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                        text: queuedRow.modelData.text
+                                    }
+                                    Meta {
+                                        text: queuedRow.modelData.status === "queued" && queuePanel.held
+                                              ? qsTr("paused")
+                                              : queuedRow.modelData.status === "queued" ? qsTr("queued")
+                                              : queuedRow.modelData.status === "started" ? qsTr("starting") : ""
+                                    }
+                                    StudioButton {
+                                        kind: "quiet"
+                                        text: qsTr("Remove")
+                                        onClicked: root.activeChat.cancelQueued(queuedRow.modelData.id)
+                                    }
+                                }
+                            }
+                        }
+                        Accessible.name: qsTr("Queued messages")
+                    }
+
                     // Anchored multiline composer.
                     Rectangle {
                         Layout.bottomMargin: chatSurface.floating ? 12 : Theme.space(4)

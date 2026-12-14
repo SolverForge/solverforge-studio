@@ -33,6 +33,12 @@ struct ScriptInner {
     auto_turn: Option<Duration>,
     generation: i64,
     busy: bool,
+    /// A Stop held the queue (`hold_queue`): submissions wait until
+    /// `prompt.resume_queue` or the FIFO drains them.
+    held: bool,
+    /// Queued admissions, FIFO: `{admission_id, input_id, text, status}`.
+    pending: VecDeque<Value>,
+    next_admission: u64,
     events_sent: i64,
     outgoing: VecDeque<Due>,
     calls: Vec<(String, Value)>,
@@ -74,12 +80,10 @@ impl Script {
 
     /// Queue one execution-stamped session event that leaves after `delay`.
     /// A `message.start` claims the next generation; every other kind names
-    /// the generation it was queued under.
+    /// the generation it was queued under. Busy flips off only when the
+    /// completion actually leaves (the pump), never at queue time.
     pub fn stamp_later(&self, kind: &str, payload: Value, delay: Duration) -> &Self {
         let mut inner = self.0.lock().unwrap();
-        if kind == "message.complete" || kind == "message.error" {
-            inner.busy = false;
-        }
         inner.events_sent += 1;
         let params = json!({
             "type": kind,
@@ -123,6 +127,19 @@ impl Script {
     pub fn calls(&self) -> Vec<(String, Value)> {
         self.0.lock().unwrap().calls.clone()
     }
+
+    /// A finished turn releases the FIFO unless a Stop held it: the next
+    /// queued submission runs.
+    fn advance(&self, spread: Duration) {
+        let mut inner = self.0.lock().unwrap();
+        if inner.held || inner.busy || inner.pending.is_empty() {
+            return;
+        }
+        inner.pending.pop_front();
+        inner.busy = true;
+        drop(inner);
+        self.turn(spread);
+    }
 }
 
 fn snapshot_from(inner: &ScriptInner) -> Value {
@@ -131,7 +148,8 @@ fn snapshot_from(inner: &ScriptInner) -> Value {
         "revision": 1,
         "execution_generation": inner.generation,
         "running": inner.busy,
-        "queue_held": false,
+        "queue_held": inner.held,
+        "pending": inner.pending.iter().cloned().collect::<Vec<_>>(),
         "prompts": [],
         "messages": [
             {"role": "user", "content": "hello"},
@@ -146,7 +164,14 @@ fn snapshot_from(inner: &ScriptInner) -> Value {
 
 fn record(inner: &mut ScriptInner, method: &str, params: &Value) {
     inner.calls.push((method.to_owned(), params.clone()));
-    println!("CALL {method} {}", params);
+    println!(
+        "CALL {method} {} [busy={} pending={} gen={} held={}]",
+        params,
+        inner.busy,
+        inner.pending.len(),
+        inner.generation,
+        inner.held
+    );
     // The example binary logs to a file, whose buffer would hide calls.
     std::io::stdout().flush().ok();
 }
@@ -193,21 +218,45 @@ fn handle(script: &Script, line: &str) -> Vec<String> {
                 "prompt.submit" => {
                     record(&mut inner, &method, &params);
                     let auto = inner.auto_turn;
-                    inner.busy = true;
-                    if let Some(spread) = auto {
-                        // Queue the turn's frames now; turn() claims the
-                        // generation and the pump sends each frame when due.
-                        std::mem::drop(inner);
-                        script.turn(spread);
-                        inner = script.0.lock().unwrap();
+                    let text = params["text"].as_str().unwrap_or_default().to_owned();
+                    if inner.busy {
+                        // FIFO: the submission waits behind the running turn.
+                        let admission = {
+                            inner.next_admission += 1;
+                            let admission = json!({
+                                "admission_id": format!("adm-{}", inner.next_admission),
+                                "input_id": format!("in-{}", inner.next_admission),
+                                "text": text,
+                                "status": "queued",
+                            });
+                            inner.pending.push_back(admission.clone());
+                            admission
+                        };
+                        json!({"jsonrpc": "2.0", "id": id, "result": {
+                            "session_id": SESSION, "status": "queued",
+                            "admission_id": admission["admission_id"],
+                        }})
+                    } else {
+                        inner.busy = true;
+                        if let Some(spread) = auto {
+                            // Queue the turn's frames now; turn() claims the
+                            // generation and the pump sends each frame when due.
+                            std::mem::drop(inner);
+                            script.turn(spread);
+                            inner = script.0.lock().unwrap();
+                        }
+                        json!({"jsonrpc": "2.0", "id": id, "result": {
+                            "session_id": SESSION, "status": "started",
+                            "execution_generation": inner.generation,
+                        }})
                     }
-                    json!({"jsonrpc": "2.0", "id": id, "result": {
-                        "session_id": SESSION, "status": "started",
-                        "execution_generation": inner.generation,
-                    }})
                 }
                 "session.interrupt" => {
                     record(&mut inner, &method, &params);
+                    if params["hold_queue"] == true {
+                        // A person's Stop parks the queue.
+                        inner.held = true;
+                    }
                     if inner.busy {
                         inner.busy = false;
                         json!({"jsonrpc": "2.0", "id": id, "result": {
@@ -216,6 +265,28 @@ fn handle(script: &Script, line: &str) -> Vec<String> {
                         json!({"jsonrpc": "2.0", "id": id, "result": {
                             "status": "not_interrupted", "interrupted": false}})
                     }
+                }
+                "prompt.resume_queue" => {
+                    record(&mut inner, &method, &params);
+                    inner.held = false;
+                    let advance = (!inner.busy && !inner.pending.is_empty())
+                        .then(|| inner.auto_turn.unwrap_or_default());
+                    let reply =
+                        json!({"jsonrpc": "2.0", "id": id, "result": snapshot_from(&inner)});
+                    drop(inner);
+                    if let Some(spread) = advance {
+                        script.advance(spread);
+                    }
+                    reply
+                }
+                "prompt.cancel" => {
+                    record(&mut inner, &method, &params);
+                    let admission_id = params["admission_id"].as_str().unwrap_or_default();
+                    inner
+                        .pending
+                        .retain(|row| row["admission_id"] != params["admission_id"]);
+                    json!({"jsonrpc": "2.0", "id": id, "result": {
+                        "admission_id": admission_id, "status": "terminal"}})
                 }
                 "session.steer" | "session.redirect" => {
                     record(&mut inner, &method, &params);
@@ -302,8 +373,22 @@ fn serve_one(stream: TcpStream, script: Arc<Script>) -> tungstenite::Result<()> 
             for item in due {
                 println!("PUMP {}", item.message);
                 std::io::stdout().flush().ok();
+                let settled = serde_json::from_str::<Value>(&item.message)
+                    .ok()
+                    .and_then(|frame| {
+                        frame["params"]["type"]
+                            .as_str()
+                            .map(|t| t == "message.complete")
+                    })
+                    .unwrap_or(false);
                 if writer.send(Message::text(item.message)).is_err() {
                     return;
+                }
+                if settled {
+                    // The turn is over: the FIFO runs on unless a Stop held it.
+                    script.0.lock().unwrap().busy = false;
+                    let spread = script.0.lock().unwrap().auto_turn.unwrap_or_default();
+                    script.advance(spread);
                 }
             }
         }
