@@ -148,13 +148,37 @@ use studio_agent::{Admission, AgentError, Fences, Gateway, SessionEvent, undeliv
 const ROLE_KIND: i32 = 0x0101;
 const ROLE_TEXT: i32 = 0x0102;
 const ROLE_STREAMING: i32 = 0x0103;
+const ROLE_TOOL_ID: i32 = 0x0104;
+const ROLE_STATUS: i32 = 0x0105;
 
 #[derive(Clone)]
 pub struct Row {
-    /// `user`, `assistant` or `notice`.
+    /// `user`, `assistant`, `tool`, `reasoning` or `notice`.
     kind: String,
     text: String,
     streaming: bool,
+    /// The tool call this row follows, for `tool.*` events to update it.
+    id: String,
+    /// A tool row's phase: `running` or `done`.
+    status: String,
+}
+
+impl Row {
+    fn new(kind: &str, text: impl Into<String>) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            text: text.into(),
+            streaming: false,
+            id: String::new(),
+            status: String::new(),
+        }
+    }
+
+    fn streaming(kind: &str) -> Self {
+        let mut row = Self::new(kind, "");
+        row.streaming = true;
+        row
+    }
 }
 
 #[derive(Default)]
@@ -261,6 +285,8 @@ impl qobject::Conversation {
             ROLE_KIND => QVariant::from(&QString::from(row.kind.as_str())),
             ROLE_TEXT => QVariant::from(&QString::from(row.text.as_str())),
             ROLE_STREAMING => QVariant::from(&row.streaming),
+            ROLE_TOOL_ID => QVariant::from(&QString::from(row.id.as_str())),
+            ROLE_STATUS => QVariant::from(&QString::from(row.status.as_str())),
             _ => QVariant::default(),
         }
     }
@@ -270,6 +296,8 @@ impl qobject::Conversation {
         roles.insert(ROLE_KIND, QByteArray::from("kind"));
         roles.insert(ROLE_TEXT, QByteArray::from("text"));
         roles.insert(ROLE_STREAMING, QByteArray::from("streaming"));
+        roles.insert(ROLE_TOOL_ID, QByteArray::from("toolId"));
+        roles.insert(ROLE_STATUS, QByteArray::from("status"));
         roles
     }
 
@@ -302,17 +330,32 @@ impl qobject::Conversation {
         edit(&mut self.as_mut().rust_mut().rows[last]);
         let index = self.index(last as i32, 0, &QModelIndex::default());
         let mut roles = QList::<i32>::default();
-        roles.append(ROLE_TEXT);
-        roles.append(ROLE_STREAMING);
+        for role in [ROLE_TEXT, ROLE_STREAMING, ROLE_STATUS] {
+            roles.append(role);
+        }
+        self.data_changed(&index, &index, &roles);
+    }
+
+    /// Edit the newest row that satisfies `want`, if any.
+    fn update_where(
+        mut self: Pin<&mut Self>,
+        want: impl Fn(&Row) -> bool,
+        edit: impl FnOnce(&mut Row),
+    ) {
+        let Some(at) = self.rows.iter().rposition(want) else {
+            return;
+        };
+        edit(&mut self.as_mut().rust_mut().rows[at]);
+        let index = self.index(at as i32, 0, &QModelIndex::default());
+        let mut roles = QList::<i32>::default();
+        for role in [ROLE_TEXT, ROLE_STATUS] {
+            roles.append(role);
+        }
         self.data_changed(&index, &index, &roles);
     }
 
     fn notice(self: Pin<&mut Self>, text: String) {
-        self.push(Row {
-            kind: "notice".into(),
-            text,
-            streaming: false,
-        });
+        self.push(Row::new("notice", text));
     }
 
     pub fn connect_backend(
@@ -396,11 +439,7 @@ impl qobject::Conversation {
             .is_ok()
         {
             self.as_mut().set_busy(true);
-            self.push(Row {
-                kind: "user".into(),
-                text,
-                streaming: false,
-            });
+            self.push(Row::new("user", text));
         }
     }
 
@@ -451,11 +490,7 @@ impl qobject::Conversation {
                     self.as_mut().update_last(|row| row.streaming = false);
                 }
             }
-            self.push(Row {
-                kind: "user".into(),
-                text,
-                streaming: false,
-            });
+            self.push(Row::new("user", text));
         }
     }
 
@@ -571,11 +606,7 @@ fn snapshot_rows(snapshot: &Value) -> Vec<Row> {
         .into_iter()
         .flatten()
         .filter(|m| matches!(m["role"].as_str(), Some("user" | "assistant")))
-        .map(|m| Row {
-            kind: m["role"].as_str().unwrap_or_default().to_owned(),
-            text: message_text(m),
-            streaming: false,
-        })
+        .map(|m| Row::new(m["role"].as_str().unwrap_or_default(), message_text(m)))
         .filter(|r| !r.text.is_empty())
         .collect()
 }
@@ -762,11 +793,7 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
                             {
                                 conv.as_mut().update_last(|row| row.streaming = false);
                             }
-                            conv.push(Row {
-                                kind: "user".into(),
-                                text,
-                                streaming: false,
-                            })
+                            conv.push(Row::new("user", text))
                         });
                     } else if verdict
                         .as_ref()
@@ -780,11 +807,7 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
                         post(thread, move |mut conv| match sent {
                             Ok(_) => {
                                 conv.as_mut().set_busy(true);
-                                conv.push(Row {
-                                    kind: "user".into(),
-                                    text,
-                                    streaming: false,
-                                });
+                                conv.push(Row::new("user", text));
                             }
                             Err(err) => conv.notice(format!("Not sent: {}", refusal(&err))),
                         });
@@ -976,11 +999,7 @@ fn slash(
             let output = reply["output"].as_str().unwrap_or_default().to_owned();
             post(thread, move |mut conv| {
                 conv.as_mut().set_busy(false);
-                conv.push(Row {
-                    kind: "assistant".into(),
-                    text: output,
-                    streaming: false,
-                });
+                conv.push(Row::new("assistant", output));
             });
             Ok(())
         }
@@ -1003,16 +1022,125 @@ fn remember_title(link: &Link, profile: &str, request: &str, title: &str) {
     );
 }
 
+/// A tool call's one-line description while it runs.
+fn tool_row_text(name: &str, args_text: Option<&str>) -> String {
+    match args_text.map(str::trim) {
+        Some(args) if !args.is_empty() => format!("{name} · {args}"),
+        _ => name.to_owned(),
+    }
+}
+
+/// A finished tool call's line: the summary where the owner gave one, else
+/// the name and how long it took.
+fn tool_done_text(name: &str, summary: Option<&str>, duration_s: Option<f64>) -> String {
+    if let Some(summary) = summary.map(str::trim).filter(|s| !s.is_empty()) {
+        return summary.to_owned();
+    }
+    match duration_s {
+        Some(seconds) => format!("{name} · {:.1}s", seconds),
+        None => name.to_owned(),
+    }
+}
+
 fn apply(thread: &Thread, event: SessionEvent) {
     let payload = event.payload;
     match event.kind.as_str() {
+        "reasoning.delta" => {
+            let Some(text) = payload["text"].as_str().map(str::to_owned) else {
+                return;
+            };
+            post(thread, move |conv| {
+                if conv
+                    .rows
+                    .last()
+                    .is_some_and(|r| r.kind == "reasoning" && r.streaming)
+                {
+                    conv.update_last(|row| row.text.push_str(&text));
+                } else {
+                    let mut row = Row::streaming("reasoning");
+                    row.text = text;
+                    conv.push(row);
+                }
+            });
+        }
+        "reasoning.available" => {
+            let text = payload["text"].as_str().unwrap_or_default().to_owned();
+            post(thread, move |mut conv| {
+                let open = conv
+                    .rows
+                    .iter()
+                    .any(|r| r.kind == "reasoning" && r.streaming);
+                if open {
+                    // The block may no longer be the newest row: the reply
+                    // can begin while the owner finalises the reasoning.
+                    conv.as_mut().update_where(
+                        |row| row.kind == "reasoning" && row.streaming,
+                        |row| {
+                            if !text.is_empty() {
+                                row.text = text.clone();
+                            }
+                            row.streaming = false;
+                        },
+                    );
+                } else if !text.is_empty() {
+                    conv.push(Row::new("reasoning", text));
+                }
+            });
+        }
+        "tool.start" => {
+            let id = payload["tool_id"].as_str().unwrap_or_default().to_owned();
+            let name = payload["name"].as_str().unwrap_or_default().to_owned();
+            let text = tool_row_text(&name, payload["args_text"].as_str());
+            post(thread, move |mut conv| {
+                // A restart of the same call id replaces its stale row.
+                conv.as_mut().update_where(
+                    |row| row.kind == "tool" && row.id == id,
+                    |row| row.status = "done".to_owned(),
+                );
+                let mut row = Row::new("tool", text);
+                row.id = id;
+                row.status = "running".to_owned();
+                conv.push(row);
+            });
+        }
+        "tool.progress" => {
+            let id = payload["tool_id"].as_str().unwrap_or_default().to_owned();
+            let percent = payload["percent"].as_i64();
+            post(thread, move |mut conv| {
+                conv.as_mut().update_where(
+                    |row| row.kind == "tool" && row.id == id && row.status == "running",
+                    move |row| {
+                        if let Some(percent) = percent {
+                            row.text = format!(
+                                "{} · {}%",
+                                row.text.split(" · ").next().unwrap_or_default(),
+                                percent
+                            );
+                        }
+                    },
+                );
+            });
+        }
+        "tool.complete" => {
+            let id = payload["tool_id"].as_str().unwrap_or_default().to_owned();
+            let name = payload["name"].as_str().unwrap_or_default().to_owned();
+            let summary = payload["summary"].as_str();
+            let duration = payload["duration_s"].as_f64();
+            let text = tool_done_text(&name, summary, duration);
+            post(thread, move |mut conv| {
+                conv.as_mut().update_where(
+                    |row| row.kind == "tool" && row.id == id,
+                    move |row| {
+                        row.text = text.clone();
+                        row.status = "done".to_owned();
+                        row.streaming = false;
+                    },
+                );
+            });
+        }
         "message.start" => post(thread, |mut conv| {
             conv.as_mut().rust_mut().turns += 1;
-            conv.push(Row {
-                kind: "assistant".into(),
-                text: String::new(),
-                streaming: true,
-            })
+            conv.push(Row::streaming("assistant"))
         }),
         "message.delta" => {
             let Some(text) = payload["text"].as_str().map(str::to_owned) else {
@@ -1026,10 +1154,10 @@ fn apply(thread: &Thread, event: SessionEvent) {
                 {
                     conv.update_last(|row| row.text.push_str(&text));
                 } else {
-                    conv.push(Row {
-                        kind: "assistant".into(),
-                        text,
-                        streaming: true,
+                    conv.push({
+                        let mut row = Row::streaming("assistant");
+                        row.text = text;
+                        row
                     });
                 }
             });
@@ -1051,11 +1179,7 @@ fn apply(thread: &Thread, event: SessionEvent) {
                         row.streaming = false;
                     });
                 } else if !text.is_empty() {
-                    conv.as_mut().push(Row {
-                        kind: "assistant".into(),
-                        text,
-                        streaming: false,
-                    });
+                    conv.as_mut().push(Row::new("assistant", text));
                 }
                 if status != "complete" {
                     conv.as_mut().notice(format!("The turn ended: {status}."));
@@ -1125,6 +1249,25 @@ mod tests {
         // The turn settled (count moved) or a newer send made it busy: keep.
         assert!(!stop_owns(false, 4, 3));
         assert!(!stop_owns(true, 3, 3));
+    }
+
+    #[test]
+    fn tool_rows_name_the_call_then_its_outcome() {
+        assert_eq!(
+            tool_row_text("read_file", Some(" load.lp ")),
+            "read_file · load.lp"
+        );
+        assert_eq!(tool_row_text("solve", None), "solve");
+        assert_eq!(tool_row_text("solve", Some("  ")), "solve");
+        assert_eq!(
+            tool_done_text("solve", Some("Best plan 98/100"), Some(1.24)),
+            "Best plan 98/100"
+        );
+        assert_eq!(
+            tool_done_text("solve", Some("  "), Some(1.24)),
+            "solve · 1.2s"
+        );
+        assert_eq!(tool_done_text("solve", None, None), "solve");
     }
 
     #[test]

@@ -73,11 +73,10 @@ impl Script {
     }
 
     /// Queue one execution-stamped session event that leaves after `delay`.
+    /// A `message.start` claims the next generation; every other kind names
+    /// the generation it was queued under.
     pub fn stamp_later(&self, kind: &str, payload: Value, delay: Duration) -> &Self {
         let mut inner = self.0.lock().unwrap();
-        if kind == "message.start" {
-            inner.generation += 1;
-        }
         if kind == "message.complete" || kind == "message.error" {
             inner.busy = false;
         }
@@ -98,14 +97,20 @@ impl Script {
         self
     }
 
-    /// The turn a `prompt.submit` starts: start, one delta, then complete,
-    /// spread over `spread`. Use `Duration::ZERO` for deterministic tests.
+    /// The turn a `prompt.submit` starts: reasoning, one tool call, then the
+    /// reply, spread over `spread`. Use `Duration::ZERO` for deterministic
+    /// tests. Everything the turn stamps names its one generation.
     pub fn turn(&self, spread: Duration) -> &Self {
-        self.stamp("message.start", json!({}))
+        self.0.lock().unwrap().generation += 1;
+        self.stamp("reasoning.delta", json!({"text": "Reading the formulation. "}))
+            .stamp_later("reasoning.available", json!({"text": "Reading the formulation. The capacity check runs per van."}), spread / 6)
+            .stamp_later("tool.start", json!({"tool_id": "t1", "name": "read_file", "args_text": "load.lp"}), spread / 4)
+            .stamp_later("tool.complete", json!({"tool_id": "t1", "name": "read_file", "summary": "read load.lp", "duration_s": 0.4}), spread / 2)
+            .stamp("message.start", json!({}))
             .stamp_later(
                 "message.delta",
                 json!({"text": "Working on it. "}),
-                spread / 3,
+                spread * 3 / 4,
             )
             .stamp_later(
                 "message.complete",
@@ -188,27 +193,12 @@ fn handle(script: &Script, line: &str) -> Vec<String> {
                 "prompt.submit" => {
                     record(&mut inner, &method, &params);
                     let auto = inner.auto_turn;
-                    if auto.is_none() {
-                        inner.generation += 1;
-                    }
                     inner.busy = true;
                     if let Some(spread) = auto {
-                        // Queue the turn's frames now; stamp bumps the
-                        // generation to the turn's and serve() sends each
-                        // frame when it falls due.
+                        // Queue the turn's frames now; turn() claims the
+                        // generation and the pump sends each frame when due.
                         std::mem::drop(inner);
-                        script
-                            .stamp("message.start", json!({}))
-                            .stamp_later(
-                                "message.delta",
-                                json!({"text": "Working on it. "}),
-                                spread / 3,
-                            )
-                            .stamp_later(
-                                "message.complete",
-                                json!({"text": "Working on it. Done.", "status": "complete"}),
-                                spread,
-                            );
+                        script.turn(spread);
                         inner = script.0.lock().unwrap();
                     }
                     json!({"jsonrpc": "2.0", "id": id, "result": {
@@ -310,6 +300,8 @@ fn serve_one(stream: TcpStream, script: Arc<Script>) -> tungstenite::Result<()> 
                 inner.outgoing = keep;
             }
             for item in due {
+                println!("PUMP {}", item.message);
+                std::io::stdout().flush().ok();
                 if writer.send(Message::text(item.message)).is_err() {
                     return;
                 }

@@ -1203,12 +1203,14 @@ ApplicationWindow {
                                 required property string kind
                                 required property string text
                                 required property bool streaming
+                                required property string toolId
+                                required property string status
                                 // Runs the reply names as ::solverforge-studio{run="…"}
                                 // directives (or the form earlier conversations used):
                                 // drawn as cards once the reply is complete, untrusted
                                 // ids dropped rather than guessed.
                                 readonly property var runs: {
-                                    if (kind === "user" || streaming)
+                                    if (kind === "user" || streaming || kind === "tool" || kind === "reasoning")
                                         return []
                                     const found = []
                                     const directive = /::solverforge-(?:studio|workbench)\{([^}]*)\}/g
@@ -1222,8 +1224,36 @@ ApplicationWindow {
                                 readonly property string shown: kind === "user" ? text
                                     : text.replace(/::solverforge-(?:studio|workbench)\{[^}]*\}\n?/g, "").trim()
 
-                                height: bubble.height
+                                height: entry.kind === "tool" ? toolLine.height : bubble.height
                                 width: ListView.view.width
+
+                                // A tool call: one quiet line with a phase dot.
+                                RowLayout {
+                                    id: toolLine
+
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    spacing: Theme.space(2)
+                                    visible: entry.kind === "tool"
+                                    width: Math.min(880, entry.width - Theme.space(12))
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 8
+                                        Layout.preferredHeight: 8
+                                        color: entry.status === "running" ? Theme.mint : Theme.faint
+                                        radius: 4
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        color: entry.status === "running" ? Theme.text : Theme.muted
+                                        elide: Text.ElideRight
+                                        font.pixelSize: Theme.sizeUi
+                                        text: entry.text
+                                    }
+                                    Meta {
+                                        text: entry.status === "running" ? qsTr("running") : ""
+                                    }
+                                    Accessible.name: entry.text
+                                }
 
                                 Rectangle {
                                     id: bubble
@@ -1236,6 +1266,7 @@ ApplicationWindow {
                                     color: mine ? Theme.raised : "transparent"
                                     height: cards.y + cards.implicitHeight + (mine || entry.kind === "notice" ? Theme.space(3) : 0)
                                     radius: Theme.radius
+                                    visible: entry.kind !== "tool"
                                     width: Math.min(880, entry.width - Theme.space(12))
 
                                     Text {
@@ -1249,6 +1280,7 @@ ApplicationWindow {
                                         font.pixelSize: Theme.sizeMeta
                                         font.weight: Font.Medium
                                         text: entry.kind === "user" ? qsTr("You")
+                                              : entry.kind === "reasoning" ? qsTr("Thinking")
                                               : entry.kind === "notice" ? "" : qsTr("Hermes")
                                         visible: text !== ""
                                     }
@@ -1263,14 +1295,17 @@ ApplicationWindow {
                                         anchors.top: who.visible ? who.bottom : parent.top
                                         anchors.topMargin: who.visible ? Theme.space(1) : Theme.space(2)
                                         Accessible.name: entry.text
-                                        color: entry.kind === "notice" ? Theme.muted : Theme.text
-                                        font.pixelSize: entry.kind === "notice" ? Theme.sizeUi : Theme.sizeBody
+                                        color: entry.kind === "notice" ? Theme.muted
+                                              : entry.kind === "reasoning" ? Theme.faint : Theme.text
+                                        font.italic: entry.kind === "reasoning"
+                                        font.pixelSize: entry.kind === "notice" || entry.kind === "reasoning" ? Theme.sizeUi : Theme.sizeBody
                                         readOnly: true
                                         selectByMouse: true
                                         selectedTextColor: Theme.mintInk
                                         selectionColor: Theme.mint
                                         text: entry.shown + (entry.streaming ? " ▍" : "")
                                         textFormat: TextEdit.PlainText
+                                        visible: entry.kind !== "tool"
                                         wrapMode: TextEdit.Wrap
                                     }
 

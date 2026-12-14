@@ -58,7 +58,7 @@ fn controls_name_the_running_turn_across_receipt_and_frames() {
     // The turn's own stamped frames take over and move the fence forward;
     // same epoch, so only the generation moves, never the owner claim.
     script.turn(Duration::ZERO);
-    for kind in ["start", "delta", "complete"] {
+    loop {
         let event = gateway
             .next_event(Duration::from_secs(2))
             .unwrap()
@@ -68,8 +68,12 @@ fn controls_name_the_running_turn_across_receipt_and_frames() {
             studio_agent::Admission::Apply {
                 newer_execution: false
             },
-            "{kind} should admit"
+            "{} should admit",
+            event.kind
         );
+        if event.kind == "message.complete" {
+            break;
+        }
     }
     assert_eq!(
         fences.generation().unwrap(),
