@@ -126,6 +126,7 @@ impl Connection {
                         method: method.to_owned(),
                         code: error["code"].as_i64().unwrap_or_default(),
                         message: error["message"].as_str().unwrap_or("refused").to_owned(),
+                        data: error.get("data").cloned().unwrap_or(Value::Null),
                     });
                 }
                 return Ok(frame.get("result").cloned().unwrap_or(Value::Null));

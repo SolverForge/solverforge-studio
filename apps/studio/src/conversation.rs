@@ -134,7 +134,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
-use studio_agent::{AgentError, Gateway, SessionEvent};
+use studio_agent::{Admission, AgentError, Fences, Gateway, SessionEvent};
 
 const ROLE_KIND: i32 = 0x0101;
 const ROLE_TEXT: i32 = 0x0102;
@@ -523,7 +523,10 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
     let (sid, request) = project_session(&mut gateway, link, thread)?;
     let snapshot = gateway.resume(&sid)?;
     let info = gateway.call("session.info", json!({"session_id": sid}))?;
-    let mut revision = snapshot["revision"].as_i64().unwrap_or(0);
+    // Controls, answers and edits name the execution and revision this
+    // conversation last saw from the owner, never a fresh read.
+    let mut fences = Fences::new(format!("studio-{}", studio_project::RequestId::generate()));
+    fences.snapshot(&sid, &snapshot);
     let rows = snapshot_rows(&snapshot);
     let mut pending = prompt_of(&snapshot, "approval");
     let mut asked = prompt_of(&snapshot, "clarify");
@@ -582,48 +585,50 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
                 }
                 Command::Respond { choice } => {
                     if let Some(prompt) = pending.take() {
-                        gateway.respond_approval(&sid, &prompt, &choice)?;
-                        let message = if choice == "deny" {
-                            "You denied the action."
-                        } else {
-                            "You allowed the action once."
+                        let answered = fences
+                            .answer(&sid, prompt_id(&prompt), "choice", json!(choice))
+                            .and_then(|params| gateway.call("approval.respond", params));
+                        let message = match answered {
+                            Ok(_) if choice == "deny" => "You denied the action.".to_owned(),
+                            Ok(_) => "You allowed the action once.".to_owned(),
+                            Err(err) => format!("Not answered: {}", refusal(&err)),
                         };
-                        post(thread, move |conv| conv.notice(message.into()));
+                        post(thread, move |conv| conv.notice(message));
                     }
                 }
                 Command::Answer { text } => {
                     if let Some(prompt) = asked.take() {
-                        gateway.call(
-                            "clarify.respond",
-                            json!({
-                                "session_id": sid,
-                                "prompt_id": prompt["prompt_id"],
-                                "execution_generation": prompt["execution_generation"],
-                                "answer": text,
-                            }),
-                        )?;
+                        let answered = fences
+                            .answer(&sid, prompt_id(&prompt), "answer", json!(text))
+                            .and_then(|params| gateway.call("clarify.respond", params));
+                        if let Err(err) = answered {
+                            let message = format!("Not answered: {}", refusal(&err));
+                            post(thread, move |conv| conv.notice(message));
+                        }
                     }
                 }
                 Command::Stop => {
-                    if let Err(err) = gateway.interrupt(&sid) {
-                        let message = format!("Not stopped: {err}");
+                    let stopped = fences
+                        .interrupt(&sid)
+                        .and_then(|params| gateway.call("session.interrupt", params));
+                    if let Err(err) = stopped {
+                        let message = format!("Not stopped: {}", refusal(&err));
                         post(thread, move |conv| conv.notice(message));
                     }
                 }
                 Command::Rename { title } => {
-                    let renamed = gateway.call(
-                        "session.mutate",
-                        json!({
-                            "session_id": sid,
-                            "request_id": format!("studio-{}", studio_project::RequestId::generate()),
-                            "expected_revision": revision,
-                            "operation": "rename",
-                            "payload": {"title": title},
-                        }),
-                    );
+                    let renamed = fences
+                        .mutation(&sid, "rename", json!({"title": title}), false)
+                        .and_then(|params| {
+                            let reply = gateway.call("session.mutate", params.clone());
+                            match &reply {
+                                Ok(receipt) => fences.applied(&params, receipt),
+                                Err(err) => fences.refused(&params, err),
+                            }
+                            reply
+                        });
                     match renamed {
-                        Ok(reply) => {
-                            revision = reply["revision"].as_i64().unwrap_or(revision + 1);
+                        Ok(_) => {
                             remember_title(link, &profile, &request, &title);
                             post(thread, move |conv| {
                                 conv.set_title(QString::from(title.as_str()))
@@ -634,7 +639,7 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
                                 AgentError::Rpc { code: -32601, .. } => {
                                     "This Hermes backend cannot rename sessions.".to_owned()
                                 }
-                                _ => format!("Not renamed: {err}"),
+                                _ => format!("Not renamed: {}", refusal(&err)),
                             };
                             post(thread, move |conv| conv.notice(message));
                         }
@@ -652,10 +657,13 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
         if event.session_id != sid && !event.session_id.is_empty() {
             continue;
         }
+        if fences.admit(&event) == Admission::Drop {
+            continue;
+        }
         match event.kind.as_str() {
             "approval.request" | "clarify.request" | "approval.settled" | "clarify.settled" => {
                 let snapshot = gateway.resume(&sid)?;
-                revision = snapshot["revision"].as_i64().unwrap_or(revision);
+                fences.snapshot(&sid, &snapshot);
                 pending = prompt_of(&snapshot, "approval");
                 asked = prompt_of(&snapshot, "clarify");
                 let text = pending.as_ref().map(approval_text).unwrap_or_default();
@@ -677,6 +685,23 @@ fn prompt_of(snapshot: &Value, kind: &str) -> Option<Value> {
         .as_array()
         .and_then(|p| p.iter().find(|p| p["kind"] == kind))
         .cloned()
+}
+
+fn prompt_id(prompt: &Value) -> &str {
+    prompt["prompt_id"].as_str().unwrap_or_default()
+}
+
+/// The owner's typed refusals in the user's words; anything else as is.
+fn refusal(err: &AgentError) -> String {
+    match err {
+        AgentError::Rpc { data, .. } => match data["reason"].as_str() {
+            Some("stale_generation") => "that turn already ended".to_owned(),
+            Some("revision_conflict") => "the session changed meanwhile; try again".to_owned(),
+            _ => err.to_string(),
+        },
+        AgentError::Protocol(message) => message.clone(),
+        _ => err.to_string(),
+    }
 }
 
 fn question_json(prompt: &Value) -> String {

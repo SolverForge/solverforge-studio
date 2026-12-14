@@ -20,6 +20,8 @@ pub enum AgentError {
         method: String,
         code: i64,
         message: String,
+        /// The owner's typed refusal (`reason`, current fences), or null.
+        data: serde_json::Value,
     },
     #[error("timed out waiting for {0}")]
     Timeout(String),

@@ -9,12 +9,17 @@ use std::time::Duration;
 const CALL: Duration = Duration::from_secs(30);
 const CLIENT_NAME: &str = "solverforge-studio";
 
-/// One canonical session event (`method: "event"`).
-#[derive(Debug, Clone, PartialEq)]
+/// One canonical session event (`method: "event"`). The owner spreads the
+/// claimed execution's stamp beside `type`/`payload`, never inside it.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SessionEvent {
     pub kind: String,
     pub session_id: String,
     pub seq: Option<i64>,
+    /// `authority_epoch`: an opaque owner identity, never ordered.
+    pub epoch: Value,
+    pub generation: Option<i64>,
+    pub admission_id: Option<String>,
     pub payload: Value,
 }
 
@@ -24,6 +29,12 @@ impl SessionEvent {
             kind: params["type"].as_str().unwrap_or_default().to_owned(),
             session_id: params["session_id"].as_str().unwrap_or_default().to_owned(),
             seq: params["seq"].as_i64(),
+            epoch: params
+                .get("authority_epoch")
+                .cloned()
+                .unwrap_or(Value::Null),
+            generation: params["execution_generation"].as_i64(),
+            admission_id: params["admission_id"].as_str().map(str::to_owned),
             payload: params.get("payload").cloned().unwrap_or(Value::Null),
         }
     }
@@ -124,40 +135,8 @@ impl Gateway {
         )
     }
 
-    /// Answer a pending approval (`once`, `session`, `always` or `deny`).
-    pub fn respond_approval(
-        &mut self,
-        session_id: &str,
-        prompt: &Value,
-        choice: &str,
-    ) -> Result<Value, AgentError> {
-        self.connection.call(
-            "approval.respond",
-            json!({
-                "session_id": session_id,
-                "prompt_id": prompt["prompt_id"],
-                "execution_generation": prompt["execution_generation"],
-                "choice": choice,
-            }),
-            CALL,
-        )
-    }
-
-    /// Stop the running turn. The owner names it by execution generation,
-    /// read fresh, so a stop never lands on a later turn.
-    pub fn interrupt(&mut self, session_id: &str) -> Result<Value, AgentError> {
-        let snapshot = self.resume(session_id)?;
-        self.connection.call(
-            "session.interrupt",
-            json!({
-                "session_id": session_id,
-                "execution_generation": snapshot["execution_generation"],
-            }),
-            CALL,
-        )
-    }
-
-    /// Any other read or call the owner advertises.
+    /// Any other read or call the owner advertises. Controls, answers and
+    /// edits take their params from [`crate::Fences`].
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value, AgentError> {
         self.connection.call(method, params, CALL)
     }

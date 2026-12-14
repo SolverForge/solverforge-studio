@@ -130,16 +130,26 @@ fn denied_action_has_no_effect() {
     );
     g.submit(&sid, "deny-1", &ask).expect("submit");
     let deadline = Instant::now() + Duration::from_secs(120);
+    let mut fences = studio_agent::Fences::new(unique.clone());
     let prompt: Value = loop {
         assert!(Instant::now() < deadline, "no approval prompt");
         let snap = g.resume(&sid).expect("poll");
+        fences.snapshot(&sid, &snap);
         if let Some(p) = snap["prompts"].as_array().and_then(|p| p.first()) {
             break p.clone();
         }
         std::thread::sleep(Duration::from_millis(300));
     };
     assert_eq!(prompt["kind"], "approval");
-    g.respond_approval(&sid, &prompt, "deny").expect("deny");
+    let params = fences
+        .answer(
+            &sid,
+            prompt["prompt_id"].as_str().unwrap(),
+            "choice",
+            "deny".into(),
+        )
+        .expect("prompt of the current execution");
+    g.call("approval.respond", params).expect("deny");
     let deadline = Instant::now() + Duration::from_secs(120);
     while Instant::now() < deadline {
         if let Some(event) = g.next_event(Duration::from_millis(500)).expect("event")

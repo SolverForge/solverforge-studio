@@ -5,10 +5,12 @@ pub mod attach;
 pub mod connection;
 pub mod error;
 pub mod gateway;
+pub mod protocol;
 pub mod secret;
 
 pub use attach::{Attach, Endpoint};
 pub use connection::{Connection, Frame};
 pub use error::AgentError;
 pub use gateway::{Gateway, SessionEvent};
+pub use protocol::{Admission, Fences};
 pub use secret::Ticket;
