@@ -17,6 +17,7 @@ ApplicationWindow {
     readonly property var waitingChats: chats.filter(c => c.pendingApproval || c.question)
     readonly property var workingChats: chats.filter(c => c.busy)
     property string chatMode: "hidden"
+    property var pendingFiles: []
     readonly property string chatTitle: activeChat.title || sessions.find(s => s.request_id === (activeChat.bindingId || activeChat.request))?.title || qsTr("Untitled conversation")
     readonly property string chatStatus: activeChat.pendingApproval || activeChat.question ? qsTr("Needs input")
         : activeChat.busy ? qsTr("Working") : activeChat.backendState !== "ready" ? (activeChat.backendState || qsTr("Offline"))
@@ -146,12 +147,16 @@ ApplicationWindow {
             composer.forceActiveFocus()
             return
         }
-        if (composer.text.trim() === "")
+        if (composer.text.trim() === "" && root.pendingFiles.length === 0)
             return
         if (action === "answer")
             root.activeChat.answer(composer.text.trim())
-        else
-            root.activeChat.send(composer.text)
+        else {
+            root.activeChat.sendWithAttachments(
+                composer.text,
+                JSON.stringify(root.pendingFiles.map(u => u.toString().replace(/^file:\/\//, ""))))
+            root.pendingFiles = []
+        }
         composer.forceActiveFocus()
         composer.clear()
         transcript.following = true
@@ -314,6 +319,17 @@ ApplicationWindow {
         id: location
         title: qsTr("Create project inside…")
         onAccepted: naming.base = selectedFolder
+    }
+    FileDialog {
+        id: filePicker
+        title: qsTr("Attach files")
+        nameFilters: ["Images and documents (*.png *.jpg *.jpeg *.gif *.webp *.svg *.pdf *.txt *.log)"]
+        onAccepted: {
+            const chosen = selectedFiles.map(u => u.toString().replace(/^file:\/\//, ""))
+            for (const path of chosen)
+                if (!root.pendingFiles.includes(path))
+                    root.pendingFiles = root.pendingFiles.concat(path)
+        }
     }
     Popup {
         id: naming
@@ -1205,6 +1221,7 @@ ApplicationWindow {
                                 required property bool streaming
                                 required property string toolId
                                 required property string status
+                                required property string files
                                 // Runs the reply names as ::solverforge-studio{run="…"}
                                 // directives (or the form earlier conversations used):
                                 // drawn as cards once the reply is complete, untrusted
@@ -1279,7 +1296,10 @@ ApplicationWindow {
                                         color: Theme.faint
                                         font.pixelSize: Theme.sizeMeta
                                         font.weight: Font.Medium
-                                        text: entry.kind === "user" ? qsTr("You")
+                                        text: entry.kind === "user"
+                                              ? (entry.files !== ""
+                                                 ? qsTr("You · attached %1").arg(entry.files.split("\u001F").join(", "))
+                                                 : qsTr("You"))
                                               : entry.kind === "reasoning" ? qsTr("Thinking")
                                               : entry.kind === "notice" ? "" : qsTr("Hermes")
                                         visible: text !== ""
@@ -1404,7 +1424,9 @@ ApplicationWindow {
                     // The agent's open question: pick a choice or answer in words.
                     Rectangle {
                         id: questionCard
+                        property var pickedChoices: []
                         readonly property var asked: root.activeChat.question ? JSON.parse(root.activeChat.question) : null
+                        onAskedChanged: pickedChoices = []
                         Layout.alignment: Qt.AlignHCenter
                         Layout.bottomMargin: Theme.space(2)
                         Layout.fillWidth: true
@@ -1437,11 +1459,43 @@ ApplicationWindow {
                                 Repeater {
                                     model: questionCard.asked?.choices ?? []
                                     delegate: StudioButton {
+                                        id: choiceButton
                                         required property string modelData
-                                        kind: "secondary"
+                                        readonly property bool picked:
+                                            questionCard.asked?.multi === true
+                                            && (questionCard.pickedChoices ?? []).includes(modelData)
+                                        checkable: questionCard.asked?.multi === true
+                                        checked: picked
+                                        kind: checked ? "primary" : "secondary"
                                         text: modelData
-                                        onClicked: root.activeChat.answer(modelData)
+                                        onToggled: {
+                                            if (questionCard.asked?.multi !== true)
+                                                return
+                                            const picked = (questionCard.pickedChoices ?? [])
+                                                .filter(c => c !== modelData)
+                                            questionCard.pickedChoices =
+                                                checked ? picked.concat(modelData) : picked
+                                        }
+                                        onClicked: {
+                                            if (questionCard.asked?.multi !== true)
+                                                root.activeChat.answer(modelData)
+                                        }
                                     }
+                                }
+                            }
+                            RowLayout {
+                                visible: questionCard.asked?.multi === true
+                                Layout.fillWidth: true
+                                Caption {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Pick any, then send.")
+                                }
+                                StudioButton {
+                                    kind: "primary"
+                                    text: qsTr("Send")
+                                    enabled: (questionCard.pickedChoices ?? []).length > 0
+                                    onClicked: root.activeChat.answer(
+                                        questionCard.pickedChoices.join(", "))
                                 }
                             }
                             Caption { text: qsTr("Or type an answer below and press Enter.") }
@@ -1557,6 +1611,40 @@ ApplicationWindow {
                         Accessible.name: qsTr("Queued messages")
                     }
 
+                    // Files chosen for the next send, as removable chips.
+                    Flow {
+                        visible: root.pendingFiles.length > 0
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.fillWidth: true
+                        Layout.leftMargin: chatSurface.floating ? 12 : Theme.space(6)
+                        Layout.maximumWidth: 960
+                        Layout.rightMargin: chatSurface.floating ? 12 : Theme.space(6)
+                        spacing: Theme.space(1)
+                        Repeater {
+                            model: root.pendingFiles
+                            delegate: Rectangle {
+                                id: chip
+                                required property string modelData
+                                readonly property string name: modelData.split("/").pop()
+                                height: chipRow.implicitHeight + Theme.space(2)
+                                width: chipRow.implicitWidth + Theme.space(4)
+                                color: Theme.raised
+                                radius: Theme.radius
+                                RowLayout {
+                                    id: chipRow
+                                    anchors.centerIn: parent
+                                    spacing: Theme.space(1)
+                                    Meta { text: chip.name; color: Theme.text }
+                                    Meta { text: "×"; color: Theme.faint }
+                                }
+                                TapHandler {
+                                    onTapped: root.pendingFiles =
+                                        root.pendingFiles.filter(f => f !== chip.modelData)
+                                }
+                            }
+                        }
+                    }
+
                     // Anchored multiline composer.
                     Rectangle {
                         Layout.bottomMargin: chatSurface.floating ? 12 : Theme.space(4)
@@ -1611,9 +1699,34 @@ ApplicationWindow {
                                 }
                         }
 
-                        Text {
+                        AbstractButton {
+                            id: attach
+
+                            anchors.bottom: parent.bottom
                             anchors.left: parent.left
-                            anchors.leftMargin: Theme.space(4)
+                            anchors.margins: Theme.space(2)
+                            height: 34
+                            hoverEnabled: true
+                            width: 34
+                            Accessible.name: text
+                            ToolTip.visible: hovered
+                            ToolTip.text: text
+                            text: qsTr("Attach files")
+                            background: Rectangle { radius: Theme.radius; color: attach.hovered ? Theme.hover : "transparent" }
+                            contentItem: Item {
+                                IconImage {
+                                    anchors.centerIn: parent
+                                    source: "../assets/icons/paperclip.svg"
+                                    sourceSize: Qt.size(19, 19)
+                                    color: Theme.muted
+                                }
+                            }
+                            onClicked: filePicker.open()
+                        }
+
+                        Text {
+                            anchors.left: attach.right
+                            anchors.leftMargin: Theme.space(2)
                             anchors.verticalCenter: send.verticalCenter
                             font.pixelSize: Theme.sizeMeta
                             color: Theme.muted

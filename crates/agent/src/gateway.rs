@@ -127,17 +127,25 @@ impl Gateway {
 
     /// Durable admission of one prompt. The same `submission_id` is the same
     /// request: a retry after a lost reply cannot queue a second turn.
+    /// Attachments are local file paths the owner reads directly.
     pub fn submit(
         &mut self,
         session_id: &str,
         submission_id: &str,
         text: &str,
+        attachments: &[(String, String)],
     ) -> Result<Value, AgentError> {
-        self.connection.call(
-            "prompt.submit",
-            json!({"session_id": session_id, "submission_id": submission_id, "text": text}),
-            CALL,
-        )
+        let mut params =
+            json!({"session_id": session_id, "submission_id": submission_id, "text": text});
+        if !attachments.is_empty() {
+            params["attachments"] = json!(
+                attachments
+                    .iter()
+                    .map(|(path, mime)| json!({"path": path, "mime": mime}))
+                    .collect::<Vec<_>>()
+            );
+        }
+        self.connection.call("prompt.submit", params, CALL)
     }
 
     /// Any other read or call the owner advertises. Controls, answers and

@@ -62,6 +62,7 @@ fn main() {
         "assets/icons/activity.svg",
         "assets/icons/search.svg",
         "assets/icons/arrow-up.svg",
+        "assets/icons/paperclip.svg",
         "assets/icons/square.svg",
         "assets/icons/maximize-2.svg",
         "assets/icons/minus.svg",

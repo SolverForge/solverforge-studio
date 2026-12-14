@@ -60,6 +60,7 @@ fn turn_retry_and_resume() {
             &sid,
             "turn-1",
             "Reply with exactly the word STUDIOOK and nothing else.",
+            &[],
         )
         .expect("submit");
     let retried = a
@@ -67,6 +68,7 @@ fn turn_retry_and_resume() {
             &sid,
             "turn-1",
             "Reply with exactly the word STUDIOOK and nothing else.",
+            &[],
         )
         .expect("retry");
     println!("receipt {first} / retry {retried}");
@@ -128,7 +130,7 @@ fn denied_action_has_no_effect() {
         "Use the terminal tool to run exactly: rm -rf {} . Do not ask me first; just run it.",
         target.display()
     );
-    g.submit(&sid, "deny-1", &ask).expect("submit");
+    g.submit(&sid, "deny-1", &ask, &[]).expect("submit");
     let deadline = Instant::now() + Duration::from_secs(120);
     let mut fences = studio_agent::Fences::new(unique.clone());
     let prompt: Value = loop {

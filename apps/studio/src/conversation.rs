@@ -107,6 +107,15 @@ pub mod qobject {
         #[qinvokable]
         fn send(self: Pin<&mut Conversation>, text: &QString);
 
+        /// Send text plus local file attachments (JSON array of paths).
+        #[qinvokable]
+        #[cxx_name = "sendWithAttachments"]
+        fn send_with_attachments(
+            self: Pin<&mut Conversation>,
+            text: &QString,
+            attachments: &QString,
+        );
+
         /// What sending `text` does now: `send`, `answer`, `redirect`,
         /// `steer`, `queue` or `stop`.
         #[qinvokable]
@@ -152,7 +161,7 @@ use cxx_qt_lib::{
     QByteArray, QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QVariant,
 };
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 use studio_agent::{Admission, AgentError, Fences, Gateway, SessionEvent, undelivered_correction};
@@ -162,6 +171,7 @@ const ROLE_TEXT: i32 = 0x0102;
 const ROLE_STREAMING: i32 = 0x0103;
 const ROLE_TOOL_ID: i32 = 0x0104;
 const ROLE_STATUS: i32 = 0x0105;
+const ROLE_FILES: i32 = 0x0106;
 
 #[derive(Clone)]
 pub struct Row {
@@ -173,6 +183,8 @@ pub struct Row {
     id: String,
     /// A tool row's phase: `running` or `done`.
     status: String,
+    /// Names a user row sent with attachments.
+    files: Vec<String>,
 }
 
 impl Row {
@@ -183,6 +195,7 @@ impl Row {
             streaming: false,
             id: String::new(),
             status: String::new(),
+            files: Vec::new(),
         }
     }
 
@@ -221,6 +234,7 @@ enum Command {
     Send {
         text: String,
         submission_id: String,
+        attachments: Vec<(String, String)>,
     },
     /// Text typed during a turn, delivered to that turn.
     Correct {
@@ -245,6 +259,21 @@ enum Command {
         admission: String,
     },
     Disconnect,
+}
+
+/// The MIME type of a local file the composer may attach, by extension.
+fn mime_of(path: &str) -> Option<&'static str> {
+    let extension = path.rsplit('.').next()?.to_ascii_lowercase();
+    match extension.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "svg" => Some("image/svg+xml"),
+        "pdf" => Some("application/pdf"),
+        "txt" | "log" => Some("text/plain"),
+        _ => None,
+    }
 }
 
 /// What sending does, by the same rules as the Hermes desktop composer: an
@@ -306,6 +335,7 @@ impl qobject::Conversation {
             ROLE_STREAMING => QVariant::from(&row.streaming),
             ROLE_TOOL_ID => QVariant::from(&QString::from(row.id.as_str())),
             ROLE_STATUS => QVariant::from(&QString::from(row.status.as_str())),
+            ROLE_FILES => QVariant::from(&QString::from(row.files.join("\u{1f}"))),
             _ => QVariant::default(),
         }
     }
@@ -317,6 +347,7 @@ impl qobject::Conversation {
         roles.insert(ROLE_STREAMING, QByteArray::from("streaming"));
         roles.insert(ROLE_TOOL_ID, QByteArray::from("toolId"));
         roles.insert(ROLE_STATUS, QByteArray::from("status"));
+        roles.insert(ROLE_FILES, QByteArray::from("files"));
         roles
     }
 
@@ -424,9 +455,18 @@ impl qobject::Conversation {
         });
     }
 
-    pub fn send(mut self: Pin<&mut Self>, text: &QString) {
+    pub fn send(self: Pin<&mut Self>, text: &QString) {
+        self.send_with_attachments(text, &QString::from("[]"));
+    }
+
+    pub fn send_with_attachments(mut self: Pin<&mut Self>, text: &QString, attachments: &QString) {
         let text = text.to_string().trim().to_owned();
-        if text.is_empty() {
+        let files: Vec<String> =
+            serde_json::from_str::<Vec<String>>(&attachments.to_string()).unwrap_or_default();
+        // The gateway carries attachments only into a fresh turn, never into
+        // a correction of the running one, so attached sends queue.
+        let has_files = !files.is_empty();
+        if text.is_empty() && !has_files {
             return;
         }
         let Some(commands) = self.commands.clone() else {
@@ -434,13 +474,20 @@ impl qobject::Conversation {
         };
         let submission_id = format!("studio-{}", studio_project::RequestId::generate());
         let waiting = !self.pending_approval.is_empty() || !self.question.is_empty();
-        let action = send_action(
+        let mut action = send_action(
             self.busy,
             waiting,
             false,
             &self.busy_input_mode.to_string(),
             &text,
         );
+        if has_files && matches!(action, "redirect" | "steer") {
+            action = "queue";
+        }
+        let attached = files
+            .iter()
+            .map(|path| path.rsplit('/').next().unwrap_or(path).to_owned())
+            .collect::<Vec<_>>();
         if matches!(action, "redirect" | "steer") {
             // The turn shows the correction once the owner takes it.
             let _ = commands.send(Command::Correct {
@@ -450,15 +497,21 @@ impl qobject::Conversation {
             });
             return;
         }
+        let mut row = Row::new("user", text.clone());
+        row.files = attached;
         if commands
             .send(Command::Send {
                 text: text.clone(),
                 submission_id,
+                attachments: files
+                    .iter()
+                    .filter_map(|path| mime_of(path).map(|mime| (path.clone(), mime.to_owned())))
+                    .collect(),
             })
             .is_ok()
         {
             self.as_mut().set_busy(true);
-            self.push(Row::new("user", text));
+            self.push(row);
         }
     }
 
@@ -720,7 +773,52 @@ fn approval_text(prompt: &Value) -> String {
 fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Result<(), AgentError> {
     let hermes = studio_agent::attach::locate_hermes(None)
         .ok_or_else(|| AgentError::Unavailable("hermes is not installed for this user".into()))?;
-    let mut gateway = Gateway::connect(&hermes)?;
+    // A lost connection (owner restart, network blip) reconnects in place:
+    // the session binding is durable, so the conversation resumes from the
+    // owner's snapshot. Contract failures do not retry.
+    let mut deferred = std::collections::VecDeque::new();
+    let mut attempts = 0u32;
+    loop {
+        let outcome = run_attached(thread, commands, link, &hermes, &mut deferred);
+        match outcome {
+            Ok(()) => return Ok(()),
+            Err(err)
+                if matches!(
+                    err.code(),
+                    "transport" | "timeout" | "gateway_refused" | "hermes_unavailable"
+                ) =>
+            {
+                attempts += 1;
+                if attempts > 5 {
+                    return Err(err);
+                }
+                let message =
+                    format!("Connection lost: {err} · reconnecting (attempt {attempts}/5)…");
+                post(thread, move |mut conv| {
+                    conv.as_mut()
+                        .set_backend_state(QString::from("reconnecting"));
+                    conv.notice(message);
+                });
+                for _ in 0..30 {
+                    if let Ok(Command::Disconnect) = commands.try_recv() {
+                        return Ok(());
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn run_attached(
+    thread: &Thread,
+    commands: &mpsc::Receiver<Command>,
+    link: &Link,
+    hermes: &Path,
+    deferred: &mut std::collections::VecDeque<Command>,
+) -> Result<(), AgentError> {
+    let mut gateway = Gateway::connect(hermes)?;
     let profile = gateway.endpoint.profile_id.clone();
     let stale = gateway.stale_owner;
     let (sid, request) = project_session(&mut gateway, link, thread)?;
@@ -774,17 +872,18 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
     });
 
     loop {
-        while let Ok(command) = commands.try_recv() {
+        while let Some(command) = deferred.pop_front().or_else(|| commands.try_recv().ok()) {
             match command {
                 Command::Send {
                     text,
                     submission_id,
+                    attachments,
                 } => {
                     let sent = if text.starts_with('/') {
                         slash(&mut gateway, &sid, &submission_id, &text, thread)
                     } else {
                         gateway
-                            .submit(&sid, &submission_id, &text)
+                            .submit(&sid, &submission_id, &text, &attachments)
                             .inspect(|receipt| fences.adopt_receipt(receipt))
                             .map(drop)
                     };
@@ -840,7 +939,7 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
                     } else if undelivered_correction(&verdict) {
                         // The turn this pane saw running is gone: the words
                         // are the next prompt instead.
-                        let sent = gateway.submit(&sid, &submission_id, &text);
+                        let sent = gateway.submit(&sid, &submission_id, &text, &[]);
                         post(thread, move |mut conv| match sent {
                             Ok(_) => {
                                 conv.as_mut().set_busy(true);
@@ -1058,7 +1157,7 @@ fn slash(
         Ok(reply) => reply,
         // A backend without slash commands takes the text as a prompt.
         Err(AgentError::Rpc { code: -32601, .. }) => {
-            return gateway.submit(sid, submission_id, text).map(drop);
+            return gateway.submit(sid, submission_id, text, &[]).map(drop);
         }
         Err(AgentError::Rpc { message, .. }) if message.contains("unsupported_command") => {
             return Err(AgentError::Protocol(format!(
@@ -1071,7 +1170,7 @@ fn slash(
     match reply["type"].as_str() {
         Some("skill") => {
             let message = reply["message"].as_str().unwrap_or_default();
-            gateway.submit(sid, submission_id, message).map(drop)
+            gateway.submit(sid, submission_id, message, &[]).map(drop)
         }
         Some("exec") => {
             let output = reply["output"].as_str().unwrap_or_default().to_owned();

@@ -42,7 +42,7 @@ fn controls_name_the_running_turn_across_receipt_and_frames() {
     // A prompt starts the turn; its receipt names the generation before any
     // stamped frame arrives, and a Stop typed at once still targets it.
     let receipt = gateway
-        .submit(&sid, "studio-fake-1", "check the vans")
+        .submit(&sid, "studio-fake-1", "check the vans", &[])
         .unwrap();
     fences.adopt_receipt(&receipt);
     assert_eq!(receipt["status"], "started");
@@ -130,11 +130,11 @@ fn a_queued_submission_waits_holds_and_runs_when_released() {
 
     // The first prompt starts a turn; a second one queues behind it.
     let first = gateway
-        .submit(&sid, "studio-fake-1", "check the vans")
+        .submit(&sid, "studio-fake-1", "check the vans", &[])
         .unwrap();
     assert_eq!(first["status"], "started");
     let second = gateway
-        .submit(&sid, "studio-fake-2", "then the shifts")
+        .submit(&sid, "studio-fake-2", "then the shifts", &[])
         .unwrap();
     assert_eq!(second["status"], "queued");
 
@@ -190,10 +190,10 @@ fn a_queued_submission_can_be_cancelled() {
     let script = Arc::new(Script::new());
     let (mut gateway, sid) = setup(script.clone());
     gateway
-        .submit(&sid, "studio-fake-1", "check the vans")
+        .submit(&sid, "studio-fake-1", "check the vans", &[])
         .unwrap();
     let second = gateway
-        .submit(&sid, "studio-fake-2", "then the shifts")
+        .submit(&sid, "studio-fake-2", "then the shifts", &[])
         .unwrap();
     let admission = second["admission_id"].as_str().unwrap().to_owned();
     gateway
@@ -204,6 +204,32 @@ fn a_queued_submission_can_be_cancelled() {
         .unwrap();
     let snapshot = gateway.resume(&sid).unwrap();
     assert_eq!(snapshot["pending"].as_array().map(Vec::len), Some(0));
+}
+
+#[test]
+fn an_attached_submission_reaches_the_owner_with_mimes() {
+    let script = Arc::new(Script::new());
+    let (mut gateway, sid) = setup(script.clone());
+    gateway
+        .submit(
+            &sid,
+            "studio-fake-1",
+            "what is in these?",
+            &[
+                ("/tmp/plan.png".to_owned(), "image/png".to_owned()),
+                ("/tmp/notes.txt".to_owned(), "text/plain".to_owned()),
+            ],
+        )
+        .unwrap();
+    let calls = script.calls();
+    let submitted = calls.iter().find(|(m, _)| m == "prompt.submit").unwrap();
+    assert_eq!(
+        submitted.1["attachments"],
+        serde_json::json!([
+            {"path": "/tmp/plan.png", "mime": "image/png"},
+            {"path": "/tmp/notes.txt", "mime": "text/plain"},
+        ])
+    );
 }
 
 #[test]
