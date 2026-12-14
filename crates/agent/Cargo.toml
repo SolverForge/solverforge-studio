@@ -9,4 +9,3 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tungstenite = "0.30"
-studio-project = { path = "../project" }
