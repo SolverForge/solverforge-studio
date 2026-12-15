@@ -172,7 +172,7 @@ impl Service {
             return Err(stale());
         }
         let manifest = self.record(&digest)?;
-        if cmd.op == "formulation.review" {
+        if cmd.op.starts_with("formulation.") {
             let name = cmd.args["file"].as_str().ok_or_else(invalid)?;
             let extension = match name
                 .rsplit_once('.')
@@ -192,7 +192,50 @@ impl Service {
                 .as_str()
                 .ok_or_else(|| ServiceError::new("missing_source", "File not in this revision"))?;
             let source = self.verified_bytes(key)?;
-            let mut result = self.compute_dossier(&source, extension, Some(&cmd.args))?;
+            let saved = || -> Result<Vec<Value>> {
+                let mut query = self.conn.prepare(
+                    "SELECT c.artifact,c.severity,c.revision FROM formulation_checks c
+                     JOIN revisions r ON r.id=c.revision WHERE r.project_id=?1 AND c.source=?2
+                     AND c.file=?3 AND c.saved_at IS NOT NULL ORDER BY CAST(c.saved_at AS REAL) DESC,c.rowid DESC")?;
+                let rows = query.query_map(params![project,key,name], |row| {
+                    Ok(json!({"artifact":row.get::<_,String>(0)?,"severity":row.get::<_,String>(1)?,"revision":row.get::<_,String>(2)?}))
+                })?;
+                Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            };
+            let mut previous = None;
+            let mut request;
+            let args = if cmd.op == "formulation.review" {
+                &cmd.args
+            } else {
+                let artifact = cmd.args["artifact"].as_str().ok_or_else(invalid)?;
+                let capture = cmd.op == "formulation.capture";
+                let allowed: bool = self.conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM formulation_checks c JOIN revisions r ON r.id=c.revision
+                     WHERE r.project_id=?1 AND c.source=?2 AND c.file=?3 AND c.artifact=?4
+                     AND ((?5 AND c.revision=?6) OR (NOT ?5 AND c.saved_at IS NOT NULL)))",
+                    params![project,key,name,artifact,capture,rev], |r|r.get(0))?;
+                if !allowed {
+                    return Err(ServiceError::new(
+                        "unknown_check",
+                        "No matching discrepancy for this snapshot",
+                    ));
+                }
+                let record = self.record(artifact)?;
+                if capture {
+                    self.conn.execute("UPDATE formulation_checks SET saved_at=COALESCE(saved_at,?1) WHERE artifact=?2",params![now(),artifact])?;
+                    return Ok(
+                        json!({"ok":true,"file":name,"captured":artifact,"regressions":saved()?}),
+                    );
+                }
+                let report = &record["report"];
+                request = json!({"mode":"check","values":report["values"]});
+                if !report["claimed"].is_null() {
+                    request["claimed"] = json!(report["claimed"]);
+                }
+                previous = Some((artifact, record));
+                &request
+            };
+            let mut result = self.compute_dossier(&source, extension, Some(args))?;
             if result["digest"] != key {
                 return Err(ServiceError::new(
                     "invalid_artifact",
@@ -207,7 +250,22 @@ impl Service {
             }
             result["revision"] = json!(rev);
             result["file"] = json!(name);
-            result["artifact"] = json!(self.save_record(&result)?);
+            result["studio_version"] = json!(env!("CARGO_PKG_VERSION"));
+            if let Some((artifact, original)) = previous {
+                let reproduced = [
+                    "status", "check", "reduced", "columns", "rows", "hessian", "offset", "sense",
+                ]
+                .iter()
+                .all(|&field| result["report"][field] == original["report"][field]);
+                result["replay"] = json!({"artifact":artifact,"reproduced":reproduced});
+            }
+            let artifact = self.save_record(&result)?;
+            if result["report"]["reduced"].is_object() && result.get("replay").is_none() {
+                self.conn.execute("INSERT OR IGNORE INTO formulation_checks(artifact,revision,file,source,severity) VALUES (?1,?2,?3,?4,?5)",
+                    params![artifact,rev,name,key,result["report"]["status"].as_str().ok_or_else(invalid)?])?;
+            }
+            result["artifact"] = json!(artifact);
+            result["regressions"] = json!(saved()?);
             result["ok"] = json!(true);
             return Ok(result);
         }

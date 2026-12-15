@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 14;
+pub const SCHEMA_VERSION: u32 = 15;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -257,6 +257,14 @@ pub fn migrations() -> &'static [&'static str] {
         // v14: freeze the common evaluation at experiment admission.
         "ALTER TABLE wb_runs ADD COLUMN judge_config TEXT;
          ALTER TABLE wb_runs ADD COLUMN judge_error TEXT;",
+        // v15: only worker-produced discrepancies can become regressions.
+        "CREATE TABLE formulation_checks (
+            artifact TEXT PRIMARY KEY REFERENCES artifacts(sha256),
+            revision TEXT NOT NULL REFERENCES revisions(id),
+            file TEXT NOT NULL, source TEXT NOT NULL REFERENCES artifacts(sha256),
+            severity TEXT NOT NULL, saved_at TEXT
+         );
+         CREATE INDEX saved_checks ON formulation_checks(source,file,saved_at) WHERE saved_at IS NOT NULL;",
     ]
 }
 

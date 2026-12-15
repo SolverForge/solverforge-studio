@@ -228,6 +228,78 @@ fn unlocked_preview_recomputes_the_restricted_optimum_without_pins() {
 }
 
 #[test]
+fn saved_discrepancies_replay_after_reopen_without_accepting_unverified_reports() {
+    use serde_json::json;
+    let mut f = fixture("regression");
+    let original = f.call(
+        "wrong",
+        "formulation.review",
+        json!({"file":"load.lp","mode":"check","values":[0,1,1,0],"claimed":-6}),
+    );
+    assert_eq!(original["regressions"], json!([]), "{original}");
+    let args = json!({"file":"load.lp","artifact":original["artifact"]});
+    assert_eq!(
+        f.call("early", "formulation.replay", args.to_owned())["ok"],
+        false
+    );
+    assert_eq!(
+        f.call(
+            "forged",
+            "formulation.capture",
+            json!({"file":"load.lp","artifact":original["digest"]})
+        )["ok"],
+        false
+    );
+    let saved = f.call("save", "formulation.capture", args.to_owned());
+    assert_eq!(saved["captured"], original["artifact"], "{saved}");
+    assert_eq!(
+        f.call("again", "formulation.capture", args.to_owned()),
+        saved
+    );
+    f.service = Service::open(&f.dir).unwrap();
+    let open = f.call(
+        "open-again",
+        "formulation.review",
+        json!({"file":"load.lp","mode":"inspect"}),
+    );
+    assert_eq!(
+        open["regressions"],
+        json!([{"artifact":original["artifact"],"severity":"objective_mismatch","revision":f.revision}])
+    );
+    let replay = f.call("rerun", "formulation.replay", args.to_owned());
+    assert_eq!(replay["replay"]["reproduced"], true, "{replay}");
+    assert_ne!(replay["artifact"], original["artifact"]);
+    assert_eq!(replay["report"], original["report"]);
+    let other = f.service.dispatch(&cmd(
+        "other",
+        "project.open",
+        None,
+        json!({"path":f.dir.join("other"),"files":{"load.lp":String::from_utf8_lossy(LP)}}),
+    ));
+    let mut cross = cmd(
+        "cross",
+        "formulation.replay",
+        Some(ProjectId(other["project"]["id"].as_str().unwrap().into())),
+        args.to_owned(),
+    );
+    cross.expected_revision = Some(studio_project::RevisionId(
+        other["revision"]["id"].as_str().unwrap().into(),
+    ));
+    assert_eq!(f.service.dispatch(&cross)["code"], "unknown_check");
+    std::fs::write(
+        f.dir
+            .join("artifacts")
+            .join(original["artifact"].as_str().unwrap()),
+        b"{}",
+    )
+    .unwrap();
+    assert_eq!(
+        f.call("tampered", "formulation.replay", args)["code"],
+        "invalid_artifact"
+    );
+}
+
+#[test]
 fn check_assignment_never_repairs_missing_values_or_confuses_cost_with_feasibility() {
     use serde_json::json;
     let mut f = fixture("check-assignment");

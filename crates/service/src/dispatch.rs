@@ -290,7 +290,13 @@ impl Service {
             }
             op if op.starts_with("workbench.") => self.workbench(cmd),
             op if op.starts_with("settings.") => self.preferences_op(op, &cmd.args),
-            "formulation.review" | "dispatch.inspect" | "preview_move" | "apply" | "discard"
+            "formulation.review"
+            | "formulation.capture"
+            | "formulation.replay"
+            | "dispatch.inspect"
+            | "preview_move"
+            | "apply"
+            | "discard"
             | "dispatch.capture" => self.investigate(cmd),
             "revision.commit" => self.revision_commit(cmd),
             "artifact.put" => self.artifact_put(cmd),
