@@ -7,6 +7,7 @@ import ai.solverforge.studio
 Rectangle {
     id: view
     color: Theme.canvas
+    readonly property int inset: Theme.space(6)
     required property AppController app
     property var record: null
     property var pins: ({})
@@ -100,6 +101,9 @@ Rectangle {
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.top: parent.top
+    anchors.leftMargin: view.inset
+    anchors.rightMargin: view.inset
+    anchors.topMargin: Theme.space(3)
     spacing: 3
     RowLayout {
         spacing: 3
@@ -158,7 +162,10 @@ Rectangle {
     }
     ColumnLayout {
         anchors.fill: parent
-        anchors.topMargin: 38
+        anchors.leftMargin: view.inset
+        anchors.rightMargin: view.inset
+        anchors.topMargin: 34 + Theme.space(6)
+        anchors.bottomMargin: Theme.space(3)
         spacing: 3
     RowLayout {
         visible: !!view.failure
