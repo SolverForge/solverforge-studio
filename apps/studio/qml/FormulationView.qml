@@ -13,6 +13,8 @@ ColumnLayout {
     property string failure: ""
     readonly property var report: record?.report
     readonly property var columns: report?.columns ?? []
+    readonly property var saved: record?.regressions ?? []
+    readonly property bool captured: saved.some(r => r.artifact === record?.artifact)
     readonly property bool ready: !!report && report.supported && !app.inspecting
     spacing: Theme.space(3)
 
@@ -30,6 +32,10 @@ ColumnLayout {
             for (const key of Object.keys(pins)) args.pins[key] = Number(pins[key])
         }
         app.investigate("formulation.review", JSON.stringify(args))
+    }
+    function regression(action: string, artifact: string) {
+        failure = ""
+        app.investigate("formulation." + action, JSON.stringify({file: source.currentText, artifact: artifact}))
     }
     function initial() {
         if (visible && !record && !failure && !app.inspecting) run("inspect")
@@ -52,7 +58,19 @@ ColumnLayout {
             if (!view.app.review) return
             const result = JSON.parse(view.app.review)
             if (!result.ok) view.failure = result.error
-            else if (result.file === source.currentText) view.record = result
+            else if (result.file === source.currentText) {
+                if (result.captured) {
+                    if (result.captured === view.record?.artifact)
+                        view.record = Object.assign({}, view.record, {regressions: result.regressions})
+                } else {
+                    view.record = result
+                    if (result.replay) {
+                        view.pins = {}
+                        claim.clear()
+                        tab.currentIndex = 0
+                    }
+                }
+            }
         }
     }
     RowLayout {
@@ -130,6 +148,35 @@ ColumnLayout {
         Caption {
             Layout.fillWidth: true
             text: qsTr("Enter every variable to check without solving.")
+        }
+    }
+    RowLayout {
+        visible: !!view.report?.reduced || view.saved.length > 0
+        StudioButton {
+            visible: !!view.report?.reduced && !view.record?.replay
+            enabled: !view.app.inspecting && !view.captured
+            text: view.captured ? qsTr("Regression saved") : qsTr("Save regression")
+            onClicked: view.regression("capture", view.record.artifact)
+        }
+        ComboBox {
+            id: regressionPicker
+            visible: view.saved.length > 0
+            Layout.preferredWidth: 290
+            Accessible.name: qsTr("Saved regressions")
+            enabled: !view.app.inspecting
+            model: view.saved.map(r => (r.severity === "infeasible" ? qsTr("Infeasible") : qsTr("Objective mismatch")) + "  ·  " + r.artifact.slice(0, 10))
+            onModelChanged: currentIndex = Math.max(0, view.saved.findIndex(r => r.artifact === (view.record?.replay?.artifact ?? view.record?.artifact)))
+        }
+        StudioButton {
+            visible: regressionPicker.visible
+            text: qsTr("Replay regression")
+            enabled: !view.app.inspecting && !!view.saved[regressionPicker.currentIndex]
+            onClicked: view.regression("replay", view.saved[regressionPicker.currentIndex].artifact)
+        }
+        Caption {
+            Layout.fillWidth: true
+            visible: !!view.record?.replay
+            text: view.record?.replay?.reproduced ? qsTr("Original and reduced checks reproduced") : qsTr("Results differ from saved evidence")
         }
     }
     Caption {

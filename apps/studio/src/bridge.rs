@@ -514,13 +514,15 @@ impl qobject::AppController {
         use serde_json::{Value, json};
         use studio_service::client;
         let op = operation.to_string();
-        let review = op == "formulation.review";
+        let review = op.starts_with("formulation.");
         if self.inspecting || (!review && !self.dispatch_case) {
             return;
         }
         if !matches!(
             op.as_str(),
             "formulation.review"
+                | "formulation.capture"
+                | "formulation.replay"
                 | "dispatch.inspect"
                 | "preview_move"
                 | "apply"
@@ -539,6 +541,9 @@ impl qobject::AppController {
         let project = self.project_id.to_string();
         let revision = self.project_revision.to_string();
         self.as_mut().set_inspecting(true);
+        if review {
+            self.as_mut().set_review(QString::default());
+        }
         let thread = self.qt_thread();
         std::thread::spawn(move || {
             let run = || -> std::io::Result<Value> {
