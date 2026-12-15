@@ -354,7 +354,7 @@
  {
   "name": "solverforge_studio_edits",
   "op": "workbench.edits",
-  "description": "The changes a model offers for replanning a plan (a technician off for a day, a new visit, an employee off, a machine down...), each with its fields and, for choices, the options read from the plan. Give exactly one of run (its solved plan) or dataset (its input). Apply them with solverforge_studio_dataset_patch edits.",
+  "description": "The changes a model offers for replanning a plan (a technician off for a day, a new visit, an employee off, a machine down...), each with its fields and, for choices, the options read from the plan. Give exactly one of run (its solved plan) or dataset (its input). Apply with solverforge_studio_dataset_patch using edits and the returned revision as expected_revision. For run choices set from_run to the same run.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -413,7 +413,7 @@
     },
     "expected_revision": {
      "type": "string",
-     "description": "Use the dataset revision returned by dataset. Required for in_place; supply it for a child to reject a changed parent."
+     "description": "Use the source revision from edits (the solved plan for from_run) or the dataset revision for input rows. Required for in_place; supply it for a child to reject a changed source."
     },
     "request_id": {
      "type": "string",

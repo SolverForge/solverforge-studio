@@ -217,7 +217,7 @@ impl Service {
             mut plan,
             run_config,
             what,
-            digest,
+            mut digest,
         } = self.source_plan(args)?;
         let model = &dataset.model;
         let desc = described(self, model)?;
@@ -258,10 +258,17 @@ impl Service {
                     return Err(ServiceError::new("invalid_plan", "Missing measured plan"));
                 }
                 let measured = self.put_plan(&plan)?;
-                self.conn.execute(
+                if self.conn.execute(
                     "UPDATE wb_datasets SET plan_digest=?1 WHERE id=?2 AND plan_digest=?3",
                     params![measured, dataset.id, digest],
-                )?;
+                )? != 1
+                {
+                    return Err(ServiceError::new(
+                        "stale",
+                        "Dataset changed while measuring roads. Reload it.",
+                    ));
+                }
+                digest = measured;
             }
         }
         if command != "edits" {
@@ -285,7 +292,11 @@ impl Service {
             }
         }
         request["plan"] = plan;
-        let revision = hex_digest(request.to_string().as_bytes());
+        let revision = if command == "edits" {
+            digest
+        } else {
+            hex_digest(request.to_string().as_bytes())
+        };
         if command == "fill" {
             if let Some(expected) = args.get("expected_revision")
                 && expected != revision.as_str()
@@ -327,8 +338,8 @@ impl Service {
             "workbench.changes" => self.changes(args),
             "workbench.fill" => self.fill(args),
             "workbench.edits" => {
-                let (_, _, _, answer) = self.inspect_plan("edits", args, Value::Null)?;
-                Ok(json!({"ok":true,"edits":answer["edits"]}))
+                let (_, _, revision, answer) = self.inspect_plan("edits", args, Value::Null)?;
+                Ok(json!({"ok":true,"revision":revision,"edits":answer["edits"]}))
             }
             "workbench.fill_apply" => self.fill_apply(args),
             _ => Err(ServiceError::new("unknown_op", op)),

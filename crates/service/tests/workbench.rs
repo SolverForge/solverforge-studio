@@ -418,11 +418,13 @@ fn a_real_absence_reopens_future_work_and_keeps_the_committed_roster() {
         .unwrap();
     let day = &future["start"].as_str().unwrap()[..10];
     let cutoff = format!("{day}T00:00");
+    let choices = f.call("choices", "workbench.edits", json!({"run":parent["id"]}));
+    assert_eq!(choices["revision"], parent["plan_digest"]);
     let child = f.call(
         "absence",
         "workbench.dataset_patch",
         json!({
-            "dataset":dataset,"from_run":parent["id"],
+            "dataset":dataset,"from_run":parent["id"],"expected_revision":choices["revision"],
             "edits":[{"edit":"employee_off","args":{"employee":future["employee"],"day":day}}]
         }),
     );

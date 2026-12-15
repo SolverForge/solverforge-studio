@@ -18,6 +18,8 @@ Popup {
     property string pending: ""
     property int serial: 0
     property string error: ""
+    property bool stale: false
+    readonly property string revision: mode === "view" ? drawing?.revision ?? "" : answer?.revision ?? ""
     property var values: ({})
     property string profile: ""
     readonly property var source: run ? {run: run} : {dataset: dataset}
@@ -33,6 +35,7 @@ Popup {
         app.workbench(pending, "workbench." + op, JSON.stringify(args))
     }
     function show(op: string, item: string) {
+        stale = false
         scroll.contentY = 0
         mode = op
         answer = null
@@ -41,6 +44,7 @@ Popup {
         } else request(op, source)
     }
     function inspect(id: string, runId: string, label: string, op: string) {
+        if (dataset !== id || run !== runId) drawing = null
         dataset = id
         run = runId
         title = label
@@ -55,6 +59,7 @@ Popup {
             inspector.pending = ""
             const reply = JSON.parse(text)
             if (!reply.ok) {
+                inspector.stale = reply.code === "stale"
                 inspector.error = reply.error ?? qsTr("No response")
                 return
             }
@@ -83,7 +88,7 @@ Popup {
         spacing: 12
         RowLayout {
             Heading { Layout.fillWidth: true; text: inspector.title }
-            Meta { text: inspector.drawing ? inspector.drawing.revision.slice(0, 10) + (inspector.redrawing ? qsTr("  ·  redrawing…") : "") : "" }
+            Meta { text: inspector.revision ? inspector.revision.slice(0, 10) + (inspector.redrawing ? qsTr("  ·  redrawing…") : "") : "" }
             StudioButton { text: qsTr("Close"); enabled: !inspector.saving; onClicked: inspector.close() }
         }
         RowLayout {
@@ -110,6 +115,11 @@ Popup {
         }
         Rule {}
         Caption { Layout.fillWidth: true; visible: !!text; text: inspector.error; color: Theme.coral; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone }
+        StudioButton {
+            visible: inspector.stale
+            text: qsTr("Reload choices")
+            onClicked: inspector.show(inspector.mode, "")
+        }
         PlanDrawing {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -124,7 +134,7 @@ Popup {
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: inspector.mode !== "view" || !inspector.drawing
-            enabled: !inspector.pending
+            enabled: !inspector.pending && !inspector.stale
             clip: true
             contentWidth: width
             contentHeight: contents.implicitHeight
@@ -206,10 +216,10 @@ Popup {
                 }
                 StudioButton {
                     visible: !!inspector.edit
-                    enabled: !!inspector.edit && inspector.edit.fields.every(f => f.optional || inspector.values[f.name] !== undefined)
+                    enabled: !!inspector.revision && !!inspector.edit && inspector.edit.fields.every(f => f.optional || inspector.values[f.name] !== undefined)
                     text: qsTr("Create replan")
                     onClicked: inspector.request("dataset_patch", {dataset: inspector.dataset, from_run: inspector.run || undefined,
-                        edits:[{edit: inspector.edit.id, args: inspector.values}]})
+                        expected_revision: inspector.revision, edits:[{edit: inspector.edit.id, args: inspector.values}]})
                 }
                 Caption {
                     visible: inspector.mode === "changes" && !!inspector.answer

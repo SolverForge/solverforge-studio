@@ -592,15 +592,18 @@ impl Service {
                 ));
             }
         }
-        if (in_place || args.get("expected_revision").is_some())
-            && !matches!((args["expected_revision"].as_str(), parent.plan_digest.as_deref()),
-                (Some(expected), Some(current)) if expected == current)
-        {
-            return Err(ServiceError::new(
-                "stale",
-                "Dataset changed. Reload the latest rows before editing again.",
-            ));
-        }
+        let check_source = |digest: Option<&str>| {
+            if (in_place || args.get("expected_revision").is_some())
+                && !matches!((args["expected_revision"].as_str(),digest),
+                    (Some(expected), Some(current)) if expected == current)
+            {
+                return Err(ServiceError::new(
+                    "stale",
+                    "Plan changed. Reload the source before editing again.",
+                ));
+            }
+            Ok(())
+        };
         let base = match from_run {
             Some(run) => {
                 let record = run_record(self, run)?;
@@ -613,9 +616,13 @@ impl Service {
                         format!("run {run} of this dataset has no plan to start from"),
                     )
                 })?;
+                check_source(Some(digest))?;
                 self.artifact_json(digest)?
             }
-            None => self.dataset_plan(parent.plan_digest.as_deref())?,
+            None => {
+                check_source(parent.plan_digest.as_deref())?;
+                self.dataset_plan(parent.plan_digest.as_deref())?
+            }
         };
         let (compiled, mut records) = self.compile_edits(&parent.model, base.clone(), edits)?;
         if let Some(run) = from_run {
