@@ -60,15 +60,21 @@ ColumnLayout {
     property var before: ({})
     property var current: ({})
     readonly property bool still: !app || app.reduceMotion
+    function positionKey(title: string, item: var): string {
+        return JSON.stringify([title, String(item.id)])
+    }
     function places(data: var): var {
         const at = {}
         const line = data.kind === "routes" ? data.timeline : data
-        const groups = data.kind === "assignments"
-            ? (data.boards ?? []).flatMap(b => [{id: "open", items: b.unassigned ?? []}].concat(b.lanes ?? []))
-            : (line?.model?.lanes ?? [])
-        for (const lane of groups)
-            for (const item of lane.items ?? [])
-                at[String(item.id)] = {lane: lane.id, start: item.startMinute ?? null}
+        const groups = data.kind === "assignments" ? data.boards ?? [] : [line?.model ?? {}]
+        for (const group of groups) {
+            const title = data.kind === "assignments" ? group.title : ""
+            for (const item of group.unassigned ?? [])
+                at[positionKey(title, item)] = {lane: "open", start: null}
+            for (const lane of group.lanes ?? [])
+                for (const item of lane.items ?? [])
+                    at[positionKey(title, item)] = {lane: lane.id, start: item.startMinute ?? null}
+        }
         return at
     }
     readonly property int shownItems: board ? lanes.reduce((n, l) => n + spans(l).length, 0) : 0
@@ -184,7 +190,7 @@ ColumnLayout {
                         id: task
                         required property var modelData
                         required property int index
-                        readonly property var was: drawing.before[String(modelData.id)]
+                        readonly property var was: drawing.before[drawing.positionKey(drawing.board ? drawing.group.title ?? "" : "", modelData)]
                         readonly property bool moved: !!was && (was.lane !== (lane.open && drawing.board ? "open" : lane.modelData.id)
                                                                 || (!drawing.board && was.start !== modelData.startMinute))
                         property real shift: 0
