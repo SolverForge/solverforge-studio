@@ -349,6 +349,9 @@ fn handle(
                     "key": params["key"],
                     "value": inner.busy_input_mode,
                 }}),
+                "model.options" if params["picker_usage"] == true => json!({
+                    "jsonrpc":"2.0", "id":id, "result":{"providers":[]}
+                }),
                 "model.options" => json!({"jsonrpc": "2.0", "id": id, "result": {
                     "providers": [
                         {"slug": "openai", "name": "OpenAI",
