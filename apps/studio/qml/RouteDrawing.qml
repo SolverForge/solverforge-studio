@@ -4,7 +4,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-// Draw only road geometry supplied by the engine. No tile requests.
+// Route geometry always comes from the engine, independent of the basemap.
 ColumnLayout {
     id: map
     required property var routes
@@ -30,79 +30,247 @@ ColumnLayout {
         while (at < text.length) {
             lat += delta()
             lon += delta()
-            line.push({lat: lat / 100000, lon: lon / 100000})
+            line.push({lat: lat / 100000, lon: lon / 100000, wx: mx(lon / 100000), wy: my(lat / 100000)})
         }
         return line
     }
-    onRoutesChanged: { focusRoute = -1; surface.requestPaint() }
-    onFocusRouteChanged: surface.requestPaint()
+    required property AppController app
+    property int styleIndex: 1
+    property bool online: false
+    property int activeStop: -1
+    function locate(index: int) {
+        const p = stops.model[index]
+        if (!p) return
+        activeStop = index
+        cx = mx(p.lon); cy = my(p.lat)
+        surface.requestPaint()
+    }
+    function pick(x: real, y: real) {
+        let best = 144, route = -1, index = -1
+        function test(p, i, j) {
+            const dx = map.px(p.lon) - x, dy = map.py(p.lat) - y
+            const distance = dx * dx + dy * dy
+            if (distance < best) { best = distance; route = i; index = j }
+        }
+        if (!selected) unplanned.forEach((p, j) => test(p, -1, j))
+        if (index < 0) {
+            for (let i = 0; i < vehicles.length; ++i) {
+                if (!selected || focusRoute === i) vehicles[i].stops.forEach((p, j) => test(p, i, j))
+            }
+        }
+        if (index < 0) return
+        focusRoute = route
+        activeStop = index
+        stops.positionViewAtIndex(index, ListView.Contain)
+        surface.requestPaint()
+    }
+    readonly property bool original: styleIndex === 0
+    readonly property bool mono: styleIndex === 2
+    readonly property bool synth: styleIndex === 3
+    readonly property var streets: routes?.streets ?? null
+    property real world: 1024
+    property real cx: 0.5
+    property real cy: 0.5
+    property int outside: 0
+    property bool localFit: false
+    readonly property real metersPerPixel: 40075016.69 / world / Math.cosh((cy - 0.5) * 2 * Math.PI)
+    readonly property real gridMeters: Math.pow(10, Math.round(Math.log(125 * metersPerPixel) / Math.LN10))
+    function mx(lon: real): real { return (lon + 180) / 360 }
+    function my(lat: real): real {
+        const rad = Math.max(-85.051129, Math.min(85.051129, lat)) * Math.PI / 180
+        return 0.5 - Math.log(Math.tan(Math.PI / 4 + rad / 2)) / (2 * Math.PI)
+    }
+    function px(lon: real): real { return viewport.width / 2 + (mx(lon) - cx) * world }
+    function py(lat: real): real { return viewport.height / 2 + (my(lat) - cy) * world }
+    function zoomBy(factor: real, x: real, y: real) {
+        const next = Math.max(256, Math.min(134217728, world * factor))
+        cx += (x - viewport.width / 2) * (1 / world - 1 / next)
+        cy += (y - viewport.height / 2) * (1 / world - 1 / next)
+        world = next
+    }
+    function fit(local: bool) {
+        if (!routes || viewport.width < 80 || viewport.height < 80) return
+        const xs = [], ys = []
+        let west = 1, east = 0, north = 1, south = 0
+        function include(p) {
+            const x = map.mx(p.lon), y = map.my(p.lat)
+            west = Math.min(west, x); east = Math.max(east, x)
+            north = Math.min(north, y); south = Math.max(south, y)
+        }
+        function stop(p) { include(p); xs.push(map.mx(p.lon)); ys.push(map.my(p.lat)) }
+        for (let i = 0; i < vehicles.length; ++i) {
+            if (selected && i !== focusRoute) continue
+            const v = vehicles[i]
+            include(v.start); include(v.end); v.stops.forEach(stop); paths[i].forEach(include)
+        }
+        if (!selected) unplanned.forEach(stop)
+        if (east < west) return
+        localFit = false
+        if (!selected && xs.length >= 20) {
+            xs.sort((a,b) => a-b); ys.sort((a,b) => a-b)
+            const k = Math.floor(xs.length * 0.05), j = xs.length - 1 - k
+            const dx = Math.max(0.00001, xs[j] - xs[k]), dy = Math.max(0.00001, ys[j] - ys[k])
+            localFit = east - west > 3 * dx || south - north > 3 * dy
+            if (local && localFit) {
+                west = Math.max(west, xs[k] - dx * 0.16); east = Math.min(east, xs[j] + dx * 0.16)
+                north = Math.max(north, ys[k] - dy * 0.16); south = Math.min(south, ys[j] + dy * 0.16)
+            }
+        }
+        cx = (east + west) / 2; cy = (south + north) / 2
+        world = Math.min(33554432, (viewport.width - 64) / Math.max(1e-8, east - west), (viewport.height - 64) / Math.max(1e-8, south - north))
+        surface.requestPaint()
+    }
+    function refit() { fit(true) }
+    onRoutesChanged: { activeStop = -1; focusRoute = -1; online = false; Qt.callLater(refit) }
+    onFocusRouteChanged: { activeStop = -1; Qt.callLater(refit) }
+    onWorldChanged: surface.requestPaint()
+    onCxChanged: surface.requestPaint()
+    onCyChanged: surface.requestPaint()
+    onStyleIndexChanged: surface.requestPaint()
     RowLayout {
         Layout.fillWidth: true
         ComboBox {
-            Layout.preferredWidth: 280
+            Layout.preferredWidth: 250
             Accessible.name: qsTr("Focus route")
             model: [qsTr("All routes")].concat(map.vehicles.map(v => v.label))
             currentIndex: map.focusRoute + 1
             onActivated: index => map.focusRoute = index - 1
         }
         Caption { Layout.fillWidth: true; text: map.selected ? map.selected.stats.join("   ·   ") : qsTr("%1 routes").arg(map.vehicles.length) }
-        Meta { text: qsTr("%1 unplanned").arg(map.unplanned.length); color: Theme.amber }
+        ComboBox {
+            Layout.preferredWidth: 154
+            Accessible.name: qsTr("Map theme")
+            model: [qsTr("OpenStreetMap"), qsTr("Dispatch"), qsTr("Mono"), qsTr("Synthwave")]
+            currentIndex: map.styleIndex
+            onActivated: index => map.styleIndex = index
+        }
+        StudioButton { text: "−"; Accessible.name: qsTr("Zoom out"); onClicked: map.zoomBy(0.5, viewport.width / 2, viewport.height / 2) }
+        StudioButton { text: "+"; Accessible.name: qsTr("Zoom in"); onClicked: map.zoomBy(2, viewport.width / 2, viewport.height / 2) }
+        StudioButton { visible: map.localFit; text: qsTr("Cluster"); onClicked: map.fit(true) }
+        StudioButton { text: map.selected ? qsTr("Fit route") : qsTr("Fit all"); onClicked: map.fit(false) }
     }
-    Canvas {
-        id: surface
+    RowLayout {
+        visible: map.original && !map.online
+        Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Cached only. Loading visible tiles sends the displayed area and zoom to tile.openstreetmap.org while you explore this plan.") }
+        StudioButton { text: qsTr("Load visible tiles"); onClicked: map.online = true }
+    }
+    Rectangle {
+        id: viewport
         Layout.fillWidth: true
         Layout.fillHeight: true
-        onWidthChanged: requestPaint()
-        onHeightChanged: requestPaint()
-        onVisibleChanged: if (visible) requestPaint()
-        onPaint: {
-            if (!map.routes || width < 60 || height < 60) return
-            const ctx = getContext("2d")
-            ctx.reset()
-            ctx.fillStyle = Theme.canvas
-            ctx.fillRect(0, 0, width, height)
-            let north = -90, south = 90, west = 180, east = -180
-            function include(p) {
-                north = Math.max(north, p.lat); south = Math.min(south, p.lat)
-                west = Math.min(west, p.lon); east = Math.max(east, p.lon)
-            }
-            for (let i = 0; i < map.vehicles.length; ++i) {
-                if (map.focusRoute >= 0 && i !== map.focusRoute) continue
-                const v = map.vehicles[i]
-                include(v.start); include(v.end); v.stops.forEach(include)
-                map.paths[i].forEach(include)
-            }
-            if (!map.selected) map.unplanned.forEach(include)
-            const cos = Math.cos((north + south) * Math.PI / 360)
-            const scale = Math.min((width - 56) / Math.max(0.0001, (east - west) * cos), (height - 56) / Math.max(0.0001, north - south))
-            const px = p => width / 2 + (p.lon - (east + west) / 2) * scale * cos
-            const py = p => height / 2 - (p.lat - (north + south) / 2) * scale
-            ctx.textAlign = "center"
-            ctx.textBaseline = "middle"
-            ctx.font = "bold 11px sans-serif"
-            function marker(p, label, ink) {
-                ctx.beginPath(); ctx.arc(px(p), py(p), 10, 0, Math.PI * 2)
-                ctx.fillStyle = Theme.surface; ctx.fill()
-                ctx.strokeStyle = ink; ctx.lineWidth = 2; ctx.stroke()
-                ctx.fillStyle = Theme.text; ctx.fillText(label, px(p), py(p))
-            }
-            for (let i = 0; i < map.vehicles.length; ++i) {
-                if (map.focusRoute >= 0 && i !== map.focusRoute) continue
-                const v = map.vehicles[i], line = map.paths[i]
-                ctx.beginPath(); ctx.strokeStyle = v.color; ctx.lineWidth = 2.5
-                for (let k = 0; k < line.length; ++k) {
-                    const point = line[k]
-                    if (k === 0) ctx.moveTo(px(point), py(point))
-                    else ctx.lineTo(px(point), py(point))
+        clip: true
+        color: map.synth ? "#120e24" : map.mono ? "#071310" : Theme.canvas
+        onWidthChanged: surface.requestPaint()
+        onHeightChanged: surface.requestPaint()
+        Image {
+            id: streetLayer
+            source: map.streets?.image ?? ""
+            x: map.px(map.streets?.west ?? 0)
+            y: map.py(map.streets?.north ?? 0)
+            width: map.px(map.streets?.east ?? 0) - x
+            height: map.py(map.streets?.south ?? 0) - y
+            opacity: map.mono ? 0.62 : map.synth ? 0.72 : 1
+            cache: false
+        }
+        StreetTiles {
+            id: tiles
+            anchors.fill: parent
+            visible: map.original
+            app: map.app
+            world: map.world
+            centerX: map.cx
+            centerY: map.cy
+            online: map.online
+        }
+        Canvas {
+            id: surface
+            anchors.fill: parent
+            onVisibleChanged: if (visible) requestPaint()
+            onPaint: {
+                if (!map.routes || width < 60 || height < 60) return
+                const ctx = getContext("2d")
+                ctx.reset()
+                ctx.clearRect(0, 0, width, height)
+                if (map.synth) {
+                    const step = map.gridMeters / map.metersPerPixel
+                    ctx.strokeStyle = "#503462"; ctx.lineWidth = 1; ctx.beginPath()
+                    for (let x = (width / 2 - map.cx * map.world) % step; x < width; x += step) { ctx.moveTo(x, 0); ctx.lineTo(x, height) }
+                    for (let y = (height / 2 - map.cy * map.world) % step; y < height; y += step) { ctx.moveTo(0, y); ctx.lineTo(width, y) }
+                    ctx.stroke()
                 }
-                ctx.stroke()
-                marker(v.start, "S", v.color)
-                v.stops.forEach((p, n) => marker(p, String(n + 1), v.color))
+                ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = "bold 11px sans-serif"
+                let missing = 0
+                function marker(p, label, ink, small) {
+                    const x = map.px(p.lon), y = map.py(p.lat)
+                    if (x < 0 || y < 0 || x > width || y > height) { if (label !== "S") ++missing; return }
+                    ctx.beginPath(); ctx.arc(x, y, small ? 3.5 : 10, 0, Math.PI * 2)
+                    ctx.fillStyle = small ? ink : Theme.surface; ctx.fill()
+                    ctx.strokeStyle = small ? Theme.canvas : ink; ctx.lineWidth = small ? 1 : 2; ctx.stroke()
+                    if (!small) { ctx.fillStyle = Theme.text; ctx.fillText(label, x, y) }
+                }
+                function tone(i) {
+                    if (map.mono) return ["#65ab91", "#8ad6aa", "#c2ffdf"][i % 3]
+                    if (map.synth) return ["#42eaff", "#ff66b9", "#b59aff", "#ffc376"][i % 4]
+                    return map.vehicles[i].color
+                }
+                const dense = !map.selected && map.vehicles.length > 8
+                for (let i = 0; i < map.vehicles.length; ++i) {
+                    if (map.selected && i !== map.focusRoute) continue
+                    const line = map.paths[i]
+                    ctx.beginPath()
+                    for (let k = 0; k < line.length; ++k) {
+                        const p = line[k], x = (p.wx - map.cx) * map.world + width / 2, y = (p.wy - map.cy) * map.world + height / 2
+                        if (k === 0) ctx.moveTo(x, y)
+                        else ctx.lineTo(x, y)
+                    }
+                    if (!dense) { ctx.strokeStyle = "#121724"; ctx.lineWidth = 5; ctx.stroke() }
+                    ctx.globalAlpha = dense ? 0.67 : 1
+                    ctx.strokeStyle = tone(i); ctx.lineWidth = dense ? 1.6 : 3; ctx.stroke()
+                    ctx.globalAlpha = 1
+                }
+                for (let i = 0; i < map.vehicles.length; ++i) {
+                    if (map.selected && i !== map.focusRoute) continue
+                    const v = map.vehicles[i]
+                    marker(v.start, "S", tone(i), dense)
+                    v.stops.forEach((p, n) => marker(p, String(n + 1), tone(i), dense))
+                }
+                if (!map.selected) map.unplanned.forEach(p => marker(p, "!", Theme.coral, false))
+                const chosen = stops.model[map.activeStop]
+                if (chosen) {
+                    ctx.beginPath(); ctx.arc(map.px(chosen.lon), map.py(chosen.lat), 15, 0, Math.PI * 2)
+                    ctx.strokeStyle = Theme.amber; ctx.lineWidth = 3; ctx.stroke()
+                }
+                map.outside = missing
             }
-            if (!map.selected) map.unplanned.forEach(p => marker(p, "!", Theme.coral))
+        }
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+            property point origin
+            property point down
+            onPressed: mouse => { down = Qt.point(mouse.x, mouse.y); origin = down }
+            onClicked: mouse => {
+                if (Math.abs(down.x - mouse.x) + Math.abs(down.y - mouse.y) < 4) map.pick(mouse.x, mouse.y)
+            }
+            onPositionChanged: mouse => {
+                if (!pressed) return
+                map.cx -= (mouse.x - origin.x) / map.world
+                map.cy = Math.max(0, Math.min(1, map.cy - (mouse.y - origin.y) / map.world))
+                origin = Qt.point(mouse.x, mouse.y)
+            }
+            onWheel: wheel => map.zoomBy(Math.pow(2, wheel.angleDelta.y / 480), wheel.x, wheel.y)
+            onDoubleClicked: mouse => map.zoomBy(2, mouse.x, mouse.y)
         }
     }
-    Meta { text: qsTr("Roads © OpenStreetMap contributors") }
+    RowLayout {
+        Layout.fillWidth: true
+        Meta { text: qsTr("© OpenStreetMap contributors · ODbL") }
+        Meta { text: map.original && tiles.missing ? qsTr("Some tiles unavailable") : streetLayer.status !== Image.Ready && !map.original ? qsTr("Street layer unavailable") : ""; color: Theme.amber }
+        Item { Layout.fillWidth: true }
+        Meta { visible: map.outside > 0; text: qsTr("%1 stops outside view").arg(map.outside); color: Theme.amber }
+        Meta { text: qsTr("%1 unplanned").arg(map.unplanned.length); color: Theme.amber }
+        Meta { text: map.synth ? qsTr("Grid ≈ %1 m").arg(map.gridMeters) : qsTr("%1 m/px").arg(map.metersPerPixel.toFixed(1)) }
+    }
     ListView {
         id: stops
         Layout.fillWidth: true
@@ -116,7 +284,19 @@ ColumnLayout {
             required property int index
             width: stops.width - 12; height: 38
             Meta { text: map.selected ? String(row.index + 1) : qsTr("Open") }
-            Caption { Layout.fillWidth: true; text: row.modelData.label }
+            AbstractButton {
+                id: locateStop
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                text: row.modelData.label
+                Accessible.name: qsTr("Locate %1 on map").arg(text)
+                contentItem: Caption {
+                    text: locateStop.text
+                    verticalAlignment: Text.AlignVCenter
+                    color: map.activeStop === row.index ? Theme.amber : locateStop.visualFocus || locateStop.hovered ? Theme.mint : Theme.text
+                }
+                onClicked: map.locate(row.index)
+            }
             Meta { text: row.modelData.arrival ?? "" }
             StudioButton { visible: !map.selected; text: qsTr("Find a place"); onClicked: map.rank(String(row.modelData.id)) }
         }

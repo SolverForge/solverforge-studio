@@ -111,6 +111,7 @@ ColumnLayout {
     }
     Caption { Layout.fillWidth: true; text: drawing.planData.subtitle ?? "" }
     RouteDrawing {
+        app: drawing.app
         visible: drawing.mapShown
         Layout.fillHeight: true
         Layout.fillWidth: true
