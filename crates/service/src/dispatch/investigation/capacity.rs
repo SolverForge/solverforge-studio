@@ -1,5 +1,6 @@
 //! Recount declared business quantities independently of matrix coefficients.
 mod geometry;
+pub(super) mod reduction;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};

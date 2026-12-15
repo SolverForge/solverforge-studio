@@ -367,6 +367,22 @@ fn checked_placements_distinguish_contact_overlap_and_bounds() {
         json!([{"bin":"Rack X","overlap":["A","B"]}])
     );
     let args = json!({"file":"packing.lp","artifact":result["artifact"]});
+    let reduced = &result["reduced_load"];
+    assert_eq!(reduced["rule"], "geometry");
+    assert_eq!(reduced["input"]["decisions"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        reduced["input"]["capacity"]["geometry"]["bins"],
+        json!({"Rack X":[120,80,60]})
+    );
+    assert!(
+        reduced["input"]["capacity"]["geometry"]["boxes"]
+            .get("C")
+            .is_none()
+    );
+    assert_eq!(
+        reduced["replay"]["geometry"],
+        result["capacity_check"]["geometry"]
+    );
     let separated = f.call(
         "separate-racks",
         "formulation.review",
@@ -374,6 +390,7 @@ fn checked_placements_distinguish_contact_overlap_and_bounds() {
     );
     assert_eq!(separated["report"]["status"], "feasible");
     assert_eq!(separated["capacity_check"]["geometry"]["verdict"], "pass");
+    assert!(separated["reduced_load"].is_null());
     assert_eq!(
         f.call("save-fit", "formulation.capture", json!(args))["regressions"][0]["severity"],
         "geometry"
@@ -393,6 +410,17 @@ fn checked_placements_distinguish_contact_overlap_and_bounds() {
         assert_eq!(geometry["verdict"], verdict);
         if x != 60 {
             assert_eq!(geometry["issues"][0]["outside"], "B");
+            assert_eq!(
+                checked["reduced_load"]["input"]["decisions"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            assert_eq!(
+                checked["reduced_load"]["replay"]["geometry"]["issues"][0],
+                geometry["issues"][0]
+            );
         }
     }
     map["capacity"]["geometry"]["boxes"]["B"]["orientation"] = json!("xxx");
@@ -413,6 +441,16 @@ fn checked_placements_distinguish_contact_overlap_and_bounds() {
         json!({"verdict":"fail","issues":[{"resource":"Rack X","pair":["A","B"]}]})
     );
     let evidence = json!({"file":"packing.lp","artifact":together["artifact"]});
+    assert_eq!(together["reduced_load"]["rule"], "separation");
+    assert_eq!(
+        together["reduced_load"]["replay"]["separation"],
+        together["capacity_check"]["separation"]
+    );
+    assert!(
+        together["reduced_load"]["input"]["capacity"]
+            .get("geometry")
+            .is_none()
+    );
     assert_eq!(
         f.call("save-pair", "formulation.capture", json!(evidence))["regressions"][0]["severity"],
         "separation"
@@ -460,6 +498,16 @@ fn reviewed_capacity_exposes_a_missing_constraint_without_changing_math() {
     assert_eq!(fail["report"]["status"], "feasible");
     assert_eq!(fail["report"]["domain_verdict"], "fail");
     assert_eq!(fail["capacity_check"]["verdict"], "fail");
+    let reduction = &fail["reduced_load"];
+    assert_eq!(reduction["rule"], "capacity");
+    assert_eq!(
+        reduction["input"]["capacity"]["demands"],
+        json!([{"id":"C-100","quantity":1}])
+    );
+    assert_eq!(
+        reduction["replay"]["resources"],
+        json!([fail["capacity_check"]["resources"][1]])
+    );
     assert_eq!(
         fail["capacity_check"]["resources"][1],
         json!({"id":"van-3","load":101,"capacity":100,"contributors":["C-100"]})

@@ -386,6 +386,12 @@ impl Service {
                     || result["capacity_check"]["separation"]["verdict"] == "fail"
                 {
                     result["report"]["domain_verdict"] = json!("fail");
+                    if let Some(reduced) = capacity::reduction::reproduce(
+                        &result["mapping"],
+                        &result["capacity_check"],
+                    ) {
+                        result["reduced_load"] = reduced;
+                    }
                 }
             }
             if let Some((artifact, original)) = previous {
@@ -398,7 +404,10 @@ impl Service {
                     || result["mapping"] != original["mapping"]
                     || result["mapping_error"] != original["mapping_error"];
                 let capacity_reproduced = original["reviewed_capacity"].is_null()
-                    || (replay_review && result["capacity_check"] == original["capacity_check"]);
+                    || (replay_review
+                        && result["capacity_check"] == original["capacity_check"]
+                        && (original["reduced_load"].is_null()
+                            || result["reduced_load"] == original["reduced_load"]));
                 let export_changed = ["export_digest", "export", "export_error"]
                     .iter()
                     .any(|&field| result[field] != original[field]);
