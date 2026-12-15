@@ -526,6 +526,7 @@ impl qobject::AppController {
                 | "formulation.replay"
                 | "formulation.compare"
                 | "dispatch.inspect"
+                | "dispatch.current"
                 | "preview_move"
                 | "apply"
                 | "discard"
@@ -557,7 +558,10 @@ impl qobject::AppController {
                     )
                 };
                 let reply = request(&op, &args)?;
-                if review || reply["ok"] != true || op == "dispatch.inspect" {
+                if review
+                    || reply["ok"] != true
+                    || matches!(op.as_str(), "dispatch.inspect" | "dispatch.current")
+                {
                     return Ok(reply);
                 }
                 let mut now = request("dispatch.current", &json!({}))?;
@@ -589,18 +593,13 @@ impl qobject::AppController {
         let op = operation.to_string();
         let scoped = matches!(
             op.as_str(),
-            "grant.issue" | "grant.revoke" | "grant.current" | "grant.register"
+            "hermes.tools" | "hermes.connect" | "hermes.enable" | "hermes.disable"
         );
         let project = scoped.then(|| self.project_id.to_string());
         if !(scoped
             || matches!(
                 op.as_str(),
-                "project.list"
-                    | "project.rename"
-                    | "conversation.list"
-                    | "artifact.list"
-                    | "grant.requests"
-                    | "grant.decide"
+                "project.list" | "project.rename" | "conversation.list" | "artifact.list"
             )
             || op.starts_with("workbench.")
             || op.starts_with("settings."))
@@ -614,8 +613,8 @@ impl qobject::AppController {
         let tag = tag.to_string();
         let thread = self.qt_thread();
         std::thread::spawn(move || {
-            let reply = if op == "grant.register" {
-                crate::registration::register(&data, project.as_deref().unwrap_or_default(), &args)
+            let reply = if scoped {
+                crate::registration::tools(&data, project.as_deref().unwrap_or_default(), &op)
             } else {
                 client::request(&data, &op, project.as_deref(), args)
             }

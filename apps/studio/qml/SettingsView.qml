@@ -17,22 +17,23 @@ Item {
     required property Conversation approvalChat
     signal editApprovals(Item anchor)
     required property AppController project
-    /// Agent requests waiting for the user, across every project.
-    property var requests: []
     signal retryHermes()
-    signal decide(string request, bool approve)
 
     property string current: "appearance"
     property string query: ""
     /// The service's answer to settings.get.
     property var service: null
     property var status: null
-    property var grant: null
-    property var choices: []
-    property bool granting: false
-    property bool registering: false
-    property string registered: ""
-    property bool accessBusy: false
+    property var bindingState: null
+    property string bindingError: ""
+    property int bindingGeneration: 0
+    property bool bindingBusy: false
+    function updateBinding(op: string) {
+        if (bindingBusy || !project.projectId || app.gatewayHost) return
+        bindingBusy = true
+        bindingError = ""
+        project.workbench("settings:tools:" + (++bindingGeneration), op, "{}")
+    }
     property var actions: []
     property var about: JSON.parse(app.about())
     property var problems: ({})
@@ -67,7 +68,7 @@ Item {
             row("import", "data", qsTr("Import from the Workbench plugin"), qsTr("earlier previous migrate")),
             row("hermes", "connections", qsTr("Hermes"), qsTr("backend gateway connect")),
             row("approvals", "connections", qsTr("Command approvals"), qsTr("Hermes profile manual smart off")),
-            row("access", "connections", qsTr("Agent access"), qsTr("grant revoke MCP tools dataset catalog requests allow decline")),
+            row("access", "connections", qsTr("SolverForge tools"), qsTr("Hermes MCP connect disable models datasets runs")),
             row("version", "about", qsTr("Version"), qsTr("build service")),
             row("license", "about", qsTr("License"), qsTr("apache notice copyright")),
             row("fonts", "about", qsTr("Fonts and icons"), qsTr("license ofl lucide"))
@@ -96,21 +97,13 @@ Item {
         reload()
     }
     function reload() {
-        granting = false
-        registering = false
-        registered = ""
-        grant = null
-        accessBusy = !!project.projectId
-        if (project.projectId) call("grant", "grant.current", {})
+        if (toolsRow.visible && !bindingBusy) updateBinding("hermes.tools")
         actions = JSON.parse(app.keyActions())
         call("get", "settings.get", {})
         call("status", "workbench.status", {})
     }
     function call(tag: string, op: string, args: var) {
-        if (op.startsWith("grant."))
-            project.workbench("settings:" + tag, op, JSON.stringify(args))
-        else
-            app.workbench("settings:" + tag, op, JSON.stringify(args))
+        app.workbench("settings:" + tag, op, JSON.stringify(args))
     }
     function value(key: string): var {
         return service?.values?.find(v => v.key === key) ?? null
@@ -163,21 +156,23 @@ Item {
         target: settings.project !== settings.app ? settings.project : null
         function onWorkbenchReply(tag: string, text: string) { settings.handleReply(tag, text) }
     }
-    onProjectChanged: if (visible && app && project) reload()
+    onProjectChanged: {
+        ++bindingGeneration
+        bindingBusy = false
+        bindingState = null
+        bindingError = ""
+        if (visible && app && project) reload()
+    }
     function handleReply(tag: string, text: string) {
         if (!tag.startsWith("settings:"))
             return
         const reply = JSON.parse(text)
-        if (tag === "settings:grant" || tag === "settings:register") {
-            settings.accessBusy = false
-            settings.registering = false
-            settings.granting = false
-            if (reply.ok && tag === "settings:grant") {
-                settings.grant = reply.grant
-                settings.choices = reply.choices
-                if (!reply.grant) settings.registered = ""
-            }
-            if (reply.ok && tag === "settings:register") settings.registered = reply.server
+        if (tag.startsWith("settings:tools:")) {
+            if (tag !== "settings:tools:" + bindingGeneration) return
+            bindingBusy = false
+            bindingState = reply.ok ? reply : null
+            bindingError = reply.ok ? "" : reply.error ?? qsTr("Cannot read the Hermes connection.")
+            return
         }
         if (reply.ok !== true) {
             settings.notice = reply.error ?? qsTr("The service did not answer")
@@ -705,133 +700,39 @@ Item {
                         }
                     }
 
-                    ColumnLayout {
-                        Layout.fillWidth: true
+                    SettingRow {
+                        id: toolsRow
+                        readonly property bool configured: typeof settings.bindingState?.enabled === "boolean"
+                        readonly property bool local: !settings.app.gatewayHost
+                        title: qsTr("SolverForge tools")
                         visible: settings.sectionShown("connections") && settings.shows("access")
-                        Heading { text: qsTr("Agent access") }
-                        Caption {
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            text: !settings.project.projectId ? qsTr("Select a project first.")
-                                  : settings.grant?.scope === "load" || (!settings.grant && sharedScope.currentIndex === 2)
-                                  ? qsTr("Share this revision’s load.lp, assignments and checks. The agent can preview and discard transfers and save the failing case. Applying a child plan requires your confirmation in Studio.")
-                                  : settings.grant?.scope === "catalog" || (!settings.grant && sharedScope.currentIndex === 1)
-                                  ? qsTr("Share the whole Workbench catalog: every model, dataset, profile and run. Files are limited to %1. Building a project, removing a model or deleting anything waits for you to confirm here. Revoking stops new requests; existing jobs continue.").arg(settings.project.projectPath)
-                                  : qsTr("Share one dataset and all its plans and runs. Tools can evaluate, solve locally (up to 60 seconds per solve), explain, rename and cancel runs. No file access. Revoking stops new requests; existing jobs continue.")
-                        }
-                        ComboBox {
-                            id: sharedScope
-                            Layout.fillWidth: true
-                            visible: !!settings.project.projectId && !settings.grant
-                            enabled: !settings.accessBusy && !settings.granting
-                            Accessible.name: qsTr("What to share")
-                            model: settings.project.dispatchCase ? [qsTr("One dataset"), qsTr("Workbench catalog"), qsTr("Load analysis")]
-                                                                 : [qsTr("One dataset"), qsTr("Workbench catalog")]
-                        }
-                        ComboBox {
-                            id: sharedDataset
-                            Layout.fillWidth: true
-                            visible: !!settings.project.projectId && !settings.grant && sharedScope.currentIndex === 0
-                            enabled: !settings.accessBusy && !settings.granting
-                            Accessible.name: qsTr("Dataset to share")
-                            model: settings.choices.map(d => d.model + " · " + d.name + " · " + d.id)
-                            displayText: count ? currentText : qsTr("Choose a stock model in Models to create a dataset first.")
-                        }
-                        Caption {
-                            Layout.fillWidth: true
-                            visible: !!settings.grant
-                            text: !settings.grant ? ""
-                                  : settings.grant.scope === "load" ? qsTr("Load analysis · %1").arg(settings.grant.revision)
-                                  : settings.grant.scope === "catalog" ? qsTr("Workbench catalog · files in %1").arg(settings.project.projectPath)
-                                  : settings.grant.model + " · " + settings.grant.name + " · " + settings.grant.dataset
-                        }
-                        Caption {
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            visible: !!settings.grant
-                            text: settings.registered ? qsTr("Registered as %1 in local Hermes.").arg(settings.registered)
-                                  : qsTr("Registration adds these tools to the local Hermes profile, including other conversations. Only register data you trust that profile to receive.")
-                        }
+                        onVisibleChanged: if (visible && settings.project && settings.app) settings.updateBinding("hermes.tools")
+                        onLocalChanged: if (visible && local) settings.updateBinding("hermes.tools")
+                        detail: !local ? qsTr("Manage tools on the remote Hermes host: %1.").arg(settings.app.gatewayHost)
+                              : !settings.project.projectId ? qsTr("Open a project to connect its tools.")
+                              : qsTr("Use all models, datasets and runs in local Hermes chats. Relative paths start in %1.").arg(settings.project.projectName)
+                        problem: local ? settings.bindingError : ""
                         RowLayout {
-                            visible: !!settings.project.projectId
-                            enabled: !settings.accessBusy
-                            StudioButton {
-                                visible: !settings.grant
-                                enabled: sharedScope.currentIndex > 0 || sharedDataset.currentIndex >= 0
-                                text: settings.granting ? qsTr("Confirm grant") : qsTr("Grant access…")
-                                onClicked: {
-                                    if (!settings.granting) { settings.granting = true; return }
-                                    settings.accessBusy = true
-                                    settings.call("grant", "grant.issue", sharedScope.currentIndex > 0
-                                                  ? (sharedScope.currentIndex === 2 ? {confirmed: true, scope: "load", revision: settings.project.projectRevision}
-                                                                                   : {confirmed: true, scope: "catalog"})
-                                                  : {confirmed: true, dataset: settings.choices[sharedDataset.currentIndex].id})
-                                }
+                            visible: toolsRow.local && !!settings.project.projectId
+                            spacing: Theme.space(3)
+                            Caption {
+                                visible: toolsRow.configured || settings.bindingBusy
+                                color: settings.bindingState?.enabled && !settings.bindingBusy ? Theme.mint : Theme.muted
+                                text: settings.bindingBusy ? qsTr("Checking Hermes…")
+                                      : settings.bindingState?.enabled ? qsTr("Enabled in Hermes") : qsTr("Disabled in Hermes")
                             }
                             StudioButton {
-                                visible: !!settings.grant && !settings.registered
-                                text: settings.registering ? qsTr("Confirm registration") : qsTr("Register with local Hermes…")
-                                onClicked: {
-                                    if (!settings.registering) { settings.registering = true; return }
-                                    settings.accessBusy = true
-                                    settings.call("register", "grant.register", {confirmed: true, grant: settings.grant.id})
-                                }
+                                visible: !settings.bindingBusy && !toolsRow.configured
+                                kind: "primary"
+                                text: settings.bindingState ? qsTr("Connect to Hermes") : qsTr("Refresh")
+                                onClicked: settings.updateBinding(settings.bindingState ? "hermes.connect" : "hermes.tools")
                             }
-                            StudioButton {
-                                visible: settings.granting || settings.registering
-                                kind: "quiet"
-                                text: qsTr("Cancel")
-                                onClicked: { settings.granting = false; settings.registering = false }
-                            }
-                            StudioButton {
-                                visible: !!settings.grant
-                                kind: "secondary"
-                                text: qsTr("Revoke access")
-                                onClicked: {
-                                    settings.accessBusy = true
-                                    settings.call("grant", "grant.revoke", {grant: settings.grant.id})
-                                }
-                            }
-                        }
-                        Heading {
-                            Layout.topMargin: Theme.space(4)
-                            text: qsTr("Waiting for you")
-                        }
-                        Caption {
-                            visible: settings.requests.length === 0
-                            text: qsTr("No agent requests.")
-                        }
-                        Repeater {
-                            model: settings.requests
-                            delegate: RowLayout {
-                                id: requestRow
-                                required property var modelData
-                                Layout.fillWidth: true
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    Text {
-                                        Layout.fillWidth: true
-                                        color: Theme.text
-                                        font.pixelSize: Theme.sizeUi
-                                        wrapMode: Text.WordWrap
-                                        text: requestRow.modelData.text
-                                    }
-                                    Caption {
-                                        Layout.fillWidth: true
-                                        elide: Text.ElideMiddle
-                                        text: requestRow.modelData.project + " · " + requestRow.modelData.path + " · " + Theme.when(requestRow.modelData.created_at)
-                                    }
-                                }
-                                StudioButton {
-                                    kind: "secondary"
-                                    text: qsTr("Decline")
-                                    onClicked: settings.decide(requestRow.modelData.id, false)
-                                }
-                                StudioButton {
-                                    kind: "primary"
-                                    text: qsTr("Allow")
-                                    onClicked: settings.decide(requestRow.modelData.id, true)
-                                }
+                            Toggle {
+                                visible: toolsRow.configured
+                                enabled: !settings.bindingBusy
+                                Accessible.name: qsTr("SolverForge tools in local Hermes")
+                                checked: settings.bindingState?.enabled ?? false
+                                onClicked: settings.updateBinding(settings.bindingState.enabled ? "hermes.disable" : "hermes.enable")
                             }
                         }
                     }

@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 16;
+pub const SCHEMA_VERSION: u32 = 17;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -292,6 +292,11 @@ pub fn migrations() -> &'static [&'static str] {
             UPDATE agent_grants SET revoked_at=CURRENT_TIMESTAMP
             WHERE dataset=OLD.id AND revoked_at IS NULL;
          END;",
+        // Preserve historical decisions without retaining a live policy or queue.
+        "DROP TRIGGER revoke_dataset;
+         DROP INDEX active_grant;
+         ALTER TABLE agent_requests RENAME TO legacy_agent_requests;
+         ALTER TABLE agent_grants RENAME TO legacy_agent_grants;",
     ]
 }
 

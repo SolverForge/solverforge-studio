@@ -23,9 +23,15 @@ ApplicationWindow {
     readonly property string chatStatus: activeChat.pendingApproval || activeChat.question ? qsTr("Needs input")
         : activeChat.busy ? qsTr("Working") : activeChat.backendState !== "ready" ? (activeChat.backendState || qsTr("Offline"))
         : transcript.count ? qsTr("Complete") : qsTr("Ready")
+    function refreshLoad(space: var) {
+        if (!space?.dispatchCase || space.inspecting || !space.investigation) return
+        const state = JSON.parse(space.investigation)
+        if (!state.proposal && !state.child) space.investigate("dispatch.current", "{}")
+    }
     function navigate(place: string) {
         if (chatMode === "full") chatMode = "pill"
         section = place
+        if (place === "dispatch") refreshLoad(focused)
         if (hasProject && place !== "settings") {
             focused.lastPage = place
             controller.rememberWorkspace(focused.projectId, place)
@@ -55,11 +61,6 @@ ApplicationWindow {
     property string listError: ""
     property int listGeneration: 0
     property int historyGeneration: 0
-    /// Agent requests waiting for the user's yes or no, newest first.
-    property var agentRequests: []
-    readonly property var chatWorkspace: workspaces.find(w => w.projectId === activeChat.owner)
-    readonly property var chatTransfer: chatWorkspace && agentRequests.find(r =>
-        r.diff && r.revision === chatWorkspace.projectRevision)
     function refreshProjects() {
         controller.workbench("projects:" + (++listGeneration), "project.list", "{}")
     }
@@ -186,6 +187,9 @@ ApplicationWindow {
             property var files: []
             property bool loaded: false
             property var recovery: []
+            onBusyChanged: {
+                if (!busy && owner) root.refreshLoad(root.workspaces.find(w => w.projectId === owner))
+            }
             onDeliveryFailed: record => recovery = recovery.concat(JSON.parse(record))
             onQueueChanged: {
                 if (!loaded || !recovery.length || !queue) return
@@ -273,20 +277,6 @@ ApplicationWindow {
                 root.refreshSessions()
                 return
             }
-            if (tag === "requests") {
-                const pending = JSON.parse(text)
-                if (pending.ok) root.agentRequests = pending.requests
-                return
-            }
-            if (tag === "decide") {
-                const reply = JSON.parse(text)
-                if (reply.result?.applied) {
-                    const space = root.workspaces.find(w => w.projectRevision === reply.revision)
-                    if (space) space.investigate("dispatch.inspect", "{}")
-                }
-                controller.workbench("requests", "grant.requests", "{}")
-                return
-            }
             if (tag !== "projects:" + root.listGeneration && tag !== "sessions:" + root.historyGeneration) return
             const reply = JSON.parse(text)
             if (!reply.ok) root.listError = reply.error
@@ -306,15 +296,6 @@ ApplicationWindow {
             if (launchPath) (workspaceFactory.createObject(root) as AppController).selectFolder(launchPath)
         }
     }
-    // Agents wait while the user decides; keep the list current.
-    Timer {
-        interval: 2000
-        repeat: true
-        running: true
-        triggeredOnStart: true
-        onTriggered: controller.workbench("requests", "grant.requests", "{}")
-    }
-
     readonly property string workspaceName: projects.find(p => p.id === focused.projectId)?.name || focused.projectName
     property var restore: null
     function projectActions(project: var): var {
@@ -1165,9 +1146,6 @@ ApplicationWindow {
                                 onEditApprovals: anchor => approvals.showAt(anchor)
                                 conversation: root.chats.find(c => c.owner === root.focused.projectId) ?? idleChat
                                 onRetryHermes: root.resumeChat(root.focused.projectId, root.focused.projectPath, "", false, false)
-                                requests: root.agentRequests
-                                onDecide: (request, approve) => controller.workbench("decide", "grant.decide",
-                                                                                      JSON.stringify({request: request, approve: approve}))
                             }
                         }
                         Component {
@@ -1181,9 +1159,6 @@ ApplicationWindow {
                             id: analysisFactory
                             DispatchView {
                                 anchors.fill: parent
-                                requests: root.agentRequests
-                                onDecide: (request, approve) => controller.workbench("decide", "grant.decide",
-                                    JSON.stringify({request: request, approve: approve}))
                                 visible: root.section === "dispatch" && app === root.focused
                             }
                         }
@@ -1216,7 +1191,7 @@ ApplicationWindow {
                     title: root.chatTitle
                     running: root.activeChat.busy
                     reduced: controller.reduceMotion
-                    compact: !transcript.count && !root.chatTransfer && !root.activeChat.pendingApproval && !root.activeChat.question && !skillHints.visible && composer.contentHeight < 54
+                    compact: !transcript.count && !root.activeChat.pendingApproval && !root.activeChat.question && !skillHints.visible && composer.contentHeight < 54
                     readonly property string contextName: root.projects.find(p => p.id === root.activeChat.owner)?.name || root.activeChat.folderPath.split(/[\\/]/).pop() || qsTr("No project")
                     status: [contextName, root.activeChat.model, root.activeChat.backendState === "unavailable" ? qsTr("Offline") : root.chatStatus].filter(Boolean).join("  ·  ")
                     onChangeMode: next => root.chatMode = next
@@ -1569,29 +1544,6 @@ ApplicationWindow {
                         }
                     }
 
-                    RowLayout {
-                        Layout.alignment: Qt.AlignHCenter
-                        Layout.maximumWidth: 880
-                        Layout.fillWidth: true
-                        Layout.leftMargin: Theme.space(4)
-                        Layout.rightMargin: Theme.space(4)
-                        Layout.bottomMargin: Theme.space(2)
-                        visible: !!root.chatTransfer
-                        Caption {
-                            Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            color: Theme.amber
-                            text: root.chatTransfer?.text ?? ""
-                        }
-                        StudioButton {
-                            text: qsTr("Review transfer")
-                            onClicked: {
-                                root.focused = root.chatWorkspace
-                                root.navigate("dispatch")
-                                root.chatMode = "pill"
-                            }
-                        }
-                    }
                     // A pending approval from the gateway: allow once or deny.
                     Rectangle {
                         Layout.alignment: Qt.AlignHCenter
@@ -2127,16 +2079,6 @@ ApplicationWindow {
                         if (chat?.bindingId) root.resumeChat(chat.owner, chat.folderPath, chat.bindingId, false, true, chat.host)
                     }
                 }
-                StatusItem {
-                    filled: true
-                    label: qsTr("Agent requests")
-                    tone: Theme.amber
-                    value: String(root.agentRequests.length)
-                    visible: root.agentRequests.length > 0
-                    link: true
-                    onClicked: root.openSettings("connections")
-                }
-
                 StatusItem {
                     filled: true
                     label: qsTr("Solver host")

@@ -56,12 +56,11 @@ struct Mcp {
 }
 
 impl Mcp {
-    fn spawn(data: &Path, project: &str, grant: &str) -> Mcp {
+    fn spawn(data: &Path, project: &str) -> Mcp {
         let mut child = Command::new(env!("CARGO_BIN_EXE_studio-service"))
             .arg("--data-dir")
             .arg(data)
             .args(["--mcp", project])
-            .args((!grant.is_empty()).then_some(grant))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -97,9 +96,23 @@ impl Mcp {
 }
 
 #[test]
+fn legacy_registrations_do_not_silently_gain_the_full_catalog() {
+    let bench = Catalog::new("legacy");
+    let output = Command::new(env!("CARGO_BIN_EXE_studio-service"))
+        .arg("--data-dir")
+        .arg(&bench.data)
+        .args(["--mcp", &bench.id, "obsolete"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
 fn hermes_project_binding_needs_no_studio_grant() {
     let bench = Catalog::new("direct");
-    let mut mcp = Mcp::spawn(&bench.data, &bench.id, "");
+    let mut mcp = bench.mcp();
     let list = mcp.rpc("tools/list", json!({}));
     let tools = list["tools"].as_array().unwrap();
     for suffix in ["solve", "load_inspect", "dataset_delete"] {
@@ -115,7 +128,7 @@ fn hermes_project_binding_needs_no_studio_grant() {
     mcp.close();
 }
 #[test]
-fn revoke_during_solve_blocks_even_receipts_but_preserves_the_run() {
+fn disconnect_during_solve_preserves_the_run_and_retries_are_idempotent() {
     let data = std::env::temp_dir().join(format!("sf-mcp-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data);
     let server = start(&data);
@@ -125,21 +138,13 @@ fn revoke_during_solve_blocks_even_receipts_but_preserves_the_run() {
     let card = ui("workbench.model", json!({"model":"employee-scheduling"}));
     let dataset = &card["model"]["datasets"][0]["id"];
     assert!(dataset.is_string(), "{card}");
-    assert_eq!(
-        ui("grant.issue", json!({"dataset":dataset}))["code"],
-        "denied"
-    );
-    let issue = ui("grant.issue", json!({"dataset":dataset,"confirmed":true}));
-    let grant = issue["grant"]["id"].as_str().unwrap();
-    assert_eq!(issue["grant"]["scope"], "dataset");
-    let mut mcp = Mcp::spawn(&data, id, grant);
+    let mut mcp = Mcp::spawn(&data, id);
     assert_eq!(
         mcp.rpc("initialize", json!({"protocolVersion":"2025-06-18"}))["protocolVersion"],
         "2025-06-18"
     );
-    let tools = mcp.rpc("tools/list", json!({}));
-    assert_eq!(tools["tools"].as_array().unwrap().len(), 8);
-    let solve = || json!({"request_id":"first","seconds":5});
+    let solve =
+        || json!({"dataset":dataset,"request_id":"first","overrides":{"solve":{"seconds":5}}});
     let mut outside = solve();
     outside["path"] = json!("../protected");
     assert_eq!(mcp.call("solve", outside)["code"], "invalid_argument");
@@ -149,28 +154,8 @@ fn revoke_during_solve_blocks_even_receipts_but_preserves_the_run() {
     assert!(run.is_string());
     assert_eq!(mcp.call("solve", solve()), first);
     let mut changed = solve();
-    changed["seconds"] = json!(4);
+    changed["overrides"]["solve"]["seconds"] = json!(4);
     assert_eq!(mcp.call("solve", changed)["code"], "conflict");
-    let socket = client::ensure_service(&data).unwrap();
-    let direct = |p: &str, op: &str, args: Value| {
-        client::call(&socket,&json!({"v":1,"actor":format!("mcp:{grant}"),"id":"first","op":op,"project":p,"args":args})).unwrap()
-    };
-    assert_eq!(
-        direct("other", "workbench.run", json!({"run":run}))["code"],
-        "denied"
-    );
-    assert_eq!(
-        direct(id, "workbench.runs", json!({"dataset":"other"}))["code"],
-        "denied"
-    );
-    assert_eq!(
-        direct(
-            id,
-            "workbench.export",
-            json!({"run":run,"path":"../protected"})
-        )["code"],
-        "denied"
-    );
     let fetch = || ui("workbench.run", json!({"run":run}));
     let owner = fetch();
     assert_eq!(owner["run"]["dataset"], *dataset);
@@ -178,17 +163,6 @@ fn revoke_during_solve_blocks_even_receipts_but_preserves_the_run() {
         matches!(owner["run"]["status"].as_str(), Some("queued" | "solving")),
         "{owner}"
     );
-    assert_eq!(ui("grant.revoke", json!({"grant":grant}))["ok"], true);
-    assert_eq!(
-        direct(
-            id,
-            "workbench.solve",
-            json!({"dataset":dataset,"overrides":{"solve":{"seconds":5}}})
-        )["code"],
-        "denied"
-    );
-    assert_eq!(mcp.call("solve", solve())["code"], "denied");
-    assert_eq!(mcp.rpc("tools/list", json!({}))["tools"], json!([]));
     mcp.close();
     let start = std::time::Instant::now();
     loop {
@@ -203,15 +177,13 @@ fn revoke_during_solve_blocks_even_receipts_but_preserves_the_run() {
     stop(&data, server);
 }
 
-/// A service with one project folder outside hidden directories, which the
-/// path guards refuse outright, and a catalog grant on it.
+/// A local project and independent native client on the shared service.
 struct Catalog {
     root: PathBuf,
     data: PathBuf,
     folder: PathBuf,
     server: Option<Server>,
     id: String,
-    grant: String,
 }
 
 impl Catalog {
@@ -233,59 +205,21 @@ impl Catalog {
         let server = start(&data);
         let project = client::open_project(&data, Some(folder.to_path_buf())).unwrap();
         let id = project["project"]["id"].as_str().unwrap().to_owned();
-        let issue = client::request(
-            &data,
-            "grant.issue",
-            Some(&id),
-            json!({"scope":"catalog","confirmed":true}),
-        )
-        .unwrap();
-        assert_eq!(issue["grant"]["scope"], "catalog", "{issue}");
-        let grant = issue["grant"]["id"].as_str().unwrap().to_owned();
         Catalog {
             root,
             data,
             folder,
             server: Some(server),
             id,
-            grant,
         }
     }
     fn ui(&self, op: &str, args: Value) -> Value {
         client::request(&self.data, op, Some(&self.id), args).unwrap()
     }
     fn mcp(&self) -> Mcp {
-        let mut mcp = Mcp::spawn(&self.data, &self.id, &self.grant);
+        let mut mcp = Mcp::spawn(&self.data, &self.id);
         mcp.rpc("initialize", json!({"protocolVersion":"2025-06-18"}));
         mcp
-    }
-    /// Answers the next agent request as the user would, from another thread.
-    fn answer(&self, approve: bool, revoke: bool) -> std::thread::JoinHandle<String> {
-        let data = self.data.to_path_buf();
-        let id = self.id.to_owned();
-        let grant = self.grant.to_owned();
-        std::thread::spawn(move || {
-            let ui = |op: &str, args: Value| client::request(&data, op, Some(&id), args).unwrap();
-            let start = std::time::Instant::now();
-            loop {
-                let pending = ui("grant.requests", json!({}));
-                if let Some(request) = pending["requests"][0].as_object() {
-                    let text = request["text"].as_str().unwrap().to_owned();
-                    let reply = if revoke {
-                        ui("grant.revoke", json!({"grant":grant}))
-                    } else {
-                        ui(
-                            "grant.decide",
-                            json!({"request":request["id"],"approve":approve}),
-                        )
-                    };
-                    assert_eq!(reply["ok"], true, "{reply}");
-                    return text;
-                }
-                assert!(start.elapsed().as_secs() < 20);
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-        })
     }
 }
 
@@ -325,49 +259,34 @@ fn load_scope_migration_preserves_existing_grants_and_pending_requests() {
         db.execute("UPDATE agent_grants SET scope='load' WHERE id='g'", [])
             .is_err()
     );
+    db.execute_batch(store::migrations()[16]).unwrap();
+    let archived: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM legacy_agent_requests r JOIN legacy_agent_grants g ON g.id=r.grant_id WHERE r.id='r' AND r.status='pending' AND g.project='p')",[],|r|r.get(0)).unwrap();
+    assert!(archived);
+    assert!(db.prepare("SELECT * FROM agent_requests").is_err());
 }
 
 #[test]
-fn load_grant_reviews_the_exact_preview_before_creating_a_child() {
-    let mut bench = Catalog::new("load");
-    bench.ui("grant.revoke", json!({"grant":bench.grant}));
+fn load_tools_apply_the_exact_checked_preview_without_a_second_approval() {
+    let bench = Catalog::new("load");
     let project = client::open_project(&bench.data, Some(bench.folder.to_owned())).unwrap();
     let rev = &project["revision"]["id"];
-    let grant = json!({"confirmed":true,"scope":"load","revision":rev});
-    assert_eq!(
-        bench.ui("grant.issue", grant.to_owned())["code"],
-        "stale_preview"
-    );
     let socket = client::ensure_service(&bench.data).unwrap();
     let inspected = client::call(&socket, &json!({"v":1,"actor":"ui","op":"dispatch.inspect","id":"inspect","project":bench.id,"expected_revision":rev,"args":{}})).unwrap();
     assert_eq!(inspected["ok"], true, "{inspected}");
-    let issued = bench.ui("grant.issue", grant);
-    assert_eq!(&issued["grant"]["revision"], rev);
-    bench.grant = issued["grant"]["id"].as_str().unwrap().to_owned();
     let mut mcp = bench.mcp();
-    assert_eq!(
-        mcp.rpc("tools/list", json!({}))["tools"]
-            .as_array()
-            .unwrap()
-            .len(),
-        5
-    );
-    assert_eq!(mcp.call("solve", json!({}))["code"], "denied");
     let parent = &inspected["active"];
     assert_eq!(&mcp.call("load_inspect", json!({}))["active"], parent);
     assert_eq!(
-        mcp.call("load_capture", json!({"request_id":"save"}))["ok"],
+        mcp.call("load_capture", json!({"request_id":"save","revision":rev}))["ok"],
         true
     );
-    let preview =
-        |entity, key| json!({"entity":entity,"pins":["C-100"],"parent":parent,"request_id":key});
+    let preview = |entity, key| json!({"revision":rev,"entity":entity,"pins":["C-100"],"parent":parent,"request_id":key});
     assert_eq!(
         mcp.call("load_preview", preview("C-100", "locked"))["code"],
         "invalid_argument"
     );
     let first = mcp.call("load_preview", preview("C-101", "first"));
-    let receipt =
-        |p: &Value, key| json!({"preview":p["preview"],"digest":p["digest"],"request_id":key});
+    let receipt = |p: &Value, key| json!({"revision":rev,"preview":p["preview"],"digest":p["digest"],"request_id":key});
     assert_eq!(
         &mcp.call("load_discard", receipt(&first, "discard"))["digest"],
         parent
@@ -378,36 +297,23 @@ fn load_grant_reviews_the_exact_preview_before_creating_a_child() {
     );
     let second = mcp.call("load_preview", preview("C-101", "second"));
     assert_eq!(second["diff"]["plan"]["minutes"], 6, "{second}");
-    for (approve, key) in [(false, "deny"), (true, "confirm")] {
-        let user = bench.answer(approve, false);
-        let result = mcp.call("load_apply", receipt(&second, key));
-        let text = user.join().unwrap();
-        assert!(text.contains("C-101") && text.contains("+6 min") && text.contains("C-100"));
-        assert_eq!(result["ok"], approve, "{result}");
-        assert_eq!(mcp.call("load_apply", receipt(&second, key)), result);
-        let state = mcp.call("load_inspect", json!({}));
-        if approve {
-            assert_eq!(state["child"], second["diff"]);
-            assert_eq!(state["active"], result["digest"]);
-        } else {
-            assert_eq!(&state["active"], parent);
-        }
-    }
+    let result = mcp.call("load_apply", receipt(&second, "apply"));
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(mcp.call("load_apply", receipt(&second, "apply")), result);
+    let state = mcp.call("load_inspect", json!({}));
+    assert_eq!(state["child"], second["diff"]);
+    assert_eq!(state["active"], result["digest"]);
     std::fs::write(bench.folder.join("other.lp"), "changed").unwrap();
     client::open_project(&bench.data, Some(bench.folder.to_owned())).unwrap();
-    assert_eq!(mcp.call("load_inspect", json!({}))["code"], "stale_preview");
-    bench.ui("grant.revoke", json!({"grant":bench.grant}));
     assert_eq!(
-        mcp.call("load_apply", receipt(&second, "confirm"))["code"],
-        "denied"
+        mcp.call("load_preview", preview("C-101", "old-revision"))["code"],
+        "stale_preview"
     );
     mcp.close();
 }
 
-/// A catalog grant keeps files inside the project folder and waits for the
-/// user on deletions.
 #[test]
-fn a_catalog_grant_confines_files_and_waits_for_the_user_to_delete() {
+fn catalog_uses_project_relative_paths_and_shared_file_checks() {
     let bench = Catalog::new("catalog");
     let (data, folder) = (&bench.data, &bench.folder);
     let ui = |op: &str, args: Value| bench.ui(op, args);
@@ -419,7 +325,7 @@ fn a_catalog_grant_confines_files_and_waits_for_the_user_to_delete() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(names.len(), 37);
+    assert_eq!(names.len(), 42);
     assert!(names.contains(&"solverforge_studio_dataset_patch"));
     assert!(names.contains(&"solverforge_studio_experiment_create"));
 
@@ -458,7 +364,7 @@ fn a_catalog_grant_confines_files_and_waits_for_the_user_to_delete() {
     }
     #[cfg(unix)]
     {
-        let root = &bench.root;
+        let root = &bench.data;
         std::fs::write(root.join("secret.json"), "{}").unwrap();
         std::os::unix::fs::symlink(root.join("secret.json"), folder.join("link.json")).unwrap();
         let refused = mcp.call(
@@ -468,47 +374,19 @@ fn a_catalog_grant_confines_files_and_waits_for_the_user_to_delete() {
         assert_eq!(refused["code"], "protected_path", "{refused}");
     }
 
-    // The user answers while the adapter waits, as an approval prompt.
-    let answer = |approve, revoke| bench.answer(approve, revoke);
-    let user = answer(false, false);
-    let declined = mcp.call(
-        "dataset_delete",
-        json!({"dataset":dataset,"request_id":"del-1"}),
-    );
-    assert_eq!(
-        user.join().unwrap(),
-        "Delete the dataset “Agent week” and its 0 runs?"
-    );
-    assert_eq!(declined["code"], "denied", "{declined}");
-    let user = answer(true, false);
     let deleted = mcp.call(
         "dataset_delete",
-        json!({"dataset":dataset,"request_id":"del-2"}),
+        json!({"dataset":dataset,"request_id":"remove"}),
     );
-    user.join().unwrap();
     assert_eq!(deleted["ok"], true, "{deleted}");
     assert_eq!(
         ui("workbench.dataset", json!({"dataset":dataset}))["ok"],
         false
     );
-    let other = copy["dataset"]["id"].to_owned();
-    let user = answer(true, true);
-    let revoked = mcp.call(
-        "dataset_delete",
-        json!({"dataset":other,"request_id":"del-3"}),
-    );
-    user.join().unwrap();
-    assert_eq!(revoked["code"], "denied", "{revoked}");
-    assert_eq!(
-        ui("workbench.dataset", json!({"dataset":other}))["ok"],
-        true
-    );
-    assert_eq!(ui("grant.requests", json!({}))["requests"], json!([]));
     mcp.close();
 }
 
-/// Every tool a catalog grant advertises answers through the adapter, and
-/// destructive operations wait for the user's answer.
+/// Exercise the entire catalog through the same project connection.
 #[test]
 fn every_catalog_tool_answers_through_the_adapter() {
     let bench = Catalog::new("tools");
@@ -656,17 +534,12 @@ fn every_catalog_tool_answers_through_the_adapter() {
         "experiment_cancel",
         json!({"experiment":experiment,"request_id":"cancel-matrix"}),
     );
-    let user = bench.answer(true, false);
     assert_eq!(
         call(
             "experiment_delete",
-            json!({"experiment":experiment,"request_id":"delete-matrix"})
+            json!({"experiment":experiment,"confirmed":true,"request_id":"delete-matrix"})
         )["deleted"],
         *experiment
-    );
-    assert_eq!(
-        user.join().unwrap(),
-        "Delete the experiment “Agent trial” and its 1 run?"
     );
     assert_eq!(
         bench.ui("workbench.experiment", json!({"experiment":experiment}))["code"],
@@ -712,56 +585,34 @@ fn every_catalog_tool_answers_through_the_adapter() {
     used.insert("solverforge_studio_model_remove".to_owned());
     let stock = mcp.call("model_remove", json!({"model":model,"request_id":"rm"}));
     assert_eq!(stock["code"], "stock_model", "{stock}");
-    assert_eq!(bench.ui("grant.requests", json!({}))["requests"], json!([]));
-
-    // The user declines a build and allows deletions.
-    let fixture = bench.folder.join("crew");
-    std::fs::create_dir_all(&fixture).unwrap();
-    for (tool, args, approve, text) in [
-        (
-            "model_register",
-            json!({"path":"crew","request_id":"reg"}),
-            false,
-            format!(
-                "Build the solverforge-cli project at {} and register it as a model? Building runs the project's own code (build scripts and macros) on this machine.",
-                fixture.display()
-            ),
-        ),
+    used.insert("solverforge_studio_model_register".to_owned());
+    std::fs::create_dir_all(bench.folder.join("crew")).unwrap();
+    assert_eq!(
+        mcp.call("model_register", json!({"path":"crew","request_id":"reg"}))["code"],
+        "not_a_project"
+    );
+    for (tool, args) in [
         (
             "profile_delete",
             json!({"model":model,"profile":imported["profile"]["id"],"request_id":"pdel"}),
-            true,
-            format!(
-                "Delete the profile “Imported” of {model}? Runs made with it keep their results."
-            ),
         ),
         (
             "dataset_delete",
             json!({"dataset":patched["dataset"]["id"],"request_id":"ddel"}),
-            true,
-            "Delete the dataset “Patched” and its 0 runs?".to_owned(),
         ),
     ] {
-        let user = bench.answer(approve, false);
         used.insert(format!("solverforge_studio_{tool}"));
         let reply = mcp.call(tool, args);
-        assert_eq!(user.join().unwrap(), text);
-        if approve {
-            assert_eq!(reply["ok"], true, "{tool}: {reply}");
-        } else {
-            assert_eq!(reply["code"], "denied", "{tool}: {reply}");
-        }
+        assert_eq!(reply["ok"], true, "{reply}");
     }
     // A deleted demo stays deleted when the catalog is read again.
     let demos = mcp.call("datasets", json!({"model":"task-scheduling"}));
     let demo = &demos["datasets"][0];
     assert_eq!(demo["origin"], "demo", "{demos}");
-    let user = bench.answer(true, false);
     let gone = mcp.call(
         "dataset_delete",
         json!({"dataset":demo["id"],"request_id":"demo"}),
     );
-    user.join().unwrap();
     assert_eq!(gone["ok"], true, "{gone}");
     let models = mcp.call("models", json!({}));
     let card = models["models"]
@@ -777,6 +628,7 @@ fn every_catalog_tool_answers_through_the_adapter() {
         .unwrap()
         .iter()
         .map(|t| t["name"].as_str().unwrap().to_owned())
+        .filter(|name| !name.starts_with("solverforge_studio_load_"))
         .collect();
     assert_eq!(advertised, used);
     mcp.close();
@@ -798,26 +650,19 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// An agent registers a solverforge-cli project in the project folder once
-/// the user allows the build, follows it, and removes the model the same way.
+/// Follow the same build and removal operations as the native client.
 #[test]
 #[ignore = "builds a custom engine with cargo; make acceptance runs it"]
-fn an_agent_builds_and_removes_a_custom_model_with_the_users_yes() {
+fn an_agent_builds_and_removes_a_custom_model() {
     let bench = Catalog::new("custom");
     copy_dir(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/custom/crew-tasks"),
         &bench.folder.join("crew-tasks"),
     );
     let mut mcp = bench.mcp();
-    let user = bench.answer(true, false);
     let started = mcp.call(
         "model_register",
         json!({"path":"crew-tasks","name":"Crew tasks","request_id":"reg"}),
-    );
-    assert!(
-        user.join()
-            .unwrap()
-            .starts_with("Build the solverforge-cli project at ")
     );
     assert_eq!(started["ok"], true, "{started}");
     let model = "crew-tasks";
@@ -836,13 +681,7 @@ fn an_agent_builds_and_removes_a_custom_model_with_the_users_yes() {
     }
     let card = mcp.call("model", json!({"model":model}));
     assert_eq!(card["ok"], true, "{card}");
-    let user = bench.answer(true, false);
     let removed = mcp.call("model_remove", json!({"model":model,"request_id":"rm"}));
-    assert!(
-        user.join()
-            .unwrap()
-            .starts_with("Remove the custom model “Crew tasks”")
-    );
     assert_eq!(removed["ok"], true, "{removed}");
     assert!(
         bench

@@ -17,8 +17,8 @@
   "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"request_id":{"type":"string"}},"required":["experiment","request_id"],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_experiment_delete","op":"workbench.experiment_delete","description":"Ask the user to delete an experiment and its runs.",
-  "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"request_id":{"type":"string"}},"required":["experiment","request_id"],"additionalProperties":false}
+  "name":"solverforge_studio_experiment_delete","op":"workbench.experiment_delete","description":"Delete an experiment and its runs. Set confirmed to true to delete the entire experiment.",
+  "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"confirmed":{"type":"boolean"},"request_id":{"type":"string"}},"required":["experiment","confirmed","request_id"],"additionalProperties":false}
  },
  {
   "name": "solverforge_studio_trends",
@@ -74,13 +74,13 @@
  {
   "name": "solverforge_studio_model_register",
   "op": "workbench.model_register",
-  "description": "Register a solverforge-cli project as a custom model, or bring a registered one up to date: the workbench reads the project (solverforge.app.toml, the domain and constraint sources), builds its engine with cargo (a few minutes the first time, then incremental) and lists it beside the stock models with datasets, profiles, solves, analysis, fill, the plan view, experiments and trends. The project must depend on the SolverForge release the workbench hosts. Waits for the user to confirm the build in Studio, then answers: a refusal, the model when its engine is already current, or a build running in the background to follow with solverforge_studio_model_build; plus warnings to act on (a constraint without a description, a plan without constraint weights).",
+  "description": "Register a solverforge-cli project as a custom model, or bring a registered one up to date: the workbench reads the project (solverforge.app.toml, the domain and constraint sources), builds its engine with cargo (a few minutes the first time, then incremental) and lists it beside the stock models with datasets, profiles, solves, analysis, fill, the plan view, experiments and trends. The project must depend on the SolverForge release the workbench hosts. Returns: a refusal, the model when its engine is already current, or a build running in the background to follow with solverforge_studio_model_build; plus warnings to act on (a constraint without a description, a plan without constraint weights).",
   "inputSchema": {
    "type": "object",
    "properties": {
     "path": {
      "type": "string",
-     "description": "The project directory (holds solverforge.app.toml); inside the project folder, relative to it or absolute"
+     "description": "The project directory (holds solverforge.app.toml); relative to the project folder or absolute"
     },
     "model": {
      "type": "string",
@@ -125,7 +125,7 @@
  {
   "name": "solverforge_studio_model_remove",
   "op": "workbench.model_remove",
-  "description": "Forget a custom model with all its datasets, runs, profiles and experiments, and delete its built engine. The project itself is left untouched. Waits for the user to confirm it in Studio.",
+  "description": "Forget a custom model with all its datasets, runs, profiles and experiments, and delete its built engine. The project itself is left untouched.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -175,7 +175,7 @@
     },
     "path": {
      "type": "string",
-     "description": "Path to a JSON file holding the problem; inside the project folder, relative to it or absolute"
+     "description": "Path to a JSON file holding the problem; relative to the project folder or absolute"
     },
     "settings": {
      "type": "object",
@@ -251,7 +251,7 @@
     },
     "path": {
      "type": "string",
-     "description": "Path to a JSON file holding the problem; inside the project folder, relative to it or absolute"
+     "description": "Path to a JSON file holding the problem; relative to the project folder or absolute"
     }
    },
    "required": [
@@ -432,7 +432,7 @@
  {
   "name": "solverforge_studio_dataset_delete",
   "op": "workbench.dataset_delete",
-  "description": "Delete a dataset and all its runs. Waits for the user to confirm it in Studio.",
+  "description": "Delete a dataset and all its runs.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -570,7 +570,7 @@
  {
   "name": "solverforge_studio_profile_delete",
   "op": "workbench.profile_delete",
-  "description": "Delete a profile. Waits for the user to confirm it in Studio.",
+  "description": "Delete a profile.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -610,7 +610,7 @@
     },
     "path": {
      "type": "string",
-     "description": "inside the project folder, relative to it or absolute"
+     "description": "relative to the project folder or absolute"
     },
     "request_id": {
      "type": "string",
@@ -637,7 +637,7 @@
    "properties": {
     "path": {
      "type": "string",
-     "description": "inside the project folder, relative to it or absolute"
+     "description": "relative to the project folder or absolute"
     },
     "document": {
      "type": "object"
@@ -1051,7 +1051,7 @@
     },
     "path": {
      "type": "string",
-     "description": "inside the project folder, relative to it or absolute"
+     "description": "relative to the project folder or absolute"
     },
     "request_id": {
      "type": "string",

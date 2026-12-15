@@ -146,26 +146,19 @@ project and its runs intact.
 Models, Datasets, Runs, Experiments and Artifacts are always available, newest
 first, whichever projects are open.
 
-To let local Hermes work with Studio, choose what to share under **Settings →
-Connections → Agent access**. Confirm the grant, then confirm registration
-separately. Registration makes the tools available to every conversation in
-that local Hermes profile.
+Under **Settings → Connections → SolverForge tools**, connect the open project
+to your local Hermes profile. Every conversation in that profile can use the
+full catalog. The project identifies the investigation and resolves relative
+paths. Runs appear in Studio whether started in chat or from the workspace.
 
-- **One dataset** shares that dataset, its plans and its run history. The
-  agent can evaluate it, queue solves of up to 60 seconds, inspect and explain
-  results, label runs and cancel jobs. It gets no file access.
-- **Workbench catalog** shares every model, dataset, profile and run: the same
-  operations the Workbench pages offer. The agent can only read or write files
-  inside the project folder. Before Studio builds a project, removes a model or
-  deletes a dataset or profile, it asks you under **Waiting for you**. The
-  status bar shows how many requests are waiting.
+Hermes owns tool enablement and agent policy. The switch changes the connection
+in Hermes; it does not cancel existing jobs. Manage remote connections on the
+remote host. With command approvals off, Studio adds no separate agent prompts.
+Every caller still needs a current revision for edits and a matching digest
+to apply a checked preview.
 
-The Runs view updates while the agent works.
-
-**Revoke access** blocks the next tool request, including retries. It does not
-stop jobs you already started or remove the server entry from Hermes. A revoked
-entry advertises no tools. The grant limits Studio tools, not unrelated shell
-or filesystem permissions the backend already has.
+Old registrations that passed a Studio grant stop working on upgrade. Remove
+those entries in Hermes and reconnect the project explicitly.
 
 Studio works fully without an agent. Solving, checking and history never need
 one.

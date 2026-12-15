@@ -24,12 +24,13 @@ fn main() {
                     .unwrap_or(data_dir)
             }
             "--mcp" => {
-                let (Some(project), Some(grant), None) = (args.next(), args.next(), args.next())
-                else {
-                    eprintln!("Expected --data-dir DIR --mcp PROJECT GRANT");
+                let (Some(project), None) = (args.next(), args.next()) else {
+                    eprintln!(
+                        "Expected --data-dir DIR --mcp PROJECT. Reconnect legacy registrations in Hermes."
+                    );
                     std::process::exit(2);
                 };
-                if studio_service::mcp::serve(&data_dir, project, grant).is_err() {
+                if studio_service::mcp::serve(&data_dir, project).is_err() {
                     eprintln!("Studio MCP transport closed");
                     std::process::exit(1);
                 }
