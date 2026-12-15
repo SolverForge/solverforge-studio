@@ -34,6 +34,7 @@ fn main() {
                 "qml/NavItem.qml",
                 "qml/StudioButton.qml",
                 "qml/StatusItem.qml",
+                "qml/ApprovalPicker.qml",
                 "qml/SettingsView.qml",
                 "qml/SettingRow.qml",
                 "qml/Toggle.qml",

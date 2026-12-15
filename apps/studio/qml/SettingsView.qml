@@ -14,6 +14,8 @@ Item {
 
     required property AppController app
     required property Conversation conversation
+    required property Conversation approvalChat
+    signal editApprovals(Item anchor)
     required property AppController project
     /// Agent requests waiting for the user, across every project.
     property var requests: []
@@ -64,6 +66,7 @@ Item {
             row("roads_cache", "data", qsTr("Road cache"), qsTr("location storage clear size")),
             row("import", "data", qsTr("Import from the Workbench plugin"), qsTr("earlier previous migrate")),
             row("hermes", "connections", qsTr("Hermes"), qsTr("backend gateway connect")),
+            row("approvals", "connections", qsTr("Command approvals"), qsTr("Hermes profile manual smart off")),
             row("access", "connections", qsTr("Agent access"), qsTr("grant revoke MCP tools dataset catalog requests allow decline")),
             row("version", "about", qsTr("Version"), qsTr("build service")),
             row("license", "about", qsTr("License"), qsTr("apache notice copyright")),
@@ -661,6 +664,21 @@ Item {
                         StudioButton {
                             text: qsTr("Apply")
                             onClicked: sshHost.invalid = !settings.app.chooseGateway(sshHost.text.trim())
+                        }
+                    }
+
+                    SettingRow {
+                        id: approvalRow
+                        readonly property bool connected: settings.approvalChat.backendState === "ready"
+                        title: qsTr("Command approvals")
+                        visible: settings.sectionShown("connections") && settings.shows("approvals")
+                        detail: connected ? qsTr("All chats on %1").arg(settings.approvalChat.backendDetail)
+                                          : qsTr("Open a Hermes chat to change its profile’s approval mode.")
+                        StudioButton {
+                            id: approvalChoice
+                            enabled: approvalRow.connected
+                            text: enabled ? settings.approvalChat.approvalMode + " ▾" : qsTr("Not connected")
+                            onClicked: settings.editApprovals(approvalChoice)
                         }
                     }
 

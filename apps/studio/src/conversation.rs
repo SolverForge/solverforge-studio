@@ -111,6 +111,16 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "deliveryFailed"]
         fn delivery_failed(self: Pin<&mut Conversation>, record: QString);
+        #[qsignal]
+        #[cxx_name = "approvalSaved"]
+        fn approval_saved(self: Pin<&mut Conversation>, error: QString);
+        #[qinvokable]
+        #[cxx_name = "chooseApproval"]
+        fn choose_approval(
+            self: Pin<&mut Conversation>,
+            expected: &QString,
+            mode: &QString,
+        ) -> bool;
         #[qinvokable]
         #[cxx_name = "historyAction"]
         fn history_action(
@@ -296,6 +306,10 @@ enum Command {
         response: String,
     },
     Stop,
+    Approvals {
+        expected: String,
+        mode: String,
+    },
     Rename {
         title: String,
     },
@@ -795,6 +809,18 @@ impl qobject::Conversation {
         {
             let _ = commands.send(Command::CancelQueued { admission });
         }
+    }
+
+    pub fn choose_approval(self: Pin<&mut Self>, expected: &QString, mode: &QString) -> bool {
+        self.backend_state.to_string() == "ready"
+            && self.approval_mode == *expected
+            && self.commands.as_ref().is_some_and(|tx| {
+                tx.send(Command::Approvals {
+                    expected: expected.to_string(),
+                    mode: mode.to_string(),
+                })
+                .is_ok()
+            })
     }
 
     pub fn pick_model(self: Pin<&mut Self>, provider: &QString, model: &QString) {
@@ -1337,6 +1363,20 @@ fn run_attached(
                         post(thread, move |conv| conv.notice(message));
                     }
                     refresh_queue(&mut gateway, &sid, thread);
+                }
+                Command::Approvals { expected, mode } => {
+                    let result = gateway.change_approvals(&sid, &expected, &mode);
+                    let actual = match &result {
+                        Ok(()) => mode,
+                        Err(_) => gateway.call("session.info", json!({"session_id":sid}))?["approval_mode"]
+                            .as_str().unwrap_or("unknown").to_owned(),
+                    };
+                    let problem = result.as_ref().err().map(refusal).unwrap_or_default();
+                    post(thread, move |mut conv| {
+                        conv.as_mut()
+                            .set_approval_mode(QString::from(actual.as_str()));
+                        conv.approval_saved(QString::from(problem.as_str()));
+                    });
                 }
                 Command::SetModel(mut payload) => {
                     match gateway.mutate(&mut fences, &sid, "model", payload.clone()) {

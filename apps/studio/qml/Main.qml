@@ -50,6 +50,7 @@ ApplicationWindow {
     property var chats: []
     property AppController focused: controller
     property var activeChat: idleChat
+    ApprovalPicker { id: approvals; chat: root.activeChat }
     readonly property bool hasProject: focused !== controller
     property string listError: ""
     property int listGeneration: 0
@@ -1149,6 +1150,8 @@ ApplicationWindow {
                             sourceComponent: SettingsView {
                                 app: controller
                                 project: root.focused
+                                approvalChat: root.activeChat
+                                onEditApprovals: anchor => approvals.showAt(anchor)
                                 conversation: root.chats.find(c => c.owner === root.focused.projectId) ?? idleChat
                                 onRetryHermes: root.resumeChat(root.focused.projectId, root.focused.projectPath, "", false, false)
                                 requests: root.agentRequests
@@ -2064,9 +2067,12 @@ ApplicationWindow {
                 }
 
                 StatusItem {
+                    id: approvalStatus
+                    link: true
+                    onClicked: approvals.showAt(approvalStatus)
                     label: qsTr("Approvals")
                     tone: root.activeChat.approvalMode === "off" ? Theme.amber : Theme.faint
-                    value: root.activeChat.approvalMode
+                    value: root.activeChat.approvalMode + " ▾"
                     visible: root.activeChat.backendState === "ready"
                 }
 
