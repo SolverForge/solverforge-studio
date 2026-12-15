@@ -338,7 +338,7 @@ Rectangle {
             spacing: 3
             RowLayout {
                 Repeater {
-                    model: [qsTr("Output"), qsTr("Assignment"), qsTr("Regressions"), qsTr("Numerics")]
+                    model: [qsTr("Output"), qsTr("Assignment"), qsTr("Regressions"), qsTr("Numerics"), qsTr("Provenance")]
                     StudioButton {
                         required property int index
                         required property string modelData
@@ -350,6 +350,46 @@ Rectangle {
                 }
                 Item { id: outputTab; property int currentIndex: 0; Layout.fillWidth: true }
             }
+    TextArea {
+        Layout.fillWidth: true
+        visible: outputTab.currentIndex === 4 && !!view.report
+        readOnly: true
+        selectByMouse: true
+        textFormat: TextEdit.PlainText
+        wrapMode: TextEdit.Wrap
+        background: null
+        color: Theme.text
+        Accessible.name: qsTr("Snapshot and export provenance")
+        text: {
+            const r = view.record
+            if (!r?.report) return ""
+            const lines = [qsTr("Snapshot   %1   ·   SHA-256  %2").arg(r.file).arg(r.digest),
+                           qsTr("Revision   %1   ·   HiGHS %2   ·   %3   ·   tolerance %4").arg(r.revision).arg(r.report.highs).arg(r.report.sense).arg(String(r.report.settings.tolerance))]
+            if (r.mapping_digest) lines.push(qsTr("Mapping   %1").arg(r.mapping_digest))
+            if (r.export_digest) lines.push(qsTr("Export declaration   %1").arg(r.export_digest))
+            const e = r["export"]
+            if (!e) lines.push(r.export_error ? qsTr("Declaration rejected: %1").arg(r.export_error) : qsTr("No export declaration supplied."))
+            else {
+                lines.push(qsTr("Declared generator   %1   ·   %2").arg(e.generator).arg(e.environment),
+                           qsTr("Working directory   %1").arg(e.working_directory),
+                           qsTr("Arguments   %1").arg(JSON.stringify(e.arguments)),
+                           qsTr("Units   %1   ·   Assumptions   %2").arg(e.units ?? qsTr("missing")).arg(e.assumptions.join("   ·   ") || qsTr("none supplied")))
+                if (!e.inputs.length) lines.push(qsTr("No inputs declared."))
+                for (const input of e.inputs) {
+                    const status = input.status === "matches" ? qsTr("Matches snapshot") : input.status === "differs" ? qsTr("Digest mismatch") : qsTr("Not captured")
+                    lines.push(status + "   ·   " + input.name + "   " + input.sha256)
+                    if (input.status === "differs") lines.push(qsTr("Captured SHA-256   %1").arg(input.snapshot_sha256))
+                }
+            }
+            return lines.join("\n")
+        }
+    }
+    Caption {
+        visible: !!view.record?.export_error || !!view.record?.["export"]?.inputs.some(i => i.status === "differs")
+        Layout.fillWidth: true
+        color: Theme.amber
+        text: view.record?.export_error ? qsTr("Export declaration rejected. See Provenance.") : qsTr("An export input differs from this snapshot. See Provenance.")
+    }
     ColumnLayout {
         visible: outputTab.currentIndex === 3 && !!view.report
         Layout.fillWidth: true
@@ -578,7 +618,7 @@ Rectangle {
         Caption {
             Layout.fillWidth: true
             visible: !!view.record?.replay
-            text: (view.record?.replay?.reproduced ? qsTr("Saved checks reproduced") : qsTr("Results differ from saved evidence")) + (view.record?.replay?.mapping_changed ? qsTr(" · Mapping changed") : "")
+            text: (view.record?.replay?.reproduced ? qsTr("Saved checks reproduced") : qsTr("Results differ from saved evidence")) + (view.record?.replay?.mapping_changed ? qsTr(" · Mapping changed") : "") + (view.record?.replay?.export_changed ? qsTr(" · Export evidence changed") : "")
         }
     }
     Caption {
