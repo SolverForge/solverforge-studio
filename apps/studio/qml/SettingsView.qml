@@ -713,6 +713,8 @@ Item {
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             text: !settings.project.projectId ? qsTr("Select a project first.")
+                                  : settings.grant?.scope === "load" || (!settings.grant && sharedScope.currentIndex === 2)
+                                  ? qsTr("Share this revision’s load.lp, assignments and checks. The agent can preview and discard transfers and save the failing case. Applying a child plan requires your confirmation in Studio.")
                                   : settings.grant?.scope === "catalog" || (!settings.grant && sharedScope.currentIndex === 1)
                                   ? qsTr("Share the whole Workbench catalog: every model, dataset, profile and run. Files are limited to %1. Building a project, removing a model or deleting anything waits for you to confirm here. Revoking stops new requests; existing jobs continue.").arg(settings.project.projectPath)
                                   : qsTr("Share one dataset and all its plans and runs. Tools can evaluate, solve locally (up to 60 seconds per solve), explain, rename and cancel runs. No file access. Revoking stops new requests; existing jobs continue.")
@@ -723,7 +725,8 @@ Item {
                             visible: !!settings.project.projectId && !settings.grant
                             enabled: !settings.accessBusy && !settings.granting
                             Accessible.name: qsTr("What to share")
-                            model: [qsTr("One dataset"), qsTr("Workbench catalog")]
+                            model: settings.project.dispatchCase ? [qsTr("One dataset"), qsTr("Workbench catalog"), qsTr("Load analysis")]
+                                                                 : [qsTr("One dataset"), qsTr("Workbench catalog")]
                         }
                         ComboBox {
                             id: sharedDataset
@@ -738,6 +741,7 @@ Item {
                             Layout.fillWidth: true
                             visible: !!settings.grant
                             text: !settings.grant ? ""
+                                  : settings.grant.scope === "load" ? qsTr("Load analysis · %1").arg(settings.grant.revision)
                                   : settings.grant.scope === "catalog" ? qsTr("Workbench catalog · files in %1").arg(settings.project.projectPath)
                                   : settings.grant.model + " · " + settings.grant.name + " · " + settings.grant.dataset
                         }
@@ -753,13 +757,14 @@ Item {
                             enabled: !settings.accessBusy
                             StudioButton {
                                 visible: !settings.grant
-                                enabled: sharedScope.currentIndex === 1 || sharedDataset.currentIndex >= 0
+                                enabled: sharedScope.currentIndex > 0 || sharedDataset.currentIndex >= 0
                                 text: settings.granting ? qsTr("Confirm grant") : qsTr("Grant access…")
                                 onClicked: {
                                     if (!settings.granting) { settings.granting = true; return }
                                     settings.accessBusy = true
-                                    settings.call("grant", "grant.issue", sharedScope.currentIndex === 1
-                                                  ? {confirmed: true, scope: "catalog"}
+                                    settings.call("grant", "grant.issue", sharedScope.currentIndex > 0
+                                                  ? (sharedScope.currentIndex === 2 ? {confirmed: true, scope: "load", revision: settings.project.projectRevision}
+                                                                                   : {confirmed: true, scope: "catalog"})
                                                   : {confirmed: true, dataset: settings.choices[sharedDataset.currentIndex].id})
                                 }
                             }

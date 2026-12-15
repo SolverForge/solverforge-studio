@@ -10,7 +10,11 @@ ScrollView {
     required property AppController app
     readonly property var state: app.investigation ? JSON.parse(app.investigation) : ({})
     readonly property var data: state.dossier
-    readonly property var preview: state.proposal
+    required property var requests
+    signal decide(string request, bool approve)
+    readonly property var pending: !state.proposal && !state.child && state.active
+        ? requests.find(r => r.revision === app.projectRevision && r.diff?.parent === state.active) : null
+    readonly property var preview: state.proposal ?? pending
     readonly property var applied: state.child
     readonly property var transfer: preview?.diff ?? applied
     property bool reviewing: false
@@ -29,7 +33,10 @@ ScrollView {
         selection = id
         act("preview_move", {parent: state.active, entity: id, destination: "van-2", pins: locked ? ["C-100"] : []})
     }
-    function finish(op: string) { act(op, {preview: preview.preview, digest: preview.digest}) }
+    function finish(op: string) {
+        if (pending) decide(pending.id, op === "apply")
+        else act(op, {preview: preview.preview, digest: preview.digest})
+    }
     function verdict(field: string): string {
         if (!data) return ""
         const before = data.parent.report[field]
@@ -220,7 +227,8 @@ ScrollView {
                     visible: !!view.preview
                     Caption { color: Theme.mint; text: view.preview ? qsTr("Preview  ·  %1 to Van 2  ·  +%2 min").arg(view.preview.diff.entity).arg(view.preview.diff.plan.minutes) : "" }
                     Slider { id: scrub; Layout.fillWidth: true; value: 0.65; Accessible.name: qsTr("Transfer preview") }
-                    StudioButton { text: qsTr("Discard"); enabled: view.ready; onClicked: view.finish("discard") }
+                    Caption { visible: !!view.pending; text: qsTr("Agent request"); color: Theme.amber }
+                    StudioButton { text: view.pending ? qsTr("Decline") : qsTr("Discard"); enabled: view.ready; onClicked: view.finish("discard") }
                     StudioButton { text: qsTr("Apply as child"); kind: "primary"; enabled: view.ready; onClicked: view.finish("apply") }
                 }
                 Rule {}

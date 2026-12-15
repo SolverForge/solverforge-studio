@@ -57,6 +57,9 @@ ApplicationWindow {
     property int historyGeneration: 0
     /// Agent requests waiting for the user's yes or no, newest first.
     property var agentRequests: []
+    readonly property var chatWorkspace: workspaces.find(w => w.projectId === activeChat.owner)
+    readonly property var chatTransfer: chatWorkspace && agentRequests.find(r =>
+        r.diff && r.revision === chatWorkspace.projectRevision)
     function refreshProjects() {
         controller.workbench("projects:" + (++listGeneration), "project.list", "{}")
     }
@@ -275,7 +278,15 @@ ApplicationWindow {
                 if (pending.ok) root.agentRequests = pending.requests
                 return
             }
-            if (tag === "decide") { controller.workbench("requests", "grant.requests", "{}"); return }
+            if (tag === "decide") {
+                const reply = JSON.parse(text)
+                if (reply.result?.applied) {
+                    const space = root.workspaces.find(w => w.projectRevision === reply.revision)
+                    if (space) space.investigate("dispatch.inspect", "{}")
+                }
+                controller.workbench("requests", "grant.requests", "{}")
+                return
+            }
             if (tag !== "projects:" + root.listGeneration && tag !== "sessions:" + root.historyGeneration) return
             const reply = JSON.parse(text)
             if (!reply.ok) root.listError = reply.error
@@ -1170,6 +1181,9 @@ ApplicationWindow {
                             id: analysisFactory
                             DispatchView {
                                 anchors.fill: parent
+                                requests: root.agentRequests
+                                onDecide: (request, approve) => controller.workbench("decide", "grant.decide",
+                                    JSON.stringify({request: request, approve: approve}))
                                 visible: root.section === "dispatch" && app === root.focused
                             }
                         }
@@ -1202,7 +1216,7 @@ ApplicationWindow {
                     title: root.chatTitle
                     running: root.activeChat.busy
                     reduced: controller.reduceMotion
-                    compact: !transcript.count && !root.activeChat.pendingApproval && !root.activeChat.question && !skillHints.visible && composer.contentHeight < 54
+                    compact: !transcript.count && !root.chatTransfer && !root.activeChat.pendingApproval && !root.activeChat.question && !skillHints.visible && composer.contentHeight < 54
                     readonly property string contextName: root.projects.find(p => p.id === root.activeChat.owner)?.name || root.activeChat.folderPath.split(/[\\/]/).pop() || qsTr("No project")
                     status: [contextName, root.activeChat.model, root.activeChat.backendState === "unavailable" ? qsTr("Offline") : root.chatStatus].filter(Boolean).join("  ·  ")
                     onChangeMode: next => root.chatMode = next
@@ -1555,6 +1569,29 @@ ApplicationWindow {
                         }
                     }
 
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.maximumWidth: 880
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.space(4)
+                        Layout.rightMargin: Theme.space(4)
+                        Layout.bottomMargin: Theme.space(2)
+                        visible: !!root.chatTransfer
+                        Caption {
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            color: Theme.amber
+                            text: root.chatTransfer?.text ?? ""
+                        }
+                        StudioButton {
+                            text: qsTr("Review transfer")
+                            onClicked: {
+                                root.focused = root.chatWorkspace
+                                root.navigate("dispatch")
+                                root.chatMode = "pill"
+                            }
+                        }
+                    }
                     // A pending approval from the gateway: allow once or deny.
                     Rectangle {
                         Layout.alignment: Qt.AlignHCenter
