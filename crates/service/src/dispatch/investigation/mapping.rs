@@ -9,6 +9,7 @@ struct Mapping {
     schema: String,
     source_sha256: String,
     units: Option<String>,
+    capacity: Option<Value>,
     #[serde(default)]
     assumptions: Vec<String>,
     #[serde(default)]
@@ -186,6 +187,6 @@ pub(super) fn project(bytes: &[u8], source: &[u8], result: &Value) -> Result<Val
     }
     let unmapped: Vec<_> = (0..cols.len()).filter(|i| !used.contains(i)).collect();
     Ok(
-        json!({"decisions":entries,"units":m.units.filter(|s|!s.trim().is_empty()),"assumptions":m.assumptions,"auxiliaries":m.auxiliaries,"unmapped":unmapped}),
+        json!({"decisions":entries,"capacity":m.capacity,"units":m.units.filter(|s|!s.trim().is_empty()),"assumptions":m.assumptions,"auxiliaries":m.auxiliaries,"unmapped":unmapped}),
     )
 }

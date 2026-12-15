@@ -1,4 +1,5 @@
 //! A proposal binds a verified repair to one actor, source revision and plan.
+mod capacity;
 mod mapping;
 use super::{Command, Result, Service, ServiceError, now};
 use rusqlite::{OptionalExtension, params};
@@ -193,6 +194,15 @@ impl Service {
                 .as_str()
                 .ok_or_else(|| ServiceError::new("missing_source", "File not in this revision"))?;
             let source = self.verified_bytes(key)?;
+            let reviewed = cmd.args.get("reviewed_capacity");
+            if let Some(approval) = reviewed
+                && (cmd.op != "formulation.review"
+                    || cmd.args["mode"] != "check"
+                    || !approval.is_string()
+                    || approval != &manifest[format!("{name}.mapping.json")])
+            {
+                return Err(stale());
+            }
             let saved = || -> Result<Vec<Value>> {
                 let mut query = self.conn.prepare(
                     "SELECT c.artifact,c.severity,c.revision FROM formulation_checks c
@@ -299,6 +309,21 @@ impl Service {
                     Err(error) => result["mapping_error"] = json!(error),
                 }
             }
+            let replay_review = previous.as_ref().is_some_and(|(_, old)| {
+                old["reviewed_capacity"].is_string()
+                    && old["reviewed_capacity"] == result["mapping_digest"]
+            });
+            if reviewed.is_some() || replay_review || !result["mapping"]["capacity"].is_null() {
+                let approved = reviewed.is_some() || replay_review;
+                if approved {
+                    result["reviewed_capacity"] = json!(result["mapping_digest"]);
+                }
+                result["capacity_check"] = capacity::recount(&result["mapping"], approved)
+                    .unwrap_or_else(|reason| json!({"verdict":"unknown","reason":reason}));
+                if result["capacity_check"]["verdict"] == "fail" {
+                    result["report"]["domain_verdict"] = json!("fail");
+                }
+            }
             if let Some((artifact, original)) = previous {
                 let reproduced = [
                     "status", "check", "reduced", "columns", "rows", "hessian", "offset", "sense",
@@ -308,12 +333,22 @@ impl Service {
                 let mapping_changed = result["mapping_digest"] != original["mapping_digest"]
                     || result["mapping"] != original["mapping"]
                     || result["mapping_error"] != original["mapping_error"];
-                result["replay"] = json!({"artifact":artifact,"reproduced":reproduced,"mapping_changed":mapping_changed});
+                let capacity_reproduced = original["reviewed_capacity"].is_null()
+                    || (replay_review && result["capacity_check"] == original["capacity_check"]);
+                result["replay"] = json!({"artifact":artifact,"reproduced":reproduced && capacity_reproduced,"mapping_changed":mapping_changed});
             }
             let artifact = self.save_record(&result)?;
-            if result["report"]["reduced"].is_object() && result.get("replay").is_none() {
+            let capacity_failure = result["capacity_check"]["verdict"] == "fail";
+            if (result["report"]["reduced"].is_object() || capacity_failure)
+                && result.get("replay").is_none()
+            {
+                let severity = if capacity_failure {
+                    "capacity"
+                } else {
+                    result["report"]["status"].as_str().ok_or_else(invalid)?
+                };
                 self.conn.execute("INSERT OR IGNORE INTO formulation_checks(artifact,revision,file,source,severity) VALUES (?1,?2,?3,?4,?5)",
-                    params![artifact,rev,name,key,result["report"]["status"].as_str().ok_or_else(invalid)?])?;
+                    params![artifact,rev,name,key,severity])?;
             }
             result["artifact"] = json!(artifact);
             result["regressions"] = json!(saved()?);

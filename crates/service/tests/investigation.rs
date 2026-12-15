@@ -228,6 +228,67 @@ fn unlocked_preview_recomputes_the_restricted_optimum_without_pins() {
 }
 
 #[test]
+fn reviewed_capacity_exposes_a_missing_constraint_without_changing_math() {
+    use serde_json::{Value, json};
+    let mut f = fixture("capacity-contract");
+    let mut mapping: Value = serde_json::from_str(include_str!(
+        "../../../docs/studio/case/load.lp.mapping.json"
+    ))
+    .unwrap();
+    let open = |f: &mut Fixture, id: &str, map: &Value| {
+        let opened=f.service.dispatch(&cmd(id,"project.open",None,json!({"path":f.dir.join("counts"),"files":{"load.lp":String::from_utf8_lossy(LP),"load.lp.mapping.json":map.to_string()}})));
+        f.project = ProjectId(opened["project"]["id"].as_str().unwrap().into());
+        f.revision = opened["revision"]["id"].as_str().unwrap().into();
+    };
+    mapping["capacity"]["resources"][1]["initial"] = json!(100);
+    open(&mut f, "count-open", &mapping);
+    let mut request = json!({"file":"load.lp","mode":"check","values":[0,1,1,0]});
+    let plain = f.call("plain", "formulation.review", request.clone());
+    assert_eq!(plain["capacity_check"]["verdict"], "unknown");
+    request["reviewed_capacity"] = json!(plain["mapping_digest"]);
+    let fail = f.call("count", "formulation.review", request.clone());
+    assert_eq!(fail["report"]["status"], "feasible");
+    assert_eq!(fail["report"]["domain_verdict"], "fail");
+    assert_eq!(fail["capacity_check"]["verdict"], "fail");
+    assert_eq!(
+        fail["capacity_check"]["resources"][1],
+        json!({"id":"van-3","load":101,"capacity":100,"contributors":["C-100"]})
+    );
+    let saved = json!({"file":"load.lp","artifact":fail["artifact"]});
+    assert_eq!(
+        f.call("capture-count", "formulation.capture", saved.clone())["ok"],
+        true
+    );
+    assert_eq!(
+        f.call("replay-count", "formulation.replay", saved.clone())["replay"]["reproduced"],
+        true
+    );
+    request["values"] = json!([1, 1, 0, 0]);
+    assert_eq!(
+        f.call("exact", "formulation.review", request.clone())["capacity_check"]["verdict"],
+        "pass"
+    );
+    request["values"] = json!([0.5, 1, 0.5, 0]);
+    assert_eq!(
+        f.call("fraction-count", "formulation.review", request.clone())["capacity_check"]["verdict"],
+        "unknown"
+    );
+    mapping["capacity"]["demands"][1]["id"] = json!("C-100");
+    open(&mut f, "changed-count", &mapping);
+    assert_eq!(
+        f.call("old-approval", "formulation.review", request)["code"],
+        "stale_preview"
+    );
+    let changed = f.call("replay-changed", "formulation.replay", saved);
+    assert_eq!(changed["replay"]["reproduced"], false, "{changed}");
+    assert_eq!(changed["capacity_check"]["verdict"], "unknown");
+    assert_eq!(
+        changed["capacity_check"]["reason"],
+        "Missing or duplicate demand"
+    );
+}
+
+#[test]
 fn one_hot_maps_only_explicit_verified_choices_and_preserves_partial_coverage() {
     use serde_json::{Value, json};
     let mut f = fixture("one-hot");
