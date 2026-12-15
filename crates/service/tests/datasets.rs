@@ -566,6 +566,43 @@ fn a_patch_makes_a_child_dataset_and_leaves_the_parent_alone() {
 }
 
 #[test]
+fn staged_rows_cannot_overwrite_or_fork_a_changed_plan() {
+    let mut wb = bench("stale-editor");
+    let dataset = wb.demo(json!({}));
+    let id = &dataset["id"];
+    let table = wb.call(
+        "workbench.dataset_table",
+        json!({"dataset":id,"table":"shifts"}),
+    );
+    let mut patch = json!({"dataset":id,"in_place":true,"expected_revision":table["revision"],
+        "operations":[{"op":"replace","path":"/shifts/[id=0]/pinned","value":true}]});
+    wb.call("workbench.dataset_patch", patch.clone());
+    patch["operations"][0]["value"] = json!(false);
+    for in_place in [true, false] {
+        patch["in_place"] = json!(in_place);
+        assert_eq!(
+            wb.refused("workbench.dataset_patch", patch.clone()),
+            "stale"
+        );
+    }
+    let latest = wb.dataset(id, true);
+    assert!(table["revision"].is_string());
+    assert_eq!(table["revision"], dataset["revision"]);
+    assert_ne!(latest["revision"], table["revision"]);
+    assert_eq!(latest["plan"]["shifts"][0]["pinned"], true);
+    assert_eq!(wb.datasets(json!({"model":"toy"})).len(), 1);
+    patch["in_place"] = json!(true);
+    patch.as_object_mut().unwrap().remove("expected_revision");
+    assert_eq!(
+        wb.refused("workbench.dataset_patch", patch.clone()),
+        "stale"
+    );
+    patch["expected_revision"] = latest["revision"].clone();
+    wb.call("workbench.dataset_patch", patch);
+    assert_eq!(wb.dataset(id, true)["plan"]["shifts"][0]["pinned"], false);
+}
+
+#[test]
 fn an_edit_is_checked_before_it_is_saved_and_changes_in_place_only_before_any_run() {
     let mut wb = bench("inplace");
     let dataset = wb.demo(json!({}));
