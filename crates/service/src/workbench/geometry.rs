@@ -5,7 +5,40 @@ use solverforge_maps::{
     BoundingBox, ConnectivityPolicy, Coord, NetworkConfig, RoadNetwork, RoutingError, SnapAccess,
     TravelMode, encode_polyline,
 };
-use std::path::Path;
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::SystemTime,
+};
+
+#[derive(PartialEq)]
+struct Source {
+    request: String,
+    files: Vec<(PathBuf, SystemTime, u64)>,
+}
+
+fn source(cache: &Path, routes: &[Value], places: &[[f64; 2]]) -> Option<Source> {
+    let mut files = Vec::new();
+    for entry in cache.read_dir().ok()? {
+        let entry = entry.ok()?;
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        let meta = entry.metadata().ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        files.push((path, meta.modified().ok()?, meta.len()));
+    }
+    files.sort_unstable();
+    let request = super::hex_digest(&serde_json::to_vec(&(routes, places)).ok()?);
+    Some(Source { request, files })
+}
+
+// Serialize access to the process-wide maps cache. Retain only the last
+// checked drawing, never the entire graph, between inspections.
+static LAST: Mutex<Option<(Source, Vec<Value>)>> = Mutex::new(None);
 
 pub(super) fn check(view: &mut Value, cache: Option<&Path>, places: &[[f64; 2]]) {
     let Some(routes) = view["vehicles"].as_array_mut() else {
@@ -26,6 +59,14 @@ pub(super) fn check(view: &mut Value, cache: Option<&Path>, places: &[[f64; 2]])
             .build()
     {
         let bbox = BoundingBox::from_coords(&coords).expand_for_routing(&coords);
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        let key = source(cache, routes, places);
+        if let Some((previous, checked)) = last.as_ref()
+            && key.as_ref() == Some(previous)
+        {
+            routes.clone_from(checked);
+            return;
+        }
         // A missing or corrupt cache must not trigger a second network request.
         let config = NetworkConfig::default()
             .cache_dir(cache)
@@ -40,11 +81,12 @@ pub(super) fn check(view: &mut Value, cache: Option<&Path>, places: &[[f64; 2]])
             TravelMode::Car,
             None,
         )) {
-            for route in routes {
+            for route in routes.iter_mut() {
                 verify(route, Some(&network));
             }
             drop(network);
             rt.block_on(RoadNetwork::clear_cache());
+            *last = key.map(|key| (key, routes.to_owned()));
             return;
         }
     }
