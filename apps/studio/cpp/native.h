@@ -19,5 +19,6 @@ QStringList font_families();
 
 // Sets the icon every window and the task bar use.
 void set_application_icon();
+bool save_clipboard_image(const QString& path);
 
 } // namespace studio

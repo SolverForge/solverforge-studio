@@ -65,6 +65,14 @@ pub mod qobject {
         fn last_workspace(self: &Self) -> QString;
 
         #[qinvokable]
+        #[cxx_name = "clipboardImage"]
+        fn clipboard_image(self: &Self) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "localPath"]
+        fn local_path(self: &Self, url: &QUrl) -> QString;
+
+        #[qinvokable]
         #[cxx_name = "enableHermes"]
         fn enable_hermes(self: Pin<&mut Self>, project: &QString, enabled: bool);
 
@@ -211,6 +219,30 @@ impl qobject::AppController {
             self.as_mut()
                 .set_project_status(QString::from("Select a local folder"));
         }
+    }
+
+    pub fn clipboard_image(&self) -> QString {
+        let Some(data) = &self.data_path else {
+            return QString::default();
+        };
+        let folder = data.join("draft-images");
+        if std::fs::create_dir_all(&folder).is_err() {
+            return QString::default();
+        }
+        let path = folder.join(format!(
+            "paste-{}.png",
+            studio_project::RequestId::generate()
+        ));
+        let name = QString::from(path.to_string_lossy().as_ref());
+        if crate::native::ffi::save_clipboard_image(&name) {
+            name
+        } else {
+            QString::default()
+        }
+    }
+
+    pub fn local_path(&self, url: &cxx_qt_lib::QUrl) -> QString {
+        url.to_local_file().unwrap_or_default()
     }
 
     pub fn last_workspace(&self) -> QString {

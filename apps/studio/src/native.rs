@@ -18,5 +18,7 @@ pub mod ffi {
         fn font_families() -> QStringList;
         #[namespace = "studio"]
         fn set_application_icon();
+        #[namespace = "studio"]
+        fn save_clipboard_image(path: &QString) -> bool;
     }
 }

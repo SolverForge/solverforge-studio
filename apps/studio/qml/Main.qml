@@ -17,7 +17,8 @@ ApplicationWindow {
     readonly property var waitingChats: chats.filter(c => c.pendingApproval || c.question)
     readonly property var workingChats: chats.filter(c => c.busy)
     property string chatMode: "hidden"
-    property var pendingFiles: []
+    TurnHistory { chat: root.activeChat }
+    readonly property var pendingFiles: activeChat.files
     readonly property string chatTitle: activeChat.title || sessions.find(s => s.request_id === (activeChat.bindingId || activeChat.request))?.title || qsTr("Untitled conversation")
     readonly property string chatStatus: activeChat.pendingApproval || activeChat.question ? qsTr("Needs input")
         : activeChat.busy ? qsTr("Working") : activeChat.backendState !== "ready" ? (activeChat.backendState || qsTr("Offline"))
@@ -142,7 +143,7 @@ ApplicationWindow {
         // during a turn stops it, other text answers, redirects, steers,
         // queues or sends.
         const action = root.activeChat.sendAction(composer.text)
-        if (action === "stop") {
+        if (action === "stop" && !root.pendingFiles.length) {
             root.activeChat.stop()
             composer.forceActiveFocus()
             return
@@ -154,15 +155,15 @@ ApplicationWindow {
         else {
             root.activeChat.sendWithAttachments(
                 composer.text,
-                JSON.stringify(root.pendingFiles.map(u => u.toString().replace(/^file:\/\//, ""))))
-            root.pendingFiles = []
+                JSON.stringify(root.pendingFiles))
+            root.activeChat.files = []
         }
         composer.forceActiveFocus()
         composer.clear()
         transcript.following = true
     }
 
-    Conversation { id: idleChat; property string request: ""; property string draft: ""; property string owner: ""; property string folderPath: "" }
+    Conversation { id: idleChat; property string request: ""; property string draft: ""; property string owner: ""; property string folderPath: ""; property var files: [] }
     Component {
         id: chatFactory
         Conversation {
@@ -172,10 +173,29 @@ ApplicationWindow {
             property string request
             property bool fresh
             property string draft: ""
+            property var files: []
+            property bool loaded: false
+            onBindingIdChanged: {
+                if (!bindingId || loaded) return
+                const saved = JSON.parse(readDraft() || "null")
+                if (saved && !draft && !files.length) {
+                    draft = saved.text
+                    files = saved.files
+                    if (root.activeChat === chat) composer.text = draft
+                }
+                loaded = true
+                if (draft || files.length) saveDraft(draft, JSON.stringify(files))
+            }
+            onFilesChanged: if (loaded) saveDraft(draft, JSON.stringify(files))
+            onDraftChanged: if (loaded) saveDraft(draft, JSON.stringify(files))
             function start() {
                 connectBackend(controller.dataDir, owner, folderPath, bindingId || request, fresh)
             }
             onTitleChanged: root.refreshSessions()
+            onBranched: binding => {
+                root.refreshSessions()
+                if (root.activeChat === chat) root.resumeChat(chat.owner, chat.folderPath, binding, false, true)
+            }
             onBackendStateChanged: if (backendState === "ready") root.refreshSessions()
             Component.onDestruction: chat.disconnectBackend()
         }
@@ -323,12 +343,13 @@ ApplicationWindow {
     FileDialog {
         id: filePicker
         title: qsTr("Attach files")
-        nameFilters: ["Images and documents (*.png *.jpg *.jpeg *.gif *.webp *.svg *.pdf *.txt *.log)"]
+        fileMode: FileDialog.OpenFiles
+        nameFilters: ["Images (*.png *.jpg *.jpeg *.gif *.webp)"]
         onAccepted: {
-            const chosen = selectedFiles.map(u => u.toString().replace(/^file:\/\//, ""))
+            const chosen = selectedFiles.map(u => controller.localPath(u))
             for (const path of chosen)
-                if (!root.pendingFiles.includes(path))
-                    root.pendingFiles = root.pendingFiles.concat(path)
+                if (path && !root.pendingFiles.includes(path))
+                    root.activeChat.files = root.pendingFiles.concat(path)
         }
     }
     Popup {
@@ -1173,6 +1194,40 @@ ApplicationWindow {
                                 visible: !renaming.visible
                                 text: root.activeChat.folderPath || qsTr("No project")
                             }
+                            StudioButton {
+                                kind: "quiet"
+                                visible: !renaming.visible && transcript.count > 0
+                                enabled: root.activeChat.backendState === "ready" && !root.activeChat.busy
+                                text: qsTr("History")
+                                onClicked: root.activeChat.historyAction("inspect", "", "")
+                            }
+                            StudioButton {
+                                id: usageButton
+                                readonly property var stats: JSON.parse(root.activeChat.usage || "{}")
+                                visible: !renaming.visible && root.activeChat.usage !== ""
+                                kind: "quiet"
+                                text: qsTr("%1 tokens").arg(stats.total ?? "—")
+                                onClicked: usagePanel.open()
+                                Popup {
+                                    id: usagePanel
+                                    y: usageButton.height
+                                    padding: 16
+                                    background: Rectangle { color: Theme.surface; border.color: Theme.separator; radius: Theme.radius }
+                                    contentItem: ColumnLayout {
+                                        Label { text: qsTr("Session usage"); color: Theme.text; font.bold: true }
+                                        Repeater {
+                                            model: [[qsTr("Input"), "input"], [qsTr("Output"), "output"], [qsTr("Reasoning"), "reasoning"],
+                                                    [qsTr("API calls"), "calls"], [qsTr("Context (%)"), "context_percent"],
+                                                    [qsTr("Cache hits (%)"), "cache_hit_pct"], [qsTr("Tokens/s"), "avg_tps"], [qsTr("Latency (s)"), "avg_latency_s"]]
+                                            delegate: Caption {
+                                                required property var modelData
+                                                visible: usageButton.stats[modelData[1]] !== undefined
+                                                text: modelData[0] + "   " + (usageButton.stats[modelData[1]] ?? "")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             // The model pick: the owner's catalog, session-scoped.
                             AbstractButton {
                                 id: modelPick
@@ -1351,7 +1406,9 @@ ApplicationWindow {
                                     border.color: entry.kind === "notice" ? Theme.separator : "transparent"
                                     border.width: 1
                                     color: mine ? Theme.raised : "transparent"
-                                    height: cards.y + cards.implicitHeight + (mine || entry.kind === "notice" ? Theme.space(3) : 0)
+                                    height: (who.visible ? who.implicitHeight + who.anchors.topMargin : 0)
+                                            + body.anchors.topMargin + body.implicitHeight + cards.anchors.topMargin
+                                            + cards.implicitHeight + (mine || entry.kind === "notice" ? Theme.space(3) : 0)
                                     radius: Theme.radius
                                     visible: entry.kind !== "tool"
                                     width: Math.min(880, entry.width - Theme.space(12))
@@ -1708,7 +1765,7 @@ ApplicationWindow {
                                     Meta { text: "×"; color: Theme.faint }
                                 }
                                 TapHandler {
-                                    onTapped: root.pendingFiles =
+                                    onTapped: root.activeChat.files =
                                         root.pendingFiles.filter(f => f !== chip.modelData)
                                 }
                             }
@@ -1740,6 +1797,15 @@ ApplicationWindow {
                             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                             TextArea {
                                 id: composer
+                                    onTextChanged: if (root.activeChat !== idleChat) root.activeChat.draft = text
+                                    Keys.onPressed: event => {
+                                        if (!event.matches(StandardKey.Paste)) return
+                                        const image = controller.clipboardImage()
+                                        if (image) {
+                                            root.activeChat.files = root.pendingFiles.concat(image)
+                                            event.accepted = true
+                                        }
+                                    }
                                     Accessible.name: qsTr("Message")
                                     background: null
                                     color: Theme.text
@@ -1820,9 +1886,10 @@ ApplicationWindow {
                             // Re-read whenever an input of the send rule changes.
                             readonly property string intent: {
                                 const inputs = [root.activeChat.busy, root.activeChat.question, root.activeChat.pendingApproval, root.activeChat.busyInputMode]
-                                return inputs && root.activeChat.sendAction(composer.text)
+                                return root.pendingFiles.length && root.activeChat.busy && !root.activeChat.question
+                                    ? "queue" : inputs && root.activeChat.sendAction(composer.text)
                             }
-                            enabled: root.activeChat.backendState === "ready" && (intent === "stop" || composer.text.trim() !== "")
+                            enabled: root.activeChat.backendState === "ready" && (intent === "stop" || composer.text.trim() !== "" || root.pendingFiles.length > 0)
                             width: 34
                             height: 34
                             hoverEnabled: true

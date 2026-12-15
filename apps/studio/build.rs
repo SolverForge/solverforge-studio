@@ -12,6 +12,7 @@ fn main() {
             .qml_files([
                 "qml/Main.qml",
                 "qml/ChatSurface.qml",
+                "qml/TurnHistory.qml",
                 "qml/RunningBorder.qml",
                 "qml/RecordHistory.qml",
                 "qml/DispatchView.qml",

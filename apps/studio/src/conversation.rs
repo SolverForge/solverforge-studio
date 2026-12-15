@@ -40,6 +40,8 @@ pub mod qobject {
         /// The model catalog as JSON `{providers: [{slug, name, models, is_current}]}`.
         #[qproperty(QString, models, cxx_name = "models")]
         #[qproperty(QString, model_warning, cxx_name = "modelWarning")]
+        #[qproperty(QString, history)]
+        #[qproperty(QString, usage)]
         /// The backend's `display.busy_input_mode`: what text typed during a
         /// turn does (`interrupt`, `steer` or `queue`).
         #[qproperty(QString, busy_input_mode, cxx_name = "busyInputMode")]
@@ -95,6 +97,24 @@ pub mod qobject {
     }
 
     extern "RustQt" {
+        #[qinvokable]
+        #[cxx_name = "readDraft"]
+        fn read_draft(self: &Conversation) -> QString;
+        #[qinvokable]
+        #[cxx_name = "saveDraft"]
+        fn save_draft(self: Pin<&mut Conversation>, text: &QString, files: &QString);
+        #[qinvokable]
+        #[cxx_name = "historyAction"]
+        fn history_action(
+            self: Pin<&mut Conversation>,
+            action: &QString,
+            target: &QString,
+            text: &QString,
+        );
+
+        #[qsignal]
+        fn branched(self: Pin<&mut Conversation>, binding: QString);
+
         /// Attach to the gateway and open (or resume) this project's conversation.
         #[qinvokable]
         #[cxx_name = "connectBackend"]
@@ -235,7 +255,10 @@ pub struct ConversationRust {
     queue: QString,
     models: QString,
     model_warning: QString,
+    history: QString,
+    usage: QString,
     guarded_pick: Option<Value>,
+    drafts: PathBuf,
     commands: Option<mpsc::Sender<Command>>,
     generation: u64,
     /// Turns this conversation has started, as the UI saw them.
@@ -249,7 +272,7 @@ enum Command {
     Send {
         text: String,
         submission_id: String,
-        attachments: Vec<(String, String)>,
+        attachments: Vec<String>,
     },
     /// Text typed during a turn, delivered to that turn.
     Correct {
@@ -275,22 +298,38 @@ enum Command {
     },
     /// A model pick from the composer bar.
     SetModel(Value),
+    History(String, String, String),
     Disconnect,
 }
 
-/// The MIME type of a local file the composer may attach, by extension.
-fn mime_of(path: &str) -> Option<&'static str> {
-    let extension = path.rsplit('.').next()?.to_ascii_lowercase();
-    match extension.as_str() {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "gif" => Some("image/gif"),
-        "webp" => Some("image/webp"),
-        "svg" => Some("image/svg+xml"),
-        "pdf" => Some("application/pdf"),
-        "txt" | "log" => Some("text/plain"),
-        _ => None,
+fn stage_images(
+    gateway: &mut Gateway,
+    sid: &str,
+    files: &[String],
+) -> Result<Vec<(String, String)>, AgentError> {
+    use std::io::Read;
+    if files.len() > 10 {
+        return Err(AgentError::Protocol("Attach up to ten images.".into()));
     }
+    files
+        .iter()
+        .map(|name| {
+            let mut bytes = Vec::new();
+            let file = std::fs::File::open(name)
+                .map_err(|e| AgentError::Protocol(format!("Cannot open attachment: {e}")))?;
+            if !file.metadata().is_ok_and(|m| m.is_file()) {
+                return Err(AgentError::Protocol("Select a regular image file.".into()));
+            }
+            const LIMIT: u64 = 20 * 1024 * 1024;
+            file.take(LIMIT + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| AgentError::Protocol(format!("Cannot read image: {e}")))?;
+            if bytes.len() as u64 > LIMIT {
+                return Err(AgentError::Protocol("Image exceeds 20 MiB.".into()));
+            }
+            gateway.stage_image(sid, &bytes)
+        })
+        .collect()
 }
 
 /// What sending does, by the same rules as the Hermes desktop composer: an
@@ -437,6 +476,7 @@ impl qobject::Conversation {
             return;
         }
         let (tx, rx) = mpsc::channel();
+        self.as_mut().rust_mut().drafts = PathBuf::from(data_dir.to_string()).join("drafts");
         self.as_mut().rust_mut().commands = Some(tx);
         self.as_mut().set_backend_state(QString::from("connecting"));
         self.as_mut().set_backend_detail(QString::default());
@@ -452,7 +492,7 @@ impl qobject::Conversation {
             fresh,
         };
         std::thread::spawn(move || {
-            let outcome = run(&thread, &rx, &link);
+            let outcome = run(&thread, &rx, link);
             post(&thread, move |mut conv| {
                 conv.as_mut().rust_mut().commands = None;
                 conv.as_mut().set_busy(false);
@@ -470,6 +510,76 @@ impl qobject::Conversation {
                 }
             });
         });
+    }
+
+    fn draft_path(&self) -> Option<PathBuf> {
+        let id = self.binding_id.to_string();
+        (id.starts_with("studio-")
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+        .then(|| self.drafts.join(format!("{id}.json")))
+    }
+
+    pub fn read_draft(&self) -> QString {
+        let value = self
+            .draft_path()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .unwrap_or_default();
+        QString::from(value.to_string().as_str())
+    }
+
+    pub fn save_draft(self: Pin<&mut Self>, text: &QString, files: &QString) {
+        let Some(path) = self.draft_path() else {
+            return;
+        };
+        let files = serde_json::from_str::<Vec<String>>(&files.to_string()).unwrap_or_default();
+        let saved = (|| -> std::io::Result<()> {
+            if text.is_empty() && files.is_empty() {
+                if path.try_exists()? {
+                    std::fs::remove_file(path)?;
+                }
+                return Ok(());
+            }
+            std::fs::create_dir_all(&self.drafts)?;
+            let tmp = path.with_extension(format!("{}.tmp", studio_project::RequestId::generate()));
+            let mut options = std::fs::File::options();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let file = options.write(true).create_new(true).open(&tmp)?;
+            serde_json::to_writer(file, &json!({"text":text.to_string(),"files":files}))?;
+            std::fs::rename(tmp, path)
+        })();
+        if let Err(e) = saved {
+            self.notice(format!("Could not save draft: {e}"));
+        }
+    }
+
+    pub fn history_action(
+        mut self: Pin<&mut Self>,
+        action: &QString,
+        target: &QString,
+        text: &QString,
+    ) {
+        if self.busy || self.backend_state.to_string() != "ready" {
+            return;
+        }
+        if let Some(tx) = &self.commands
+            && tx
+                .send(Command::History(
+                    action.to_string(),
+                    target.to_string(),
+                    text.to_string(),
+                ))
+                .is_ok()
+        {
+            self.as_mut().set_history(QString::default());
+            self.set_busy(true);
+        }
     }
 
     pub fn send(self: Pin<&mut Self>, text: &QString) {
@@ -520,10 +630,7 @@ impl qobject::Conversation {
             .send(Command::Send {
                 text: text.clone(),
                 submission_id,
-                attachments: files
-                    .iter()
-                    .filter_map(|path| mime_of(path).map(|mime| (path.clone(), mime.to_owned())))
-                    .collect(),
+                attachments: files,
             })
             .is_ok()
         {
@@ -732,12 +839,40 @@ fn message_text(message: &Value) -> String {
     }
 }
 
+fn history_entries(snapshot: &Value) -> Vec<Value> {
+    snapshot["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let id = m["row_id"].as_i64().filter(|id| *id > 0)?;
+            let role = m["role"].as_str()?;
+            if !matches!(role, "user" | "assistant")
+                || m["archived"] == true
+                || m["display_metadata"]["model_only"] == true
+            {
+                return None;
+            }
+            let text = message_text(m);
+            let editable = role == "user"
+                && m["content"].is_string()
+                && !text.trim().is_empty()
+                && m["attachments"].as_array().is_none_or(Vec::is_empty)
+                && m["display_metadata"]["withheld_prompt"].is_null();
+            Some(json!({"id":id.to_string(),"role":role,"text":text,"editable":editable}))
+        })
+        .collect()
+}
+
 fn snapshot_rows(snapshot: &Value) -> Vec<Row> {
     snapshot["messages"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|m| matches!(m["role"].as_str(), Some("user" | "assistant")))
+        .filter(|m| {
+            matches!(m["role"].as_str(), Some("user" | "assistant"))
+                && m["display_metadata"]["model_only"] != true
+        })
         .map(|m| Row::new(m["role"].as_str().unwrap_or_default(), message_text(m)))
         .filter(|r| !r.text.is_empty())
         .collect()
@@ -763,7 +898,7 @@ fn service(link: &Link, op: &str, args: Value) -> Result<Value, AgentError> {
 /// Explicit selections never fall back to another session or gateway profile.
 fn project_session(
     gateway: &mut Gateway,
-    link: &Link,
+    link: &mut Link,
     thread: &Thread,
 ) -> Result<(String, String), AgentError> {
     let profile = gateway.endpoint.profile_id.to_owned();
@@ -787,6 +922,7 @@ fn project_session(
         .as_str()
         .ok_or_else(|| AgentError::Protocol("Missing Studio session binding".into()))?;
     let bound = request_id.to_owned();
+    link.binding.clone_from(&bound);
     post(thread, move |conv| {
         conv.set_binding_id(QString::from(bound.as_str()))
     });
@@ -815,16 +951,20 @@ fn approval_text(prompt: &Value) -> String {
         .unwrap_or_else(|| "The agent asks to run a tool.".into())
 }
 
-fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Result<(), AgentError> {
+fn run(
+    thread: &Thread,
+    commands: &mpsc::Receiver<Command>,
+    mut link: Link,
+) -> Result<(), AgentError> {
     let hermes = studio_agent::attach::locate_hermes(None)
         .ok_or_else(|| AgentError::Unavailable("hermes is not installed for this user".into()))?;
     // A lost connection (owner restart, network blip) reconnects in place:
     // the session binding is durable, so the conversation resumes from the
     // owner's snapshot. Contract failures do not retry.
-    let mut deferred = std::collections::VecDeque::new();
+
     let mut attempts = 0u32;
     loop {
-        let outcome = run_attached(thread, commands, link, &hermes, &mut deferred);
+        let outcome = run_attached(thread, commands, &mut link, &hermes);
         match outcome {
             Ok(()) => return Ok(()),
             Err(err)
@@ -845,8 +985,13 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
                     conv.notice(message);
                 });
                 for _ in 0..30 {
-                    if let Ok(Command::Disconnect) = commands.try_recv() {
-                        return Ok(());
+                    while let Ok(command) = commands.try_recv() {
+                        if matches!(command, Command::Disconnect) {
+                            return Ok(());
+                        }
+                        post(thread, |conv| {
+                            conv.notice("Disconnected. Action not sent.".into())
+                        });
                     }
                     std::thread::sleep(Duration::from_millis(500));
                 }
@@ -859,9 +1004,8 @@ fn run(thread: &Thread, commands: &mpsc::Receiver<Command>, link: &Link) -> Resu
 fn run_attached(
     thread: &Thread,
     commands: &mpsc::Receiver<Command>,
-    link: &Link,
+    link: &mut Link,
     hermes: &Path,
-    deferred: &mut std::collections::VecDeque<Command>,
 ) -> Result<(), AgentError> {
     let mut gateway = Gateway::connect(hermes)?;
     let profile = gateway.endpoint.profile_id.clone();
@@ -874,6 +1018,8 @@ fn run_attached(
     let mut fences = Fences::new(format!("studio-{}", studio_project::RequestId::generate()));
     fences.snapshot(&sid, &snapshot);
     let rows = snapshot_rows(&snapshot);
+    let running = snapshot["running"] == true;
+    let mut preview = None;
     let mut pending = prompt_of(&snapshot, "approval");
     let mut asked = prompt_of(&snapshot, "clarify");
     // The composer bar's model menu reads the owner's cached catalog.
@@ -926,6 +1072,8 @@ fn run_attached(
     };
     post(thread, move |mut conv| {
         conv.as_mut().replace_rows(rows);
+        conv.as_mut().set_history(QString::default());
+        conv.as_mut().set_busy(running);
         conv.as_mut()
             .set_approval_mode(QString::from(mode.as_str()));
         conv.as_mut()
@@ -944,24 +1092,27 @@ fn run_attached(
     });
 
     loop {
-        while let Some(command) = deferred.pop_front().or_else(|| commands.try_recv().ok()) {
+        while let Ok(command) = commands.try_recv() {
             match command {
                 Command::Send {
                     text,
                     submission_id,
                     attachments,
                 } => {
-                    let sent = if text.starts_with('/') {
+                    let sent = if text.starts_with('/') && attachments.is_empty() {
                         slash(&mut gateway, &sid, &submission_id, &text, thread)
                     } else {
-                        gateway
-                            .submit(&sid, &submission_id, &text, &attachments)
+                        stage_images(&mut gateway, &sid, &attachments)
+                            .and_then(|staged| gateway.submit(&sid, &submission_id, &text, &staged))
                             .inspect(|receipt| fences.adopt_receipt(receipt))
                             .map(drop)
                     };
                     if let Err(err) = sent {
                         let message = match err {
                             AgentError::Protocol(message) => message,
+                            AgentError::Timeout(_) | AgentError::Transport(_) => format!(
+                                "Delivery unknown ({submission_id}). Check the resumed session before sending again."
+                            ),
                             err => format!("Not sent: {err}"),
                         };
                         post(thread, move |mut conv| {
@@ -1148,6 +1299,124 @@ fn run_attached(
                             let message = format!("Not switched: {}", refusal(&err));
                             post(thread, move |conv| conv.notice(message));
                         }
+                    }
+                }
+                Command::History(action, target, text) => {
+                    let result = (|| -> Result<(), AgentError> {
+                        if action == "inspect" {
+                            let snap = gateway.resume(&sid)?;
+                            if snap["running"] == true {
+                                return Err(AgentError::Protocol("Turn still running".into()));
+                            }
+                            let entries = history_entries(&snap);
+                            let display = json!(entries).to_string();
+                            let mut guard = Fences::new(format!(
+                                "studio-{}",
+                                studio_project::RequestId::generate()
+                            ));
+                            guard.snapshot(&sid, &snap);
+                            preview = Some((guard, entries));
+                            post(thread, move |mut conv| {
+                                conv.as_mut().set_busy(false);
+                                conv.set_history(QString::from(display.as_str()));
+                            });
+                            return Ok(());
+                        }
+                        let invalid = || {
+                            AgentError::Protocol("Reopen history and select a live message.".into())
+                        };
+                        let (mut guard, entries) = preview.take().ok_or_else(invalid)?;
+                        let entry = entries
+                            .iter()
+                            .find(|e| e["id"] == target)
+                            .ok_or_else(invalid)?;
+                        let id = target.parse::<i64>().map_err(|_| invalid())?;
+                        if action == "branch" {
+                            let receipt = gateway.mutate(
+                                &mut guard,
+                                &sid,
+                                "branch",
+                                json!({"through_message_id":id}),
+                            )?;
+                            let child = receipt["branched_session_id"]
+                                .as_str()
+                                .filter(|s| !s.is_empty() && *s != sid)
+                                .ok_or_else(invalid)?;
+                            let reserved = service(
+                                link,
+                                "conversation.reserve",
+                                json!({"gateway_profile":profile}),
+                            )?;
+                            let binding = reserved["conversation"]["request_id"]
+                                .as_str()
+                                .ok_or_else(invalid)?
+                                .to_owned();
+                            service(
+                                link,
+                                "conversation.bind",
+                                json!({"gateway_profile":profile,"request_id":binding,"session_id":child}),
+                            )?;
+                            remember_title(link, &profile, &binding, "Branched conversation");
+                            post(thread, move |mut conv| {
+                                conv.as_mut().set_busy(false);
+                                conv.branched(QString::from(binding.as_str()));
+                            });
+                            return Ok(());
+                        }
+                        if entry["role"] != "user" {
+                            return Err(invalid());
+                        }
+                        let next = match action.as_str() {
+                            "rewind" => None,
+                            "edit" if entry["editable"] == true && !text.trim().is_empty() => {
+                                Some(text)
+                            }
+                            "retry" if entry["editable"] == true => {
+                                Some(entry["text"].as_str().ok_or_else(invalid)?.to_owned())
+                            }
+                            _ => return Err(invalid()),
+                        };
+                        let receipt = gateway.mutate(
+                            &mut guard,
+                            &sid,
+                            "rewind",
+                            json!({"target_message_id":id}),
+                        )?;
+                        let snap = gateway.resume(&sid)?;
+                        fences.snapshot(&sid, &snap);
+                        let rows = snapshot_rows(&snap);
+                        post(thread, move |conv| conv.replace_rows(rows));
+                        if !receipt["revision"].is_i64()
+                            || snap["revision"] != receipt["revision"]
+                            || snap["running"] == true
+                            || history_entries(&snap).iter().any(|e| e["id"] == target)
+                        {
+                            return Err(invalid());
+                        }
+                        if let Some(prompt) = next {
+                            let submission =
+                                format!("studio-{}", studio_project::RequestId::generate());
+                            let ack =
+                                gateway
+                                    .submit(&sid, &submission, &prompt, &[])
+                                    .map_err(|err| {
+                                        AgentError::Protocol(format!(
+                                            "History rewound. Replacement not confirmed: {err}"
+                                        ))
+                                    })?;
+                            fences.adopt_receipt(&ack);
+                            post(thread, move |conv| conv.push(Row::new("user", prompt)));
+                        } else {
+                            post(thread, |conv| conv.set_busy(false));
+                        }
+                        Ok(())
+                    })();
+                    if let Err(err) = result {
+                        let message = format!("History: {}", refusal(&err));
+                        post(thread, move |mut conv| {
+                            conv.as_mut().set_busy(false);
+                            conv.notice(message);
+                        });
                     }
                 }
                 Command::Disconnect => {
@@ -1470,6 +1739,12 @@ fn apply(thread: &Thread, event: SessionEvent) {
             });
         }
         "message.complete" => {
+            if payload["usage"].is_object() {
+                let usage = payload["usage"].to_string();
+                post(thread, move |conv| {
+                    conv.set_usage(QString::from(usage.as_str()))
+                });
+            }
             let text = payload["text"].as_str().unwrap_or_default().to_owned();
             let status = payload["status"].as_str().unwrap_or("complete").to_owned();
             let warning = payload["warning"].as_str().map(str::to_owned);
@@ -1523,6 +1798,21 @@ fn apply(thread: &Thread, event: SessionEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_only_targets_live_rows_and_keeps_large_ids_exact() {
+        let entries = history_entries(&json!({"messages":[
+            {"role":"user","row_id":1,"archived":true,"content":"same"},
+            {"role":"user","row_id":9007199254740993_i64,"content":"same"},
+            {"role":"user","content":"same"},
+            {"role":"user","row_id":3,"content":"same","attachments":[{}]},
+            {"role":"assistant","row_id":4,"display_metadata":{"model_only":true}}
+        ]}));
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["id"], "9007199254740993");
+        assert_eq!(entries[0]["editable"], true);
+        assert_eq!(entries[1]["editable"], false);
+    }
 
     #[test]
     fn snapshot_keeps_user_and_assistant_text_only() {

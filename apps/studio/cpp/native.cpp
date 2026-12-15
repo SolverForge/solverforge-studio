@@ -7,8 +7,20 @@
 #include <QtGui/QFontDatabase>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QIcon>
+#include <QtGui/QClipboard>
+#include <QtGui/QImage>
+#include <QtCore/QSaveFile>
 
 namespace studio {
+
+bool save_clipboard_image(const QString& path)
+{
+    const QImage image = QGuiApplication::clipboard()->image();
+    QSaveFile file(path);
+    return !image.isNull() && file.open(QIODevice::WriteOnly)
+        && file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
+        && image.save(&file, "PNG") && file.commit();
+}
 
 int register_bundled_fonts()
 {
