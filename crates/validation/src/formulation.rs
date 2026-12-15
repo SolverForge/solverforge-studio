@@ -8,16 +8,57 @@ const TOL: f64 = 1e-7;
 
 mod reduction;
 
-fn audit(f: &Formulation, x: &[f64], objective: Option<f64>, relaxed: bool) -> Result<Value> {
+#[derive(Default)]
+struct Peak {
+    index: Option<usize>,
+    value: f64,
+}
+
+impl Peak {
+    fn observe(&mut self, i: usize, residual: f64) -> Result<()> {
+        if residual > self.value {
+            if !residual.is_finite() {
+                return Err("residual overflow".into());
+            }
+            self.index = Some(i);
+            self.value = residual;
+        }
+        Ok(())
+    }
+
+    fn report(self) -> Value {
+        json!({"index":self.index,"value":self.value})
+    }
+}
+
+fn magnitude(values: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
+    let mut values = values.map(f64::abs).filter(|v| v.is_finite() && *v > 0.);
+    let first = values.next()?;
+    Some(values.fold([first, first], |[lo, hi], v| [lo.min(v), hi.max(v)]))
+}
+
+fn audit(
+    f: &Formulation,
+    x: &[f64],
+    objective: Option<f64>,
+    relaxed: bool,
+) -> Result<(Value, Value)> {
     if f.columns.len() != x.len() {
         return Err("wrong solution dimension".into());
     }
     let mut violations = Vec::new();
     let mut fractional = Vec::new();
     let mut reconstructed = f.offset;
+    let mut bounds = Peak::default();
+    let mut rows = Peak::default();
+    let mut integrality = Peak::default();
     for (i, (c, &v)) in f.columns.iter().zip(x).enumerate() {
         reconstructed += c.cost * v;
         let gap = (c.lower - v).max(v - c.upper);
+        bounds.observe(i, gap)?;
+        if c.integer {
+            integrality.observe(i, (v - v.round()).abs())?;
+        }
         if gap > TOL {
             violations.push(json!({"column":i,"bound_residual":gap}));
         }
@@ -40,6 +81,7 @@ fn audit(f: &Formulation, x: &[f64], objective: Option<f64>, relaxed: bool) -> R
             return Err("row activity overflow".into());
         }
         let gap = (r.lower - activity).max(activity - r.upper);
+        rows.observe(i, gap)?;
         if gap > TOL {
             violations.push(json!({"row":i,"activity":activity,"residual":gap}));
         }
@@ -50,11 +92,15 @@ fn audit(f: &Formulation, x: &[f64], objective: Option<f64>, relaxed: bool) -> R
     if agreement == Some(false) {
         violations.push(json!({"reported":objective,"reconstructed":reconstructed,"scale":scale}));
     }
-    Ok(
+    // Keep diagnostics outside the immutable check compared by regression replay.
+    let residuals = json!({"rows":rows.report(),"bounds":bounds.report(),
+        "integrality":integrality.report(),"relaxed":relaxed});
+    Ok((
         json!({"consistent":violations.is_empty(),"feasible":feasible,"objective_agreement":agreement,
             "violations":violations,"fractional":fractional,"reconstructed":reconstructed,
             "tolerances":{"absolute":TOL,"integrality":TOL,"objective_relative":TOL,"objective_scale":scale}}),
-    )
+        residuals,
+    ))
 }
 
 // HiGHS can return an optimum on indefinite input. Certify the signed
@@ -195,6 +241,13 @@ pub fn review(path: &Path, args: &Value) -> Result<Value> {
         .collect();
     let columns:Vec<_>=f.columns.iter().map(|c|json!({"name":c.name,"lower":c.lower,"upper":c.upper,"integer":c.integer,"cost":c.cost})).collect();
     let mut report = json!({"mode":mode,"highs":h.version()?,"sense":if f.maximize{"maximize"}else{"minimize"},"offset":f.offset,"rows":rows,"columns":columns,"hessian":f.hessian,"nonzeros":nz,"coefficient_range":if nz==0 {None}else{Some([min,max])},"domain_verdict":"unknown","status":"inspected","pins":args["pins"],"settings":{"threads":1,"seed":0,"seconds":1,"absolute_gap":0,"relative_gap":0,"tolerance":TOL}});
+    report["magnitudes"] = json!({
+        "matrix":report["coefficient_range"],
+        "linear":magnitude(f.columns.iter().map(|c|c.cost)),
+        "quadratic":magnitude(f.hessian.iter().map(|t|t.2)),
+        "bounds":magnitude(f.columns.iter().flat_map(|c|[c.lower,c.upper])),
+        "rows":magnitude(f.rows.iter().flat_map(|r|[r.lower,r.upper]))
+    });
     let supported = f.hessian.is_empty() || certified(&f);
     report["supported"] = json!(supported);
     let mip = !relaxed && f.columns.iter().any(|c| c.integer);
@@ -228,7 +281,8 @@ pub fn review(path: &Path, args: &Value) -> Result<Value> {
                     .ok_or("Invalid objective")
             })
             .transpose()?;
-        let check = audit(&f, &values, claimed, false)?;
+        let (check, residuals) = audit(&f, &values, claimed, false)?;
+        report["residuals"] = residuals;
         if let Some(first) = check["violations"].get(0) {
             report["reduced"] = reduction::reproduce(&f, &values, claimed, first)?;
         }
@@ -284,7 +338,8 @@ pub fn review(path: &Path, args: &Value) -> Result<Value> {
     }
     report["bound"] = json!(bound);
     if let Some((objective, x)) = solution {
-        let check = audit(&f, &x, Some(objective), relaxed)?;
+        let (check, residuals) = audit(&f, &x, Some(objective), relaxed)?;
+        report["residuals"] = residuals;
         if let Some(pins) = args["pins"].as_object() {
             for (key, value) in pins {
                 if (x[key.parse::<usize>()?] - value.as_f64().ok_or("invalid pin")?).abs() > TOL {

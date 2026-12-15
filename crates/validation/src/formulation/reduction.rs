@@ -76,7 +76,7 @@ pub(super) fn reproduce(
     };
     let values: Vec<_> = source.iter().map(|&i| x[i]).collect();
     let claim = if objective { claimed } else { None };
-    let replay = audit(&reduced, &values, claim, false)?;
+    let (replay, _) = audit(&reduced, &values, claim, false)?;
     if replay["violations"][0] != expected {
         return Err("Reduced assignment did not reproduce the discrepancy".into());
     }

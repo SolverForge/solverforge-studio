@@ -527,6 +527,23 @@ fn check_assignment_never_repairs_missing_values_or_confuses_cost_with_feasibili
     assert_eq!(objective["replay"]["objective_agreement"], false);
     assert_eq!(objective["replay"]["reconstructed"], 6.);
     let overload = check("overload", json!([0, 0, 1, 1]), 0.);
+    assert_eq!(
+        overload["report"]["residuals"]["rows"],
+        json!({"index":3,"value":1.0})
+    );
+    assert_eq!(
+        overload["report"]["magnitudes"]["linear"],
+        json!([6.0, 9.0])
+    );
+    assert_eq!(overload["report"]["magnitudes"]["rows"], json!([1.0, 2.0]));
+    let tiny = check("tiny", json!([-1e-8, 1, 1, 0]), 6.);
+    assert_eq!(tiny["report"]["status"], "feasible");
+    for kind in ["bounds", "integrality"] {
+        assert_eq!(
+            tiny["report"]["residuals"][kind],
+            json!({"index":0,"value":1e-8})
+        );
+    }
     assert_eq!(overload["report"]["check"]["objective_agreement"], true);
     assert_eq!(overload["report"]["status"], "infeasible");
     let reduced = &overload["report"]["reduced"];
@@ -685,6 +702,11 @@ fn formulation_review_distinguishes_completion_relaxation_and_business_truth() {
     assert_eq!(integer["report"]["relative_gap"], 0.);
     let curve = f.call("qp", op, json!({"file":"curve.lp","mode":"original"}));
     assert_eq!(curve["report"]["offset"], 5.);
+    assert_eq!(
+        curve["report"]["magnitudes"]["quadratic"],
+        json!([2.0, 2.0])
+    );
+    assert!(curve["report"]["magnitudes"]["bounds"].is_null());
     assert_eq!(curve["report"]["check"]["consistent"], true);
     assert!((curve["report"]["objective"].as_f64().unwrap() - 1.).abs() < 1e-8);
     assert_eq!(
