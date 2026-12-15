@@ -6,7 +6,7 @@ use worker_highs::{HighsJob, Outcome, worker::Formulation};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const TOL: f64 = 1e-7;
 
-fn audit(f: &Formulation, x: &[f64], objective: f64, relaxed: bool) -> Result<Value> {
+fn audit(f: &Formulation, x: &[f64], objective: Option<f64>, relaxed: bool) -> Result<Value> {
     if f.columns.len() != x.len() {
         return Err("wrong solution dimension".into());
     }
@@ -42,11 +42,16 @@ fn audit(f: &Formulation, x: &[f64], objective: f64, relaxed: bool) -> Result<Va
             violations.push(json!({"row":i,"activity":activity,"residual":gap}));
         }
     }
-    if (reconstructed - objective).abs() > TOL * reconstructed.abs().max(1.) {
-        violations.push(json!({"reported":objective,"reconstructed":reconstructed}));
+    let feasible = violations.is_empty();
+    let scale = reconstructed.abs().max(1.);
+    let agreement = objective.map(|cost| (reconstructed - cost).abs() <= TOL * scale);
+    if agreement == Some(false) {
+        violations.push(json!({"reported":objective,"reconstructed":reconstructed,"scale":scale}));
     }
     Ok(
-        json!({"consistent":violations.is_empty(),"violations":violations,"fractional":fractional,"reconstructed":reconstructed}),
+        json!({"consistent":violations.is_empty(),"feasible":feasible,"objective_agreement":agreement,
+            "violations":violations,"fractional":fractional,"reconstructed":reconstructed,
+            "tolerances":{"absolute":TOL,"integrality":TOL,"objective_relative":TOL,"objective_scale":scale}}),
     )
 }
 
@@ -74,8 +79,14 @@ fn certified(f: &Formulation) -> bool {
 
 pub fn review(path: &Path, args: &Value) -> Result<Value> {
     let mode = args["mode"].as_str().ok_or("missing mode")?;
-    if !matches!(mode, "inspect" | "original" | "completion" | "relaxation") {
+    if !matches!(
+        mode,
+        "inspect" | "original" | "completion" | "relaxation" | "check"
+    ) {
         return Err("unknown mode".into());
+    }
+    if mode != "check" && (args.get("values").is_some() || args.get("claimed").is_some()) {
+        return Err("Assignments and claimed objectives require check mode".into());
     }
     let mut h = HighsJob::new()?;
     h.set_int_option("threads", 1)?;
@@ -140,6 +151,41 @@ pub fn review(path: &Path, args: &Value) -> Result<Value> {
     if mode == "inspect" {
         return Ok(report);
     }
+    if mode == "check" {
+        // A dense vector identifies each original column exactly once, including
+        // unnamed auxiliaries. Never optimize a missing value during a check.
+        let values = args["values"]
+            .as_array()
+            .ok_or("Expected a complete assignment")?
+            .iter()
+            .map(|v| {
+                v.as_f64()
+                    .filter(|v| v.is_finite())
+                    .ok_or("Expected a finite value for each column")
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let claimed = args
+            .get("claimed")
+            .map(|v| {
+                v.as_f64()
+                    .filter(|v| v.is_finite())
+                    .ok_or("Invalid objective")
+            })
+            .transpose()?;
+        let check = audit(&f, &values, claimed, false)?;
+        report["status"] = json!(if check["feasible"] != true {
+            "infeasible"
+        } else if check["objective_agreement"] == false {
+            "objective_mismatch"
+        } else {
+            "feasible"
+        });
+        report["objective"] = json!(check["reconstructed"]);
+        report["claimed"] = json!(claimed);
+        report["values"] = json!(values);
+        report["check"] = check;
+        return Ok(report);
+    }
     if !supported {
         return Err("Quadratic curvature is not certified by signed diagonal dominance".into());
     }
@@ -172,7 +218,7 @@ pub fn review(path: &Path, args: &Value) -> Result<Value> {
     report["status"] = json!(status);
     report["bound"] = json!(bound);
     if let Some((objective, x)) = solution {
-        let check = audit(&f, &x, objective, relaxed)?;
+        let check = audit(&f, &x, Some(objective), relaxed)?;
         if let Some(pins) = args["pins"].as_object() {
             for (key, value) in pins {
                 if (x[key.parse::<usize>()?] - value.as_f64().ok_or("invalid pin")?).abs() > TOL {

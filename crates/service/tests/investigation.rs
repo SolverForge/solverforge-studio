@@ -228,6 +228,46 @@ fn unlocked_preview_recomputes_the_restricted_optimum_without_pins() {
 }
 
 #[test]
+fn check_assignment_never_repairs_missing_values_or_confuses_cost_with_feasibility() {
+    use serde_json::json;
+    let mut f = fixture("check-assignment");
+    let mut check = |id: &str, values, claimed| {
+        f.call(
+            id,
+            "formulation.review",
+            json!({"file":"load.lp","mode":"check","values":values,"claimed":claimed}),
+        )
+    };
+    let drift = check("drift", json!([0, 1, 1, 0]), -6.);
+    assert_eq!(drift["report"]["status"], "objective_mismatch", "{drift}");
+    assert_eq!(drift["report"]["check"]["feasible"], true);
+    assert_eq!(drift["report"]["objective"], 6.);
+    assert_eq!(drift["report"]["domain_verdict"], "unknown");
+    let overload = check("overload", json!([0, 0, 1, 1]), 0.);
+    assert_eq!(overload["report"]["check"]["objective_agreement"], true);
+    assert_eq!(overload["report"]["status"], "infeasible");
+    assert_eq!(
+        overload["report"]["check"]["violations"],
+        json!([{"row":3,"activity":2.,"residual":1.}])
+    );
+    assert_eq!(check("short", json!([0, 1, 1]), 6.)["ok"], false);
+    assert_eq!(check("null", json!([0, 1, 1, null]), 6.)["ok"], false);
+    assert_eq!(check("extra", json!([0, 1, 1, 0, 0]), 6.)["ok"], false);
+    assert_eq!(
+        check("within", json!([0, 1, 1, 0]), 6.0000005)["report"]["status"],
+        "feasible"
+    );
+    assert_eq!(
+        check("outside", json!([0, 1, 1, 0]), 6.0000007)["report"]["status"],
+        "objective_mismatch"
+    );
+    assert_eq!(
+        check("fractional", json!([0.5, 0.5, 0.5, 0.5]), 7.5)["report"]["check"]["fractional"],
+        json!([0, 1, 2, 3])
+    );
+}
+
+#[test]
 fn formulation_review_distinguishes_completion_relaxation_and_business_truth() {
     use serde_json::json;
     let mut f = fixture("math-review");
