@@ -652,7 +652,7 @@ studio_surface = "New experiment form"
 native_route = "crates/service command workbench.experiment_create"
 agent_route = "MCP tool solverforge_studio_experiment_create, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_an_experiment_is_not_done_while_a_finished_plan_awaits_the_judge", "test_workbench.py::test_an_experiment_refuses_mixed_models_and_too_many_solves", "test_workbench.py::test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"]
-evidence = "pending"
+evidence = "S08 78c5589 · crates/service/tests/workbench.rs::matrix_compares_two_profiles_on_two_datasets_with_repeats; a462754 · Lumen studio-mp New experiment → Queue 1; tests/mcp.rs::every_catalog_tool_answers_through_the_adapter."
 
 [[tool]]
 key = "solverforge_workbench_experiment"
@@ -667,7 +667,7 @@ studio_surface = "Experiment page cells and ranking"
 native_route = "crates/service command workbench.experiment"
 agent_route = "MCP tool solverforge_studio_experiment, scoped project grant, stdio adapter"
 fixtures = ["test_watch.py::test_a_new_score_point_moves_a_run_even_when_its_score_is_unchanged", "test_workbench.py::test_an_experiment_is_not_done_while_a_finished_plan_awaits_the_judge", "test_workbench.py::test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"]
-evidence = "pending"
+evidence = "S08 4abe2cd · crates/service/tests/datasets.rs::a_profile_cannot_win_by_switching_off_the_rule_used_to_compare_it; a462754 · Lumen ranking → Open best → matching score; tests/mcp.rs::every_catalog_tool_answers_through_the_adapter."
 
 [[tool]]
 key = "solverforge_workbench_experiments"
@@ -682,7 +682,7 @@ studio_surface = "Experiments tab"
 native_route = "crates/service command workbench.experiments"
 agent_route = "MCP tool solverforge_studio_experiments, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"]
-evidence = "pending"
+evidence = "S08 78c5589 · crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter; a462754 · RecordHistory global list and model filter through service."
 
 [[tool]]
 key = "solverforge_workbench_experiment_cancel"
@@ -697,7 +697,7 @@ studio_surface = "Experiment cancel"
 native_route = "crates/service command workbench.experiment_cancel"
 agent_route = "MCP tool solverforge_studio_experiment_cancel, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"]
-evidence = "pending"
+evidence = "S08 78c5589 · crates/service/tests/workbench.rs::experiments_admit_atomically_cancel_and_require_confirmation; tests/mcp.rs::every_catalog_tool_answers_through_the_adapter; a462754 · ExperimentPane Cancel solves."
 
 [[tool]]
 key = "solverforge_workbench_experiment_delete"
@@ -712,7 +712,7 @@ studio_surface = "Experiment delete with confirmation"
 native_route = "crates/service command workbench.experiment_delete"
 agent_route = "MCP tool solverforge_studio_experiment_delete, scoped project grant, stdio adapter"
 fixtures = ["test_workbench.py::test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"]
-evidence = "pending"
+evidence = "S08 78c5589 · crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter confirms deletion; a462754 · Lumen Delete… → Delete experiment and runs → empty history."
 
 [[tool]]
 key = "solverforge_workbench_trends"
@@ -1206,15 +1206,15 @@ evidence = "pending"
 [[test]]
 file = "test_workbench.py"
 name = "test_an_experiment_solves_every_dataset_under_every_profile_and_ranks_the_profiles"
-evidence = "pending"
+evidence = "S08 4abe2cd · crates/service/tests/datasets.rs::a_profile_cannot_win_by_switching_off_the_rule_used_to_compare_it"
 [[test]]
 file = "test_workbench.py"
 name = "test_an_experiment_is_not_done_while_a_finished_plan_awaits_the_judge"
-evidence = "pending"
+evidence = "S08 78c5589 · crates/service/tests/workbench.rs::restart_recovers_evaluation_without_running_search_again"
 [[test]]
 file = "test_workbench.py"
 name = "test_an_experiment_refuses_mixed_models_and_too_many_solves"
-evidence = "pending"
+evidence = "S08 78c5589 · crates/service/tests/workbench.rs::experiments_admit_atomically_cancel_and_require_confirmation"
 [[test]]
 file = "test_workbench.py"
 name = "test_a_v0_1_database_migrates_keeping_its_records"
