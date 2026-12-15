@@ -63,7 +63,15 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `service.shutdown` | — | Exclusive-lock, ack, exit; used by the desktop's upgrade path |
 | `project.create` / `project.open` | yes | Register a data dir / ingest files into a root revision |
 | `project.list` | no | Known projects |
-| `revision.commit` / `artifact.put` / `artifact.get` | yes / yes / no | Durable revision chain over content-addressed parts |
+| `revision.commit` / `artifact.put` | yes / yes | Durable revision chain over content-addressed parts |
+| `artifact.list` / `artifact.get` | no | Filter by digest, page newest first, verify the bytes before returning them. `preview: true` requests a text excerpt with byte count and truncation flag. |
+| `workbench.status` / `workbench.models` / `workbench.model` | no | Engine capacity and CLI target, catalog and details. `list: "datasets"` or `list: "profiles"` includes a chronological cross-model index without loading each plan. |
+| `workbench.model_register` / `workbench.model_build` / `workbench.model_remove` | yes / no / yes | Register an existing CLI project, inspect Cargo progress, or remove the built adapter and its data. The source folder belongs to the practitioner. |
+| `workbench.datasets` / `workbench.dataset_table` / `workbench.settings` | no | Dataset search, editable fields and the effective settings for the next run |
+| `workbench.solve` / `workbench.evaluate` | yes | Start a search or evaluate the assignment as supplied |
+| `workbench.runs` / `workbench.run` / `workbench.view` | no | Run history, score trajectory and plan drawing. A `snapshot_ms` lookup identifies a saved plan within that run. |
+| `workbench.fill` / `workbench.fill_apply` | no / yes | Rank possible placements, then apply one to a child dataset |
+| `workbench.experiments` / `workbench.experiment` | no | Experiment catalog, individual results and progress |
 | `conversation.current` / `reserve` / `bind` | no / yes / yes | Gateway session ↔ project association, reservation precedes session creation |
 | `events.replay` | no | Journal replay from `(attempt, cursor)` |
 | `dispatch.inspect` / `dispatch.current` | yes / no | Run the `studio-dispatch` worker on the exact stored formulation; cached dossier per revision |
@@ -151,9 +159,18 @@ Rust side; QML consumes the observed properties through the generated
 | `fonts::install(data_dir)` / `choose` / `families` / `saved_family` | fn | Bundled Mona Sans + JetBrains Mono registered before QML load; a user-chosen installed family replaces the interface face |
 | `cpp/native.{h,cpp}` | C++ | The necessary native bridge only (window icon, taskbar identity) |
 
-QML: `Main.qml` (shell, rail, conversation + dispatch sections), `DispatchView.qml`
-(load lanes, preview scrub, source↔inspector selection), `Theme.qml` singleton,
-`NavItem` / `StudioButton` / `StatusItem` / `AppearancePopup` controls.
+`Main.qml` owns navigation. The sidebar, `CommandPalette.qml` and keyboard
+bindings open the same destinations. `WorkbenchView.qml` requests indexes and
+opens a specific model, dataset, profile or run. `AppController::workbench`
+returns tagged replies off the GUI thread. `RecordHistory.qml` owns the
+experiment and artifact lists. `SettingsView.qml` owns user preferences.
+
+`PlanInspector.qml` follows solver updates, holds a drawing for inspection and
+replays saved snapshots. `PlanDrawing.qml`, `RouteDrawing.qml` and
+`SearchTrace.qml` present the plan and its history. `DispatchView.qml` links
+load transfers to source rows. `FormulationView.qml` connects source snapshots,
+`CoefficientMatrix.qml`, `CandidateCheck.qml` and `CapacityVolume.qml`.
+`Theme.qml` provides the shared typography, spacing and colors.
 
 ## Process contracts
 

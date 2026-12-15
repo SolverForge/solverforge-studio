@@ -8,16 +8,19 @@
 
 </div>
 
-SolverForge Studio is a desktop app for planning problems: who works which
-shift, which van takes which stop, which machine runs which job and when. Open
-a model, solve it, see what the plan costs and why, then try another setting
-and put the two runs side by side. It runs on Linux, Windows and macOS, and
-everything stays on your machine.
+A shift opens up tomorrow morning. Who can cover it without breaking a rest
+rule, and what else would have to move? SolverForge Studio lets you try the
+change against a copy of the roster, see who gains hours and keep the original
+plan for comparison.
 
-If you already have an optimization model you trust, such as an LP file from a
-paper or from your own team, Studio can also hold a faster implementation to
-it. Every decision the fast engine makes gets rechecked against your model and
-against the plain business rules.
+Studio is a native desktop app for scheduling, routing and checking optimization
+models. You can run the solver locally without an account. If you have an LP
+model of your own, you can check a proposed assignment against its equations
+and inspect the rows that failed.
+
+[Install Studio](#install) or [build it from source](#build-from-source).
+For a first run, open **Datasets → A month of shifts**, set a time limit and
+press **Solve**. Open **Inspect plan** while it runs.
 
 <p align="center">
   <img src="assets/screens/models.webp" alt="The Models view listing pick-up and delivery routing, field service routing, task scheduling and employee scheduling, with constraint counts by level" width="800">
@@ -29,8 +32,16 @@ Studio comes with four ready models: employee scheduling, task scheduling,
 field service routing, and pick-up and delivery routing. Each one carries demo
 datasets, so you can pick a model, choose a dataset and press Solve.
 
-While it runs you watch the score improve. When it finishes you get the final
-score, whether the plan is feasible, how long it took, and a list of what the
+The roster changes as the solver finds better assignments. Choose **Hold view**
+to read one without stopping the solve. Click a saved point in the search
+history to revisit the plan behind that score, then **Follow latest** to catch up.
+
+<p align="center">
+  <img src="assets/screens/roster.webp" alt="A live monthly roster showing open shifts, rest periods and the hard, medium and soft scores above the schedule" width="960">
+</p>
+
+When the solve finishes you get the final score, whether the plan is
+feasible, how long it took, and a list of what the
 plan still costs, constraint by constraint, with the number of matches for each.
 Click a cost to see the exact shifts or visits behind it. Type a name into the
 explain field ("Ada North", a vehicle, a visit) to see every rule that touches
@@ -52,6 +63,27 @@ values that differ from the first run in amber.
 You can rename a run, cancel one mid-solve and keep the best plan found so
 far, or export a solved plan as JSON. Solves wait in a queue, so you can start
 several and keep working.
+
+### Follow a delivery across Milan
+
+Open **Datasets → Milan, two days**. If the travel times aren't cached,
+Studio shows the download size and the road data source. If you're offline,
+**Open network settings** takes you to the switch. Return to the dataset,
+allow the download and start a solve.
+
+<p align="center">
+  <img src="assets/screens/milan.webp" alt="Routes through Milan with pickup and delivery stops and the search history above the map" width="960">
+</p>
+
+In **Inspect plan**, choose a day and zoom in on a route. Switch to
+**Timeline** to see how the stops fit into each driver's shift. **Map**
+takes you back to the same day's routes.
+
+<p align="center">
+  <img src="assets/screens/timeline.webp" alt="Milan delivery shifts with stops placed by time of day" width="960">
+</p>
+
+### Find a run or rule
 
 Press Ctrl+P (⌘P on macOS) anywhere to search everything: models, datasets,
 constraints, runs and commands. The search forgives missing letters, so "rst
@@ -81,7 +113,7 @@ Studio's dispatch example shows how that happens. Open it and Studio inspects
 it right away: two vans that each hold 100 crates, one already over capacity.
 
 <p align="center">
-  <img src="assets/screens/loads.webp" alt="Load analysis: Van 3 over capacity at 101 of 100, with crates C-100 and C-101 flagged, the LP source on the left and the Van 3 capacity row in the inspector" width="800">
+  <img src="assets/screens/loads.webp" alt="Van 3 holds 101 crates. The extra crate sits above the load limit, with the corresponding LP row below." width="800">
 </p>
 
 The violation names both crates that cause it, since neither is more to blame
@@ -121,6 +153,28 @@ The faulty build scores the last row at 0 minutes, which puts 101 crates in a
 van that holds 100. Studio runs this check on every build of the optimizer and
 flags that row.
 
+## Bring your own scheduling or routing model
+
+Choose **Models → Register a project** and point Studio at the folder that
+contains `solverforge.app.toml` and `Cargo.toml`. Registration builds Rust code
+on your machine, so use a project you trust. You need Cargo and a working Rust
+toolchain. The first build downloads dependencies unless you already have them.
+
+The [crew assignment](crates/service/tests/fixtures/custom/crew-tasks) and
+[route planning](crates/service/tests/fixtures/custom/route-visits) examples
+show the project layout. Edit a rule in the source, then register the folder
+again to rebuild. Your source stays in that folder.
+
+If you prefer to work in chat, connect the tools below and describe the job.
+For example:
+
+> I have twelve stewards and ten gates. Give each gate one steward and keep
+> two people free. Check which SolverForge CLI the host accepts, generate the
+> project in this folder, register it, then show me the first feasible plan.
+
+Studio hosts SolverForge 0.32.2. SolverForge CLI 4.3.0 generates a compatible
+`0.32.1` Cargo requirement. An exact `=0.32.1` pin excludes the host release.
+
 ## Work with an agent
 
 Projects lists the folders you’ve added. Open as many as you like; each keeps
@@ -143,8 +197,12 @@ the running turn, and **Rename** changes the conversation's title in Hermes and
 in the list. Closing a conversation leaves the
 project and its runs intact.
 
-Models, Datasets, Runs, Experiments and Artifacts are always available, newest
-first, whichever projects are open.
+The sidebar works with or without a project open. **Datasets** and **Profiles**
+list records from all models. Search for a model name to narrow the list.
+Click the same sidebar icon again to return from a detail view. **Runs**
+includes jobs started in chat. **Experiments** groups runs so you can compare
+settings. Under **Artifacts**, paste part of a SHA-256 digest and click
+**Inspect**. Studio verifies the whole file before showing the first 32 KiB.
 
 Under **Settings → Connections → SolverForge tools**, connect the open project
 to your local Hermes profile. Every conversation in that profile can use the
@@ -165,10 +223,9 @@ one.
 
 ## Install
 
-There is no tagged release yet. Every build on the `master` branch produces
-installers for all three platforms: open the latest green
+For a build from `master`, open the latest successful
 [CI run](https://github.com/SolverForge/solverforge-studio/actions/workflows/ci.yml)
-and download the one you need from its Artifacts.
+and download the artifact for your platform.
 
 - Windows: `windows` holds an MSI installer and a portable ZIP. The MSI adds a
   Start menu entry and uninstalls cleanly, leaving your projects in place.
@@ -176,6 +233,10 @@ and download the one you need from its Artifacts.
   you open it, right-click the app and choose Open.
 - Linux: `linux` holds a tarball. Unpack it and run `bin/studio`. It uses the
   Qt 6.9 (or newer) that your distribution provides.
+
+On Linux, keep the `bin` and `share` folders together. The service uses the
+host sources under `share` to build custom models. To check a download before
+unpacking it, run `sha256sum -c *.tar.gz.sha256` in the download folder.
 
 ## Build from source
 
@@ -222,10 +283,10 @@ crate. [`docs/studio/PLAN.md`](docs/studio/PLAN.md) describes the whole product.
 
 ## Status
 
-Studio is under active development. The dispatch check, the four ready models
-with solving, explaining and comparing, and the agent connection work today.
-Editing datasets and settings profiles, experiments across many runs, and
-exporting an optimizer as a standalone program are next.
+You can edit datasets, save profiles, compare runs and export a solved plan as
+JSON. A standalone optimizer that runs outside Studio is still on the
+[implementation plan](docs/studio/PLAN.md). For worked examples, see the
+[packing check](docs/studio/case/packing.md) and [model export notes](docs/studio/case/export.md).
 
 The four ready models come from
 [hermes-solverforge-workbench](https://github.com/blackopsrepl/hermes-solverforge-workbench).
