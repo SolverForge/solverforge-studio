@@ -15,4 +15,4 @@ bash ci/installed-host.sh "$d"/*/share/solverforge-studio/workbench
 # and the engine answers without the build tree.
 env -u LD_LIBRARY_PATH ldd "$d"/*/bin/studio-dispatch | grep -E "libhighs\.so\.1 => $d/[^/]+/bin/"
 env -i "$d"/*/bin/solverforge-workbench --version | grep -q '"event":"version"'
-bash ci/launch.sh "$d"/*/bin/studio
+bash ci/install-linux.sh "$d"/*/install.sh

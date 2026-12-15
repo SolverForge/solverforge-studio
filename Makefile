@@ -214,6 +214,8 @@ package: banner $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
 	install -m 0755 target/release/studio target/release/studio-service target/release/studio-dispatch $(WORKBENCH_EXE) dist/$(BUNDLE)/bin/
 	cp -P $(HIGHS_LIB)/libhighs.so* dist/$(BUNDLE)/bin/
 	bash packaging/model-host.sh dist/$(BUNDLE)/share/solverforge-studio/workbench
+	install -m 0755 packaging/install-linux.sh dist/$(BUNDLE)/install.sh
+	install -m 0644 apps/studio/assets/brand/icon-256.png dist/$(BUNDLE)/share/ai.solverforge.studio.png
 	install -m 0644 apps/studio/fonts/licenses/*.txt dist/$(BUNDLE)/licenses/fonts/
 	install -m 0644 LICENSE NOTICE dist/$(BUNDLE)/licenses/
 	cd dist && tar --owner=0 --group=0 --sort=name -czf $(BUNDLE).tar.gz $(BUNDLE) \

@@ -231,8 +231,15 @@ and download the artifact for your platform.
   Start menu entry and uninstalls cleanly, leaving your projects in place.
 - macOS: `macOS` holds a DMG. The app is not notarized yet, so the first time
   you open it, right-click the app and choose Open.
-- Linux: `linux` holds a tarball. Unpack it and run `bin/studio`. It uses the
-  Qt 6.9 (or newer) that your distribution provides.
+- Linux: unpack the `linux` tarball and run `./install.sh` inside the extracted
+  folder. Open **SolverForge Studio** from your applications menu. For a
+  portable launch, run `bin/studio` instead. Both use your distribution's
+  Qt 6.9 or newer.
+
+To update on Linux, close Studio and run `./install.sh` from the new bundle.
+To switch back, close Studio and run
+`~/.local/opt/solverforge-studio/current/install.sh rollback`. This switches
+the application binaries only. It leaves projects and the database in place.
 
 On Linux, keep the `bin` and `share` folders together. The service uses the
 host sources under `share` to build custom models. To check a download before
