@@ -8,7 +8,7 @@ use std::path::Path;
 use thiserror::Error;
 
 mod formulation;
-pub use formulation::{Column, Formulation, Row};
+pub use formulation::{Column, Conflict, Formulation, Row};
 
 #[derive(Error, Debug, Clone, PartialEq)]
 pub enum HighsError {

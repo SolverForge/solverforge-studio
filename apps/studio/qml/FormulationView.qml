@@ -31,6 +31,13 @@ ColumnLayout {
         if (visible && !record && !failure && !app.inspecting) run("inspect")
     }
     function variable(i: int): string { return columns[i]?.name ?? ("x[" + i + "]") }
+    function conflictText(): string {
+        const conflict = report?.conflict
+        if (!conflict) return ""
+        const rows = conflict.rows.map(t => (report.rows[t[0]].name ?? ("r[" + t[0] + "]")) + " (" + t[1] + ")")
+        const variables = conflict.columns.map(t => variable(t[0]) + " (" + t[1] + ")")
+        return qsTr("Conflicting bounds: %1").arg(rows.concat(variables).join("  ·  "))
+    }
     function bounds(item: var): string { return (item.lower ?? "−∞") + "  …  " + (item.upper ?? "+∞") }
     onVisibleChanged: Qt.callLater(initial)
     Component.onCompleted: Qt.callLater(initial)
@@ -76,6 +83,13 @@ ColumnLayout {
         wrapMode: Text.Wrap
         color: Theme.amber
         text: (view.report?.mode === "relaxation" ? qsTr("Continuous bound only. Fractional: %1. ").arg(view.report.check?.fractional.map(i => view.variable(i)).join(", ") || "—") : view.report?.mode === "completion" ? qsTr("Restricted to %1. ").arg(Object.keys(view.report.pins).map(i => view.variable(Number(i)) + " = " + view.report.pins[i]).join(", ")) : "") + qsTr("Business rules unchecked. No mapping assumed.")
+    }
+    Caption {
+        Layout.fillWidth: true
+        visible: !!view.report?.conflict || view.report?.absolute_gap != null
+        wrapMode: Text.Wrap
+        color: view.report?.conflict ? Theme.coral : Theme.muted
+        text: view.report?.conflict ? view.conflictText() : qsTr("Absolute gap: %1").arg(view.report?.absolute_gap ?? "—") + (view.report?.relative_gap != null ? qsTr("   ·   Relative gap: %1%").arg(100 * view.report.relative_gap) : "")
     }
     RowLayout {
         ComboBox { id: tab; model: [qsTr("Variables"), qsTr("Constraints"), qsTr("Quadratic terms")]; Accessible.name: qsTr("Show model details") }

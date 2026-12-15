@@ -59,7 +59,65 @@ impl Sparse {
     }
 }
 
+pub struct Conflict {
+    pub columns: Vec<(usize, &'static str)>,
+    pub rows: Vec<(usize, &'static str)>,
+}
+
 impl HighsJob {
+    /// An empty native result gives no evidence, e.g. for integrality-only conflicts.
+    pub fn conflict(&mut self) -> Option<Conflict> {
+        let (n, m) = (self.num_col(), self.num_row());
+        let (mut cols, mut rows) = (0, 0);
+        let (mut ci, mut cb, mut cs) = (vec![-1; n], vec![-1; n], vec![-1; n]);
+        let (mut ri, mut rb, mut rs) = (vec![-1; m], vec![-1; m], vec![-1; m]);
+        // SAFETY: all output buffers cover the full corresponding dimension;
+        // an IIS can contain at most that many original indices.
+        let status = unsafe {
+            ffi::Highs_getIis(
+                self.handle,
+                &mut cols,
+                &mut rows,
+                ci.as_mut_ptr(),
+                ri.as_mut_ptr(),
+                cb.as_mut_ptr(),
+                rb.as_mut_ptr(),
+                cs.as_mut_ptr(),
+                rs.as_mut_ptr(),
+            )
+        };
+        if status != ffi::STATUS_OK || (cols == 0 && rows == 0) {
+            return None;
+        }
+        let members = |indices: Vec<i32>, bounds: Vec<i32>, count: i32| {
+            let size = indices.len();
+            if count as usize > size {
+                return None;
+            }
+            indices
+                .into_iter()
+                .zip(bounds)
+                .take(count as usize)
+                .map(|(i, b)| {
+                    if i as usize >= size {
+                        return None;
+                    }
+                    let side = match b {
+                        1 => "free",
+                        2 => "lower",
+                        3 => "upper",
+                        4 => "both",
+                        _ => return None,
+                    };
+                    Some((i as usize, side))
+                })
+                .collect::<Option<Vec<_>>>()
+        };
+        Some(Conflict {
+            columns: members(ci, cb, cols)?,
+            rows: members(ri, rb, rows)?,
+        })
+    }
     fn label(&self, i: usize, row: bool) -> Result<Option<String>> {
         let mut name = [0u8; ffi::kHighsMaximumStringLength as usize];
         // SAFETY: index comes from native dimensions; name has the documented capacity.

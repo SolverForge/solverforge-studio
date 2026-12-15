@@ -157,11 +157,17 @@ pub fn review(path: &Path, args: &Value) -> Result<Value> {
             report["native_status"] = json!(native_status);
             ("limit", bound, incumbent)
         }
-        Outcome::Infeasible => ("infeasible", None, None),
+        Outcome::Infeasible => {
+            if let Some(conflict) = h.conflict() {
+                report["conflict"] = json!({"columns":conflict.columns,"rows":conflict.rows});
+            }
+            ("infeasible", None, None)
+        }
         Outcome::Unbounded => ("unbounded", None, None),
         Outcome::InfeasibleOrUnbounded => ("infeasible_or_unbounded", None, None),
         Outcome::Interrupted => ("interrupted", None, None),
-        Outcome::NumericFailure | Outcome::Unknown => ("unknown", None, None),
+        Outcome::NumericFailure => ("numeric_failure", None, None),
+        Outcome::Unknown => ("unknown", None, None),
     };
     report["status"] = json!(status);
     report["bound"] = json!(bound);
@@ -174,11 +180,28 @@ pub fn review(path: &Path, args: &Value) -> Result<Value> {
                 }
             }
         }
-        if check["consistent"] != true {
-            report["status"] = json!("unknown");
-            report["bound"] = Value::Null;
-        }
         report["check"] = check;
+        if report["check"]["consistent"] != true {
+            report["status"] = json!("numeric_failure");
+            report["bound"] = Value::Null;
+            return Ok(report);
+        }
+        if let Some(b) = bound {
+            let gap = if f.maximize {
+                b - objective
+            } else {
+                objective - b
+            };
+            if gap < -TOL || !gap.is_finite() {
+                report["status"] = json!("numeric_failure");
+                report["bound"] = Value::Null;
+            } else {
+                report["absolute_gap"] = json!(gap.max(0.));
+                if objective.abs() > TOL {
+                    report["relative_gap"] = json!(gap.max(0.) / objective.abs());
+                }
+            }
+        }
         report["values"] = json!(x);
         report["objective"] = json!(objective);
     }

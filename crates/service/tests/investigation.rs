@@ -245,6 +245,14 @@ fn formulation_review_distinguishes_completion_relaxation_and_business_truth() {
         json!({"file":"load.lp","mode":"completion","pins":{"2":1,"3":1}}),
     );
     assert_eq!(impossible["report"]["status"], "infeasible");
+    assert_eq!(
+        impossible["report"]["conflict"]["rows"],
+        json!([[3, "upper"]])
+    );
+    assert_eq!(
+        impossible["report"]["conflict"]["columns"],
+        json!([[2, "lower"], [3, "lower"]])
+    );
     let free = f.call("free", op, json!({"file":"load.lp","mode":"original"}));
     assert_eq!(free["report"]["objective"], 6.);
     assert_eq!(free["digest"], completed["digest"]);
@@ -263,6 +271,8 @@ fn formulation_review_distinguishes_completion_relaxation_and_business_truth() {
     let integer = f.call("mip", op, json!({"file":"gap.mps","mode":"original"}));
     assert_eq!(integer["report"]["sense"], "maximize");
     assert_eq!(integer["report"]["objective"], 6.);
+    assert_eq!(integer["report"]["absolute_gap"], 0.);
+    assert_eq!(integer["report"]["relative_gap"], 0.);
     let curve = f.call("qp", op, json!({"file":"curve.lp","mode":"original"}));
     assert_eq!(curve["report"]["offset"], 5.);
     assert_eq!(curve["report"]["check"]["consistent"], true);
