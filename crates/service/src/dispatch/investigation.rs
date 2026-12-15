@@ -375,6 +375,16 @@ impl Service {
                     );
                 }
                 let report = &record["report"];
+                if !compare
+                    && record["feasibility_mismatch"] == true
+                    && (cmd.args["recheck_candidate"] != true
+                        || record["mapping_digest"] != manifest[format!("{name}.mapping.json")])
+                {
+                    return Err(ServiceError::new(
+                        "stale_preview",
+                        "Replay requires the saved mapping and explicit SolverForge evaluation",
+                    ));
+                }
                 request = json!({"mode":"check"});
                 if compare {
                     let old_key = record["digest"].as_str().ok_or_else(invalid)?;
@@ -454,6 +464,22 @@ impl Service {
                     result["candidate_run"] = run;
                 }
             }
+            if !compare
+                && let Some((_, original)) = &previous
+                && original["feasibility_mismatch"] == true
+            {
+                result["candidate"] = self.evaluate_projection(
+                    &original["candidate"],
+                    &result["mapping"],
+                    original.get("candidate_run"),
+                )?;
+            }
+            if let (Some(math), Some(candidate)) = (
+                result["report"]["check"]["feasible"].as_bool(),
+                result["candidate"]["evaluation"]["feasible"].as_bool(),
+            ) {
+                result["feasibility_mismatch"] = json!(math != candidate);
+            }
             let replay_review = !compare
                 && previous.as_ref().is_some_and(|(_, old)| {
                     old["reviewed_capacity"].is_string()
@@ -504,14 +530,21 @@ impl Service {
                 let export_changed = ["export_digest", "export", "export_error"]
                     .iter()
                     .any(|&field| result[field] != original[field]);
-                result["replay"] = json!({"artifact":artifact,"reproduced":reproduced && capacity_reproduced,"mapping_changed":mapping_changed,"export_changed":export_changed});
+                let candidate_reproduced = original["feasibility_mismatch"] != true
+                    || (!mapping_changed
+                        && result["feasibility_mismatch"] == true
+                        && original["candidate"] == result["candidate"]);
+                result["replay"] = json!({"artifact":artifact,"reproduced":reproduced && capacity_reproduced && candidate_reproduced,"mapping_changed":mapping_changed,"export_changed":export_changed});
             }
             let artifact = self.save_record(&result)?;
             if (result["report"]["reduced"].is_object()
+                || result["feasibility_mismatch"] == true
                 || result["report"]["domain_verdict"] == "fail")
                 && result.get("replay").is_none()
             {
-                let severity = if result["capacity_check"]["geometry"]["verdict"] == "fail" {
+                let severity = if result["feasibility_mismatch"] == true {
+                    "solverforge"
+                } else if result["capacity_check"]["geometry"]["verdict"] == "fail" {
                     "geometry"
                 } else if result["capacity_check"]["separation"]["verdict"] == "fail" {
                     "separation"

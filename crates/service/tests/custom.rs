@@ -181,7 +181,7 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
         "crew.lp":include_str!("../../../docs/studio/case/crew.lp"),
         "crew.lp.mapping.json":include_str!("../../../docs/studio/case/crew.lp.mapping.json")}}),
     );
-    let mut review = |id: &str, args: Value| {
+    let mut dispatch = |id: &str, op: &str, args: Value| {
         wb.service.dispatch(&Command {
             v: 1,
             id: id.into(),
@@ -191,11 +191,12 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
             expected_revision: Some(studio_project::RevisionId(
                 opened["revision"]["id"].as_str().unwrap().into(),
             )),
-            op: "formulation.review".into(),
+            op: op.into(),
             actor: "ui".into(),
             args,
         })
     };
+    let mut review = |id: &str, args: Value| dispatch(id, "formulation.review", args);
     let original = review("solve", json!({"file":"crew.lp","mode":"original"}));
     assert_eq!(original["report"]["objective"], 7., "{original}");
     let mut target = original["candidate_targets"][0].to_owned();
@@ -249,6 +250,26 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
     let mut stale = check(json!([1, 0, 0, 1]));
     stale["candidate"]["plan_digest"] = json!("changed");
     assert_eq!(review("stale", stale)["code"], "stale_preview");
+    assert_eq!(good["feasibility_mismatch"], false);
+    assert_eq!(bad["feasibility_mismatch"], true);
+    let saved = json!({"file":"crew.lp","artifact":bad["artifact"]});
+    let receipt = dispatch("save", "formulation.capture", json!(saved));
+    assert_eq!(
+        receipt["regressions"][0]["severity"], "solverforge",
+        "{receipt}"
+    );
+    assert_eq!(
+        dispatch("implicit", "formulation.replay", saved)["code"],
+        "stale_preview"
+    );
+    let replay = dispatch(
+        "replay",
+        "formulation.replay",
+        json!({"file":"crew.lp","artifact":bad["artifact"],"recheck_candidate":true}),
+    );
+    assert_eq!(replay["replay"]["reproduced"], true, "{replay}");
+    assert_eq!(replay["candidate"], bad["candidate"]);
+    assert_eq!(replay["report"]["domain_verdict"], "unknown");
     let stored = wb.call(
         "workbench.dataset",
         json!({"dataset":target["dataset"],"include_plan":true}),

@@ -191,6 +191,15 @@ impl Service {
         }
         let exe = engine_for(&self.conn, model)?;
         let engine_digest = hex_digest(&std::fs::read(&exe).map_err(|_| engine_missing())?);
+        if target
+            .get("engine_digest")
+            .is_some_and(|expected| expected != &engine_digest)
+        {
+            return Err(ServiceError::new(
+                "stale_preview",
+                "The registered SolverForge binary differs from the saved check",
+            ));
+        }
         let answer = engine_answer(
             &exe,
             &json!({"command":"evaluate","model":model,"plan":plan}),
