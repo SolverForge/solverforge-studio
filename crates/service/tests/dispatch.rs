@@ -366,5 +366,29 @@ fn conversations_reserve_bind_and_resume() {
         "not_found"
     );
     assert_eq!(service.dispatch(&list)["sessions"][0]["title"], "Van check");
+    let remote = serde_json::json!({"gateway_profile":"ssh://studio-approved//home/u/.hermes"});
+    let mut reservation =
+        service.dispatch(&cmd("remote", "conversation.reserve", None, remote.clone()));
+    let mut selected = remote;
+    selected["request_id"] = reservation["conversation"]["request_id"].take();
+    selected["session_id"] = serde_json::json!("remote-1");
+    assert_eq!(
+        service.dispatch(&cmd(
+            "remote-bind",
+            "conversation.bind",
+            None,
+            selected.clone()
+        ))["ok"],
+        true
+    );
+    selected["gateway_profile"] = gw["gateway_profile"].clone();
+    assert_eq!(
+        service.dispatch(&cmd("wrong-host", "conversation.current", None, selected))["code"],
+        "not_found"
+    );
+    drop(service);
+    let sessions = Service::open(&dir).unwrap().dispatch(&list);
+    assert_eq!(sessions["sessions"][0]["host"], "studio-approved");
+    assert_eq!(sessions["sessions"][1]["host"], "");
     std::fs::remove_dir_all(&dir).ok();
 }
