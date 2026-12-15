@@ -435,7 +435,7 @@ impl Service {
             .or(tables.first())
         else {
             return Ok(
-                json!({"ok": true, "tables": listed, "table": null, "rows": [], "total": 0, "choices": {}}),
+                json!({"ok": true, "revision": dataset.plan_digest, "tables": listed, "table": null, "rows": [], "total": 0, "choices": {}}),
             );
         };
         // A reference column chooses among the rows of the table it names.
@@ -537,7 +537,7 @@ impl Service {
         table["shown"] = json!(shown.iter().map(|c| label_of(c)).collect::<Vec<_>>());
         table["single"] = json!(single);
         Ok(
-            json!({"ok": true, "tables": listed, "table": table, "rows": found, "total": total,
+            json!({"ok": true, "revision": dataset.plan_digest, "tables": listed, "table": table, "rows": found, "total": total,
                   "page": PAGE, "choices": choices}),
         )
     }

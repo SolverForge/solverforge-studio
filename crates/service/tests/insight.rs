@@ -262,7 +262,7 @@ fn placements_require_one_source_and_reject_changed_data() {
         ),
         "invalid_choice"
     );
-    wb.call("workbench.dataset_patch",json!({"dataset":id,"in_place":true,"operations":[{"op":"replace","path":"/shifts/[id=0]/pinned","value":true}]}));
+    wb.call("workbench.dataset_patch",json!({"dataset":id,"in_place":true,"expected_revision":dataset["revision"],"operations":[{"op":"replace","path":"/shifts/[id=0]/pinned","value":true}]}));
     assert_eq!(wb.refused("workbench.fill_apply",json!({"dataset":id,"item":"Shift#0","value":ranked["items"][0]["options"][0]["id"],"expected_revision":ranked["revision"]})),"stale");
 }
 

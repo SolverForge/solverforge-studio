@@ -30,12 +30,17 @@ ColumnLayout {
     /// Staged changes by JSON Patch path: {path, had, value, words}.
     property var staged: ({})
     property string notice: ""
+    property string rowRevision: ""
+    property bool stale: false
+    property bool saving: false
+    enabled: !saving
     readonly property var changes: Object.values(staged)
     readonly property var openRow: table?.single ? (rows[0] ?? null) : rows.find(r => r.address === open) ?? null
 
     function call(tag: string, op: string, args: var) { app.workbench("editor:" + tag, op, JSON.stringify(args)) }
     property int generation: 0
     function load() {
+        if (stale || saving) return
         ++generation
         if (!datasetId) return
         notice = ""
@@ -49,6 +54,7 @@ ColumnLayout {
         return typeof value === "object" ? JSON.stringify(value) : String(value)
     }
     function stage(row: var, column: var, value: var) {
+        if (stale || saving) return
         const path = row.address + "/" + column.name
         const had = row.fields[column.name] !== undefined
         const same = JSON.stringify(value) === JSON.stringify(row.fields[column.name])
@@ -81,29 +87,47 @@ ColumnLayout {
     }
     function save(inPlace: bool) {
         notice = ""
-        const args = {dataset: datasetId, operations: operations()}
+        const args = {dataset: datasetId, operations: operations(), expected_revision: rowRevision}
         if (inPlace)
             args.in_place = true
         else
             args.name = newName.text.trim() || qsTr("%1, edited").arg(datasetName)
-        call("saved", "workbench.dataset_patch", args)
+        saving = true
+        ++generation
+        call("saved:" + generation, "workbench.dataset_patch", args)
     }
 
-    onDatasetIdChanged: { staged = {}; open = ""; query = ""; load() }
+    function reloadRows() {
+        staged = {}
+        stale = false
+        rowRevision = ""
+        rows = []
+        open = ""
+        load()
+    }
+    onDatasetIdChanged: { saving = false; query = ""; tab = ""; tables = []; table = null; reloadRows() }
     Component.onCompleted: load()
 
     Connections {
         target: editor.app
         function onWorkbenchReply(tag: string, text: string) {
-            if (tag !== "editor:table:" + editor.generation && tag !== "editor:saved")
+            if (tag !== "editor:table:" + editor.generation && tag !== "editor:saved:" + editor.generation)
                 return
+            editor.saving = false
             const reply = JSON.parse(text)
             if (reply.ok !== true) {
+                editor.stale = reply.code === "stale"
                 editor.notice = reply.error ?? qsTr("The service did not answer")
                 return
             }
             switch (tag) {
             case "editor:table:" + editor.generation:
+                if (editor.changes.length && editor.rowRevision !== reply.revision) {
+                    editor.stale = true
+                    editor.notice = qsTr("Dataset changed. Your edits are still shown against the previous version.")
+                    return
+                }
+                editor.rowRevision = reply.revision ?? ""
                 editor.tables = reply.tables
                 editor.table = reply.table
                 editor.rows = reply.rows
@@ -112,11 +136,11 @@ ColumnLayout {
                 if (reply.table)
                     editor.tab = reply.table.id
                 break
-            case "editor:saved":
+            case "editor:saved:" + editor.generation:
                 editor.staged = {}
                 editor.saved(reply.dataset.id)
                 if (reply.dataset.id === editor.datasetId)
-                    editor.load()
+                    editor.reloadRows()
                 break
             }
         }
@@ -179,6 +203,7 @@ ColumnLayout {
         Timer { id: searchDelay; interval: 180; onTriggered: editor.load() }
     }
 
+    Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.coral; visible: editor.notice !== ""; text: editor.notice }
     // What is staged, and how to keep it.
     Rectangle {
         Layout.fillWidth: true
@@ -209,15 +234,15 @@ ColumnLayout {
                     Accessible.name: qsTr("Name of the new dataset")
                     placeholderText: qsTr("%1, edited").arg(editor.datasetName)
                 }
-                StudioButton { kind: "primary"; text: qsTr("Save as a new dataset"); onClicked: editor.save(false) }
+                StudioButton { kind: "primary"; enabled: !editor.stale; text: qsTr("Save as a new dataset"); onClicked: editor.save(false) }
                 StudioButton {
                     text: qsTr("Save here")
-                    enabled: !editor.hasRuns
+                    enabled: !editor.hasRuns && !editor.stale
                     ToolTip.visible: hovered && editor.hasRuns
                     ToolTip.text: qsTr("Runs used this dataset as it is; save the change as a new one.")
                     onClicked: editor.save(true)
                 }
-                StudioButton { kind: "quiet"; text: qsTr("Discard"); onClicked: editor.staged = {} }
+                StudioButton { kind: "quiet"; text: editor.stale ? qsTr("Discard and reload") : qsTr("Discard"); onClicked: editor.reloadRows() }
             }
             Meta { text: qsTr("The model reads the changed data before it is saved; nothing is saved if it cannot.") }
         }
@@ -359,5 +384,4 @@ ColumnLayout {
         text: editor.table?.single ? qsTr("Changes stay here until you save them.")
                                    : qsTr("Click a row to change it. Changes stay here until you save them.")
     }
-    Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.coral; visible: editor.notice !== ""; text: editor.notice }
 }

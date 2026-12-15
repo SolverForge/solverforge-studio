@@ -615,7 +615,7 @@ fn an_edit_is_checked_before_it_is_saved_and_changes_in_place_only_before_any_ru
     assert_eq!(wb.datasets(json!({"model": "toy"})).len(), before);
     let same = wb.patch(
         &dataset,
-        json!({"in_place": true, "operations": [{"op": "replace", "path": "/shifts/[id=0]/pinned", "value": true}]}),
+        json!({"in_place": true, "expected_revision": dataset["revision"], "operations": [{"op": "replace", "path": "/shifts/[id=0]/pinned", "value": true}]}),
     );
     assert_eq!(same["id"], dataset["id"]);
     assert_eq!(same["parent_id"], Value::Null);

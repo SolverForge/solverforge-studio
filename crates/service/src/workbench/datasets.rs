@@ -305,6 +305,7 @@ impl Service {
         };
         let mut view = json!({
             "id": dataset.id,
+            "revision": dataset.plan_digest,
             "model_id": dataset.model,
             "name": dataset.name,
             "tags": dataset.tags,
@@ -590,6 +591,15 @@ impl Service {
                     format!("dataset {id} has runs; save the change as a new dataset"),
                 ));
             }
+        }
+        if (in_place || args.get("expected_revision").is_some())
+            && !matches!((args["expected_revision"].as_str(), parent.plan_digest.as_deref()),
+                (Some(expected), Some(current)) if expected == current)
+        {
+            return Err(ServiceError::new(
+                "stale",
+                "Dataset changed. Reload the latest rows before editing again.",
+            ));
         }
         let base = match from_run {
             Some(run) => {

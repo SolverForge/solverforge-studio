@@ -411,6 +411,10 @@
     "in_place": {
      "type": "boolean"
     },
+    "expected_revision": {
+     "type": "string",
+     "description": "Use the dataset revision returned by dataset. Required for in_place; supply it for a child to reject a changed parent."
+    },
     "request_id": {
      "type": "string",
      "minLength": 1,
