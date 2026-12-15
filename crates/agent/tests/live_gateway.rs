@@ -143,17 +143,14 @@ fn denied_action_has_no_effect() {
         std::thread::sleep(Duration::from_millis(300));
     };
     assert_eq!(prompt["kind"], "approval");
-    let params = fences
-        .answer(
-            &sid,
-            prompt["prompt_id"].as_str().unwrap(),
-            "choice",
-            "deny".into(),
-        )
-        .expect("prompt of the current execution");
-    g.call("approval.respond", params).expect("deny");
+    g.respond(&fences, &sid, &prompt, "deny")
+        .expect("confirmed denial");
     let deadline = Instant::now() + Duration::from_secs(120);
-    while Instant::now() < deadline {
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "turn did not finish after denial"
+        );
         if let Some(event) = g.next_event(Duration::from_millis(500)).expect("event")
             && event.kind == "message.complete"
         {

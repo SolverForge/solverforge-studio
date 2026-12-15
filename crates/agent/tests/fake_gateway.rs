@@ -121,6 +121,43 @@ fn a_refused_stop_and_a_dead_control_stay_refusals() {
 }
 
 #[test]
+fn a_late_denial_cannot_answer_the_next_approval_or_claim_success() {
+    let script = Arc::new(Script::new());
+    script.competing_approvals();
+    let (mut client, sid) = setup(script.clone());
+    let mut fences = Fences::new("viewer");
+    let original = fences.snapshot(&sid, &client.resume(&sid).unwrap());
+    let first = &original[0];
+    let stale = client.respond(&fences, &sid, first, "deny").unwrap_err();
+    assert!(stale.to_string().contains("already resolved"));
+    let remaining = fences.snapshot(&sid, &client.resume(&sid).unwrap());
+    assert_eq!(remaining, original[1..]);
+    assert!(client.respond(&fences, &sid, first, "once").is_err());
+    assert!(
+        client
+            .respond(&fences, &sid, &remaining[0], "always")
+            .is_err()
+    );
+    client
+        .respond(&fences, &sid, &remaining[0], "deny")
+        .unwrap();
+    assert_eq!(
+        client.resume(&sid).unwrap()["prompts"],
+        serde_json::json!([])
+    );
+    let replies: Vec<_> = script
+        .calls()
+        .into_iter()
+        .filter(|(method, _)| method == "approval.respond")
+        .map(|(_, params)| (params["prompt_id"].clone(), params["choice"].clone()))
+        .collect();
+    assert_eq!(
+        serde_json::json!(replies),
+        serde_json::json!([["p1", "deny"], ["p2", "deny"]])
+    );
+}
+
+#[test]
 fn lost_queue_reply_is_identifiable_after_reconnect_without_resubmitting() {
     let script = Arc::new(Script::new());
     script.lose_next_queue_reply();

@@ -184,6 +184,48 @@ impl Gateway {
         self.connection.call("prompt.submit", params, CALL)
     }
 
+    /// Only a matching resolution receipt confirms that this viewer answered.
+    pub fn respond(
+        &mut self,
+        fences: &crate::Fences,
+        sid: &str,
+        displayed: &Value,
+        response: &str,
+    ) -> Result<(), AgentError> {
+        if !fences.still_open(displayed) {
+            return Err(AgentError::Protocol(
+                "The displayed request changed or expired.".into(),
+            ));
+        }
+        let (method, field) = match displayed["kind"].as_str() {
+            Some("approval")
+                if matches!(response, "once" | "deny")
+                    && displayed["choices"]
+                        .as_array()
+                        .is_some_and(|options| options.iter().any(|option| option == response)) =>
+            {
+                ("approval.respond", "choice")
+            }
+            Some("clarify") => ("clarify.respond", "answer"),
+            _ => {
+                return Err(AgentError::Protocol(
+                    "Response not offered by the gateway.".into(),
+                ));
+            }
+        };
+        let id = displayed["prompt_id"].as_str().unwrap_or_default();
+        let receipt = self.call(method, fences.answer(sid, id, field, json!(response))?)?;
+        match (receipt["prompt_id"] == id, receipt["status"].as_str()) {
+            (true, Some("resolved")) => Ok(()),
+            (true, Some("already_resolved")) => Err(AgentError::Protocol(
+                "The request was already resolved.".into(),
+            )),
+            _ => Err(AgentError::Protocol(
+                "The gateway did not confirm this response.".into(),
+            )),
+        }
+    }
+
     /// Session edits are fenced at the last state visible to this client.
     pub fn mutate(
         &mut self,

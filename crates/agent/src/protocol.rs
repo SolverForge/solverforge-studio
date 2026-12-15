@@ -291,6 +291,14 @@ impl Fences {
         prompts
     }
 
+    pub(crate) fn still_open(&self, displayed: &Value) -> bool {
+        displayed["prompt_id"].as_str().is_some_and(|id| {
+            !id.is_empty()
+                && self.prompts.get(id) == Some(displayed)
+                && displayed["execution_generation"].as_i64().is_some()
+        })
+    }
+
     /// `approval.respond` / `clarify.respond` params for an open prompt of
     /// the current execution; anything else is stale.
     pub fn answer(
