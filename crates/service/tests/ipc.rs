@@ -2,7 +2,8 @@
 //! same user, and a second service cannot claim a live endpoint.
 
 use std::io::{BufRead, BufReader, Write};
-use studio_service::ipc;
+use std::path::Path;
+use studio_service::{client, ipc};
 
 #[test]
 fn endpoint_roundtrip_owner_check_and_single_claim() {
@@ -77,16 +78,35 @@ fn a_deep_data_directory_still_gets_a_service() {
     // Windows maps any endpoint path to a fixed-length pipe name.
     #[cfg(unix)]
     assert!(endpoint.as_os_str().len() < 104, "{}", endpoint.display());
-    let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_studio-service"))
-        .arg("--data-dir")
-        .arg(&data)
-        .arg("--socket")
-        .arg(&endpoint)
-        .spawn()
-        .unwrap();
+    drop(start_service(&data, &endpoint));
+    std::fs::remove_dir_all(data.parent().unwrap()).ok();
+    if endpoint.parent() != Some(&data.join("ipc")) {
+        std::fs::remove_dir_all(endpoint.parent().unwrap()).ok();
+    }
+}
+
+struct Server(std::process::Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.0.kill().ok();
+        self.0.wait().unwrap();
+    }
+}
+
+fn start_service(data: &Path, endpoint: &Path) -> Server {
+    let server = Server(
+        std::process::Command::new(env!("CARGO_BIN_EXE_studio-service"))
+            .arg("--data-dir")
+            .arg(data)
+            .arg("--socket")
+            .arg(endpoint)
+            .spawn()
+            .unwrap(),
+    );
     let start = std::time::Instant::now();
     let build = loop {
-        if let Some(build) = studio_service::server::probe(&endpoint) {
+        if let Some(build) = studio_service::server::probe(endpoint) {
             break build;
         }
         assert!(
@@ -97,10 +117,63 @@ fn a_deep_data_directory_still_gets_a_service() {
         std::thread::sleep(std::time::Duration::from_millis(40));
     };
     assert_eq!(build, studio_service::server::BUILD);
-    server.kill().ok();
-    server.wait().ok();
-    std::fs::remove_dir_all(data.parent().unwrap()).ok();
-    if endpoint.parent() != Some(&data.join("ipc")) {
-        std::fs::remove_dir_all(endpoint.parent().unwrap()).ok();
+    server
+}
+
+#[test]
+fn lost_snapshot_reply_after_service_kill_cannot_roll_back_a_newer_revision() {
+    use serde_json::json;
+    let data =
+        std::env::temp_dir().join(format!("studio-{}", studio_project::RequestId::generate()));
+    let endpoint = ipc::endpoint(&data);
+    let server = start_service(&data, &endpoint);
+    let open = |id: &str, source: &str| {
+        json!({"v":1,"actor":"ui","op":"project.open","id":id,
+        "args":{"path":data,"files":{"load.lp":source}}})
+    };
+    let source = include_str!("../../../docs/studio/case/load.lp");
+    let first = open("first", source);
+    let call = |cmd: &serde_json::Value| client::call(&endpoint, cmd).unwrap();
+    // Read only the first byte: the service committed but no usable receipt reached the client.
+    let mut stream = ipc::connect(&endpoint).unwrap();
+    ipc::set_timeouts(&stream, std::time::Duration::from_secs(5)).unwrap();
+    writeln!(stream, "{first}").unwrap();
+    stream.flush().unwrap();
+    std::io::Read::read_exact(&mut stream, &mut [0u8; 1]).unwrap();
+    drop(stream);
+    drop(server);
+
+    let restarted = start_service(&data, &endpoint);
+    let changed = source.replace("9 a2", "8 a2");
+    let newer = call(&open("second", &changed));
+    assert_eq!(newer["ok"], true, "{newer}");
+    let recovered = call(&first);
+    assert_eq!(recovered["dispatch_case"], true);
+    assert_eq!(recovered["project"], newer["project"]);
+    assert_ne!(recovered["revision"]["digest"], newer["revision"]["digest"]);
+    assert_eq!(call(&open("first", &changed))["code"], "conflict");
+    assert_eq!(
+        call(&open("reopen", &changed))["revision"],
+        newer["revision"]
+    );
+    let replay = |cursor| {
+        call(
+            &json!({"v":1,"actor":"ui","op":"events.replay","id":"replay",
+        "project":recovered["project"]["id"],"args":{"job":recovered["job"],"attempt":1,"cursor":cursor}}),
+        )
+    };
+    let history = replay(0);
+    assert_eq!(history["cursor"], 1);
+    assert_eq!(
+        history["events"][0]["payload_ref"],
+        recovered["revision"]["digest"]
+    );
+    assert_eq!(replay(1)["events"], json!([]));
+    assert_eq!(replay(2)["code"], "event_gap");
+    drop(restarted);
+    std::fs::remove_dir_all(&data).unwrap();
+    #[cfg(unix)]
+    if !endpoint.starts_with(&data) {
+        std::fs::remove_dir_all(endpoint.parent().unwrap()).unwrap();
     }
 }
