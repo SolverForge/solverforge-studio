@@ -214,6 +214,27 @@ fn artifacts_are_content_addressed_and_refuse_unknown_digests() {
         serde_json::json!({ "sha256": sha }),
     ));
     assert_eq!(get["bytes"], "evidence payload");
+    let preview = |digest: &str| {
+        cmd(
+            "preview",
+            "artifact.get",
+            None,
+            serde_json::json!({"sha256": digest, "preview": true}),
+        )
+    };
+    let shown = service.dispatch(&preview(&sha));
+    assert_eq!(shown["preview"], "evidence payload");
+    assert_eq!(shown["truncated"], false);
+    let large = service.dispatch(&cmd(
+        "big",
+        "artifact.put",
+        None,
+        serde_json::json!({"bytes": "a".repeat(40000)}),
+    ));
+    let excerpt = service.dispatch(&preview(large["sha256"].as_str().unwrap()));
+    assert_eq!(excerpt["truncated"], true);
+    assert_eq!(excerpt["preview"].as_str().unwrap().len(), 32768);
+    assert_eq!(excerpt["size"], 40000);
     let missing = service.dispatch(&cmd(
         "a3",
         "artifact.get",

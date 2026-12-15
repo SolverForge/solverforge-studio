@@ -762,6 +762,20 @@ impl Service {
             .get_verified(sha)
             .map_err(|e| ServiceError::new("storage", e.to_string()))?;
         match bytes {
+            Some(bytes) if cmd.args["preview"] == true => {
+                const LIMIT: usize = 32 * 1024;
+                let size = bytes.len();
+                let text = String::from_utf8_lossy(&bytes[..size.min(LIMIT)]);
+                let pretty = (size <= LIMIT)
+                    .then(|| serde_json::from_str::<Value>(&text).ok())
+                    .flatten()
+                    .and_then(|value| serde_json::to_string_pretty(&value).ok())
+                    .filter(|s| s.len() <= LIMIT);
+                Ok(serde_json::json!({
+                    "ok": true, "sha256": sha, "size": size, "truncated": size > LIMIT,
+                    "preview": pretty.as_deref().unwrap_or(&text),
+                }))
+            }
             Some(bytes) => Ok(serde_json::json!({
                 "ok": true,
                 "bytes": String::from_utf8_lossy(&bytes),

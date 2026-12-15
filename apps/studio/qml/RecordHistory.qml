@@ -16,6 +16,14 @@ ColumnLayout {
     property string pending: ""
     signal request(string operation, string args)
     signal inspect(string modelId, string runId)
+    property string digest: ""
+    property var preview: null
+    function inspectArtifact(sha: string) {
+        digest = sha
+        preview = null
+        error = ""
+        request("artifact.get", JSON.stringify({sha256: sha, preview: true}))
+    }
     property bool detail: false
     function openTrial(id: string) {
         detail = true
@@ -24,6 +32,8 @@ ColumnLayout {
     spacing: Theme.space(3)
 
     function load(start: int) {
+        digest = ""
+        preview = null
         offset = start
         error = ""
         request(artifacts ? "artifact.list" : "workbench.experiments",
@@ -33,12 +43,16 @@ ColumnLayout {
         const reply = JSON.parse(text)
         pending = ""
         error = reply.ok ? "" : reply.error
+        if (digest) {
+            if (reply.sha256 === digest) preview = reply
+            return
+        }
         records = reply.artifacts ?? reply.experiments ?? []
         more = !!reply.more
         history.positionViewAtBeginning()
     }
     onArtifactsChanged: if (visible && app) { detail = false; filter.clear(); load(0) }
-    onVisibleChanged: if (visible && app) { filter.clear(); load(0) }
+    onVisibleChanged: if (visible && app) { detail = false; filter.clear(); load(0) }
     Connections {
         target: view.app
         function onWorkbenchReply(tag: string, text: string) {
@@ -56,7 +70,7 @@ ColumnLayout {
     }
     Heading { visible: !trial.visible; text: view.artifacts ? qsTr("Artifacts") : qsTr("Experiments") }
     RowLayout {
-        visible: !trial.visible
+        visible: !trial.visible && !view.digest
         TextField {
             id: filter
             Layout.fillWidth: true
@@ -72,13 +86,39 @@ ColumnLayout {
         }
     }
     Caption {
-        visible: !trial.visible && history.count === 0
+        visible: !trial.visible && !view.digest && history.count === 0
         text: view.error || (view.pending ? qsTr("Loading…") : filter.text ? qsTr("No matches")
               : view.artifacts ? qsTr("No saved artifacts yet.") : qsTr("No experiments yet."))
     }
+    RowLayout {
+        visible: !!view.digest
+        StudioButton { text: qsTr("Back to artifacts"); onClicked: view.load(view.offset) }
+        Meta { Layout.fillWidth: true; text: view.digest; elide: Text.ElideMiddle }
+        Caption {
+            text: view.error || (!view.preview ? qsTr("Verifying…") : view.preview.truncated
+                ? qsTr("Verified · first 32 KiB of %1 bytes").arg(view.preview.size)
+                : qsTr("Verified · %1 bytes").arg(view.preview.size))
+        }
+    }
+    ScrollView {
+        visible: !!view.digest
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        clip: true
+        TextArea {
+            readOnly: true
+            selectByMouse: true
+            textFormat: TextEdit.PlainText
+            wrapMode: TextEdit.WrapAnywhere
+            font.family: view.app.monoFamily
+            color: Theme.text
+            background: Rectangle { color: Theme.surface }
+            text: view.preview?.preview ?? ""
+        }
+    }
     ListView {
         id: history
-        visible: !trial.visible
+        visible: !trial.visible && !view.digest
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true
@@ -108,11 +148,14 @@ ColumnLayout {
                 text: view.artifacts ? qsTr("%1 bytes").arg(row.modelData.size)
                       : qsTr("%1 of %2 runs finished").arg(row.modelData.finished).arg(row.modelData.runs)
             }
-            StudioButton { visible: !view.artifacts; text: qsTr("Open"); onClicked: view.openTrial(row.modelData.id) }
+            StudioButton {
+                text: view.artifacts ? qsTr("Inspect") : qsTr("Open")
+                onClicked: if (view.artifacts) view.inspectArtifact(row.modelData.sha256); else view.openTrial(row.modelData.id)
+            }
         }
     }
     RowLayout {
-        visible: view.artifacts && (view.offset > 0 || view.more)
+        visible: view.artifacts && !view.digest && (view.offset > 0 || view.more)
         StudioButton { text: qsTr("Newer"); enabled: view.offset > 0 && !view.pending; onClicked: view.load(view.offset - 100) }
         Meta { text: qsTr("%1–%2").arg(view.offset + 1).arg(view.offset + history.count) }
         StudioButton { text: qsTr("Older"); enabled: view.more && !view.pending; onClicked: view.load(view.offset + 100) }

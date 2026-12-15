@@ -599,7 +599,11 @@ impl qobject::AppController {
         if !(scoped
             || matches!(
                 op.as_str(),
-                "project.list" | "project.rename" | "conversation.list" | "artifact.list"
+                "project.list"
+                    | "project.rename"
+                    | "conversation.list"
+                    | "artifact.list"
+                    | "artifact.get"
             )
             || op.starts_with("workbench.")
             || op.starts_with("settings."))
