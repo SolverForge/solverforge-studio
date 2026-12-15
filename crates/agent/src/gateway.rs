@@ -125,9 +125,25 @@ impl Gateway {
             .call("session.resume", json!({"session_id": session_id}), CALL)
     }
 
+    /// Upload only selected bytes. The authority chooses the path and sniffs the type.
+    pub fn stage_image(&mut self, sid: &str, bytes: &[u8]) -> Result<(String, String), AgentError> {
+        use base64::prelude::*;
+        let staged = self.call(
+            "image.attach_bytes",
+            json!({"session_id":sid,"content_base64":BASE64_STANDARD.encode(bytes)}),
+        )?;
+        match (staged["path"].as_str(), staged["mime"].as_str()) {
+            (
+                Some(path),
+                Some(mime @ ("image/png" | "image/jpeg" | "image/webp" | "image/gif")),
+            ) if !path.is_empty() => Ok((path.to_owned(), mime.to_owned())),
+            _ => Err(AgentError::Protocol("Invalid image staging receipt".into())),
+        }
+    }
+
     /// Durable admission of one prompt. The same `submission_id` is the same
     /// request: a retry after a lost reply cannot queue a second turn.
-    /// Attachments are local file paths the owner reads directly.
+    /// Attachments are gateway staging receipts, never workstation paths.
     pub fn submit(
         &mut self,
         session_id: &str,

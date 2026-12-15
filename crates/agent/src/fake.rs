@@ -33,6 +33,8 @@ struct ScriptInner {
     auto_turn: Option<Duration>,
     generation: i64,
     edits: i64,
+    history: Option<Vec<Value>>,
+    children: std::collections::HashMap<String, Value>,
     model: Option<String>,
     busy: bool,
     /// A Stop held the queue (`hold_queue`): submissions wait until
@@ -120,7 +122,7 @@ impl Script {
             )
             .stamp_later(
                 "message.complete",
-                json!({"text": "Working on it. Done.", "status": "complete"}),
+                json!({"text": "Working on it. Done.", "status": "complete", "usage":{"input":31,"output":12,"total":43,"calls":1}}),
                 spread,
             )
     }
@@ -153,10 +155,10 @@ fn snapshot_from(inner: &ScriptInner) -> Value {
         "queue_held": inner.held,
         "pending": inner.pending.iter().cloned().collect::<Vec<_>>(),
         "prompts": [],
-        "messages": [
-            {"role": "user", "content": "hello"},
-            {"role": "assistant", "content": "Ready."},
-        ],
+        "messages": inner.history.clone().unwrap_or_else(||vec![
+            json!({"role": "user", "content": "hello", "row_id":11}),
+            json!({"role": "assistant", "content": "Ready.","row_id":12}),
+        ]),
         "title": "Scripted session",
         "model": inner.model.as_deref().unwrap_or("fake-model"),
         "approval_mode": "once",
@@ -207,7 +209,56 @@ fn handle(script: &Script, line: &str) -> Vec<String> {
                 }}),
                 "session.create" | "session.resume" | "session.info" => {
                     record(&mut inner, &method, &params);
-                    json!({"jsonrpc": "2.0", "id": id, "result": snapshot_from(&inner)})
+                    let snap = inner
+                        .children
+                        .get(params["session_id"].as_str().unwrap_or_default())
+                        .cloned()
+                        .unwrap_or_else(|| snapshot_from(&inner));
+                    json!({"jsonrpc": "2.0", "id": id, "result": snap})
+                }
+                "image.attach_bytes"
+                    if params["content_base64"]
+                        .as_str()
+                        .is_some_and(|s| s.starts_with("iVBOR")) =>
+                {
+                    json!({"jsonrpc":"2.0","id":id,"result":{"path":"/fake/cache/image.png","mime":"image/png"}})
+                }
+                "session.mutate"
+                    if params["operation"] == "branch" || params["operation"] == "rewind" =>
+                {
+                    record(&mut inner, &method, &params);
+                    let branch = params["operation"] == "branch";
+                    let mut snapshot = snapshot_from(&inner);
+                    let rows = snapshot["messages"].as_array_mut().unwrap();
+                    let key = if branch {
+                        "through_message_id"
+                    } else {
+                        "target_message_id"
+                    };
+                    if let Some(i) = rows.iter().position(|m| {
+                        m["row_id"] == params["payload"][key] && (branch || m["role"] == "user")
+                    }) && params["session_id"] == SESSION
+                        && !inner.busy
+                        && params["expected_revision"] == inner.edits + 1
+                        && params["expected_generation"] == inner.generation
+                    {
+                        inner.edits += 1;
+                        let mut result = json!({"revision":inner.edits+1,"session_id":SESSION,"operation":params["operation"]});
+                        if branch {
+                            rows.truncate(i + 1);
+                            let child = format!("child-{}", inner.edits);
+                            result["branched_session_id"] = json!(child);
+                            snapshot["session_id"] = json!(child);
+                            snapshot["title"] = json!("Branched conversation");
+                            inner.children.insert(child, snapshot);
+                        } else {
+                            rows.truncate(i);
+                            inner.history = Some(rows.clone());
+                        }
+                        json!({"jsonrpc":"2.0","id":id,"result":result})
+                    } else {
+                        json!({"jsonrpc":"2.0","id":id,"error":{"code":4009,"message":"stale history","data":{"reason":"revision_conflict"}}})
+                    }
                 }
                 "config.set" => json!({"jsonrpc":"2.0","id":id,"error":{"code":4009,
                     "message":"use_session_mutation_model","data":{"reason":"use_session_mutation_model"}}}),
@@ -290,6 +341,13 @@ fn handle(script: &Script, line: &str) -> Vec<String> {
                         }})
                     } else {
                         inner.busy = true;
+                        let mut rows = snapshot_from(&inner)["messages"]
+                            .as_array()
+                            .unwrap()
+                            .clone();
+                        inner.edits += 1;
+                        rows.push(json!({"role":"user","content":text,"row_id":100+inner.edits,"attachments":params["attachments"]}));
+                        inner.history = Some(rows);
                         if let Some(spread) = auto {
                             // Queue the turn's frames now; turn() claims the
                             // generation and the pump sends each frame when due.

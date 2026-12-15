@@ -277,6 +277,49 @@ fn a_model_pick_switches_and_confirms_expensive_models_once() {
 }
 
 #[test]
+fn branching_preserves_parent_and_stale_rewind_cannot_remove_a_turn() {
+    use serde_json::json;
+    let (mut gateway, sid) = setup(Arc::new(Script::new()));
+    let mut guard = Fences::new("history");
+    let mut stale = Fences::new("stale");
+    let snap = gateway.resume(&sid).unwrap();
+    guard.snapshot(&sid, &snap);
+    stale.snapshot(&sid, &snap);
+    let child = gateway
+        .mutate(&mut guard, &sid, "branch", json!({"through_message_id":11}))
+        .unwrap();
+    let child_id = child["branched_session_id"].as_str().unwrap();
+    assert_ne!(child_id, sid);
+    assert_eq!(
+        gateway.resume(child_id).unwrap()["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let target = json!({"target_message_id":11});
+    assert!(
+        gateway
+            .mutate(&mut stale, &sid, "rewind", target.clone())
+            .is_err()
+    );
+    assert_eq!(gateway.resume(&sid).unwrap()["messages"], snap["messages"]);
+    gateway.mutate(&mut guard, &sid, "rewind", target).unwrap();
+    assert_eq!(gateway.resume(&sid).unwrap()["messages"], json!([]));
+    assert_eq!(
+        gateway.resume(child_id).unwrap()["messages"][0]["content"],
+        "hello"
+    );
+}
+
+#[test]
+fn staging_uses_gateway_path_and_type() {
+    let (mut gateway, sid) = setup(Arc::new(Script::new()));
+    let image = gateway.stage_image(&sid, b"\x89PNG\r\n\x1a\n").unwrap();
+    assert_eq!(image, ("/fake/cache/image.png".into(), "image/png".into()));
+}
+
+#[test]
 fn snapshots_carry_the_list_fields_the_desktop_renders() {
     let script = Arc::new(Script::new());
     script.busy_input_mode("steer");
