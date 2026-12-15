@@ -625,6 +625,65 @@ fn one_hot_maps_only_explicit_verified_choices_and_preserves_partial_coverage() 
 }
 
 #[test]
+fn changed_source_checks_by_column_name_without_claiming_replay() {
+    use serde_json::json;
+    let mut f = fixture("impact");
+    let old = f.call(
+        "baseline",
+        "formulation.review",
+        json!({"file":"load.lp","mode":"check","values":[0,1,1,0],"claimed":7}),
+    );
+    let saved = json!({"file":"load.lp","artifact":old["artifact"]});
+    assert_eq!(
+        f.call("save", "formulation.capture", json!(saved))["ok"],
+        true
+    );
+    let open = |f: &mut Fixture, id: &str, text: &str| {
+        let opened = f.service.dispatch(&cmd(
+            id,
+            "project.open",
+            None,
+            json!({"path":f.dir.join("src"),"files":{"load.lp":text}}),
+        ));
+        f.revision = opened["revision"]["id"].as_str().unwrap().into();
+        f.call(
+            &format!("inspect-{id}"),
+            "formulation.review",
+            json!({"file":"load.lp","mode":"inspect"}),
+        )
+    };
+    let changed = std::str::from_utf8(LP)
+        .unwrap()
+        .replace("9 a2 + 6 b2", "7 b2 + 9 a2");
+    let now = open(&mut f, "reorder", &changed);
+    assert_eq!(now["regressions"], json!([]));
+    assert_eq!(now["prior_checks"][0]["artifact"], old["artifact"]);
+    assert_eq!(
+        f.call("no-replay", "formulation.replay", saved)["code"],
+        "unknown_check"
+    );
+    let mut args = json!({"file":"load.lp","artifact":old["artifact"],"source":old["digest"],"target":now["digest"]});
+    let result = f.call("compare", "formulation.compare", json!(args));
+    assert_eq!(result["impact"]["before"], "objective_mismatch", "{result}");
+    assert_eq!(result["impact"]["after"], "feasible");
+    assert_eq!(result["impact"]["reordered"], true);
+    assert_eq!(result["report"]["values"], json!([1., 0., 1., 0.]));
+    assert_eq!(result["report"]["objective"], 7.);
+    assert_eq!(result["report"]["domain_verdict"], "unknown");
+    assert!(result.get("replay").is_none());
+    let renamed = open(&mut f, "rename", &changed.replace("b2", "other"));
+    assert_eq!(
+        f.call("obsolete", "formulation.compare", json!(args))["code"],
+        "stale_preview"
+    );
+    args["target"] = json!(renamed["digest"]);
+    assert_eq!(
+        f.call("renamed", "formulation.compare", args)["code"],
+        "incompatible_columns"
+    );
+}
+
+#[test]
 fn saved_discrepancies_replay_after_reopen_without_accepting_unverified_reports() {
     use serde_json::json;
     let mut f = fixture("regression");

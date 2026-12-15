@@ -1,5 +1,6 @@
 //! A proposal binds a verified repair to one actor, source revision and plan.
 mod capacity;
+mod impact;
 mod mapping;
 mod provenance;
 use super::{Command, Result, Service, ServiceError, now};
@@ -264,6 +265,7 @@ impl Service {
                 Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
             };
             let mut previous = None;
+            let compare = cmd.op == "formulation.compare";
             let mut request;
             let args = if let Some(decisions) = cmd.args.get("decisions") {
                 if cmd.op != "formulation.review"
@@ -303,9 +305,9 @@ impl Service {
                 let capture = cmd.op == "formulation.capture";
                 let allowed: bool = self.conn.query_row(
                     "SELECT EXISTS(SELECT 1 FROM formulation_checks c JOIN revisions r ON r.id=c.revision
-                     WHERE r.project_id=?1 AND c.source=?2 AND c.file=?3 AND c.artifact=?4
+                     WHERE r.project_id=?1 AND ((c.source<>?2)=?7) AND c.file=?3 AND c.artifact=?4
                      AND ((?5 AND c.revision=?6) OR (NOT ?5 AND c.saved_at IS NOT NULL)))",
-                    params![project,key,name,artifact,capture,rev], |r|r.get(0))?;
+                    params![project,key,name,artifact,capture,rev,compare], |r|r.get(0))?;
                 if !allowed {
                     return Err(ServiceError::new(
                         "unknown_check",
@@ -320,7 +322,22 @@ impl Service {
                     );
                 }
                 let report = &record["report"];
-                request = json!({"mode":"check","values":report["values"]});
+                request = json!({"mode":"check"});
+                if compare {
+                    let old_key = record["digest"].as_str().ok_or_else(invalid)?;
+                    if cmd.args["source"] != old_key || cmd.args["target"] != key {
+                        return Err(stale());
+                    }
+                    self.verified_bytes(old_key)?;
+                    let inspected =
+                        self.compute_dossier(&source, extension, Some(&json!({"mode":"inspect"})))?;
+                    if inspected["digest"] != key {
+                        return Err(stale());
+                    }
+                    request["values"] = impact::project(report, &inspected["report"])?;
+                } else {
+                    request["values"] = json!(report["values"]);
+                }
                 if !report["claimed"].is_null() {
                     request["claimed"] = json!(report["claimed"]);
                 }
@@ -370,10 +387,11 @@ impl Service {
                     Err(error) => result["mapping_error"] = json!(error),
                 }
             }
-            let replay_review = previous.as_ref().is_some_and(|(_, old)| {
-                old["reviewed_capacity"].is_string()
-                    && old["reviewed_capacity"] == result["mapping_digest"]
-            });
+            let replay_review = !compare
+                && previous.as_ref().is_some_and(|(_, old)| {
+                    old["reviewed_capacity"].is_string()
+                        && old["reviewed_capacity"] == result["mapping_digest"]
+                });
             if reviewed.is_some() || replay_review || !result["mapping"]["capacity"].is_null() {
                 let approved = reviewed.is_some() || replay_review;
                 if approved {
@@ -394,7 +412,15 @@ impl Service {
                     }
                 }
             }
-            if let Some((artifact, original)) = previous {
+            if compare {
+                let (artifact, original) = previous.as_ref().ok_or_else(invalid)?;
+                if impact::project(&original["report"], &result["report"])?
+                    != result["report"]["values"]
+                {
+                    return Err(stale());
+                }
+                result["impact"] = impact::summary(artifact, original, &result);
+            } else if let Some((artifact, original)) = previous {
                 let reproduced = [
                     "status", "check", "reduced", "columns", "rows", "hessian", "offset", "sense",
                 ]
@@ -432,6 +458,11 @@ impl Service {
             }
             result["artifact"] = json!(artifact);
             result["regressions"] = json!(saved()?);
+            let mut older = self.conn.prepare("SELECT c.artifact,c.source,c.severity,c.revision FROM formulation_checks c JOIN revisions r ON r.id=c.revision WHERE r.project_id=?1 AND c.source<>?2 AND c.file=?3 AND c.saved_at IS NOT NULL ORDER BY CAST(c.saved_at AS REAL) DESC,c.rowid DESC")?;
+            let rows = older.query_map(params![project,key,name],|row| {
+                Ok(json!({"artifact":row.get::<_,String>(0)?,"source":row.get::<_,String>(1)?,"severity":row.get::<_,String>(2)?,"revision":row.get::<_,String>(3)?}))
+            })?;
+            result["prior_checks"] = Value::Array(rows.collect::<rusqlite::Result<Vec<_>>>()?);
             result["ok"] = json!(true);
             return Ok(result);
         }

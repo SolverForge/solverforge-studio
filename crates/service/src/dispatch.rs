@@ -293,6 +293,7 @@ impl Service {
             "formulation.review"
             | "formulation.capture"
             | "formulation.replay"
+            | "formulation.compare"
             | "dispatch.inspect"
             | "preview_move"
             | "apply"
