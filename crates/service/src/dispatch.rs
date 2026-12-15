@@ -253,7 +253,9 @@ impl Service {
     }
 
     fn run(&mut self, cmd: &Command) -> Result<Value> {
-        if cmd.actor.starts_with("mcp:") && grants::CONFIRMED.contains(&cmd.op.as_str()) {
+        if cmd.actor.starts_with("mcp:")
+            && (cmd.op == "apply" || grants::CONFIRMED.contains(&cmd.op.as_str()))
+        {
             return self.request_confirmation(cmd);
         }
         match cmd.op.as_str() {

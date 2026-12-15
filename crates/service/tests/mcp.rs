@@ -279,6 +279,112 @@ impl Drop for Catalog {
     }
 }
 
+#[test]
+fn load_scope_migration_preserves_existing_grants_and_pending_requests() {
+    use studio_service::store;
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    for sql in &store::migrations()[..15] {
+        db.execute_batch(sql).unwrap();
+    }
+    db.execute_batch(
+        "INSERT INTO projects(id,name,data_dir,created_at) VALUES('p','Dispatch','dispatch','1');
+        INSERT INTO agent_grants(id,project,scope,created_at) VALUES('g','p','catalog','2');
+        INSERT INTO agent_requests(id,grant_id,op,args,text,status,created_at)
+        VALUES('r','g','workbench.export','{}','Export?','pending','3');",
+    )
+    .unwrap();
+    db.execute_batch(store::migrations()[15]).unwrap();
+    let kept: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM agent_requests r JOIN agent_grants g ON g.id=r.grant_id
+         WHERE r.id='r' AND r.status='pending' AND g.scope='catalog' AND g.revision IS NULL AND g.project='p')",[],|r|r.get(0)).unwrap();
+    assert!(kept);
+    assert!(
+        db.execute("DELETE FROM agent_grants WHERE id='g'", [])
+            .is_err()
+    );
+    assert!(
+        db.execute("UPDATE agent_grants SET scope='load' WHERE id='g'", [])
+            .is_err()
+    );
+}
+
+#[test]
+fn load_grant_reviews_the_exact_preview_before_creating_a_child() {
+    let mut bench = Catalog::new("load");
+    bench.ui("grant.revoke", json!({"grant":bench.grant}));
+    let project = client::open_project(&bench.data, Some(bench.folder.to_owned())).unwrap();
+    let rev = &project["revision"]["id"];
+    let grant = json!({"confirmed":true,"scope":"load","revision":rev});
+    assert_eq!(
+        bench.ui("grant.issue", grant.to_owned())["code"],
+        "stale_preview"
+    );
+    let socket = client::ensure_service(&bench.data).unwrap();
+    let inspected = client::call(&socket, &json!({"v":1,"actor":"ui","op":"dispatch.inspect","id":"inspect","project":bench.id,"expected_revision":rev,"args":{}})).unwrap();
+    assert_eq!(inspected["ok"], true, "{inspected}");
+    let issued = bench.ui("grant.issue", grant);
+    assert_eq!(&issued["grant"]["revision"], rev);
+    bench.grant = issued["grant"]["id"].as_str().unwrap().to_owned();
+    let mut mcp = bench.mcp();
+    assert_eq!(
+        mcp.rpc("tools/list", json!({}))["tools"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    assert_eq!(mcp.call("solve", json!({}))["code"], "denied");
+    let parent = &inspected["active"];
+    assert_eq!(&mcp.call("load_inspect", json!({}))["active"], parent);
+    assert_eq!(
+        mcp.call("load_capture", json!({"request_id":"save"}))["ok"],
+        true
+    );
+    let preview =
+        |entity, key| json!({"entity":entity,"pins":["C-100"],"parent":parent,"request_id":key});
+    assert_eq!(
+        mcp.call("load_preview", preview("C-100", "locked"))["code"],
+        "invalid_argument"
+    );
+    let first = mcp.call("load_preview", preview("C-101", "first"));
+    let receipt =
+        |p: &Value, key| json!({"preview":p["preview"],"digest":p["digest"],"request_id":key});
+    assert_eq!(
+        &mcp.call("load_discard", receipt(&first, "discard"))["digest"],
+        parent
+    );
+    assert_eq!(
+        mcp.call("load_apply", receipt(&first, "expired"))["code"],
+        "stale_preview"
+    );
+    let second = mcp.call("load_preview", preview("C-101", "second"));
+    assert_eq!(second["diff"]["plan"]["minutes"], 6, "{second}");
+    for (approve, key) in [(false, "deny"), (true, "confirm")] {
+        let user = bench.answer(approve, false);
+        let result = mcp.call("load_apply", receipt(&second, key));
+        let text = user.join().unwrap();
+        assert!(text.contains("C-101") && text.contains("+6 min") && text.contains("C-100"));
+        assert_eq!(result["ok"], approve, "{result}");
+        assert_eq!(mcp.call("load_apply", receipt(&second, key)), result);
+        let state = mcp.call("load_inspect", json!({}));
+        if approve {
+            assert_eq!(state["child"], second["diff"]);
+            assert_eq!(state["active"], result["digest"]);
+        } else {
+            assert_eq!(&state["active"], parent);
+        }
+    }
+    std::fs::write(bench.folder.join("other.lp"), "changed").unwrap();
+    client::open_project(&bench.data, Some(bench.folder.to_owned())).unwrap();
+    assert_eq!(mcp.call("load_inspect", json!({}))["code"], "stale_preview");
+    bench.ui("grant.revoke", json!({"grant":bench.grant}));
+    assert_eq!(
+        mcp.call("load_apply", receipt(&second, "confirm"))["code"],
+        "denied"
+    );
+    mcp.close();
+}
+
 /// A catalog grant keeps files inside the project folder and waits for the
 /// user on deletions.
 #[test]

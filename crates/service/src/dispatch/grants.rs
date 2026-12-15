@@ -93,8 +93,30 @@ impl Service {
                 if cmd.args["confirmed"] != true {
                     return Err(denied());
                 }
+                let revision = if cmd.args["scope"] == "load" {
+                    let reviewed = cmd.args["revision"].as_str().ok_or_else(denied)?;
+                    let current = self.conn.query_row(
+                        "SELECT id FROM revisions WHERE project_id=?1 ORDER BY rowid DESC LIMIT 1",
+                        [project], |r| r.get::<_, String>(0),
+                    ).optional()?.ok_or_else(denied)?;
+                    if reviewed != current
+                        || !self.conn.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM investigations WHERE revision=?1)",
+                            [reviewed],
+                            |r| r.get::<_, bool>(0),
+                        )?
+                    {
+                        return Err(ServiceError::new(
+                            "stale_preview",
+                            "Open the current load before sharing it",
+                        ));
+                    }
+                    Some(current)
+                } else {
+                    None
+                };
                 let dataset = match cmd.args["scope"].as_str() {
-                    Some("catalog") => None,
+                    Some("catalog" | "load") => None,
                     _ => {
                         let dataset = cmd.args["dataset"].as_str().ok_or_else(denied)?;
                         let stock: bool = self.conn.query_row(
@@ -110,16 +132,18 @@ impl Service {
                         Some(dataset)
                     }
                 };
-                let scope = if dataset.is_some() {
+                let scope = if revision.is_some() {
+                    "load"
+                } else if dataset.is_some() {
                     "dataset"
                 } else {
                     "catalog"
                 };
                 let id = RequestId::generate();
                 let added = self.conn.execute(
-                    "INSERT OR IGNORE INTO agent_grants(id,project,scope,dataset,created_at)
-                     VALUES(?1,?2,?3,?4,?5)",
-                    params![id.as_str(), project, scope, dataset, now()],
+                    "INSERT OR IGNORE INTO agent_grants(id,project,scope,dataset,created_at,revision)
+                     VALUES(?1,?2,?3,?4,?5,?6)",
+                    params![id.as_str(), project, scope, dataset, now(), revision],
                 )?;
                 if added == 0 {
                     return Err(ServiceError::new(
@@ -149,13 +173,13 @@ impl Service {
         let grant = self
             .conn
             .query_row(
-                "SELECT g.id,g.scope,g.dataset,d.name,d.model FROM agent_grants g
+                "SELECT g.id,g.scope,g.dataset,d.name,d.model,g.revision FROM agent_grants g
                  LEFT JOIN wb_datasets d ON d.id=g.dataset
                  WHERE g.project=?1 AND g.revoked_at IS NULL",
                 [project],
                 |r| {
                     Ok(json!({
-                        "id":r.get::<_,String>(0)?, "scope":r.get::<_,String>(1)?,
+                        "id":r.get::<_,String>(0)?, "scope":r.get::<_,String>(1)?, "revision":r.get::<_,Option<String>>(5)?,
                         "dataset":r.get::<_,Option<String>>(2)?,
                         "name":r.get::<_,Option<String>>(3)?, "model":r.get::<_,Option<String>>(4)?
                     }))
@@ -183,17 +207,27 @@ impl Service {
     pub(super) fn authorize_agent(&mut self, cmd: &Command) -> Result<Option<Value>> {
         let grant = cmd.actor.strip_prefix("mcp:").ok_or_else(denied)?;
         let project = cmd.project.as_ref().ok_or_else(denied)?.as_str();
-        let (dataset, folder): (Option<String>, String) = self
+        let (dataset, folder, revision): (Option<String>, String, Option<String>) = self
             .conn
             .query_row(
-                "SELECT g.dataset,p.data_dir FROM agent_grants g JOIN projects p ON p.id=g.project
+                "SELECT g.dataset,p.data_dir,g.revision FROM agent_grants g JOIN projects p ON p.id=g.project
                  WHERE g.id=?1 AND g.project=?2 AND g.revoked_at IS NULL",
                 params![grant, project],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?,r.get(2)?)),
             )
             .optional()?
             .ok_or_else(denied)?;
         if matches!(cmd.op.as_str(), "grant.scope" | "grant.request") {
+            return Ok(None);
+        }
+        if let Some(rev) = revision {
+            if !matches!(
+                cmd.op.as_str(),
+                "dispatch.current" | "dispatch.capture" | "preview_move" | "apply" | "discard"
+            ) || cmd.expected_revision.as_ref().map(|r| r.as_str()) != Some(rev.as_str())
+            {
+                return Err(denied());
+            }
             return Ok(None);
         }
         let Some(dataset) = dataset else {
@@ -279,7 +313,11 @@ impl Service {
     /// Records an agent's request for an operation the user confirms.
     pub(super) fn request_confirmation(&mut self, cmd: &Command) -> Result<Value> {
         let grant = cmd.actor.strip_prefix("mcp:").ok_or_else(denied)?;
-        let text = self.confirmation_text(&cmd.op, &cmd.args)?;
+        let text = if cmd.op == "apply" {
+            self.transfer_confirmation(cmd)?
+        } else {
+            self.confirmation_text(&cmd.op, &cmd.args)?
+        };
         let id = RequestId::generate();
         self.conn.execute(
             "INSERT INTO agent_requests(id,grant_id,op,args,text,status,created_at)
@@ -316,8 +354,12 @@ impl Service {
             return Ok(json!({"ok":true,"status":status,"result":result}));
         }
         let mut query = self.conn.prepare(
-            "SELECT r.id,r.text,r.created_at,p.name,p.data_dir FROM agent_requests r
+            "SELECT r.id,r.text,r.created_at,p.name,p.data_dir,g.revision,t.proposal FROM agent_requests r
              JOIN agent_grants g ON g.id=r.grant_id JOIN projects p ON p.id=g.project
+             LEFT JOIN proposals t ON r.op='apply' AND t.revision=g.revision
+                AND t.actor='mcp:' || g.id AND t.id=json_extract(r.args,'$.preview')
+                AND t.proposal=json_extract(r.args,'$.digest') AND t.state='open'
+                AND t.expires>unixepoch()
              WHERE r.status='pending' AND g.revoked_at IS NULL
              ORDER BY CAST(r.created_at AS INTEGER) DESC, r.rowid DESC",
         )?;
@@ -325,10 +367,16 @@ impl Service {
             Ok(json!({
                 "id":r.get::<_,String>(0)?, "text":r.get::<_,String>(1)?,
                 "created_at":r.get::<_,String>(2)?, "project":r.get::<_,String>(3)?,
-                "path":r.get::<_,String>(4)?
+                "path":r.get::<_,String>(4)?, "revision":r.get::<_,Option<String>>(5)?,
+                "proposal":r.get::<_,Option<String>>(6)?
             }))
         })?;
-        let requests = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut requests = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        for request in &mut requests {
+            if let Some(sha) = request["proposal"].as_str() {
+                request["diff"] = self.record(sha)?;
+            }
+        }
         Ok(json!({"ok":true,"requests":requests}))
     }
 
@@ -338,17 +386,17 @@ impl Service {
             return Err(denied());
         }
         let id = cmd.args["request"].as_str().ok_or_else(denied)?;
-        let (op, args, project): (String, String, String) = self
-            .conn
-            .query_row(
-                "SELECT r.op,r.args,g.project FROM agent_requests r
+        let (op, args, project, grant, revision): (String, String, String, String, Option<String>) =
+            self.conn
+                .query_row(
+                    "SELECT r.op,r.args,g.project,g.id,g.revision FROM agent_requests r
                  JOIN agent_grants g ON g.id=r.grant_id
                  WHERE r.id=?1 AND r.status='pending' AND g.revoked_at IS NULL",
-                [id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?
-            .ok_or_else(|| ServiceError::new("not_found", "No pending request"))?;
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .optional()?
+                .ok_or_else(|| ServiceError::new("not_found", "No pending request"))?;
         let approved = cmd.args["approve"] == true;
         let result = if approved {
             let mut args: Value = serde_json::from_str(&args)
@@ -356,16 +404,28 @@ impl Service {
             if op == "workbench.experiment_delete" {
                 args["confirmed"] = json!(true);
             }
+            let revision_bound = revision.is_some();
             let run = Command {
                 v: 1,
                 id: id.to_owned(),
                 project: Some(studio_project::id::ProjectId(project)),
-                expected_revision: None,
+                expected_revision: revision
+                    .as_ref()
+                    .map(|r| studio_project::RevisionId(r.to_owned())),
                 op,
                 args,
-                actor: "ui".into(),
+                actor: if revision_bound {
+                    format!("mcp:{grant}")
+                } else {
+                    "ui".into()
+                },
             };
-            self.workbench(&run).unwrap_or_else(|e| e.to_json())
+            if revision_bound {
+                self.investigate(&run)
+            } else {
+                self.workbench(&run)
+            }
+            .unwrap_or_else(|e| e.to_json())
         } else {
             json!({"ok":false,"code":"denied","error":"The user declined this request"})
         };
@@ -378,7 +438,7 @@ impl Service {
                 id
             ],
         )?;
-        Ok(json!({"ok":true,"result":result}))
+        Ok(json!({"ok":true,"result":result,"revision":revision}))
     }
 
     /// The sentence the user confirms, naming what would be lost or run.

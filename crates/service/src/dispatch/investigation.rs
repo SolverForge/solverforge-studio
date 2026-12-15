@@ -49,7 +49,7 @@ impl Service {
             .map_err(storage)?
             .ok_or_else(|| ServiceError::new("invalid_artifact", "Missing or altered snapshot"))
     }
-    fn record(&self, key: &str) -> Result<Value> {
+    pub(super) fn record(&self, key: &str) -> Result<Value> {
         serde_json::from_slice(&self.verified_bytes(key)?).map_err(storage)
     }
 
@@ -158,8 +158,31 @@ impl Service {
         let _ = std::fs::remove_file(snapshot);
         result
     }
+    pub(super) fn transfer_confirmation(&self, cmd: &Command) -> Result<String> {
+        let rev = cmd.expected_revision.as_ref().ok_or_else(stale)?.as_str();
+        let id = cmd.args["preview"].as_str().ok_or_else(invalid)?;
+        let sha: String = self.conn.query_row("SELECT p.proposal FROM proposals p JOIN investigations i ON i.revision=p.revision AND i.active_digest=p.parent WHERE p.id=?1 AND p.revision=?2 AND p.actor=?3 AND p.expires>?4 AND p.state='open'",params![id,rev,cmd.actor,clock()?],|r|r.get(0)).optional()?.ok_or_else(stale)?;
+        if cmd.args["digest"] != sha {
+            return Err(stale());
+        }
+        let diff = self.record(&sha)?;
+        let pins = diff["plan"]["candidate"]["pins"]
+            .as_object()
+            .ok_or_else(invalid)?
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        Ok(format!(
+            "Move {} to Van 2 (+{} min), pinned: {}. Apply as a child plan?",
+            diff["entity"].as_str().ok_or_else(invalid)?,
+            diff["plan"]["minutes"],
+            if pins.is_empty() { "none" } else { &pins }
+        ))
+    }
+
     pub(super) fn investigate(&self, cmd: &Command) -> Result<Value> {
-        if cmd.actor != "ui" {
+        if cmd.actor != "ui" && !cmd.actor.starts_with("mcp:") {
             return Err(ServiceError::new("denied", "Local project grant required"));
         }
         let project = cmd.project.as_ref().ok_or_else(invalid)?.as_str();

@@ -105,6 +105,21 @@ fn tools() -> impl Iterator<Item = Tool> {
     ].into_iter()
 }
 
+fn load_tools() -> impl Iterator<Item = Tool> {
+    let receipt: &'static [(&str, &str)] = &[
+        ("preview", "string"),
+        ("digest", "string"),
+        ("request_id", "string"),
+    ];
+    [
+        Tool {suffix:"load_inspect",description:"Inspect load.lp, active plan, independent violations with all contributors, SolverForge score, source mapping and checked repair costs. Use child.plan when present, otherwise dossier.parent.",fields:&[],required:&[]},
+        Tool {suffix:"load_preview",description:"Preview one crate moving to Van 2. Supply active digest as parent and explicitly name every pinned crate (empty array for none). Return changed source rows and checks without applying.",fields:&[("entity","string"),("parent","string"),("pins","array"),("request_id","string")],required:&["entity","parent","pins","request_id"]},
+        Tool {suffix:"load_discard",description:"Discard this exact transfer preview without changing the parent.",fields:receipt,required:&["preview","digest","request_id"]},
+        Tool {suffix:"load_apply",description:"Ask the user in Studio to apply this exact preview as a validated child. Reuse request_id only for identical retries.",fields:receipt,required:&["preview","digest","request_id"]},
+        Tool {suffix:"load_capture",description:"Save the overloaded parent as a regression with its decision mapping.",fields:&[("request_id","string")],required:&["request_id"]},
+    ].into_iter()
+}
+
 impl Tool {
     fn name(&self) -> String {
         format!("solverforge_studio_{}", self.suffix)
@@ -113,6 +128,7 @@ impl Tool {
         let mut properties = json!({});
         for &(name, kind) in self.fields {
             properties[name] = match name {
+                "pins" => json!({"type":"array","items":{"type":"string"},"maxItems":1}),
                 "seconds" => json!({"type":kind,"minimum":1,"maximum":60}),
                 "request_id" => json!({"type":kind,"minLength":1,"maxLength":128}),
                 _ => json!({"type":kind}),
@@ -129,6 +145,9 @@ impl Tool {
                 self.fields.iter().any(|&(key, kind)| {
                     key == k
                         && match kind {
+                            "array" => v
+                                .as_array()
+                                .is_some_and(|a| a.len() <= 1 && a.iter().all(Value::is_string)),
                             "integer" => v.is_u64(),
                             "boolean" => v.is_boolean(),
                             _ => v.as_str().is_some_and(|s| {
@@ -142,14 +161,23 @@ impl Tool {
 
 impl Adapter<'_> {
     fn request(&self, op: &str, id: &str, args: Value) -> Value {
-        client::ensure_service(self.data).and_then(|socket|client::call(&socket,&json!({"v":1,"id":id,"actor":self.actor,"project":self.project,"op":op,"args":args})))
+        self.request_at(op, id, args, &Value::Null)
+    }
+    fn request_at(&self, op: &str, id: &str, args: Value, revision: &Value) -> Value {
+        client::ensure_service(self.data).and_then(|socket|client::call(&socket,&json!({"v":1,"id":id,"actor":self.actor,"project":self.project,"op":op,"args":args,"expected_revision":revision})))
             .unwrap_or_else(|_|json!({"ok":false,"code":"transport","error":"Studio unavailable. Check run history before retrying a write."}))
     }
     fn invoke(&self, params: &mut Value, scope: Value) -> Value {
         if scope["grant"]["scope"] == "catalog" {
             return self.invoke_catalog(params);
         }
-        let Some(tool) = tools().find(|t| params["name"] == t.name()) else {
+        let load = scope["grant"]["scope"] == "load";
+        let selected = if load {
+            load_tools().find(|t| params["name"] == t.name())
+        } else {
+            tools().find(|t| params["name"] == t.name())
+        };
+        let Some(tool) = selected else {
             return json!({"ok":false,"code":"denied","error":"Tool outside grant"});
         };
         let mut args = params
@@ -165,6 +193,25 @@ impl Adapter<'_> {
             .as_ref()
             .and_then(Value::as_str)
             .unwrap_or(request.as_str());
+        if load {
+            let op = match tool.suffix {
+                "load_inspect" => "dispatch.current",
+                "load_preview" => {
+                    args["destination"] = json!("van-2");
+                    "preview_move"
+                }
+                "load_apply" => "apply",
+                "load_discard" => "discard",
+                "load_capture" => "dispatch.capture",
+                _ => return json!({"ok":false,"code":"denied"}),
+            };
+            let reply = self.request_at(op, id, args, &scope["grant"]["revision"]);
+            return if reply["code"] == "awaiting_confirmation" {
+                self.await_user(reply)
+            } else {
+                reply
+            };
+        }
         if !tool.required.contains(&"run") {
             args["dataset"] = scope["grant"]["dataset"].to_owned();
         }
@@ -236,6 +283,8 @@ impl Adapter<'_> {
                 if method == "tools/list" {
                     let available: Vec<_> = if scope["ok"] != true {
                         Vec::new()
+                    } else if scope["grant"]["scope"] == "load" {
+                        load_tools().map(|t| t.schema()).collect()
                     } else if scope["grant"]["scope"] == "catalog" {
                         catalog()
                             .iter()

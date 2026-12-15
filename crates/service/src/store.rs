@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 15;
+pub const SCHEMA_VERSION: u32 = 16;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -265,6 +265,33 @@ pub fn migrations() -> &'static [&'static str] {
             severity TEXT NOT NULL, saved_at TEXT
          );
          CREATE INDEX saved_checks ON formulation_checks(source,file,saved_at) WHERE saved_at IS NOT NULL;",
+        // A load grant is bound to the exact reviewed project snapshot.
+        "CREATE TABLE grants_v16 (
+            id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES projects(id),
+            scope TEXT NOT NULL CHECK (scope IN ('dataset','catalog','load')),
+            dataset TEXT, created_at TEXT NOT NULL, revoked_at TEXT,
+            revision TEXT REFERENCES revisions(id),
+            CHECK ((scope = 'dataset') = (dataset IS NOT NULL)),
+            CHECK ((scope = 'load') = (revision IS NOT NULL))
+         );
+         INSERT INTO grants_v16 SELECT *,NULL FROM agent_grants ORDER BY rowid;
+         CREATE TABLE requests_v16 (
+            id TEXT PRIMARY KEY, grant_id TEXT NOT NULL REFERENCES grants_v16(id),
+            op TEXT NOT NULL, args TEXT NOT NULL, text TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('pending','approved','denied')),
+            result TEXT, created_at TEXT NOT NULL, decided_at TEXT
+         );
+         INSERT INTO requests_v16 SELECT * FROM agent_requests ORDER BY rowid;
+         DROP TABLE agent_requests;
+         DROP TRIGGER revoke_dataset;
+         DROP TABLE agent_grants;
+         ALTER TABLE grants_v16 RENAME TO agent_grants;
+         ALTER TABLE requests_v16 RENAME TO agent_requests;
+         CREATE UNIQUE INDEX active_grant ON agent_grants(project) WHERE revoked_at IS NULL;
+         CREATE TRIGGER revoke_dataset BEFORE DELETE ON wb_datasets BEGIN
+            UPDATE agent_grants SET revoked_at=CURRENT_TIMESTAMP
+            WHERE dataset=OLD.id AND revoked_at IS NULL;
+         END;",
     ]
 }
 
