@@ -1,6 +1,7 @@
 //! A proposal binds a verified repair to one actor, source revision and plan.
 mod capacity;
 mod mapping;
+mod provenance;
 use super::{Command, Result, Service, ServiceError, now};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -350,6 +351,14 @@ impl Service {
             result["revision"] = json!(rev);
             result["file"] = json!(name);
             result["studio_version"] = json!(env!("CARGO_PKG_VERSION"));
+            if let Some(digest) = manifest[format!("{name}.export.json")].as_str() {
+                let bytes = self.verified_bytes(digest)?;
+                result["export_digest"] = json!(digest);
+                match provenance::inspect(&bytes, key, &manifest) {
+                    Ok(export) => result["export"] = export,
+                    Err(error) => result["export_error"] = json!(error),
+                }
+            }
             if let Some(decisions) = cmd.args.get("decisions") {
                 result["requested_decisions"] = json!(decisions);
             }
@@ -390,7 +399,10 @@ impl Service {
                     || result["mapping_error"] != original["mapping_error"];
                 let capacity_reproduced = original["reviewed_capacity"].is_null()
                     || (replay_review && result["capacity_check"] == original["capacity_check"]);
-                result["replay"] = json!({"artifact":artifact,"reproduced":reproduced && capacity_reproduced,"mapping_changed":mapping_changed});
+                let export_changed = ["export_digest", "export", "export_error"]
+                    .iter()
+                    .any(|&field| result[field] != original[field]);
+                result["replay"] = json!({"artifact":artifact,"reproduced":reproduced && capacity_reproduced,"mapping_changed":mapping_changed,"export_changed":export_changed});
             }
             let artifact = self.save_record(&result)?;
             if (result["report"]["reduced"].is_object()

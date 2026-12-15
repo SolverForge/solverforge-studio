@@ -64,19 +64,21 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
     }
     let formulations = files.keys().cloned().collect::<Vec<_>>();
     for name in &formulations {
-        let sidecar = format!("{name}.mapping.json");
-        let path = folder.join(&sidecar);
-        let meta = match path.symlink_metadata() {
-            Ok(meta) => meta,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
-        };
-        if !meta.is_file() || meta.len() > 1024 * 1024 {
-            return Err(io::Error::other(
-                "Expected a regular mapping file up to 1 MiB",
-            ));
+        for kind in ["mapping", "export"] {
+            let sidecar = format!("{name}.{kind}.json");
+            let path = folder.join(&sidecar);
+            let meta = match path.symlink_metadata() {
+                Ok(meta) => meta,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            if !meta.is_file() || meta.len() > 1024 * 1024 {
+                return Err(io::Error::other(format!(
+                    "Expected a regular {kind} file up to 1 MiB"
+                )));
+            }
+            files.insert(sidecar, std::fs::read_to_string(path)?);
         }
-        files.insert(sidecar, std::fs::read_to_string(path)?);
     }
     let socket = ensure_service(data)?;
     let mut receipt = call(

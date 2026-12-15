@@ -116,6 +116,52 @@ fn code(out: &serde_json::Value) -> &str {
 }
 
 #[test]
+fn export_evidence_tracks_input_drift_independently_of_assignment_replay() {
+    use serde_json::json;
+    let mut f = fixture("export-evidence");
+    let source = f.call(
+        "digest",
+        "formulation.source",
+        json!({"file":"load.lp","line":1}),
+    );
+    let mut export = json!({"schema":"studio-export/1","source_sha256":source["digest"],
+        "generator":"fixture","arguments":["two words",""],"environment":"test","working_directory":".",
+        "inputs":[{"name":"input.lp","sha256":source["digest"]},{"name":"external.csv","sha256":"a".repeat(64)}]});
+    let open = |f: &mut Fixture, id: &str, decl: &serde_json::Value, input: &str| {
+        let receipt = f.service.dispatch(&cmd(id,"project.open",None,json!({"path":f.dir.join("src"),"files":{"load.lp":String::from_utf8_lossy(LP),"load.lp.export.json":decl.to_string(),"input.lp":input}})));
+        f.revision = receipt["revision"]["id"].as_str().unwrap().into();
+    };
+    open(&mut f, "declare", &export, std::str::from_utf8(LP).unwrap());
+    let r = f.call(
+        "run",
+        "formulation.review",
+        json!({"file":"load.lp","mode":"check","values":[0,0,1,1]}),
+    );
+    assert_eq!(r["export"]["arguments"], export["arguments"]);
+    assert_eq!(r["export"]["inputs"][0]["status"], "matches");
+    assert_eq!(r["export"]["inputs"][1]["status"], "not_captured");
+    let saved = json!({"file":"load.lp","artifact":r["artifact"]});
+    assert_eq!(
+        f.call("save", "formulation.capture", json!(saved))["ok"],
+        true
+    );
+    open(&mut f, "drift", &export, "changed");
+    let replay = f.call("repeat", "formulation.replay", saved);
+    assert_eq!(replay["replay"]["reproduced"], true, "{replay}");
+    assert_eq!(replay["replay"]["export_changed"], true);
+    assert_eq!(replay["export"]["inputs"][0]["status"], "differs");
+    export["source_sha256"] = json!("stale");
+    open(&mut f, "stale-export", &export, "changed");
+    let stale = f.call(
+        "solve",
+        "formulation.review",
+        json!({"file":"load.lp","mode":"original"}),
+    );
+    assert!(stale["export_error"].is_string() && stale["export"].is_null());
+    assert_eq!(stale["report"]["objective"], 6.);
+}
+
+#[test]
 fn source_pages_read_verified_snapshot_lines_without_reusing_a_receipt() {
     use serde_json::json;
     let mut f = fixture("source-pages");
