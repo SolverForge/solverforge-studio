@@ -788,7 +788,7 @@ ApplicationWindow {
 
                     Item {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 56
+                        Layout.preferredHeight: Theme.headerHeight
 
                         Image {
                             Accessible.name: qsTr("SolverForge Studio")
@@ -996,7 +996,7 @@ ApplicationWindow {
                     spacing: 0
                     Rectangle {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 56
+                        Layout.preferredHeight: Theme.headerHeight
                         color: "transparent"
                         visible: root.hasProject && ["dispatch", "formulation", "settings"].includes(root.section)
 

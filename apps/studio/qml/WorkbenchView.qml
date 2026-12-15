@@ -437,7 +437,7 @@ Item {
         // Where the view is: Models › a model › a run.
         RowLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: 44
+            Layout.preferredHeight: Theme.headerHeight
             Layout.leftMargin: Theme.space(6)
             Layout.rightMargin: Theme.space(6)
             spacing: Theme.space(2)

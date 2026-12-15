@@ -198,7 +198,7 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             Layout.leftMargin: Theme.space(6)
-            Layout.preferredHeight: 56
+            Layout.preferredHeight: Theme.headerHeight
             Layout.rightMargin: Theme.space(6)
             spacing: Theme.space(3)
 

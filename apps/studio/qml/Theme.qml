@@ -24,6 +24,7 @@ QtObject {
     readonly property real veil: 0.9
     readonly property real glass: 0.78
     readonly property int radius: 5
+    readonly property int headerHeight: 56
     readonly property int sizeMeta: 12
     readonly property int sizeUi: 14
     readonly property int sizeBody: 15
