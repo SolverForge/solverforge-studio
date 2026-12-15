@@ -137,6 +137,7 @@ Item {
         id: inspector
         app: view.app
         card: view.card
+        record: view.run
         onCreated: id => { view.showDataset(id); view.reloadModel() }
     }
     function inspect(op: string) {

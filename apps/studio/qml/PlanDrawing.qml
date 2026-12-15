@@ -52,7 +52,13 @@ ColumnLayout {
     onPlanDataChanged: {
         before = current
         current = places(planData)
-        day = 0; boardIndex = 0; detail = ""; mapMode = true; boardFilter.clear()
+        detail = ""
+        if (!planData.kind) {
+            day = 0; boardIndex = 0; mapMode = true; boardFilter.clear()
+        } else {
+            if (day >= (planData.timeline ?? planData).model?.axis?.days?.length) day = 0
+            if (boardIndex >= (planData.boards?.length ?? 0)) boardIndex = 0
+        }
     }
     // Transitions: where each item sat in the drawing before this one. An
     // item whose lane or start changed slides from there and keeps a mint

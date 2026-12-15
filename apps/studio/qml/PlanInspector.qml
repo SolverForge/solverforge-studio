@@ -8,6 +8,20 @@ Popup {
     id: inspector
     required property AppController app
     required property var card
+    required property var record
+    readonly property var observed: run && record?.id === run ? record : null
+    readonly property string latest: observed?.plan_digest ?? ""
+    property string requested: ""
+    property bool following: true
+    // Keep at most one view request in flight. If the worker publishes again
+    // during analysis, read the newest saved plan after this reply, even on completion.
+    function followLatest() {
+        if (visible && following && mode === "view" && !pending && !error && latest && latest !== requested)
+            show("view", "")
+    }
+    onLatestChanged: Qt.callLater(followLatest)
+    onPendingChanged: if (!pending) Qt.callLater(followLatest)
+    onFollowingChanged: if (following) Qt.callLater(followLatest)
     signal created(string dataset)
     property string dataset: ""
     property string run: ""
@@ -38,6 +52,7 @@ Popup {
         stale = false
         scroll.contentY = 0
         mode = op
+        if (op === "view") requested = latest
         answer = null
         if (op === "fill") {
             request(op, Object.assign({}, source, {items: item ? [item] : [], profile: profile}))
@@ -47,6 +62,7 @@ Popup {
         if (dataset !== id || run !== runId) drawing = null
         dataset = id
         run = runId
+        following = true
         title = label
         profile = card.default_profile
         open()
@@ -91,6 +107,17 @@ Popup {
         spacing: 12
         RowLayout {
             Heading { Layout.fillWidth: true; text: inspector.title }
+            Meta {
+                visible: !!inspector.observed && inspector.mode === "view"
+                color: inspector.observed?.status === "solving" ? Theme.mint : Theme.muted
+                text: qsTr("Search · %1 · %2").arg(inspector.observed?.status ?? "").arg(inspector.observed?.score ?? "—")
+            }
+            StudioButton {
+                visible: inspector.mode === "view" && !!inspector.observed && (inspector.observed.status === "solving" || !inspector.following)
+                text: inspector.following ? qsTr("Hold view") : qsTr("Follow latest")
+                enabled: !inspector.pending
+                onClicked: inspector.following = !inspector.following
+            }
             Meta { text: inspector.revision ? inspector.revision.slice(0, 10) + (inspector.redrawing ? qsTr("  ·  redrawing…") : "") : "" }
             StudioButton { text: qsTr("Close"); enabled: !inspector.saving; onClicked: inspector.close() }
         }
