@@ -9,6 +9,7 @@ stage=$(mktemp -d "$root/target/msi.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 cp -R "${1:?windeployqt directory}" "$stage/payload"
 cp apps/studio/assets/brand/studio.ico "$stage/payload/"
+bash packaging/model-host.sh "$stage/payload/workbench"
 mkdir -p "$stage/payload/licenses"
 cp -R apps/studio/fonts/licenses "$stage/payload/licenses/fonts"
 cp LICENSE NOTICE "$stage/payload/licenses/"

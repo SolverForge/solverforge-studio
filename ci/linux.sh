@@ -10,6 +10,7 @@ make package
 (cd dist && sha256sum -c ./*.tar.gz.sha256)
 d=$(mktemp -d)
 tar -xzf dist/*.tar.gz -C "$d"
+bash ci/installed-host.sh "$d"/*/share/solverforge-studio/workbench
 # The bundle's workers run on their own: HiGHS resolves beside studio-dispatch,
 # and the engine answers without the build tree.
 env -u LD_LIBRARY_PATH ldd "$d"/*/bin/studio-dispatch | grep -E "libhighs\.so\.1 => $d/[^/]+/bin/"
