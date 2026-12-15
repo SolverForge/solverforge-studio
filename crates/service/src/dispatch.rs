@@ -340,9 +340,16 @@ impl Service {
              ORDER BY CAST(c.created_at AS INTEGER) DESC,c.rowid DESC",
         )?;
         let rows = query.query_map([], |r| {
+            let profile = r.get::<_, String>(2)?;
+            let host = match profile.strip_prefix("ssh://") {
+                None => Some(""),
+                Some(remote) => remote.split_once('/').and_then(|(alias, path)| {
+                    (!alias.is_empty() && !path.is_empty()).then_some(alias)
+                }),
+            };
             Ok(serde_json::json!({
                 "request_id":r.get::<_,String>(0)?, "session_id":r.get::<_,String>(1)?,
-                "profile":r.get::<_,String>(2)?, "project":r.get::<_,Option<String>>(3)?,
+                "profile":profile, "host":host, "project":r.get::<_,Option<String>>(3)?,
                 "name":r.get::<_,Option<String>>(4)?, "path":r.get::<_,Option<String>>(5)?,
                 "created_at":r.get::<_,String>(6)?, "title":r.get::<_,Option<String>>(7)?
             }))

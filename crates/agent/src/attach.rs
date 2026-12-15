@@ -98,6 +98,12 @@ pub(crate) fn parse(line: &str) -> Result<Attach, AgentError> {
             state: reply.state,
         });
     };
+    // Only the verified SSH transport may qualify a profile with a destination.
+    if endpoint.profile_id.is_empty() || endpoint.profile_id.starts_with("ssh://") {
+        return Err(AgentError::Endpoint(
+            "Invalid gateway profile identity".into(),
+        ));
+    }
     let stale_owner = match (&reply.client_code_sha, &endpoint.code_sha) {
         (Some(client), Some(owner)) => client != owner,
         _ => false,
@@ -122,6 +128,17 @@ mod tests {
         assert_eq!(attach.endpoint.instance_id, "i1");
         assert!(attach.stale_owner);
         assert!(!format!("{attach:?}").contains("abc\""));
+    }
+
+    #[test]
+    fn an_attach_reply_cannot_select_an_ssh_destination() {
+        let verdict = crate::fake::attach_verdict(1234, "same");
+        let mut reply: serde_json::Value = serde_json::from_str(&verdict).unwrap();
+        reply["endpoint"]["profile_id"] = serde_json::json!("ssh://other/profile");
+        assert!(matches!(
+            parse(&reply.to_string()),
+            Err(AgentError::Endpoint(_))
+        ));
     }
 
     #[test]
