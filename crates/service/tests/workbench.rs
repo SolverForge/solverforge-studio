@@ -386,6 +386,114 @@ fn roster_links_concurrent_shifts_to_their_rows() {
 }
 
 #[test]
+fn a_real_absence_reopens_future_work_and_keeps_the_committed_roster() {
+    let mut f = fixture("roster-freeze");
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let solve = |f: &mut Fixture, key: &str, data: &str, until: Option<&str>| {
+        let mut settings = json!({"seconds": 3});
+        if let Some(time) = until {
+            settings["freeze_before"] = json!(time);
+        }
+        let admitted = f.call(
+            key,
+            "workbench.solve",
+            json!({"dataset":data,"overrides":{"solve":settings}}),
+        );
+        let id = admitted["run"]["id"].as_str().unwrap();
+        let done = f.wait_finished(id, Duration::from_secs(90));
+        assert_eq!(done["status"], "completed", "{done}");
+        f.call(
+            "snapshot",
+            "workbench.run",
+            json!({"run":id,"include_plan":true}),
+        )
+    };
+    let initial = solve(&mut f, "baseline", &dataset, None);
+    let parent = &initial["run"];
+    let shifts = parent["plan"]["shifts"].as_array().unwrap();
+    let future = shifts
+        .iter()
+        .filter(|s| s["employee"].is_string())
+        .max_by_key(|s| s["start"].as_str().unwrap())
+        .unwrap();
+    let day = &future["start"].as_str().unwrap()[..10];
+    let cutoff = format!("{day}T00:00");
+    let child = f.call(
+        "absence",
+        "workbench.dataset_patch",
+        json!({
+            "dataset":dataset,"from_run":parent["id"],
+            "edits":[{"edit":"employee_off","args":{"employee":future["employee"],"day":day}}]
+        }),
+    );
+    let child = &child["dataset"];
+    assert_eq!(child["parent_id"], dataset);
+    let open = f.call(
+        "open",
+        "workbench.dataset",
+        json!({"dataset":child["id"],"include_plan":true}),
+    );
+    let by_id = |plan: &Value, id: &Value| {
+        plan["shifts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|s| &s["id"] == id)
+            .unwrap()
+    };
+    let draft = &open["dataset"]["plan"];
+    assert!(draft["shifts"][by_id(draft, &future["id"])]["employee"].is_null());
+    let view = f.call("drawing", "workbench.view", json!({"dataset":child["id"]}));
+    let lanes = view["view"]["model"]["lanes"].as_array().unwrap();
+    let open_lane = lanes.iter().find(|lane| lane["id"] == "open").unwrap();
+    let released = open_lane["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == future["id"])
+        .unwrap();
+    let minute = released["startMinute"].as_i64().unwrap();
+    let employee = format!("employee:{}", future["employee"].as_str().unwrap());
+    let lane = lanes.iter().find(|lane| lane["id"] == employee).unwrap();
+    assert!(lane["overlays"].as_array().unwrap().iter().any(|span| {
+        span["label"] == "Unavailable"
+            && span["startMinute"].as_i64().unwrap() <= minute
+            && minute < span["endMinute"].as_i64().unwrap()
+    }));
+    let result = solve(
+        &mut f,
+        "replan",
+        child["id"].as_str().unwrap(),
+        Some(&cutoff),
+    );
+    let plan = &result["run"]["plan"];
+    let mut held = 0;
+    for before in shifts {
+        let after = &plan["shifts"][by_id(plan, &before["id"])];
+        let start = before["start"].as_str().unwrap();
+        if start < cutoff.as_str() {
+            assert_eq!(after["employee"], before["employee"], "{before}");
+            held += usize::from(before["employee"].is_string());
+        } else if start.starts_with(day) {
+            assert_ne!(after["employee"], future["employee"], "{after}");
+        }
+    }
+    assert!(held > 0);
+    let changes = f.call(
+        "changes",
+        "workbench.changes",
+        json!({"run":result["run"]["id"]}),
+    );
+    assert_eq!(changes["against"]["id"], parent["id"]);
+    let original = f.call(
+        "original",
+        "workbench.run",
+        json!({"run":parent["id"],"include_plan":true}),
+    );
+    assert_eq!(original["run"]["plan"], parent["plan"]);
+}
+
+#[test]
 fn every_stock_model_runs_the_full_matrix() {
     for model in MODELS {
         let name = format!("matrix-{model}");
