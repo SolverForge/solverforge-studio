@@ -685,10 +685,18 @@ fn formulation_review_distinguishes_completion_relaxation_and_business_truth() {
         "mixed.lp":"Minimize\n cost: -4 x + [ 2 x ^ 2 ] / 2 + 5\nSubject To\n cap: x <= 4\nGeneral\n x\nEnd\n",
         "indef.lp":"Minimize\n cost: [ 2 x ^ 2 + 8 x * y + 2 y ^ 2 ] / 2\nSubject To\n cap: x + y <= 4\nEnd\n",
         "bad.lp":"Not a formulation\n",
+        "odd.lp":"Minimize\n cost: x\nSubject To\n odd: 2 x = 1\nBinary\n x\nEnd\n",
         "free.lp":"Minimize\n cost: -1 x\nSubject To\n floor: x >= 1\nEnd\n"
     }})));
     f.project = ProjectId(opened["project"]["id"].as_str().unwrap().into());
     f.revision = opened["revision"]["id"].as_str().unwrap().into();
+    let odd = f.call(
+        "integer-only",
+        op,
+        json!({"file":"odd.lp","mode":"original"}),
+    );
+    assert_eq!(odd["report"]["status"], "infeasible", "{odd}");
+    assert!(odd["report"]["conflict"].is_null());
     let bad = f.call("bad-source", op, json!({"file":"bad.lp","mode":"original"}));
     assert_eq!(bad["code"], "bad_input", "{bad}");
     assert!(bad["report"].is_null());
