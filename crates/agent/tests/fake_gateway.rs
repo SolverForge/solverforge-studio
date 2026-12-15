@@ -121,6 +121,31 @@ fn a_refused_stop_and_a_dead_control_stay_refusals() {
 }
 
 #[test]
+fn lost_queue_reply_is_identifiable_after_reconnect_without_resubmitting() {
+    let script = Arc::new(Script::new());
+    script.lose_next_queue_reply();
+    let (mut client, sid) = setup(script.clone());
+    client.submit(&sid, "first", "same words", &[]).unwrap();
+    assert!(matches!(
+        client.submit(&sid, "second", "same words", &[]),
+        Err(studio_agent::AgentError::Transport(_))
+    ));
+    drop(client);
+    let (mut resumed, session) = setup(script.clone());
+    assert_eq!(sid, session);
+    let snapshot = resumed.resume(&sid).unwrap();
+    assert_eq!(snapshot["pending"][0]["input_id"], "second");
+    assert_eq!(
+        script
+            .calls()
+            .iter()
+            .filter(|(method, _)| method == "prompt.submit")
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn a_queued_submission_waits_holds_and_runs_when_released() {
     let script = Arc::new(Script::new());
     let (mut gateway, sid) = setup(script.clone());

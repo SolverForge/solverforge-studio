@@ -1,6 +1,6 @@
 //! The scripted fake Hermes gateway as a standalone process: pair it with
 //! `ci/fakegw/hermes` on PATH and Studio talks to a scripted owner instead
-//! of a model. Every call is logged to stdout as `CALL <method> <params>`.
+//! of a model. Log method names and queue state without user input.
 //!
 //! ```sh
 //! cargo build -p studio-agent --example fake-gateway
@@ -10,13 +10,13 @@
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::Duration;
-use studio_agent::fake::{Script, attach_verdict};
+use studio_agent::fake::Script;
 
 fn main() {
     let mut args = std::env::args().skip(1);
     let Some(port) = args.next().and_then(|a| a.parse::<u16>().ok()) else {
         eprintln!(
-            "usage: fake-gateway <port> [--turn SECONDS] [--refuse-interrupts] [--busy MODE]"
+            "usage: fake-gateway <port> [--turn SECONDS] [--refuse-interrupts] [--busy MODE] [--lose-queue-reply]"
         );
         std::process::exit(2);
     };
@@ -25,6 +25,7 @@ fn main() {
     let mut flags = args;
     while let Some(flag) = flags.next() {
         match flag.as_str() {
+            "--lose-queue-reply" => script.lose_next_queue_reply(),
             "--turn" => {
                 let secs: f64 = flags.next().and_then(|v| v.parse().ok()).unwrap_or(3.0);
                 script.auto_turn(Duration::from_secs_f64(secs));
@@ -47,7 +48,7 @@ fn main() {
         }
     }
     let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind loopback");
-    println!("attach verdict: {}", attach_verdict(port, "same"));
+
     println!("serving a scripted gateway on 127.0.0.1:{port}");
     studio_agent::fake::serve(listener, script).expect("serve");
 }

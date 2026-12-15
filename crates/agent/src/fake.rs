@@ -43,6 +43,7 @@ struct ScriptInner {
     /// Queued admissions, FIFO: `{admission_id, input_id, text, status}`.
     pending: VecDeque<Value>,
     next_admission: u64,
+    lose_queue_reply: bool,
     events_sent: i64,
     outgoing: VecDeque<Due>,
     calls: Vec<(String, Value)>,
@@ -53,6 +54,10 @@ struct ScriptInner {
 pub struct Script(Mutex<ScriptInner>);
 
 impl Script {
+    pub fn lose_next_queue_reply(&self) {
+        self.0.lock().unwrap().lose_queue_reply = true;
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -169,8 +174,7 @@ fn snapshot_from(inner: &ScriptInner) -> Value {
 fn record(inner: &mut ScriptInner, method: &str, params: &Value) {
     inner.calls.push((method.to_owned(), params.clone()));
     println!(
-        "CALL {method} {} [busy={} pending={} gen={} held={}]",
-        params,
+        "CALL {method} [busy={} pending={} gen={} held={}]",
         inner.busy,
         inner.pending.len(),
         inner.generation,
@@ -349,11 +353,14 @@ fn handle(
                             inner.next_admission += 1;
                             let admission = json!({
                                 "admission_id": format!("adm-{}", inner.next_admission),
-                                "input_id": format!("in-{}", inner.next_admission),
+                                "input_id": params["submission_id"],
                                 "text": text,
                                 "status": "queued",
                             });
                             inner.pending.push_back(admission.clone());
+                            if std::mem::take(&mut inner.lose_queue_reply) {
+                                return Vec::new();
+                            }
                             admission
                         };
                         json!({"jsonrpc": "2.0", "id": id, "result": {
@@ -544,7 +551,11 @@ fn serve_one(
             Message::Close(_) => break,
             _ => continue,
         };
-        for reply in handle(&script, &children, &active, line.as_str()) {
+        let replies = handle(&script, &children, &active, line.as_str());
+        if replies.is_empty() {
+            break;
+        }
+        for reply in replies {
             socket.send(Message::text(reply))?;
         }
     }
