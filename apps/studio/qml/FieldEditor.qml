@@ -85,13 +85,15 @@ ColumnLayout {
             id: line
             Layout.preferredWidth: field.numeric ? 140 : 320
             Accessible.name: field.label
-            text: field.value == null || typeof field.value === "object" ? "" : String(field.value)
+            readonly property string original: field.value == null || typeof field.value === "object" ? "" : String(field.value)
+            text: original
             placeholderText: field.kind === "date_time" ? "YYYY-MM-DDTHH:MM" : field.kind === "date" ? "YYYY-MM-DD"
                              : field.param.default != null && typeof field.param.default !== "object" ? String(field.param.default) : ""
             validator: field.kind === "integer" || field.kind === "minutes" ? integers
                        : field.kind === "number" ? decimals : null
             color: acceptableInput ? Theme.text : Theme.coral
             onEditingFinished: {
+                if (text === original) return
                 const t = text.trim()
                 if (t === "")
                     field.edited(undefined)
@@ -118,8 +120,10 @@ ColumnLayout {
                 Layout.preferredWidth: 120
                 Accessible.name: field.label + " " + modelData
                 validator: DoubleValidator { notation: DoubleValidator.StandardNotation }
-                text: Array.isArray(field.value) ? String(field.value[index]) : ""
+                readonly property string original: Array.isArray(field.value) ? String(field.value[index]) : ""
+                text: original
                 onEditingFinished: {
+                    if (text === original) return
                     const both = Array.isArray(field.value) ? field.value.slice() : [0, 0]
                     both[index] = Number(text)
                     field.edited(both)
@@ -200,10 +204,15 @@ ColumnLayout {
         font.family: "JetBrains Mono"
         font.pixelSize: Theme.sizeMeta
         wrapMode: TextEdit.WrapAnywhere
-        text: field.value === undefined ? "" : JSON.stringify(field.value, null, 1)
+        readonly property string original: field.value === undefined ? "" : JSON.stringify(field.value, null, 1)
+        text: original
         property bool parses: true
         color: parses ? Theme.text : Theme.coral
         onEditingFinished: {
+            if (text === original) {
+                parses = true
+                return
+            }
             if (text.trim() === "") {
                 parses = true
                 field.edited(undefined)

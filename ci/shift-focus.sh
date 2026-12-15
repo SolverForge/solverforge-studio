@@ -10,7 +10,7 @@ clean() {
 }
 focus() {
     local coords
-    coords=$(jq -er --arg text "$1" '[.. | objects | select(.type == "TextField" and .props.text == $text) | .rect]
+    coords=$(jq -er --arg text "$1" '[.. | objects | select(.props.text == $text and (.type | test("^TextField(_QMLTYPE_[0-9]+)?$"))) | .rect]
         | select(length == 1) | .[0] | "\((.[0]+.[2]/2)|floor) \((.[1]+.[3]/2)|floor)"' <<<"$tree")
     local x y
     read -r x y <<<"$coords"
