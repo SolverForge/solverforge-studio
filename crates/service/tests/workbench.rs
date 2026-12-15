@@ -340,6 +340,29 @@ fn status_reports_the_engine_and_unknown_models_are_refused() {
 }
 
 #[test]
+fn rail_lists_records_across_models_without_opening_one() {
+    let mut f = fixture("rail");
+    for list in ["datasets", "profiles"] {
+        let reply = f.call(list, "workbench.models", json!({"list": list}));
+        assert_eq!(reply["list"], list);
+        let rows = reply["records"].as_array().unwrap();
+        for model in MODELS {
+            assert!(
+                rows.iter().any(|row| row["model_id"] == model
+                    && row["model_name"].as_str().is_some_and(|s| !s.is_empty())
+                    && row["id"].is_string()
+                    && (list != "profiles" || row["name"] == "Standard")),
+                "{model}: {rows:?}"
+            );
+        }
+        assert!(
+            rows.windows(2)
+                .all(|pair| pair[0]["time"].as_str() >= pair[1]["time"].as_str())
+        );
+    }
+}
+
+#[test]
 fn roster_links_concurrent_shifts_to_their_rows() {
     let mut f = fixture("concurrent-shifts");
     let plan = json!({

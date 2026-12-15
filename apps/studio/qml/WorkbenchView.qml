@@ -38,6 +38,10 @@ Item {
     property string datasetQuery: ""
     property string runQuery: ""
     /// Every run of the project, for Runs with no model open.
+    property var records: []
+    readonly property bool profiles: place === "profiles"
+    readonly property bool listing: profiles || place === "datasets"
+    readonly property var shownRecords: found(records, recordSearch.text, item => [item.name, item.model_name, item.detail])
     property var allRuns: []
     property string allRunQuery: ""
     readonly property bool everyRun: place === "runs" && modelId === ""
@@ -68,7 +72,7 @@ Item {
         return !!focused && (focused instanceof TextInput || focused instanceof TextEdit)
     }
     function focusSearch() {
-        const field = everyRun ? allRunSearch : modelId === "" ? modelSearch : datasetSearch
+        const field = modelId ? datasetSearch : everyRun ? allRunSearch : listing ? recordSearch : modelSearch
         field.grab()
     }
 
@@ -83,6 +87,8 @@ Item {
             call("run", "workbench.run", {run: runId, max_matches: 3})
     }
     function openModel(id: string) {
+        runs = []
+        profileEditor.selected = Qt.binding(() => view.card?.default_profile ?? "")
         modelId = id
         pane = ""
         removing = false
@@ -116,23 +122,27 @@ Item {
         openDataset(id)
     }
     function reloadModel() { call("model", "workbench.model", {model: modelId}) }
-    /// The rail's places show the open model's datasets, profiles or latest run.
+    // A destination always opens its index, including a second click from a detail.
     function arrive() {
-        if (modelId === "")
-            return
-        if (place === "profiles") {
-            runId = ""
-            run = null
-            comparison = null
-            pane = "profiles"
-        } else if (place === "runs" && runs.length > 0) {
-            openRun(runs[0].id)
-        } else if (place === "datasets") {
-            showDataset(datasetId)
+        if (inspector.visible) inspector.close()
+        if (modelId) {
+            freeze.clear()
+            resetLimits()
         }
+        modelId = ""
+        card = null
+        runs = []
+        showDataset("")
+        picked = []
+        trends = null
+        notice = ""
+        records = []
+        recordSearch.text = ""
+        modelSearch.text = ""
+        allRunSearch.text = ""
+        call("models", "workbench.models", listing ? {list: place} : {})
+        if (everyRun) call("allRuns", "workbench.runs", {})
     }
-    onPlaceChanged: arrive()
-    onEveryRunChanged: if (everyRun) call("allRuns", "workbench.runs", {})
     PlanInspector {
         id: inspector
         app: view.app
@@ -150,11 +160,11 @@ Item {
     // PAGE_KEYS), as Settings → Keyboard binds them: search, import, solve,
     // replan, and the go-to chords.
     readonly property var keymap: JSON.parse(app.keymap || "{}")
-    Shortcut { sequences: view.keymap["page.search"] ?? []; enabled: view.visible && !view.typing; onActivated: view.focusSearch() }
-    Shortcut { sequences: view.keymap["page.import"] ?? []; enabled: view.visible && !view.typing && view.modelId !== ""; onActivated: uploadDialog.open() }
+    Shortcut { sequences: view.keymap["page.search"] ?? []; enabled: view.visible && !view.typing && !inspector.visible; onActivated: view.focusSearch() }
+    Shortcut { sequences: view.keymap["page.import"] ?? []; enabled: view.visible && !view.typing && !inspector.visible && view.modelId !== ""; onActivated: uploadDialog.open() }
     Shortcut {
         sequences: view.keymap["page.solve"] ?? []
-        enabled: view.visible && !view.typing && view.runId === "" && view.datasetId !== "" && !!view.roads && !view.roads.needs_permission
+        enabled: view.visible && !view.typing && !inspector.visible && view.runId === "" && view.datasetId !== "" && !!view.roads && !view.roads.needs_permission
         onActivated: view.start(true)
     }
     Shortcut { sequences: view.keymap["page.replan"] ?? []; enabled: view.visible && !view.typing && planButton.enabled && planButton.visible && !inspector.visible; onActivated: view.inspect("edits") }
@@ -220,7 +230,7 @@ Item {
     function fail(reply: var) { notice = reply.error ?? qsTr("The service did not answer") }
 
     Component.onCompleted: {
-        call("models", "workbench.models", {})
+        arrive()
         call("status", "workbench.status", {})
     }
 
@@ -236,7 +246,10 @@ Item {
                 return
             }
             switch (tag) {
-            case "models": view.models = reply.models; break
+            case "models":
+                view.models = reply.models
+                if (reply.list === view.place) view.records = reply.records
+                break
             case "trends": if (reply.model_id === view.modelId) view.trends = reply; break
             case "status": view.status = reply.status; break
             case "model":
@@ -442,12 +455,9 @@ Item {
             Layout.rightMargin: Theme.space(6)
             spacing: Theme.space(2)
             Crumb {
-                text: view.place === "runs" ? qsTr("Runs") : qsTr("Models")
+                text: view.place === "runs" ? qsTr("Runs") : view.profiles ? qsTr("Profiles") : view.listing ? qsTr("Datasets") : qsTr("Models")
                 current: view.modelId === ""
-                onClicked: {
-                    view.modelId = ""
-                    view.call("models", "workbench.models", {})
-                }
+                onClicked: view.arrive()
             }
             Meta { text: "›"; visible: view.modelId !== "" }
             Crumb {
@@ -472,13 +482,13 @@ Item {
                 onClicked: view.inspect("view")
             }
             StudioButton {
-                visible: view.modelId === ""
+                visible: view.modelId === "" && view.place === "models"
                 kind: "quiet"
                 text: qsTr("Register a project…")
                 onClicked: { registerPopup.path = ""; registerPopup.modelId = ""; registerPopup.open() }
             }
             StudioButton {
-                visible: view.modelId === ""
+                visible: view.modelId === "" && view.place === "models"
                 kind: "quiet"
                 text: qsTr("Import earlier work…")
                 onClicked: importPopup.open()
@@ -499,12 +509,40 @@ Item {
             Layout.rightMargin: Theme.space(6)
             visible: view.modelId === ""
             spacing: 0
+            ListSearch {
+                id: recordSearch
+                Layout.topMargin: Theme.space(3)
+                visible: view.listing
+                noun: view.profiles ? qsTr("profile") : qsTr("dataset")
+                nouns: view.profiles ? qsTr("profiles") : qsTr("datasets")
+                shown: view.shownRecords.length
+                total: view.records.length
+            }
             Caption {
                 Layout.topMargin: Theme.space(3)
-                visible: view.place !== "models" && !view.everyRun
-                text: view.place === "datasets" ? qsTr("Choose a model to see its datasets.")
-                      : view.place === "profiles" ? qsTr("Choose a model to see its profiles.")
-                      : qsTr("Choose a model to see its runs.")
+                visible: view.listing && !view.shownRecords.length
+                text: view.records.length ? qsTr("No matches. Try a model name or clear the search.")
+                    : view.profiles ? qsTr("Register a model to start with its standard settings.")
+                                    : qsTr("Open a model to import a dataset or create an example.")
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: view.listing
+                clip: true
+                model: view.shownRecords
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Row2 {
+                    required property var modelData
+                    width: ListView.view.width
+                    title: modelData.name + (modelData.is_default ? qsTr("  ·  Default") : "")
+                    detail: modelData.model_name + "  ·  " + Theme.when(modelData.time) + (modelData.detail ? "  ·  " + modelData.detail : "")
+                    onClicked: {
+                        view.openModel(modelData.model_id)
+                        if (view.profiles) profileEditor.selected = modelData.id
+                        else view.showDataset(modelData.id)
+                    }
+                }
             }
             // Runs with no model open: every run of the project.
             ListSearch {
@@ -554,7 +592,7 @@ Item {
             }
             ListSearch {
                 id: modelSearch
-                visible: !view.everyRun
+                visible: view.place === "models"
                 Layout.topMargin: Theme.space(3)
                 noun: qsTr("model")
                 nouns: qsTr("models")
@@ -565,21 +603,21 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 36
-                visible: !view.everyRun
+                visible: view.place === "models"
                 spacing: Theme.space(4)
                 Meta { Layout.fillWidth: true; leftPadding: Theme.space(3); text: qsTr("Model") }
                 Meta { Layout.preferredWidth: 220; text: qsTr("Constraints  hard / medium / soft") }
                 Meta { Layout.preferredWidth: 80; text: qsTr("Datasets") }
                 Meta { Layout.preferredWidth: 240; text: qsTr("Latest solve") }
             }
-            Rule { visible: !view.everyRun }
+            Rule { visible: view.place === "models" }
             Caption {
                 Layout.topMargin: Theme.space(3)
-                visible: !view.everyRun && view.models.length > 0 && view.shownModels.length === 0
+                visible: view.place === "models" && view.models.length > 0 && view.shownModels.length === 0
                 text: qsTr("No model matches “%1”.").arg(view.modelQuery.trim())
             }
             Repeater {
-                model: view.everyRun ? [] : view.shownModels
+                model: view.place === "models" ? view.shownModels : []
                 delegate: Rectangle {
                     id: modelRow
                     required property var modelData
@@ -621,7 +659,7 @@ Item {
                     }
                 }
             }
-            Item { Layout.fillHeight: true; visible: !view.everyRun }
+            Item { Layout.fillHeight: true; visible: view.place === "models" }
         }
 
         RowLayout {
@@ -902,6 +940,7 @@ Item {
                         onInspect: id => view.openRun(id)
                     }
                     ProfilesPane {
+                        id: profileEditor
                         Layout.fillWidth: true
                         Layout.leftMargin: Theme.space(6)
                         Layout.rightMargin: Theme.space(6)

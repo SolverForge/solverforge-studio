@@ -2016,7 +2016,12 @@ impl Service {
                     card["latest_run"] = latest_solve(self, id)?;
                     out.push(card);
                 }
-                Ok(json!({"ok": true, "models": out}))
+                let mut reply = json!({"ok": true, "models": out});
+                if let Some(list) = args["list"].as_str() {
+                    reply["list"] = json!(list);
+                    reply["records"] = self.catalog_records(list, &out)?;
+                }
+                Ok(reply)
             }
             "workbench.model" => {
                 let model = args["model"]
@@ -2355,6 +2360,35 @@ impl Service {
             "workbench.settings" => self.effective_settings(args),
             _ => Err(ServiceError::new("unknown_op", format!("unknown op {op}"))),
         }
+    }
+
+    // Keep indexes cheap even for large plans: load the selected record's data only on open.
+    fn catalog_records(&self, list: &str, models: &[Value]) -> Result<Value, ServiceError> {
+        let sql = match list {
+            "datasets" => {
+                "SELECT id, model, name, created_at, origin, 0 FROM wb_datasets
+                ORDER BY CAST(created_at AS INTEGER) DESC, rowid DESC"
+            }
+            "profiles" => {
+                "SELECT id, model, name, updated_at, description, is_default FROM wb_profiles
+                ORDER BY CAST(updated_at AS INTEGER) DESC, rowid DESC"
+            }
+            _ => return Err(invalid_argument("datasets or profiles")),
+        };
+        let mut stmt = self.conn.prepare(sql)?;
+        let mut rows = stmt.query([])?;
+        let mut records = Vec::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(1)?;
+            if let Some(model) = models.iter().find(|m| m["id"] == id) {
+                records.push(json!({
+                    "id": row.get::<_, String>(0)?, "model_id": id, "model_name": model["name"],
+                    "name": row.get::<_, String>(2)?, "time": row.get::<_, String>(3)?,
+                    "detail": row.get::<_, String>(4)?, "is_default": row.get::<_, bool>(5)?,
+                }));
+            }
+        }
+        Ok(Value::Array(records))
     }
 
     /// What the catalog shows of a model: its kind, summary, levels, demos

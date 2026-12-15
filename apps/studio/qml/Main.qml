@@ -30,7 +30,9 @@ ApplicationWindow {
     }
     function navigate(place: string) {
         if (chatMode === "full") chatMode = "pill"
+        const current = workbench.item as WorkbenchView
         section = place
+        if (current && workbench.active) current.arrive()
         if (place === "dispatch") refreshLoad(focused)
         if (hasProject && place !== "settings") {
             focused.lastPage = place
@@ -471,7 +473,7 @@ ApplicationWindow {
         case "dataset":
         case "run":
         {
-            root.navigate("models")
+            root.navigate(action.kind + "s")
             const view = workbench.item as WorkbenchView
             view.openModel(action.model)
             if (action.kind === "dataset")

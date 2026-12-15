@@ -118,13 +118,16 @@ Popup {
             }
         }
     }
-    modal: true
+    modal: saving
     focus: true
     closePolicy: saving ? Popup.NoAutoClose : Popup.CloseOnEscape
     onClosed: { queuedPoint = null; pending = "" }
-    anchors.centerIn: Overlay.overlay
-    width: Math.min(1480, Overlay.overlay.width - 64)
-    height: Overlay.overlay.height - 96
+    // Fill the workspace but keep navigation accessible while inspecting a plan.
+    x: 0
+    y: 0
+    margins: 0
+    width: parent.width
+    height: parent.height
     padding: 24
     background: Rectangle { color: Theme.surface; border.color: Theme.separator }
     Overlay.modal: Rectangle { color: "#ae000000" }
