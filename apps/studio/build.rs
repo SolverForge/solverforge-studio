@@ -19,6 +19,7 @@ fn main() {
                 "qml/ExperimentPane.qml",
                 "qml/DispatchView.qml",
                 "qml/FormulationView.qml",
+                "qml/SnapshotSource.qml",
                 "qml/CoefficientMatrix.qml",
                 "qml/AllocationTrace.qml",
                 "qml/CapacityVolume.qml",

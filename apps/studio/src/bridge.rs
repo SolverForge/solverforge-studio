@@ -521,6 +521,7 @@ impl qobject::AppController {
         if !matches!(
             op.as_str(),
             "formulation.review"
+                | "formulation.source"
                 | "formulation.capture"
                 | "formulation.replay"
                 | "dispatch.inspect"

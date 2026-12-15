@@ -28,6 +28,10 @@ Rectangle {
     readonly property bool hasIntegers: columns.some(c => c.integer)
     readonly property bool ready: !!report && report.supported && !app.inspecting && (!timeCap.text || timeCap.acceptableInput)
     readonly property bool originalReady: ready && (!workCap.text || workCap.acceptableInput)
+    function readSource(line: int, part: int) {
+        if (app.inspecting || !source.currentText) return
+        app.investigate("formulation.source", JSON.stringify({file: source.currentText, digest: record?.digest, line, part}))
+    }
     function selectRow(i: int) {
         matrix.column = report.rows[i]?.terms?.[0]?.[0] ?? 0
         matrix.reveal(i)
@@ -99,7 +103,11 @@ Rectangle {
             const result = JSON.parse(view.app.review)
             if (!result.ok) view.failure = result.error
             else if (result.file === source.currentText) {
-                if (result.captured) {
+                if (result.source_page) {
+                    if (view.record && view.record.digest !== result.digest) return
+                    snapshot.show(result)
+                    tab.currentIndex = 3
+                } else if (result.captured) {
                     if (result.captured === view.record?.artifact)
                         view.record = Object.assign({}, view.record, {regressions: result.regressions})
                 } else {
@@ -621,7 +629,21 @@ Rectangle {
     Layout.fillWidth: true
     Layout.fillHeight: true
     RowLayout {
-        ComboBox { id: tab; model: [qsTr("Variables"), qsTr("Constraints"), qsTr("Quadratic terms")]; displayText: currentIndex < 0 ? qsTr("Model details") : currentText; Accessible.name: qsTr("Show model details") }
+        ComboBox {
+            id: tab
+            model: [qsTr("Variables"), qsTr("Constraints"), qsTr("Quadratic terms"), qsTr("Source")]
+            displayText: currentIndex < 0 ? qsTr("Model details") : currentText
+            Accessible.name: qsTr("Show model details")
+            enabled: !view.app.inspecting
+            onActivated: if (currentIndex === 3) view.readSource(1, 0)
+        }
+        StudioButton {
+            text: qsTr("Source")
+            kind: "quiet"
+            visible: tab.currentIndex !== 3
+            enabled: !view.app.inspecting
+            onClicked: view.readSource(view.mapping?.decisions.find(d => d.row === matrix.rowIndex)?.line ?? 1, 0)
+        }
         StudioButton {
             visible: !!view.mapping
             text: qsTr("Decisions")
@@ -630,6 +652,7 @@ Rectangle {
     }
     RowLayout {
         Item { Layout.fillWidth: true }
+        visible: tab.currentIndex !== 3
         StudioButton { text: qsTr("Clear pins"); kind: "quiet"; enabled: (view.choices.length > 0 || Object.keys(view.pins).length > 0) && !view.app.inspecting; onClicked: { view.pins = {}; view.choices = []; claim.clear() } }
         StudioButton { visible: tab.currentIndex !== -1; text: view.invalidPins ? qsTr("Check fixed values") : qsTr("Complete with %1 fixed").arg(Object.keys(view.pins).length); enabled: view.originalReady && !view.invalidPins && Object.keys(view.pins).length > 0; onClicked: view.run("completion") }
         StudioButton {
@@ -657,20 +680,16 @@ Rectangle {
         clip: true
         model: view.mapping?.decisions ?? []
         ScrollBar.vertical: ScrollBar {}
-        delegate: RowLayout {
+        spacing: Theme.space(4)
+        delegate: GridLayout {
             id: decision
+            columns: 4
             required property var modelData
             width: ListView.view.width - Theme.space(5)
-            Caption { Layout.preferredWidth: 120; textFormat: Text.PlainText; text: decision.modelData.id }
-            Caption {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                textFormat: Text.PlainText
-                text: decision.modelData.entity + " · " + decision.modelData.variable + " · " + decision.modelData.rule + "\n" + decision.modelData.choices.map(c => c.column + " = " + c.value).join("   ·   ")
-            }
-            Caption { Layout.preferredWidth: 140; textFormat: Text.PlainText; text: decision.modelData.decoded ?? (decision.modelData.round_trip === false ? qsTr("Not one-hot") : "—") }
+            Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; text: decision.modelData.id }
+            Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; text: decision.modelData.decoded ?? (decision.modelData.round_trip === false ? qsTr("Not one-hot") : "—") }
             ComboBox {
-                Layout.preferredWidth: 160
+                Layout.preferredWidth: 126
                 Accessible.name: decision.modelData.id
                 enabled: !view.app.inspecting && !Object.keys(view.pins).length
                 model: [qsTr("Free")].concat(decision.modelData.choices.map(c => c.value))
@@ -683,14 +702,41 @@ Rectangle {
             }
             StudioButton {
                 text: source.currentText + ":" + decision.modelData.line
+                Layout.maximumWidth: decision.width * 0.32
                 kind: "quiet"
-                onClicked: view.selectRow(decision.modelData.row)
+                enabled: !view.app.inspecting
+                onClicked: {
+                    matrix.highlight(decision.modelData.row)
+                    matrix.column = decision.modelData.choices.find(c => c.value === decision.modelData.decoded)?.index ?? decision.modelData.choices[0].index
+                    view.readSource(decision.modelData.line, 0)
+                }
             }
+            Caption {
+                Layout.columnSpan: 4
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                text: decision.modelData.entity + " · " + decision.modelData.variable + " · " + decision.modelData.rule + "\n" + decision.modelData.choices.map(c => c.column + " = " + c.value).join("   ·   ")
+            }
+        }
+    }
+    SnapshotSource {
+        id: snapshot
+        visible: tab.currentIndex === 3
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        busy: view.app.inspecting
+        decisions: view.mapping?.decisions ?? []
+        onRequest: (line, part) => view.readSource(line, part)
+        onLocate: row => view.selectRow(row)
+        Connections {
+            target: source
+            function onCurrentTextChanged() { snapshot.page = null; snapshot.digest = "" }
         }
     }
     ListView {
         id: items
-        visible: tab.currentIndex !== -1
+        visible: tab.currentIndex !== -1 && tab.currentIndex !== 3
         currentIndex: -1
         highlightMoveDuration: 0
         highlightResizeDuration: 0
