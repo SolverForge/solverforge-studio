@@ -60,7 +60,8 @@ impl Mcp {
         let mut child = Command::new(env!("CARGO_BIN_EXE_studio-service"))
             .arg("--data-dir")
             .arg(data)
-            .args(["--mcp", project, grant])
+            .args(["--mcp", project])
+            .args((!grant.is_empty()).then_some(grant))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -95,6 +96,24 @@ impl Mcp {
     }
 }
 
+#[test]
+fn hermes_project_binding_needs_no_studio_grant() {
+    let bench = Catalog::new("direct");
+    let mut mcp = Mcp::spawn(&bench.data, &bench.id, "");
+    let list = mcp.rpc("tools/list", json!({}));
+    let tools = list["tools"].as_array().unwrap();
+    for suffix in ["solve", "load_inspect", "dataset_delete"] {
+        assert!(
+            tools
+                .iter()
+                .any(|t| t["name"] == format!("solverforge_studio_{suffix}")),
+            "missing {suffix}"
+        );
+    }
+    let models = mcp.call("models", json!({}));
+    assert!(models["models"].as_array().unwrap().len() >= 4);
+    mcp.close();
+}
 #[test]
 fn revoke_during_solve_blocks_even_receipts_but_preserves_the_run() {
     let data = std::env::temp_dir().join(format!("sf-mcp-{}", std::process::id()));
