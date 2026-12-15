@@ -279,7 +279,9 @@ fn a_model_pick_switches_and_confirms_expensive_models_once() {
 #[test]
 fn branching_preserves_parent_and_stale_rewind_cannot_remove_a_turn() {
     use serde_json::json;
-    let (mut gateway, sid) = setup(Arc::new(Script::new()));
+    let script = Arc::new(Script::new());
+    script.auto_turn(Duration::from_millis(100));
+    let (mut gateway, sid) = setup(script);
     let mut guard = Fences::new("history");
     let mut stale = Fences::new("stale");
     let snap = gateway.resume(&sid).unwrap();
@@ -309,6 +311,25 @@ fn branching_preserves_parent_and_stale_rewind_cannot_remove_a_turn() {
     assert_eq!(
         gateway.resume(child_id).unwrap()["messages"][0]["content"],
         "hello"
+    );
+    let ack = gateway
+        .submit(child_id, "child-input", "child only", &[])
+        .unwrap();
+    assert_eq!(ack["session_id"], child_id);
+    loop {
+        let event = gateway
+            .next_event(Duration::from_secs(2))
+            .unwrap()
+            .expect("branch event");
+        assert_eq!(event.session_id, child_id);
+        if event.kind == "message.complete" {
+            break;
+        }
+    }
+    assert_eq!(gateway.resume(&sid).unwrap()["messages"], json!([]));
+    assert_eq!(
+        gateway.resume(child_id).unwrap()["messages"][1]["content"],
+        "child only"
     );
 }
 

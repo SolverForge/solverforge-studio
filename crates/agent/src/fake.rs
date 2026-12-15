@@ -34,7 +34,7 @@ struct ScriptInner {
     generation: i64,
     edits: i64,
     history: Option<Vec<Value>>,
-    children: std::collections::HashMap<String, Value>,
+    session: Option<String>,
     model: Option<String>,
     busy: bool,
     /// A Stop held the queue (`hold_queue`): submissions wait until
@@ -91,7 +91,7 @@ impl Script {
         inner.events_sent += 1;
         let params = json!({
             "type": kind,
-            "session_id": SESSION,
+            "session_id": inner.session.as_deref().unwrap_or(SESSION),
             "seq": inner.events_sent,
             "authority_epoch": 7,
             "execution_generation": inner.generation,
@@ -148,7 +148,7 @@ impl Script {
 
 fn snapshot_from(inner: &ScriptInner) -> Value {
     json!({
-        "session_id": SESSION,
+        "session_id": inner.session.as_deref().unwrap_or(SESSION),
         "revision": 1 + inner.edits,
         "execution_generation": inner.generation,
         "running": inner.busy,
@@ -159,7 +159,7 @@ fn snapshot_from(inner: &ScriptInner) -> Value {
             json!({"role": "user", "content": "hello", "row_id":11}),
             json!({"role": "assistant", "content": "Ready.","row_id":12}),
         ]),
-        "title": "Scripted session",
+        "title": if inner.session.is_some() {"Branched conversation"}else{"Scripted session"},
         "model": inner.model.as_deref().unwrap_or("fake-model"),
         "approval_mode": "once",
         "skills": ["humanizer"],
@@ -180,8 +180,15 @@ fn record(inner: &mut ScriptInner, method: &str, params: &Value) {
     std::io::stdout().flush().ok();
 }
 
+type Children = Arc<Mutex<std::collections::HashMap<String, Arc<Script>>>>;
+
 /// Answer one JSON-RPC frame. Queued events leave through the pump thread.
-fn handle(script: &Script, line: &str) -> Vec<String> {
+fn handle(
+    root: &Arc<Script>,
+    children: &Children,
+    active: &Mutex<Arc<Script>>,
+    line: &str,
+) -> Vec<String> {
     let frame = match serde_json::from_str::<Value>(line) {
         Ok(frame) => frame,
         Err(_) => return Vec::new(),
@@ -191,6 +198,16 @@ fn handle(script: &Script, line: &str) -> Vec<String> {
     };
     let method = frame["method"].as_str().unwrap_or_default().to_owned();
     let params = frame.get("params").cloned().unwrap_or(Value::Null);
+    let sid = params["session_id"].as_str().unwrap_or(SESSION);
+    let script = children
+        .lock()
+        .unwrap()
+        .get(sid)
+        .cloned()
+        .unwrap_or_else(|| root.clone());
+    if method == "session.resume" || method == "prompt.submit" {
+        *active.lock().unwrap() = script.clone();
+    }
     let reply = {
         let mut inner = script.0.lock().unwrap();
         if inner.refuse_interrupts && method == "session.interrupt" {
@@ -209,11 +226,7 @@ fn handle(script: &Script, line: &str) -> Vec<String> {
                 }}),
                 "session.create" | "session.resume" | "session.info" => {
                     record(&mut inner, &method, &params);
-                    let snap = inner
-                        .children
-                        .get(params["session_id"].as_str().unwrap_or_default())
-                        .cloned()
-                        .unwrap_or_else(|| snapshot_from(&inner));
+                    let snap = snapshot_from(&inner);
                     json!({"jsonrpc": "2.0", "id": id, "result": snap})
                 }
                 "image.attach_bytes"
@@ -237,20 +250,27 @@ fn handle(script: &Script, line: &str) -> Vec<String> {
                     };
                     if let Some(i) = rows.iter().position(|m| {
                         m["row_id"] == params["payload"][key] && (branch || m["role"] == "user")
-                    }) && params["session_id"] == SESSION
+                    }) && params["session_id"] == inner.session.as_deref().unwrap_or(SESSION)
                         && !inner.busy
                         && params["expected_revision"] == inner.edits + 1
                         && params["expected_generation"] == inner.generation
                     {
                         inner.edits += 1;
-                        let mut result = json!({"revision":inner.edits+1,"session_id":SESSION,"operation":params["operation"]});
+                        let mut result = json!({"revision":inner.edits+1,"session_id":sid,"operation":params["operation"]});
                         if branch {
                             rows.truncate(i + 1);
-                            let child = format!("child-{}", inner.edits);
+                            let mut children = children.lock().unwrap();
+                            let child = format!("child-{}", children.len() + 1);
                             result["branched_session_id"] = json!(child);
-                            snapshot["session_id"] = json!(child);
-                            snapshot["title"] = json!("Branched conversation");
-                            inner.children.insert(child, snapshot);
+                            let instance = ScriptInner {
+                                session: Some(child.clone()),
+                                history: Some(rows.clone()),
+                                model: inner.model.clone(),
+                                auto_turn: inner.auto_turn,
+                                busy_input_mode: inner.busy_input_mode,
+                                ..Default::default()
+                            };
+                            children.insert(child, Arc::new(Script(Mutex::new(instance))));
                         } else {
                             rows.truncate(i);
                             inner.history = Some(rows.clone());
@@ -267,7 +287,8 @@ fn handle(script: &Script, line: &str) -> Vec<String> {
                     let payload = &params["payload"];
                     let revision = 1 + inner.edits;
                     let generation = inner.generation;
-                    let reason = if params["session_id"] != SESSION
+                    let reason = if params["session_id"]
+                        != inner.session.as_deref().unwrap_or(SESSION)
                         || params["request_id"].as_str().is_none_or(str::is_empty)
                         || !payload["model"].is_string()
                         || !payload["provider"].is_string()
@@ -288,7 +309,7 @@ fn handle(script: &Script, line: &str) -> Vec<String> {
                     } else if payload["model"] == "gpt-5.2-expensive"
                         && payload["confirm"] != format!("guard-{revision}-{generation}")
                     {
-                        json!({"jsonrpc":"2.0","id":id,"result":{"session_id":SESSION,"operation":"model",
+                        json!({"jsonrpc":"2.0","id":id,"result":{"session_id":sid,"operation":"model",
                             "status":"confirmation_required","confirm_required":true,"confirm":format!("guard-{revision}-{generation}"),
                             "confirm_message":"This model costs more per turn."}})
                     } else {
@@ -297,7 +318,7 @@ fn handle(script: &Script, line: &str) -> Vec<String> {
                         let info = snapshot_from(&inner);
                         drop(inner);
                         script.stamp_later("session.info", info, Duration::ZERO);
-                        json!({"jsonrpc":"2.0","id":id,"result":{"session_id":SESSION,"operation":"model",
+                        json!({"jsonrpc":"2.0","id":id,"result":{"session_id":sid,"operation":"model",
                             "revision":revision+1,"model":payload["model"]}})
                     }
                 }
@@ -336,7 +357,7 @@ fn handle(script: &Script, line: &str) -> Vec<String> {
                             admission
                         };
                         json!({"jsonrpc": "2.0", "id": id, "result": {
-                            "session_id": SESSION, "status": "queued",
+                            "session_id": sid, "status": "queued",
                             "admission_id": admission["admission_id"],
                         }})
                     } else {
@@ -356,7 +377,7 @@ fn handle(script: &Script, line: &str) -> Vec<String> {
                             inner = script.0.lock().unwrap();
                         }
                         json!({"jsonrpc": "2.0", "id": id, "result": {
-                            "session_id": SESSION, "status": "started",
+                            "session_id": sid, "status": "started",
                             "execution_generation": inner.generation,
                         }})
                     }
@@ -425,19 +446,25 @@ fn handle(script: &Script, line: &str) -> Vec<String> {
 /// Serve connections forever. Each frame's reply goes out first, then the
 /// events the call queued, each no earlier than its scheduled moment.
 pub fn serve(listener: TcpListener, script: Arc<Script>) -> std::io::Result<()> {
+    let children = Children::default();
     for stream in listener.incoming() {
         let Ok(stream) = stream else {
             continue;
         };
         let script = script.clone();
+        let children = children.clone();
         std::thread::spawn(move || {
-            let _ = serve_one(stream, script);
+            let _ = serve_one(stream, script, children);
         });
     }
     Ok(())
 }
 
-fn serve_one(stream: TcpStream, script: Arc<Script>) -> tungstenite::Result<()> {
+fn serve_one(
+    stream: TcpStream,
+    script: Arc<Script>,
+    children: Children,
+) -> tungstenite::Result<()> {
     // A second socket for the scheduled events, cloned before the accept
     // consumes the handshake.
     let writer_socket = stream.try_clone()?;
@@ -456,9 +483,9 @@ fn serve_one(stream: TcpStream, script: Arc<Script>) -> tungstenite::Result<()> 
     };
     // A pump sends the script's queued events as they fall due; the reader
     // loop stays free to answer calls meanwhile.
-    let pump_script = script.clone();
+    let active = Arc::new(Mutex::new(script.clone()));
+    let pump_script = Arc::downgrade(&active);
     std::thread::spawn(move || {
-        let script = pump_script;
         let mut writer = tungstenite::WebSocket::from_raw_socket(
             writer_socket,
             tungstenite::protocol::Role::Server,
@@ -466,6 +493,10 @@ fn serve_one(stream: TcpStream, script: Arc<Script>) -> tungstenite::Result<()> 
         );
         loop {
             std::thread::sleep(Duration::from_millis(40));
+            let Some(active) = pump_script.upgrade() else {
+                return;
+            };
+            let script = active.lock().unwrap().clone();
             let now = Instant::now();
             let mut due = Vec::new();
             {
@@ -513,7 +544,7 @@ fn serve_one(stream: TcpStream, script: Arc<Script>) -> tungstenite::Result<()> 
             Message::Close(_) => break,
             _ => continue,
         };
-        for reply in handle(&script, line.as_str()) {
+        for reply in handle(&script, &children, &active, line.as_str()) {
             socket.send(Message::text(reply))?;
         }
     }
