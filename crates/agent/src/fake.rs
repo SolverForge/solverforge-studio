@@ -44,6 +44,7 @@ struct ScriptInner {
     pending: VecDeque<Value>,
     next_admission: u64,
     lose_queue_reply: bool,
+    approvals: VecDeque<Value>,
     events_sent: i64,
     outgoing: VecDeque<Due>,
     calls: Vec<(String, Value)>,
@@ -54,6 +55,20 @@ struct ScriptInner {
 pub struct Script(Mutex<ScriptInner>);
 
 impl Script {
+    /// Another viewer answers the first request before this client's click arrives.
+    pub fn competing_approvals(&self) {
+        let mut inner = self.0.lock().unwrap();
+        inner.generation = 1;
+        inner.busy = true;
+        for (id, command) in [("p1", "mkdir reports"), ("p2", "mkdir exports")] {
+            inner
+                .approvals
+                .push_back(json!({"kind":"approval", "prompt_id":id,
+                "execution_generation":1, "choices":["once","deny"],
+                "description":"Create directory", "command":command}));
+        }
+    }
+
     pub fn lose_next_queue_reply(&self) {
         self.0.lock().unwrap().lose_queue_reply = true;
     }
@@ -159,7 +174,7 @@ fn snapshot_from(inner: &ScriptInner) -> Value {
         "running": inner.busy,
         "queue_held": inner.held,
         "pending": inner.pending.iter().cloned().collect::<Vec<_>>(),
-        "prompts": [],
+        "prompts": inner.approvals,
         "messages": inner.history.clone().unwrap_or_else(||vec![
             json!({"role": "user", "content": "hello", "row_id":11}),
             json!({"role": "assistant", "content": "Ready.","row_id":12}),
@@ -437,8 +452,32 @@ fn handle(
                 }
                 "approval.respond" | "clarify.respond" => {
                     record(&mut inner, &method, &params);
-                    json!({"jsonrpc": "2.0", "id": id, "result": {
-                        "status": "resolved", "prompt_id": "p1"}})
+                    let key = &params["prompt_id"];
+                    if params["execution_generation"] != inner.generation {
+                        json!({"jsonrpc":"2.0","id":id,"error":{"code":4009,"message":"stale generation","data":{"reason":"stale_generation"}}})
+                    } else {
+                        let current = inner
+                            .approvals
+                            .front()
+                            .is_some_and(|p| p["prompt_id"] == *key);
+                        if current
+                            && (method != "approval.respond"
+                                || !matches!(params["choice"].as_str(), Some("once" | "deny")))
+                        {
+                            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"invalid_params"}})
+                        } else {
+                            if current {
+                                inner.approvals.pop_front();
+                                inner.busy = !inner.approvals.is_empty();
+                            }
+                            let status = if current && key != "p1" {
+                                "resolved"
+                            } else {
+                                "already_resolved"
+                            };
+                            json!({"jsonrpc":"2.0","id":id,"result":{"status":status,"prompt_id":key}})
+                        }
+                    }
                 }
                 "slash.exec" => json!({"jsonrpc": "2.0", "id": id, "result": {
                     "type": "exec", "output": format!("ran {}", params["command"])}}),

@@ -16,7 +16,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let Some(port) = args.next().and_then(|a| a.parse::<u16>().ok()) else {
         eprintln!(
-            "usage: fake-gateway <port> [--turn SECONDS] [--refuse-interrupts] [--busy MODE] [--lose-queue-reply]"
+            "usage: fake-gateway <port> [--turn SECONDS] [--refuse-interrupts] [--busy MODE] [--lose-queue-reply] [--competing-approvals]"
         );
         std::process::exit(2);
     };
@@ -25,6 +25,7 @@ fn main() {
     let mut flags = args;
     while let Some(flag) = flags.next() {
         match flag.as_str() {
+            "--competing-approvals" => script.competing_approvals(),
             "--lose-queue-reply" => script.lose_next_queue_reply(),
             "--turn" => {
                 let secs: f64 = flags.next().and_then(|v| v.parse().ok()).unwrap_or(3.0);
