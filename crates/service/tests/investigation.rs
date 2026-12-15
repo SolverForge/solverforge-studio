@@ -116,6 +116,67 @@ fn code(out: &serde_json::Value) -> &str {
 }
 
 #[test]
+fn source_pages_read_verified_snapshot_lines_without_reusing_a_receipt() {
+    use serde_json::json;
+    let mut f = fixture("source-pages");
+    let op = "formulation.source";
+    let first = f.call("page", op, json!({"file":"load.lp","line":4}));
+    assert_eq!(
+        first["source_page"]["lines"][3]["text"], " dispatch100: a2 + a3 = 1",
+        "{first}"
+    );
+    assert_eq!(first["revision"], f.revision);
+    let next = f.call(
+        "page",
+        op,
+        json!({"file":"load.lp","line":5,"digest":first["digest"]}),
+    );
+    assert_eq!(next["source_page"]["target"], 5);
+    assert_eq!(
+        f.call(
+            "page",
+            op,
+            json!({"file":"load.lp","line":1,"digest":"changed"})
+        )["code"],
+        "stale_preview"
+    );
+    let raw = format!(
+        "{}{}é\r\nEnd\r\n",
+        "* comment\r\n".repeat(100),
+        "x".repeat(2047)
+    );
+    let opened = f.service.dispatch(&cmd(
+        "new-source",
+        "project.open",
+        None,
+        json!({"path":f.dir.join("src"),"files":{"model.MPS":raw}}),
+    ));
+    assert_eq!(
+        f.call("page", op, json!({"file":"load.lp","line":4}))["code"],
+        "stale_preview"
+    );
+    f.revision = opened["revision"]["id"].as_str().unwrap().into();
+    let page = f.call("page", op, json!({"file":"model.MPS","line":101}));
+    assert_eq!(page["source_page"]["first"], 101);
+    assert_eq!(page["source_page"]["total"], 102);
+    assert_eq!(
+        page["source_page"]["lines"],
+        json!([{"text":"x".repeat(2047),"truncated":true},{"text":"End","truncated":false}])
+    );
+    let rest = f.call("page", op, json!({"file":"model.MPS","line":101,"part":1}));
+    assert_eq!(
+        rest["source_page"]["lines"][0],
+        json!({"text":"é","truncated":false})
+    );
+    for line in [0, 103] {
+        assert_eq!(
+            f.call("page", op, json!({"file":"model.MPS","line":line}))["code"],
+            "invalid_argument"
+        );
+    }
+}
+
+#[test]
 fn inspect_parent_dossier_and_restricted_repairs() {
     let mut f = fixture("dossier");
     let current = f.call("cur", "dispatch.current", serde_json::json!({}));

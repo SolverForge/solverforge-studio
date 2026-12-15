@@ -179,7 +179,7 @@ impl Service {
             "workbench.experiments" => return self.experiment_list(cmd),
             "grant.current" | "grant.scope" => return self.grant(cmd),
             "grant.request" | "grant.requests" => return self.grant_requests(cmd),
-            "dispatch.current" => return self.investigate(cmd),
+            "dispatch.current" | "formulation.source" => return self.investigate(cmd),
             "settings.get" => return self.preferences_op(&cmd.op, &cmd.args),
             "events.replay" => return self.replay(cmd),
             // Workbench reads answer current state: a retried run listing

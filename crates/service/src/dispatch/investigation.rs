@@ -194,6 +194,55 @@ impl Service {
                 .as_str()
                 .ok_or_else(|| ServiceError::new("missing_source", "File not in this revision"))?;
             let source = self.verified_bytes(key)?;
+            if cmd.op == "formulation.source" {
+                if cmd.args.get("digest").is_some_and(|digest| digest != key) {
+                    return Err(stale());
+                }
+                let text = std::str::from_utf8(&source)
+                    .map_err(|_| ServiceError::new("encoding", "Source is not UTF-8"))?;
+                let total = text.lines().count();
+                let target = cmd.args["line"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|n| (1..=total).contains(n))
+                    .ok_or_else(|| {
+                        ServiceError::new("invalid_argument", "Source line out of range")
+                    })?;
+                // Bound IPC even for a generated LP written on one long line.
+                let start = (target - 1) / 100 * 100;
+                let part = match cmd.args.get("part") {
+                    None => 0,
+                    Some(n) => n
+                        .as_u64()
+                        .and_then(|v| usize::try_from(v).ok())
+                        .filter(|v| *v <= source.len() / 2048)
+                        .ok_or_else(invalid)?,
+                };
+                let lines: Vec<_> = text
+                    .lines()
+                    .skip(start)
+                    .take(100)
+                    .enumerate()
+                    .map(|(i, s)| {
+                        let offset = if start + i + 1 == target {
+                            part * 2048
+                        } else {
+                            0
+                        };
+                        let begin = s.floor_char_boundary(offset);
+                        let end = s.floor_char_boundary(offset + 2048);
+                        json!({"text":&s[begin..end],"truncated":end<s.len()})
+                    })
+                    .collect();
+                if part > 0 && lines[target - start - 1]["text"] == "" {
+                    return Err(ServiceError::new(
+                        "invalid_argument",
+                        "Source segment out of range",
+                    ));
+                }
+                return Ok(json!({"ok":true,"revision":rev,"file":name,"digest":key,
+                    "source_page":{"first":start+1,"target":target,"total":total,"part":part,"lines":lines}}));
+            }
             let reviewed = cmd.args.get("reviewed_capacity");
             if let Some(approval) = reviewed
                 && (cmd.op != "formulation.review"
