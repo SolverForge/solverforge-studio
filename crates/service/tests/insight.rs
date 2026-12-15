@@ -243,6 +243,7 @@ fn placements_require_one_source_and_reject_changed_data() {
         );
     }
     let edits = wb.call("workbench.edits", json!({"dataset":id}));
+    assert_eq!(edits["revision"], dataset["revision"]);
     assert!(
         edits["edits"]
             .as_array()
@@ -263,6 +264,17 @@ fn placements_require_one_source_and_reject_changed_data() {
         "invalid_choice"
     );
     wb.call("workbench.dataset_patch",json!({"dataset":id,"in_place":true,"expected_revision":dataset["revision"],"operations":[{"op":"replace","path":"/shifts/[id=0]/pinned","value":true}]}));
+    let cancel = |revision: &Value| {
+        json!({"dataset":id,"expected_revision":revision,
+        "edits":[{"edit":"shift_cancelled","args":{"shift":"1"}}]})
+    };
+    assert_eq!(
+        wb.refused("workbench.dataset_patch", cancel(&edits["revision"])),
+        "stale"
+    );
+    let refreshed = wb.call("workbench.edits", json!({"dataset":id}));
+    let child = wb.call("workbench.dataset_patch", cancel(&refreshed["revision"]));
+    assert_eq!(child["dataset"]["parent_id"], *id);
     assert_eq!(wb.refused("workbench.fill_apply",json!({"dataset":id,"item":"Shift#0","value":ranked["items"][0]["options"][0]["id"],"expected_revision":ranked["revision"]})),"stale");
 }
 
