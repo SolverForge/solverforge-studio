@@ -784,7 +784,7 @@ key = "queue_worker"
 source = "worker.py"
 description = "Background queue; dead worker reported instead of solving forever; cancel keeps best plan; score history retained"
 fixtures = ["test_workbench.py::test_a_dead_worker_is_reported_instead_of_solving_forever", "test_workbench.py::test_a_solve_runs_in_the_background_and_keeps_its_score_history", "test_workbench.py::test_cancelling_a_solve_keeps_the_best_plan"]
-evidence = "pending"
+evidence = "S04 1978ccf · crates/service/tests/ipc.rs::solve_outlives_client_and_queue_recovers_after_engine_kill; crates/service/tests/workbench.rs::cancel_keeps_the_best_plan_as_incomplete"
 
 [[behavior]]
 key = "watch_events"
@@ -1122,11 +1122,11 @@ evidence = "pending"
 [[test]]
 file = "test_workbench.py"
 name = "test_a_solve_runs_in_the_background_and_keeps_its_score_history"
-evidence = "pending"
+evidence = "S04 1978ccf · crates/service/tests/ipc.rs::solve_outlives_client_and_queue_recovers_after_engine_kill (client exit, reconnect and identical points after restart)"
 [[test]]
 file = "test_workbench.py"
 name = "test_cancelling_a_solve_keeps_the_best_plan"
-evidence = "pending"
+evidence = "S04 1978ccf · crates/service/tests/workbench.rs::cancel_keeps_the_best_plan_as_incomplete; crates/service/tests/ipc.rs::solve_outlives_client_and_queue_recovers_after_engine_kill (reopened plan digest)"
 [[test]]
 file = "test_workbench.py"
 name = "test_a_demo_dataset_made_before_demos_were_datasets_is_kept_not_made_twice"
@@ -1182,7 +1182,7 @@ evidence = "pending"
 [[test]]
 file = "test_workbench.py"
 name = "test_a_dead_worker_is_reported_instead_of_solving_forever"
-evidence = "pending"
+evidence = "S04 1978ccf · crates/service/tests/ipc.rs::solve_outlives_client_and_queue_recovers_after_engine_kill (SIGKILL after the first score, engine_failed, next run starts)"
 [[test]]
 file = "test_workbench.py"
 name = "test_fill_ranks_each_open_shift_and_applying_one_makes_a_child_dataset"
