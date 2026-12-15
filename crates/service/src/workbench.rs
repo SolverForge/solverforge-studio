@@ -13,6 +13,7 @@ mod patching;
 mod profiles;
 mod settings;
 mod tables;
+mod trends;
 
 use crate::dispatch::{Command, Service, ServiceError, now};
 use rusqlite::{OptionalExtension, params};
@@ -1887,6 +1888,7 @@ impl Service {
 
     pub(super) fn workbench_op(&mut self, op: &str, args: &Value) -> Result<Value, ServiceError> {
         match op {
+            "workbench.trends" => self.trends(args),
             "workbench.status" => {
                 let exe = engine_path().ok_or_else(engine_missing)?;
                 let version = run_sync(&exe, &["--version"], None, DESCRIBE_TIMEOUT)

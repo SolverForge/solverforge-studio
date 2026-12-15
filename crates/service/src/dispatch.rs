@@ -190,6 +190,7 @@ impl Service {
             | "workbench.run"
             | "workbench.runs"
             | "workbench.compare"
+            | "workbench.trends"
             | "workbench.roads"
             | "workbench.datasets"
             | "workbench.dataset"

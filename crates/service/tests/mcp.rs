@@ -294,7 +294,7 @@ fn a_catalog_grant_confines_files_and_waits_for_the_user_to_delete() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(names.len(), 31);
+    assert_eq!(names.len(), 32);
     assert!(names.contains(&"solverforge_studio_dataset_patch"));
     assert!(!names.iter().any(|n| n.contains("experiment")));
 
@@ -448,6 +448,9 @@ fn every_catalog_tool_answers_through_the_adapter() {
         json!({"path":"profile.json","name":"Imported","request_id":"pimp"}),
     );
     let eval = call("evaluate", json!({"dataset":dataset,"request_id":"eval"}));
+    let before = call("trends", json!({"model":model}));
+    assert_eq!(before["solves"], json!([]));
+    assert!(before["feasible_share"].is_null());
     let solve = call(
         "solve",
         json!({"dataset":dataset,"overrides":{"solve":{"seconds":2}},"request_id":"solve"}),
@@ -467,6 +470,21 @@ fn every_catalog_tool_answers_through_the_adapter() {
     call("explain", json!({"run":run}));
     call("changes", json!({"run":run}));
     call("compare", json!({"runs":[eval["run"]["id"],run]}));
+    let trends = call("trends", json!({"model":model}));
+    assert_eq!(trends, bench.ui("workbench.trends", json!({"model":model})));
+    assert_eq!(trends["solves"].as_array().unwrap().len(), 1);
+    let point = &trends["solves"][0];
+    assert_eq!(point["run_id"], run);
+    assert!(!point["kpis"].as_object().unwrap().is_empty());
+    for metric in trends["kpis"].as_array().unwrap() {
+        let value = &point["kpis"][metric["id"].as_str().unwrap()];
+        if value.is_number() {
+            assert_eq!(
+                metric["points"],
+                json!([[point["finished_at"], value, run]])
+            );
+        }
+    }
     let fill = call("fill", json!({"dataset":dataset,"top":1}));
     let item = &fill["items"][0];
     call(

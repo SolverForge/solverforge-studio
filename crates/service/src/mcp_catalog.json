@@ -1,5 +1,16 @@
 [
  {
+  "name": "solverforge_studio_trends",
+  "op": "workbench.trends",
+  "description": "Finished solves and KPI series in time order for one model, with source run IDs.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {"model": {"type": "string"}},
+   "required": ["model"],
+   "additionalProperties": false
+  }
+ },
+ {
   "name": "solverforge_studio_status",
   "op": "workbench.status",
   "description": "Engine installation, its models, and how many solves are queued or running.",

@@ -24,6 +24,7 @@ Item {
     /// Runs ticked for comparison, and the comparison when one is open.
     property var picked: []
     property var comparison: null
+    property var trends: null
     /// The run's explanation: one constraint's matches, or an entity's.
     property var explained: null
     /// Which rail place opened the view: models, datasets, profiles or runs.
@@ -235,6 +236,7 @@ Item {
             }
             switch (tag) {
             case "models": view.models = reply.models; break
+            case "trends": if (reply.model_id === view.modelId) view.trends = reply; break
             case "status": view.status = reply.status; break
             case "model":
                 if (reply.model.id !== view.modelId) return
@@ -245,8 +247,10 @@ Item {
             case "roads": if (reply.roads.dataset === view.datasetId) view.roads = reply.roads; break
             case "allRuns": view.allRuns = reply.runs; break
             case "runs":
+                if (view.pane === "trends" && reply.runs.some(r => (r.status === "completed" || r.status === "incomplete") && !view.runs.some(old => old.id === r.id && old.status === r.status)))
+                    view.call("trends", "workbench.trends", {model: view.modelId})
                 view.runs = reply.runs
-                if (view.place === "runs" && view.runId === "" && reply.runs.length > 0 && !view.comparison)
+                if (view.place === "runs" && !view.pane && view.runId === "" && reply.runs.length > 0 && !view.comparison)
                     view.openRun(reply.runs[0].id)
                 break
             case "run":
@@ -461,7 +465,7 @@ Item {
             Item { Layout.fillWidth: true }
             StudioButton {
                 id: planButton
-                visible: !!view.modelId && !!view.card && !view.comparison && (!!view.runId || !!view.datasetId)
+                visible: !!view.modelId && !!view.card && !view.pane && !view.comparison && (!!view.runId || !!view.datasetId)
                 enabled: view.runId ? view.run?.id === view.runId && !!view.run?.plan_digest : !!view.roads && !view.roads.needs_permission
                 text: qsTr("Inspect plan")
                 onClicked: view.inspect("view")
@@ -806,6 +810,18 @@ Item {
                             Layout.fillWidth: true
                             Meta { Layout.fillWidth: true; text: qsTr("Runs") }
                             StudioButton {
+                                kind: "quiet"
+                                text: qsTr("Trends")
+                                onClicked: {
+                                    view.runId = ""
+                                    view.run = null
+                                    view.comparison = null
+                                    view.trends = null
+                                    view.pane = "trends"
+                                    view.call("trends", "workbench.trends", {model: view.modelId})
+                                }
+                            }
+                            StudioButton {
                                 visible: view.picked.length >= 2
                                 text: qsTr("Compare %1").arg(view.picked.length)
                                 onClicked: view.compare()
@@ -875,6 +891,14 @@ Item {
                             view.reloadModel()
                             view.showDataset(id)
                         }
+                    }
+                    TrendsPane {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.space(6)
+                        Layout.rightMargin: Theme.space(6)
+                        visible: view.pane === "trends" && !view.runId && !view.comparison
+                        report: view.trends
+                        onInspect: id => view.openRun(id)
                     }
                     ProfilesPane {
                         Layout.fillWidth: true

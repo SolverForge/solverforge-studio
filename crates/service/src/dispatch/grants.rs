@@ -13,9 +13,9 @@ use studio_project::RequestId;
 const STOCK: &str = "model IN ('employee-scheduling','task-scheduling',
     'pickup-delivery-routing','field-service-routing')";
 
-/// Every Workbench operation a catalog grant covers. Experiments and trends
-/// join with their native implementation (S08).
-pub const CATALOG: [&str; 31] = [
+/// Every Workbench operation a catalog grant covers.
+pub const CATALOG: [&str; 32] = [
+    "workbench.trends",
     "workbench.status",
     "workbench.models",
     "workbench.model",
