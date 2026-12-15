@@ -458,8 +458,10 @@ impl Service {
                 {
                     return Err(stale());
                 }
-                result["candidate"] =
+                let (candidate, links) =
                     self.evaluate_projection(target, &result["mapping"], projected.as_ref())?;
+                result["candidate"] = candidate;
+                result["candidate_links"] = links;
                 if let Some(run) = projected {
                     result["candidate_run"] = run;
                 }
@@ -468,11 +470,13 @@ impl Service {
                 && let Some((_, original)) = &previous
                 && original["feasibility_mismatch"] == true
             {
-                result["candidate"] = self.evaluate_projection(
+                let (candidate, links) = self.evaluate_projection(
                     &original["candidate"],
                     &result["mapping"],
                     original.get("candidate_run"),
                 )?;
+                result["candidate"] = candidate;
+                result["candidate_links"] = links;
             }
             if let (Some(math), Some(candidate)) = (
                 result["report"]["check"]["feasible"].as_bool(),

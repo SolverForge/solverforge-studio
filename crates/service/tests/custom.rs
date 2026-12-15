@@ -252,6 +252,15 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
     assert_eq!(review("stale", stale)["code"], "stale_preview");
     assert_eq!(good["feasibility_mismatch"], false);
     assert_eq!(bad["feasibility_mismatch"], true);
+    assert_eq!(bad["candidate_links"]["type"], "Task");
+    assert_eq!(
+        bad["candidate_links"]["locations"]["pipe"],
+        json!({"row":1,"column":3,"line":5,"symbol":"pipe_ada"})
+    );
+    assert_eq!(
+        good["candidate_links"]["locations"]["pipe"]["symbol"],
+        "pipe_ben"
+    );
     let saved = json!({"file":"crew.lp","artifact":bad["artifact"]});
     let receipt = dispatch("save", "formulation.capture", json!(saved));
     assert_eq!(
@@ -269,6 +278,7 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
     );
     assert_eq!(replay["replay"]["reproduced"], true, "{replay}");
     assert_eq!(replay["candidate"], bad["candidate"]);
+    assert_eq!(replay["candidate_links"], bad["candidate_links"]);
     assert_eq!(replay["report"]["domain_verdict"], "unknown");
     let stored = wb.call(
         "workbench.dataset",

@@ -143,7 +143,7 @@ impl Service {
         target: &Value,
         table: &Value,
         original: Option<&Value>,
-    ) -> Result<Value, ServiceError> {
+    ) -> Result<(Value, Value), ServiceError> {
         let (dataset, var) = self.projection_model(target)?;
         let model = &dataset.model;
         let version = &target["version"];
@@ -153,6 +153,7 @@ impl Service {
         let values = positions(&plan, range)?;
         let decisions = table["decisions"].as_array().ok_or_else(mismatch)?;
         let mut bindings = Vec::new();
+        let mut locations = BTreeMap::new();
         for d in decisions {
             let id = d["id"].as_str().ok_or_else(mismatch)?;
             let row = entities.remove(id).ok_or_else(mismatch)?;
@@ -168,6 +169,11 @@ impl Service {
             {
                 return Err(mismatch());
             }
+            let column = choices
+                .iter()
+                .find(|c| c["value"] == value)
+                .ok_or_else(mismatch)?;
+            locations.insert(id,json!({"row":d["row"],"column":column["index"],"line":d["line"],"symbol":column["column"]}));
             bindings.push(json!({"id":id,"row":row,"value":value,"slot":slot}));
         }
         if !entities.is_empty() || bindings.is_empty() || table["unmapped"] != json!([]) {
@@ -214,8 +220,12 @@ impl Service {
                 "No SolverForge analysis returned",
             ));
         }
-        Ok(
+        // A fact may share a planning ID with a task. Only the entity type
+        // owning the scalar variable identifies a decision in this mapping.
+        let links = json!({"type":var.entity.type_name,"locations":locations});
+        Ok((
             json!({"model":model,"version":version,"engine_digest":engine_digest,"dataset":dataset.id,"plan_digest":dataset.plan_digest,"entity":var.entity.plural,"variable":var.field,"range":range.plural,"bindings":bindings,"evaluation":answer,"plan":plan}),
-        )
+            links,
+        ))
     }
 }
