@@ -1,0 +1,186 @@
+//! Mathematical checks on one immutable source snapshot. No business mapping is inferred.
+use serde_json::{Value, json};
+use std::{error::Error, path::Path};
+use worker_highs::{HighsJob, Outcome, worker::Formulation};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+const TOL: f64 = 1e-7;
+
+fn audit(f: &Formulation, x: &[f64], objective: f64, relaxed: bool) -> Result<Value> {
+    if f.columns.len() != x.len() {
+        return Err("wrong solution dimension".into());
+    }
+    let mut violations = Vec::new();
+    let mut fractional = Vec::new();
+    let mut reconstructed = f.offset;
+    for (i, (c, &v)) in f.columns.iter().zip(x).enumerate() {
+        reconstructed += c.cost * v;
+        let gap = (c.lower - v).max(v - c.upper);
+        if gap > TOL {
+            violations.push(json!({"column":i,"bound_residual":gap}));
+        }
+        if c.integer && (v - v.round()).abs() > TOL {
+            fractional.push(i);
+            if !relaxed {
+                violations.push(json!({"column":i,"fractional":v}));
+            }
+        }
+    }
+    for &(i, j, v) in &f.hessian {
+        reconstructed += v * x[i] * x[j] * if i == j { 0.5 } else { 1. };
+    }
+    if !reconstructed.is_finite() {
+        return Err("objective overflow".into());
+    }
+    for (i, r) in f.rows.iter().enumerate() {
+        let activity = r.terms.iter().map(|&(j, a)| x[j] * a).sum::<f64>();
+        if !activity.is_finite() {
+            return Err("row activity overflow".into());
+        }
+        let gap = (r.lower - activity).max(activity - r.upper);
+        if gap > TOL {
+            violations.push(json!({"row":i,"activity":activity,"residual":gap}));
+        }
+    }
+    if (reconstructed - objective).abs() > TOL * reconstructed.abs().max(1.) {
+        violations.push(json!({"reported":objective,"reconstructed":reconstructed}));
+    }
+    Ok(
+        json!({"consistent":violations.is_empty(),"violations":violations,"fractional":fractional,"reconstructed":reconstructed}),
+    )
+}
+
+// HiGHS can return an optimum on indefinite input. Certify the signed
+// Hessian by weak diagonal dominance before allowing a quadratic solve.
+fn certified(f: &Formulation) -> bool {
+    let mut bounds = vec![(0.0, 0.0_f64); f.columns.len()];
+    for &(i, j, v) in &f.hessian {
+        if i == j {
+            bounds[i].0 = if f.maximize { -v } else { v };
+        } else {
+            for k in [i, j] {
+                let radius = bounds[k].1;
+                let sum = radius + v.abs();
+                bounds[k].1 = if radius == 0. || v == 0. {
+                    sum
+                } else {
+                    sum.next_up()
+                };
+            }
+        }
+    }
+    bounds.iter().all(|(diagonal, radius)| diagonal >= radius)
+}
+
+pub fn review(path: &Path, args: &Value) -> Result<Value> {
+    let mode = args["mode"].as_str().ok_or("missing mode")?;
+    if !matches!(mode, "inspect" | "original" | "completion" | "relaxation") {
+        return Err("unknown mode".into());
+    }
+    let mut h = HighsJob::new()?;
+    h.set_int_option("threads", 1)?;
+    h.set_int_option("random_seed", 0)?;
+    for (k, v) in [
+        ("mip_rel_gap", 0.),
+        ("mip_abs_gap", 0.),
+        ("time_limit", 1.),
+        ("primal_feasibility_tolerance", TOL),
+        ("mip_feasibility_tolerance", TOL),
+    ] {
+        h.set_double_option(k, v)?;
+    }
+    h.read_model(path)?;
+    let f = h.formulation()?;
+    let relaxed = mode == "relaxation";
+    if relaxed {
+        if !f.columns.iter().any(|c| c.integer) {
+            return Err("no integer domains to relax".into());
+        }
+        h.relax_integrality()?;
+    }
+    if mode == "completion" {
+        let pins = args["pins"]
+            .as_object()
+            .filter(|p| !p.is_empty())
+            .ok_or("missing pins")?;
+        for (key, value) in pins {
+            let i = key.parse::<usize>()?;
+            if i.to_string() != *key {
+                return Err("invalid column index".into());
+            }
+            let c = f.columns.get(i).ok_or("unknown column")?;
+            let x = value.as_f64().ok_or("invalid pin")?;
+            if !x.is_finite() || x < c.lower || x > c.upper || (c.integer && x.fract() != 0.) {
+                return Err(format!("pin outside domain at column {i}").into());
+            }
+            h.pin_col(i, x)?;
+        }
+    } else if args.get("pins").is_some() {
+        return Err("pins require completion mode".into());
+    }
+    let mut min = f64::INFINITY;
+    let mut max = 0_f64;
+    let mut nz = 0;
+    let rows: Vec<_> = f
+        .rows
+        .iter()
+        .map(|r| {
+            for &(_, v) in &r.terms {
+                min = min.min(v.abs());
+                max = max.max(v.abs());
+                nz += 1;
+            }
+            json!({"name":r.name,"lower":r.lower,"upper":r.upper,"terms":r.terms})
+        })
+        .collect();
+    let columns:Vec<_>=f.columns.iter().map(|c|json!({"name":c.name,"lower":c.lower,"upper":c.upper,"integer":c.integer,"cost":c.cost})).collect();
+    let mut report = json!({"mode":mode,"highs":h.version()?,"sense":if f.maximize{"maximize"}else{"minimize"},"offset":f.offset,"rows":rows,"columns":columns,"hessian":f.hessian,"nonzeros":nz,"coefficient_range":if nz==0 {None}else{Some([min,max])},"domain_verdict":"unknown","status":"inspected","pins":args["pins"],"settings":{"threads":1,"seed":0,"seconds":1,"absolute_gap":0,"relative_gap":0,"tolerance":TOL}});
+    let supported = f.hessian.is_empty() || certified(&f);
+    report["supported"] = json!(supported);
+    if mode == "inspect" {
+        return Ok(report);
+    }
+    if !supported {
+        return Err("Quadratic curvature is not certified by signed diagonal dominance".into());
+    }
+    let (status, bound, solution) = match h.run()? {
+        Outcome::Optimal {
+            objective,
+            bound,
+            values,
+        } => ("optimal", Some(bound), Some((objective, values))),
+        Outcome::Limit {
+            native_status,
+            incumbent,
+            bound,
+        } => {
+            report["native_status"] = json!(native_status);
+            ("limit", bound, incumbent)
+        }
+        Outcome::Infeasible => ("infeasible", None, None),
+        Outcome::Unbounded => ("unbounded", None, None),
+        Outcome::InfeasibleOrUnbounded => ("infeasible_or_unbounded", None, None),
+        Outcome::Interrupted => ("interrupted", None, None),
+        Outcome::NumericFailure | Outcome::Unknown => ("unknown", None, None),
+    };
+    report["status"] = json!(status);
+    report["bound"] = json!(bound);
+    if let Some((objective, x)) = solution {
+        let check = audit(&f, &x, objective, relaxed)?;
+        if let Some(pins) = args["pins"].as_object() {
+            for (key, value) in pins {
+                if (x[key.parse::<usize>()?] - value.as_f64().ok_or("invalid pin")?).abs() > TOL {
+                    return Err("completion violated a fixed decision".into());
+                }
+            }
+        }
+        if check["consistent"] != true {
+            report["status"] = json!("unknown");
+            report["bound"] = Value::Null;
+        }
+        report["check"] = check;
+        report["values"] = json!(x);
+        report["objective"] = json!(objective);
+    }
+    Ok(report)
+}

@@ -140,6 +140,17 @@ fn repair(path: &Path, locked: &str) -> Result<Value> {
 fn main() -> Result<()> {
     let arg = std::env::args_os().nth(1).ok_or("missing snapshot")?;
     let path = Path::new(&arg);
+    if std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("review")) {
+        let args: Value = serde_json::from_reader(std::io::stdin().lock())?;
+        let bytes = std::fs::read(path)?;
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let result = match studio_validation::formulation::review(path, &args) {
+            Ok(report) => json!({"digest":digest,"report":report}),
+            Err(error) => json!({"digest":digest,"error":error.to_string()}),
+        };
+        println!("{result}");
+        return Ok(());
+    }
     if std::fs::read(path)? != SOURCE {
         return Err("unmapped formulation".into());
     }

@@ -7,6 +7,9 @@ use std::ffi::{CStr, CString, c_double, c_int};
 use std::path::Path;
 use thiserror::Error;
 
+mod formulation;
+pub use formulation::{Column, Formulation, Row};
+
 #[derive(Error, Debug, Clone, PartialEq)]
 pub enum HighsError {
     #[error("HiGHS api error on {op}: {code}")]
@@ -125,14 +128,17 @@ impl HighsJob {
 
     /// Read an LP/MPS file. Model errors are reported, not guessed.
     pub fn read_model(&self, path: &Path) -> Result<usize> {
-        let path =
-            CString::new(path.to_string_lossy().as_bytes()).map_err(|_| HighsError::InvalidUtf8)?;
+        let path = CString::new(path.to_str().ok_or(HighsError::InvalidUtf8)?)
+            .map_err(|_| HighsError::InvalidUtf8)?;
         // SAFETY: path lives through the call.
         unsafe {
-            self.check(
-                "read_model",
-                ffi::Highs_readModel(self.handle, path.as_ptr()),
-            )?;
+            let code = ffi::Highs_readModel(self.handle, path.as_ptr());
+            if code != ffi::STATUS_OK {
+                return Err(HighsError::Api {
+                    op: "read_model",
+                    code,
+                });
+            }
             Ok(self.num_col())
         }
     }

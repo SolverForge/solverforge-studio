@@ -228,6 +228,56 @@ fn unlocked_preview_recomputes_the_restricted_optimum_without_pins() {
 }
 
 #[test]
+fn formulation_review_distinguishes_completion_relaxation_and_business_truth() {
+    use serde_json::json;
+    let mut f = fixture("math-review");
+    let op = "formulation.review";
+    let args = json!({"file":"load.lp","mode":"completion","pins":{"0":1}});
+    let completed = f.call("fixed", op, args.clone());
+    assert_eq!(completed["report"]["objective"], 9., "{completed}");
+    assert_eq!(completed["report"]["rows"][3]["name"], "van3");
+    assert_eq!(completed["report"]["domain_verdict"], "unknown");
+    assert!(completed["artifact"].is_string());
+    assert_eq!(completed, f.call("fixed", op, args));
+    let impossible = f.call(
+        "over",
+        op,
+        json!({"file":"load.lp","mode":"completion","pins":{"2":1,"3":1}}),
+    );
+    assert_eq!(impossible["report"]["status"], "infeasible");
+    let free = f.call("free", op, json!({"file":"load.lp","mode":"original"}));
+    assert_eq!(free["report"]["objective"], 6.);
+    assert_eq!(free["digest"], completed["digest"]);
+    let opened=f.service.dispatch(&cmd("open-math","project.open",None,json!({"path":f.dir.join("math"),"files":{
+        "gap.mps":"NAME          GAP\nOBJSENSE\n MAX\nROWS\n N  COST\n L  CAP\nCOLUMNS\n    X         COST      3   CAP       2\nRHS\n    RHS1      CAP       5\nBOUNDS\n UI BND1      X         5\nENDATA\n",
+        "curve.lp":"Minimize\n cost: -4 x + [ 2 x ^ 2 ] / 2 + 5\nSubject To\n cap: x <= 4\nEnd\n",
+        "mixed.lp":"Minimize\n cost: -4 x + [ 2 x ^ 2 ] / 2 + 5\nSubject To\n cap: x <= 4\nGeneral\n x\nEnd\n",
+        "indef.lp":"Minimize\n cost: [ 2 x ^ 2 + 8 x * y + 2 y ^ 2 ] / 2\nSubject To\n cap: x + y <= 4\nEnd\n",
+        "free.lp":"Minimize\n cost: -1 x\nSubject To\n floor: x >= 1\nEnd\n"
+    }})));
+    f.project = ProjectId(opened["project"]["id"].as_str().unwrap().into());
+    f.revision = opened["revision"]["id"].as_str().unwrap().into();
+    let relaxed = f.call("relax", op, json!({"file":"gap.mps","mode":"relaxation"}));
+    assert_eq!(relaxed["report"]["bound"], 7.5, "{relaxed}");
+    assert_eq!(relaxed["report"]["check"]["fractional"], json!([0]));
+    let integer = f.call("mip", op, json!({"file":"gap.mps","mode":"original"}));
+    assert_eq!(integer["report"]["sense"], "maximize");
+    assert_eq!(integer["report"]["objective"], 6.);
+    let curve = f.call("qp", op, json!({"file":"curve.lp","mode":"original"}));
+    assert_eq!(curve["report"]["offset"], 5.);
+    assert_eq!(curve["report"]["check"]["consistent"], true);
+    assert!((curve["report"]["objective"].as_f64().unwrap() - 1.).abs() < 1e-8);
+    assert_eq!(
+        f.call("unbounded", op, json!({"file":"free.lp","mode":"original"}))["report"]["status"],
+        "unbounded"
+    );
+    for file in ["mixed.lp", "indef.lp", "../load.lp"] {
+        let result = f.call(file, op, json!({"file":file,"mode":"original"}));
+        assert_eq!(result["ok"], false, "{result}");
+    }
+}
+
+#[test]
 fn stale_revision_and_foreign_actor_are_refused() {
     let mut f = fixture("stale");
     let mut foreign = f.with_revision(cmd("fx", "dispatch.inspect", None, serde_json::json!({})));

@@ -3,6 +3,7 @@
 //! (PLAN §6): it recounts crates against the business contract.
 
 pub mod dispatch;
+pub mod formulation;
 pub mod mapping;
 
 pub use dispatch::{Instance, Van, judge};

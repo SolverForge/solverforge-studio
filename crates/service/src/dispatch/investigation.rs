@@ -48,13 +48,18 @@ impl Service {
         serde_json::from_slice(&self.verified_bytes(key)?).map_err(storage)
     }
 
-    fn compute_dossier(&self, bytes: &[u8]) -> Result<Value> {
+    fn compute_dossier(
+        &self,
+        bytes: &[u8],
+        extension: &str,
+        review: Option<&Value>,
+    ) -> Result<Value> {
         let root = self
             .conn
             .path()
             .and_then(|p| std::path::Path::new(p).parent())
             .ok_or_else(invalid)?;
-        let snapshot = root.join(format!("{}.lp", RequestId::generate().as_str()));
+        let snapshot = root.join(format!("{}.{extension}", RequestId::generate().as_str()));
         let mut file = std::fs::File::create_new(&snapshot).map_err(storage)?;
         let result = (|| -> Result<Value> {
             file.write_all(bytes).map_err(storage)?;
@@ -73,6 +78,9 @@ impl Service {
                 .arg(&snapshot)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped());
+            if review.is_some() {
+                worker.arg("review").stdin(Stdio::piped());
+            }
             #[cfg(windows)]
             for k in ["SystemRoot", "WINDIR"] {
                 if let Some(v) = std::env::var_os(k) {
@@ -82,11 +90,22 @@ impl Service {
             let mut child = worker
                 .spawn()
                 .map_err(|e| ServiceError::new("worker_unavailable", e.to_string()))?;
+            if let Some(args) = review {
+                let mut input = child.stdin.take().ok_or_else(invalid)?;
+                if let Err(e) = serde_json::to_writer(&mut input, args) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(storage(e));
+                }
+            }
             let stdout = child.stdout.take().ok_or_else(invalid)?;
             let reader = std::thread::spawn(move || {
                 use std::io::Read;
                 let mut buf = Vec::new();
-                stdout.take(1024 * 1024).read_to_end(&mut buf).map(|_| buf)
+                stdout
+                    .take(16 * 1024 * 1024 + 1)
+                    .read_to_end(&mut buf)
+                    .map(|_| buf)
             });
             let start = Instant::now();
             let status = loop {
@@ -104,13 +123,22 @@ impl Service {
                 std::thread::sleep(Duration::from_millis(5));
             };
             let output = reader.join().map_err(|_| invalid())?.map_err(storage)?;
+            if output.len() > 16 * 1024 * 1024 {
+                return Err(ServiceError::new(
+                    "report_limit",
+                    "Inspection exceeds 16 MiB",
+                ));
+            }
             if !status.success() {
                 return Err(ServiceError::new(
                     "validation_unknown",
-                    "Worker did not validate the dispatch model",
+                    "Worker did not validate the formulation",
                 ));
             }
             let result: Value = serde_json::from_slice(&output).map_err(storage)?;
+            if review.is_some() {
+                return Ok(result);
+            }
             if result["seeded"] != false {
                 return Err(ServiceError::new(
                     "seeded_worker",
@@ -144,6 +172,45 @@ impl Service {
             return Err(stale());
         }
         let manifest = self.record(&digest)?;
+        if cmd.op == "formulation.review" {
+            let name = cmd.args["file"].as_str().ok_or_else(invalid)?;
+            let extension = match name
+                .rsplit_once('.')
+                .map(|(_, ext)| ext.to_ascii_lowercase())
+                .as_deref()
+            {
+                Some("lp") => "lp",
+                Some("mps") => "mps",
+                _ => {
+                    return Err(ServiceError::new(
+                        "unsupported_format",
+                        "Select an LP or MPS snapshot",
+                    ));
+                }
+            };
+            let key = manifest[name]
+                .as_str()
+                .ok_or_else(|| ServiceError::new("missing_source", "File not in this revision"))?;
+            let source = self.verified_bytes(key)?;
+            let mut result = self.compute_dossier(&source, extension, Some(&cmd.args))?;
+            if result["digest"] != key {
+                return Err(ServiceError::new(
+                    "invalid_artifact",
+                    "Worker inspected a different snapshot",
+                ));
+            }
+            if let Some(message) = result["error"].as_str() {
+                return Err(ServiceError::new("validation_unknown", message));
+            }
+            if !result["report"].is_object() {
+                return Err(invalid());
+            }
+            result["revision"] = json!(rev);
+            result["file"] = json!(name);
+            result["artifact"] = json!(self.save_record(&result)?);
+            result["ok"] = json!(true);
+            return Ok(result);
+        }
         let key = manifest["load.lp"].as_str().ok_or_else(invalid)?;
         let source = self.verified_bytes(key)?;
         if source != include_bytes!("../../../../docs/studio/case/load.lp") {
@@ -163,7 +230,7 @@ impl Service {
         let dossier = match existing {
             Some(sha) => self.record(&sha)?,
             None if cmd.op == "dispatch.inspect" => {
-                let value = self.compute_dossier(&source)?;
+                let value = self.compute_dossier(&source, "lp", None)?;
                 let sha = self.save_record(&value)?;
                 self.conn.execute(
                     "INSERT INTO investigations(revision,dossier,active_digest) VALUES(?1,?2,?3)",
