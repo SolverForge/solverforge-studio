@@ -226,6 +226,43 @@ impl Gateway {
         }
     }
 
+    /// The session routes this profile-wide setting to its owning gateway.
+    pub fn change_approvals(
+        &mut self,
+        sid: &str,
+        expected: &str,
+        mode: &str,
+    ) -> Result<(), AgentError> {
+        if !matches!(mode, "manual" | "smart" | "off") || sid.is_empty() {
+            return Err(AgentError::Protocol(
+                "Invalid approval mode or session.".into(),
+            ));
+        }
+        let current = self.call("session.info", json!({"session_id":sid}))?;
+        if current["approval_mode"] != expected {
+            return Err(AgentError::Protocol(
+                "Approval mode changed elsewhere. Reopen the selector.".into(),
+            ));
+        }
+        if expected == mode {
+            return Ok(());
+        }
+        let reply = self.call(
+            "config.set",
+            json!({"session_id":sid,"key":"approvals.mode","value":mode}),
+        )?;
+        let saved = self.call("session.info", json!({"session_id":sid}))?;
+        if reply["key"] != "approvals.mode"
+            || reply["value"] != mode
+            || saved["approval_mode"] != mode
+        {
+            return Err(AgentError::Protocol(
+                "Hermes did not confirm the approval mode.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Fetch configured models. `picker_usage` requests usage alone, never a catalog.
     pub fn model_catalog(&mut self, sid: &str) -> Result<Value, AgentError> {
         self.call("model.options", json!({"session_id":sid}))

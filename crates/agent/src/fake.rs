@@ -29,6 +29,7 @@ struct Due {
 struct ScriptInner {
     refuse_interrupts: bool,
     busy_input_mode: &'static str,
+    approval_mode: Option<String>,
     /// Every `prompt.submit` starts a turn spread over this duration.
     auto_turn: Option<Duration>,
     generation: i64,
@@ -181,7 +182,7 @@ fn snapshot_from(inner: &ScriptInner) -> Value {
         ]),
         "title": if inner.session.is_some() {"Branched conversation"}else{"Scripted session"},
         "model": inner.model.as_deref().unwrap_or("fake-model"),
-        "approval_mode": "once",
+        "approval_mode": inner.approval_mode.as_deref().unwrap_or("manual"),
         "skills": ["humanizer"],
     })
 }
@@ -298,6 +299,11 @@ fn handle(
                     } else {
                         json!({"jsonrpc":"2.0","id":id,"error":{"code":4009,"message":"stale history","data":{"reason":"revision_conflict"}}})
                     }
+                }
+                "config.set" if params["key"] == "approvals.mode" => {
+                    record(&mut inner, &method, &params);
+                    inner.approval_mode = params["value"].as_str().map(str::to_owned);
+                    json!({"jsonrpc":"2.0","id":id,"result":{"key":"approvals.mode","value":params["value"]}})
                 }
                 "config.set" => json!({"jsonrpc":"2.0","id":id,"error":{"code":4009,
                     "message":"use_session_mutation_model","data":{"reason":"use_session_mutation_model"}}}),

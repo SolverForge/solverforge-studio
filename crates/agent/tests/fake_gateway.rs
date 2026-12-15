@@ -295,6 +295,28 @@ fn an_attached_submission_reaches_the_owner_with_mimes() {
 }
 
 #[test]
+fn profile_approval_mode_rejects_stale_and_invalid_choices_before_writing() {
+    let script = Arc::new(Script::new());
+    let (mut client, sid) = setup(script.clone());
+    client.change_approvals(&sid, "manual", "smart").unwrap();
+    assert!(client.change_approvals(&sid, "manual", "off").is_err());
+    assert!(client.change_approvals(&sid, "smart", "once").is_err());
+    assert_eq!(client.resume(&sid).unwrap()["approval_mode"], "smart");
+    client.change_approvals(&sid, "smart", "off").unwrap();
+    let writes: Vec<_> = script
+        .calls()
+        .into_iter()
+        .filter(|(method, _)| method == "config.set")
+        .map(|(_, params)| params)
+        .collect();
+    assert_eq!(
+        writes,
+        ["smart", "off"]
+            .map(|mode| serde_json::json!({"key":"approvals.mode","value":mode,"session_id":sid}))
+    );
+}
+
+#[test]
 fn a_model_pick_switches_and_confirms_expensive_models_once() {
     let script = Arc::new(Script::new());
     let (mut gateway, sid) = setup(script.clone());
