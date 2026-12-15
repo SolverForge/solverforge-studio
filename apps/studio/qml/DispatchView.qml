@@ -12,6 +12,10 @@ ScrollView {
     readonly property var data: state.dossier
     readonly property var preview: state.proposal
     readonly property var applied: state.child
+    readonly property var transfer: preview?.diff ?? applied
+    property bool reviewing: false
+    readonly property bool comparing: reviewing && !!transfer?.changes
+    onTransferChanged: if (!transfer) reviewing = false
     readonly property var plan: applied ? applied.plan : data?.parent
     property string selection: "Van 3 capacity"
     property bool locked: true
@@ -26,6 +30,11 @@ ScrollView {
         act("preview_move", {parent: state.active, entity: id, destination: "van-2", pins: locked ? ["C-100"] : []})
     }
     function finish(op: string) { act(op, {preview: preview.preview, digest: preview.digest}) }
+    function verdict(field: string): string {
+        if (!data) return ""
+        const before = data.parent.report[field]
+        return transfer ? before + " → " + transfer.plan.report[field] : before
+    }
     component Caption: Text { color: Theme.muted; font.pixelSize: 13; textFormat: Text.PlainText }
     component Heading: Text { color: Theme.text; font.pixelSize: 19; font.weight: Font.DemiBold }
     component Rule: Rectangle { Layout.fillWidth: true; height: 1; color: Theme.separator }
@@ -57,10 +66,16 @@ ScrollView {
                     StudioButton { visible: !view.applied; text: "101 > 100"; onClicked: view.selection = "Van 3 capacity" }
                     Caption { text: view.applied ? view.plan.minutes + qsTr(" additional minutes") : "99 + 1 + 1   ·   C-100, C-101" }
                     Item { Layout.fillWidth: true }
+                    StudioButton {
+                        visible: !!view.transfer?.changes
+                        text: view.comparing ? qsTr("Show load") : qsTr("Changed rows")
+                        onClicked: view.reviewing = !view.reviewing
+                    }
                     StudioButton { text: view.state.regression ? qsTr("Regression saved") : qsTr("Save regression"); enabled: view.ready && !view.state.regression && !view.preview; onClicked: view.act("dispatch.capture", {}) }
                 }
                 Rule {}
                 CapacityVolume {
+                    visible: !view.comparing
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(380, view.height * 0.4)
                     unit: qsTr("crates")
@@ -75,6 +90,68 @@ ScrollView {
                         }))
                     }
                     onPicked: (bin,entity) => view.selection = entity || (bin === "van-2" ? "Van 2 capacity" : "Van 3 capacity")
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: view.comparing
+                    spacing: 4
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Heading { text: view.preview ? qsTr("Transfer preview") : qsTr("Changes from parent") }
+                        Item { Layout.fillWidth: true }
+                        Caption { text: qsTr("Delay in minutes") }
+                        Heading {
+                            text: view.transfer ? view.data.parent.minutes + " → " + view.transfer.plan.minutes : ""
+                            font.family: view.app.monoFamily
+                        }
+                    }
+                    RowLayout {
+                        StudioButton { text: view.transfer?.entity ?? ""; onClicked: view.selection = text }
+                        Repeater {
+                            model: view.transfer?.changes?.columns ?? []
+                            delegate: Caption {
+                                required property var modelData
+                                Layout.leftMargin: 16
+                                font.family: view.app.monoFamily
+                                color: Theme.text
+                                text: modelData.symbol + "   " + modelData.before + " → " + modelData.after
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                        Caption { text: qsTr("Pinned: %1").arg(Object.keys(view.transfer?.plan.candidate.pins ?? {}).join(", ") || qsTr("none")) }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 10
+                        Caption { Layout.preferredWidth: 170; text: qsTr("Capacity row") }
+                        Caption { Layout.fillWidth: true; text: qsTr("Original formulation") }
+                        Caption { Layout.preferredWidth: 144; text: qsTr("Assigned crates") }
+                        Caption { Layout.preferredWidth: 106; text: qsTr("Source") }
+                    }
+                    Repeater {
+                        model: view.transfer?.changes?.rows ?? []
+                        delegate: AbstractButton {
+                            id: change
+                            required property var modelData
+                            Layout.fillWidth: true
+                            implicitHeight: 40
+                            hoverEnabled: true
+                            Accessible.name: qsTr("%1, %2 to %3 assigned crates, load.lp line %4").arg(modelData.id).arg(modelData.before).arg(modelData.after).arg(modelData.line)
+                            onClicked: view.selection = modelData.id
+                            Keys.onReturnPressed: click()
+                            background: Rectangle {
+                                color: change.hovered || view.selection === change.modelData.id ? Theme.hover : Theme.surface
+                                border.color: change.visualFocus ? Theme.blue : "transparent"
+                                Rectangle { width: 3; height: parent.height; visible: view.selection === change.modelData.id; color: Theme.blue }
+                            }
+                            contentItem: RowLayout {
+                                Caption { Layout.preferredWidth: 170; leftPadding: 10; text: change.modelData.id; color: Theme.text }
+                                Caption { Layout.fillWidth: true; font.family: view.app.monoFamily; text: view.data?.source.split("\n")[change.modelData.line - 1].trim() ?? ""; color: Theme.text }
+                                Caption { Layout.preferredWidth: 144; font.family: view.app.monoFamily; text: change.modelData.before + " → " + change.modelData.after; color: Theme.mint }
+                                Caption { Layout.preferredWidth: 106; text: "load.lp:" + change.modelData.line; color: Theme.blue }
+                            }
+                        }
+                    }
                 }
                 Repeater {
                     model: view.data ? ["van-2", "van-3"] : []
@@ -165,6 +242,11 @@ ScrollView {
                                 implicitHeight: 23
                                 color: view.mapping?.spans.some(span => span.line_start === index + 1) ? "#213C47" : Theme.canvas
                                 Caption { x: 8; anchors.verticalCenter: parent.verticalCenter; font.family: view.app.monoFamily; text: (line.index + 1).toString().padStart(2) + "   " + line.modelData; color: line.entry ? Theme.text : Theme.muted }
+                                activeFocusOnTab: !!entry
+                                Accessible.role: entry ? Accessible.Button : Accessible.StaticText
+                                Accessible.name: modelData
+                                border.color: activeFocus ? Theme.blue : "transparent"
+                                Keys.onReturnPressed: if (entry) view.selection = entry.business_id
                                 TapHandler { enabled: !!line.entry; onTapped: view.selection = line.entry.business_id }
                             }
                         }
@@ -179,9 +261,10 @@ ScrollView {
                         Caption { text: view.mapping?.evaluator_rule ?? ""; Layout.fillWidth: true; wrapMode: Text.Wrap }
                         Rule {}
                         Caption { text: qsTr("Plan   %1").arg(view.state.active?.slice(0, 16) ?? ""); font.family: view.app.monoFamily }
-                        Caption { text: qsTr("Original formulation   ·   %1").arg(view.plan?.report.original_feasibility ?? "") }
-                        Caption { text: qsTr("Business rules   ·   %1").arg(view.plan?.report.domain_feasibility ?? "") }
-                        Caption { text: qsTr("Implementation agreement   ·   %1").arg(view.plan?.report.implementation_agreement ?? "") }
+                        Caption { visible: !!view.preview; text: qsTr("Preview   %1").arg(view.preview?.diff.plan.digest.slice(0, 16) ?? ""); font.family: view.app.monoFamily }
+                        Caption { text: qsTr("Original formulation   ·   %1").arg(view.verdict("original_feasibility")) }
+                        Caption { text: qsTr("Business rules   ·   %1").arg(view.verdict("domain_feasibility")) }
+                        Caption { text: qsTr("Implementation agreement   ·   %1").arg(view.verdict("implementation_agreement")) }
                         Caption { visible: !!view.applied; text: qsTr("Parent   %1").arg(view.applied?.parent.slice(0, 16) ?? ""); font.family: view.app.monoFamily }
                     }
                 }
