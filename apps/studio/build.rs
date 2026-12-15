@@ -16,6 +16,7 @@ fn main() {
                 "qml/RunningBorder.qml",
                 "qml/RecordHistory.qml",
                 "qml/TrendsPane.qml",
+                "qml/ExperimentPane.qml",
                 "qml/DispatchView.qml",
                 "qml/WorkbenchView.qml",
                 "qml/PlanInspector.qml",

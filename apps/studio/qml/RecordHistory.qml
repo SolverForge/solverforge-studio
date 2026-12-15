@@ -15,6 +15,12 @@ ColumnLayout {
     property string error: ""
     property string pending: ""
     signal request(string operation, string args)
+    signal inspect(string modelId, string runId)
+    property bool detail: false
+    function openTrial(id: string) {
+        detail = true
+        trial.begin(id)
+    }
     spacing: Theme.space(3)
 
     function load(start: int) {
@@ -31,7 +37,7 @@ ColumnLayout {
         more = !!reply.more
         history.positionViewAtBeginning()
     }
-    onArtifactsChanged: if (visible && app) { filter.clear(); load(0) }
+    onArtifactsChanged: if (visible && app) { detail = false; filter.clear(); load(0) }
     onVisibleChanged: if (visible && app) { filter.clear(); load(0) }
     Connections {
         target: view.app
@@ -39,8 +45,18 @@ ColumnLayout {
             if (tag === view.pending) view.receive(text)
         }
     }
-    Heading { text: view.artifacts ? qsTr("Artifacts") : qsTr("Experiments") }
+    ExperimentPane {
+        id: trial
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        visible: view.detail && !view.artifacts
+        app: view.app
+        onClosed: { view.detail = false; view.load(0) }
+        onInspect: (modelId, runId) => view.inspect(modelId,runId)
+    }
+    Heading { visible: !trial.visible; text: view.artifacts ? qsTr("Artifacts") : qsTr("Experiments") }
     RowLayout {
+        visible: !trial.visible
         TextField {
             id: filter
             Layout.fillWidth: true
@@ -48,6 +64,7 @@ ColumnLayout {
             Accessible.name: placeholderText
             onTextChanged: if (view.artifacts && view.visible) view.load(0)
         }
+        StudioButton { visible: !view.artifacts; text: qsTr("New experiment"); onClicked: view.openTrial("") }
         StudioButton {
             kind: "secondary"
             text: qsTr("Refresh")
@@ -55,12 +72,13 @@ ColumnLayout {
         }
     }
     Caption {
-        visible: history.count === 0
+        visible: !trial.visible && history.count === 0
         text: view.error || (view.pending ? qsTr("Loading…") : filter.text ? qsTr("No matches")
               : view.artifacts ? qsTr("No saved artifacts yet.") : qsTr("No experiments yet."))
     }
     ListView {
         id: history
+        visible: !trial.visible
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true
@@ -88,8 +106,9 @@ ColumnLayout {
             }
             Caption {
                 text: view.artifacts ? qsTr("%1 bytes").arg(row.modelData.size)
-                      : qsTr("%1 of %2 runs completed").arg(row.modelData.completed).arg(row.modelData.runs)
+                      : qsTr("%1 of %2 runs finished").arg(row.modelData.finished).arg(row.modelData.runs)
             }
+            StudioButton { visible: !view.artifacts; text: qsTr("Open"); onClicked: view.openTrial(row.modelData.id) }
         }
     }
     RowLayout {

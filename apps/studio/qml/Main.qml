@@ -1044,6 +1044,14 @@ ApplicationWindow {
                             app: controller
                             visible: ["artifacts", "experiments"].includes(root.section)
                             artifacts: root.section === "artifacts"
+                            onInspect: (modelId, runId) => {
+                                root.navigate("runs")
+                                const target = workbench.item as WorkbenchView
+                                if (target) {
+                                    target.openModel(modelId)
+                                    target.openRun(runId)
+                                }
+                            }
                             onRequest: (operation, args) => {
                                 pending = "history:" + (++generation)
                                 controller.workbench(pending, operation, args)
