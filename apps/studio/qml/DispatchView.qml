@@ -103,7 +103,7 @@ ScrollView {
                         Item { Layout.fillWidth: true }
                         Caption { text: qsTr("Delay in minutes") }
                         Heading {
-                            text: view.transfer ? view.data.parent.minutes + " → " + view.transfer.plan.minutes : ""
+                            text: view.data?.parent && view.transfer?.plan ? view.data.parent.minutes + " → " + view.transfer.plan.minutes : ""
                             font.family: view.app.monoFamily
                         }
                     }
