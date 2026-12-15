@@ -191,7 +191,10 @@ ApplicationWindow {
             property bool loaded: false
             property var recovery: []
             onBusyChanged: {
-                if (!busy && owner) root.refreshLoad(root.workspaces.find(w => w.projectId === owner))
+                if (busy || !owner) return
+                root.refreshLoad(root.workspaces.find(w => w.projectId === owner))
+                const catalog = workbench.item as WorkbenchView
+                if (catalog && root.focused.projectId === owner) catalog.refreshCatalog()
             }
             onDeliveryFailed: record => recovery = recovery.concat(JSON.parse(record))
             onQueueChanged: {
@@ -236,6 +239,7 @@ ApplicationWindow {
         AppController {
             id: space
             property bool automatic: false
+            property string modelBrief: ""
             property string lastPage: ""
             property var analysis: null
             property var mathView: null
@@ -263,6 +267,14 @@ ApplicationWindow {
                 root.restore = null
                 root.focusProject(space)
                 root.refreshProjects()
+                if (space.modelBrief) {
+                    root.navigate("models")
+                    root.resumeChat(space.projectId, space.projectPath, "", true, true)
+                    composer.text = space.modelBrief
+                    composer.cursorPosition = composer.length
+                    space.modelBrief = ""
+                    root.chatMode = "hud"
+                }
                 root.syncConnections()
             }
         }
@@ -374,6 +386,7 @@ ApplicationWindow {
     Popup {
         id: naming
         property var project: null
+        property bool creatingModel: false
         property url base: ""
         property string error: ""
         parent: Overlay.overlay
@@ -383,8 +396,10 @@ ApplicationWindow {
         modal: true
         focus: true
         background: Rectangle { color: Theme.surface; radius: Theme.radius; border.color: Theme.separator }
-        function begin(p: var) {
+        function begin(p: var, model = false) {
             project = p
+            creatingModel = model
+            brief.clear()
             base = ""
             error = ""
             nameField.text = p?.name ?? ""
@@ -393,10 +408,11 @@ ApplicationWindow {
         onOpened: { nameField.forceActiveFocus(); nameField.selectAll() }
         function accept() {
             const name = nameField.text.trim()
-            if (!name) return
+            if (!name || (creatingModel && !brief.text.trim())) return
             if (project) controller.workbench("rename", "project.rename", JSON.stringify({id:project.id, name:name}))
             else {
                 const space = workspaceFactory.createObject(root) as AppController
+                if (creatingModel) space.modelBrief = qsTr("Build a SolverForge model in this project for the following problem:\n\n%1\n\nCheck Studio’s compatible CLI and runtime first. Generate the model with the SolverForge CLI, check it, register it in Studio and solve a small example. Explain the result and any assumptions.").arg(brief.text.trim())
                 error = space.createFolder(name, base)
                 if (error) { space.destroy(); return }
             }
@@ -404,6 +420,7 @@ ApplicationWindow {
         }
         contentItem: ColumnLayout {
             spacing: 10
+            Heading { visible: naming.creatingModel; text: qsTr("New model with Hermes") }
             RowLayout {
                 TextField {
                     id: nameField
@@ -413,14 +430,32 @@ ApplicationWindow {
                     placeholderText: qsTr("Project name")
                     Accessible.name: placeholderText
                     background: null
-                    onAccepted: naming.accept()
+                    onAccepted: if (naming.creatingModel) brief.forceActiveFocus(); else naming.accept()
                 }
                 StudioButton {
-                    text: naming.project ? qsTr("Rename") : qsTr("Create")
-                    enabled: nameField.text.trim() !== ""
+                    text: naming.creatingModel ? qsTr("Create and review") : naming.project ? qsTr("Rename") : qsTr("Create")
+                    enabled: nameField.text.trim() !== "" && (!naming.creatingModel || !!brief.text.trim())
                     kind: "primary"
                     onClicked: naming.accept()
                 }
+            }
+            ScrollView {
+                visible: naming.creatingModel
+                Layout.fillWidth: true
+                Layout.preferredHeight: 128
+                clip: true
+                TextArea {
+                    id: brief
+                    Accessible.name: qsTr("Planning problem")
+                    placeholderText: qsTr("What needs assigning? Describe the rules and what a good plan looks like.")
+                    wrapMode: TextEdit.Wrap
+                }
+            }
+            Caption {
+                visible: naming.creatingModel
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Studio creates a new project and opens a draft. Review it before sending it to Hermes.")
             }
             RowLayout {
                 visible: !naming.project
@@ -452,6 +487,7 @@ ApplicationWindow {
         case "beside": root.openBeside("", ""); break
         case "section": if (action.section === "sessions") root.showSessions(); else if (action.section === "projects") root.findProjects(); else root.navigate(action.section); break
         case "new": naming.begin(null); break
+        case "newModel": naming.begin(null, true); break
         case "rename": naming.begin(action.project); break
         case "reveal": {
             const path = action.project.data_dir.replace(/\\/g, "/")
@@ -716,6 +752,7 @@ ApplicationWindow {
             return entries.concat([
                 command("open", qsTr("Open folder…"), "folder", root.keyLabel("project.open")),
                 command("new", qsTr("New project"), "folder"),
+                command("newModel", qsTr("New model with Hermes"), "shapes"),
                 command("newChat", qsTr("Start chat"), "messages-square"),
                 command("dispatch", qsTr("Try the van loading example"), "box"),
                 command("beside", qsTr("Open models beside the chat"), "panel-left-open"),
@@ -1182,6 +1219,7 @@ ApplicationWindow {
                             sourceComponent: WorkbenchView {
                                 app: controller
                                 place: root.section
+                                onCreateModel: naming.begin(null, true)
                                 onNetworkSettings: root.openSettings("network")
                             }
                         }

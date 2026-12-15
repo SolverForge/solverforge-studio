@@ -165,8 +165,10 @@ The [crew assignment](crates/service/tests/fixtures/custom/crew-tasks) and
 show the project layout. Edit a rule in the source, then register the folder
 again to rebuild. Your source stays in that folder.
 
-If you prefer to work in chat, connect the tools below and describe the job.
-For example:
+To start from a description, connect the tools below, then choose **Models →
+New model**. Name the project and describe the decisions and rules. **Create
+and review** opens an editable draft in the new project's chat. Send it when
+you’re ready. For example:
 
 > I have twelve stewards and ten gates. Give each gate one steward and keep
 > two people free. Check which SolverForge CLI the host accepts, generate the

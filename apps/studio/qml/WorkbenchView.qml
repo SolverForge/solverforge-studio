@@ -53,6 +53,7 @@ Item {
                                               d => [d.name, (d.tags ?? []).join(" "), d.origin ?? ""])
     readonly property var shownRuns: found(runs, runQuery, r => [r.label || r.kind, r.status, r.score ?? ""])
     signal networkSettings()
+    signal createModel()
 
     /// `items` that match every term of `query`, best first; all of them,
     /// in order, when it is empty (the desktop search's rules).
@@ -121,6 +122,14 @@ Item {
         openDataset(id)
     }
     function reloadModel() { call("model", "workbench.model", {model: modelId}) }
+    function refreshCatalog() {
+        call("models", "workbench.models", listing ? {list: place} : {})
+        if (everyRun) call("allRuns", "workbench.runs", {})
+        if (modelId) {
+            reloadModel()
+            call("runs", "workbench.runs", {model: modelId})
+        }
+    }
     // A destination always opens its index, including a second click from a detail.
     function arrive() {
         if (inspector.visible) inspector.close()
@@ -139,8 +148,7 @@ Item {
         recordSearch.text = ""
         modelSearch.text = ""
         allRunSearch.text = ""
-        call("models", "workbench.models", listing ? {list: place} : {})
-        if (everyRun) call("allRuns", "workbench.runs", {})
+        refreshCatalog()
     }
     PlanInspector {
         id: inspector
@@ -472,6 +480,11 @@ Item {
             }
             StudioButton {
                 visible: view.modelId === "" && view.place === "models"
+                text: qsTr("New model…")
+                onClicked: view.createModel()
+            }
+            StudioButton {
+                visible: view.modelId === "" && view.place === "models"
                 kind: "quiet"
                 text: qsTr("Register a project…")
                 onClicked: { registerPopup.path = ""; registerPopup.modelId = ""; registerPopup.open() }
@@ -483,6 +496,7 @@ Item {
                 onClicked: importPopup.open()
             }
             Meta {
+                Layout.maximumWidth: Math.max(0, view.width - 550)
                 text: view.status ? qsTr("Engine %1  ·  %2 solving  ·  %3 queued  ·  %4")
                                     .arg(view.status.engine.version).arg(view.status.solving)
                                     .arg(view.status.queued).arg(view.count(view.status.parallel_solves, qsTr("slot"), qsTr("slots"))) : ""
