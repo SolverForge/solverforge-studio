@@ -39,11 +39,10 @@ impl Service {
         Ok(Value::Array(rows.collect::<rusqlite::Result<Vec<_>>>()?))
     }
 
-    pub(crate) fn evaluate_projection(
+    fn projection_model(
         &self,
         target: &Value,
-        table: &Value,
-    ) -> Result<Value, ServiceError> {
+    ) -> Result<(datasets::Dataset, custom::Variable), ServiceError> {
         let dataset = self.dataset_record(target["dataset"].as_str().ok_or_else(mismatch)?)?;
         let model = &dataset.model;
         let (source, version): (String, String) = self
@@ -68,14 +67,75 @@ impl Service {
         }
         let sources = custom::engine_sources().ok_or_else(engine_missing)?;
         let project = custom::inspect(root, &custom::host_solverforge(&sources)?)?;
-        let [var] = project.variables.as_slice() else {
+        let [var] = <[custom::Variable; 1]>::try_from(project.variables).map_err(|_| mismatch())?;
+        if var.list || var.target.is_none() {
             return Err(mismatch());
-        };
-        let range = var
-            .target
-            .as_ref()
-            .filter(|_| !var.list)
-            .ok_or_else(mismatch)?;
+        }
+        Ok((dataset, var))
+    }
+
+    pub(crate) fn run_projection(
+        &self,
+        target: &Value,
+        selected: &Value,
+    ) -> Result<Value, ServiceError> {
+        let (dataset, var) = self.projection_model(target)?;
+        let mut run = run_record(self, selected["id"].as_str().ok_or_else(mismatch)?)?;
+        let engine = run["config"]
+            .as_object_mut()
+            .and_then(|c| c.remove("engine"));
+        let digest = run["plan_digest"].as_str().ok_or_else(mismatch)?;
+        if run["dataset"] != dataset.id
+            || run["model"] != dataset.model
+            || run["kind"] != "solve"
+            || engine != Some(json!(engine_for(&self.conn, &dataset.model)?))
+            || !matches!(run["status"].as_str(), Some("completed" | "incomplete"))
+            || selected["plan_digest"] != digest
+            || !run["score"].is_string()
+        {
+            return Err(ServiceError::new(
+                "stale_preview",
+                "Select a finished solve for this dataset and plan digest",
+            ));
+        }
+        let decisions = Self::scalar_decisions(&self.artifact_json(digest)?, &var)?;
+        Ok(
+            json!({"id":run["id"],"plan_digest":digest,"score":run["score"],"feasible":run["feasible"],"config":run["config"],"decisions":decisions}),
+        )
+    }
+
+    fn scalar_decisions(plan: &Value, var: &custom::Variable) -> Result<Value, ServiceError> {
+        let range = var.target.as_ref().ok_or_else(mismatch)?;
+        let entities = positions(plan, &var.entity)?;
+        let values = positions(plan, range)?;
+        let mut decisions = Vec::with_capacity(entities.len());
+        for (id, row) in entities {
+            let slot = plan[&var.entity.plural][row][&var.field]
+                .as_u64()
+                .and_then(|v| usize::try_from(v).ok())
+                .ok_or_else(mismatch)?;
+            let value = plan[&range.plural]
+                .get(slot)
+                .and_then(|v| v[range.id_field.as_deref()?].as_str())
+                .ok_or_else(mismatch)?;
+            if values.get(value) != Some(&slot) {
+                return Err(mismatch());
+            }
+            decisions.push(json!({"id":id,"value":value}));
+        }
+        Ok(Value::Array(decisions))
+    }
+
+    pub(crate) fn evaluate_projection(
+        &self,
+        target: &Value,
+        table: &Value,
+        original: Option<&Value>,
+    ) -> Result<Value, ServiceError> {
+        let (dataset, var) = self.projection_model(target)?;
+        let model = &dataset.model;
+        let version = &target["version"];
+        let range = var.target.as_ref().ok_or_else(mismatch)?;
         let mut plan = self.dataset_plan(dataset.plan_digest.as_deref())?;
         let mut entities = positions(&plan, &var.entity)?;
         let values = positions(&plan, range)?;
@@ -109,6 +169,14 @@ impl Service {
             *field = json!(b["slot"]);
         }
         plan["score"] = Value::Null;
+        if let Some(run) = original
+            && Self::scalar_decisions(&plan, &var)? != run["decisions"]
+        {
+            return Err(ServiceError::new(
+                "unmapped",
+                "SolverForge decisions changed during round trip",
+            ));
+        }
         let exe = engine_for(&self.conn, model)?;
         let engine_digest = hex_digest(&std::fs::read(&exe).map_err(|_| engine_missing())?);
         let answer = engine_answer(

@@ -173,6 +173,8 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
         "workbench.dataset_create",
         json!({"model":"crew-tasks","name":"Projection","plan":plan}),
     );
+    let solved = wb.solve(&data["dataset"]);
+    assert_eq!(solved["feasible"], true, "{solved}");
     let opened = wb.call(
         "project.open",
         json!({"path":root,"files":{
@@ -199,6 +201,28 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
     let mut target = original["candidate_targets"][0].to_owned();
     assert_eq!(target["dataset"], data["dataset"]["id"], "{original}");
     target["mapping_digest"] = json!(original["mapping_digest"]);
+    let mut from_run = json!({"file":"crew.lp","mode":"check","candidate":target,"candidate_run":{"id":solved["id"],"plan_digest":solved["plan_digest"]}});
+    let checked = review("from-run", json!(from_run));
+    assert_eq!(
+        checked["report"]["status"], "feasible",
+        "{checked} {solved}"
+    );
+    assert_eq!(checked["report"]["values"], original["report"]["values"]);
+    assert_eq!(
+        checked["candidate_run"]["decisions"],
+        json!([{"id":"pipe","value":"ben"},{"id":"wire","value":"ada"}])
+    );
+    assert_eq!(checked["candidate_run"]["score"], solved["score"]);
+    assert!(checked["candidate_run"]["config"].get("engine").is_none());
+    assert_eq!(checked["report"]["objective"], 7.);
+    assert_eq!(checked["candidate"]["evaluation"]["score"], solved["score"]);
+    from_run["candidate_run"]["plan_digest"] = json!("changed");
+    assert_eq!(
+        review("stale-run", json!(from_run))["code"],
+        "stale_preview"
+    );
+    from_run["values"] = json!([1, 0, 0, 1]);
+    assert_eq!(review("edited-run", from_run)["code"], "invalid_argument");
     let check =
         |values: Value| json!({"file":"crew.lp","mode":"check","values":values,"candidate":target});
     let good = review("good", check(json!(original["report"]["values"])));

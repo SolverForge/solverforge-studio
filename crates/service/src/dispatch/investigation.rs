@@ -267,7 +267,60 @@ impl Service {
             let mut previous = None;
             let compare = cmd.op == "formulation.compare";
             let mut request;
-            let args = if let Some(decisions) = cmd.args.get("decisions") {
+            let mut projected = None;
+            let args = if let Some(selected) = cmd.args.get("candidate_run") {
+                if cmd.op != "formulation.review"
+                    || cmd.args["mode"] != "check"
+                    || [
+                        "values",
+                        "claimed",
+                        "decisions",
+                        "pins",
+                        "limits",
+                        "without",
+                    ]
+                    .iter()
+                    .any(|k| cmd.args.get(*k).is_some())
+                {
+                    return Err(ServiceError::new(
+                        "invalid_argument",
+                        "Check the recorded SolverForge plan without edits or completion",
+                    ));
+                }
+                let target = &cmd.args["candidate"];
+                let digest = manifest[format!("{name}.mapping.json")]
+                    .as_str()
+                    .ok_or_else(stale)?;
+                if target["mapping_digest"] != digest {
+                    return Err(stale());
+                }
+                let run = self.run_projection(target, selected)?;
+                let inspected =
+                    self.compute_dossier(&source, extension, Some(&json!({"mode":"inspect"})))?;
+                if inspected["digest"] != key {
+                    return Err(stale());
+                }
+                let pins = mapping::project(&self.verified_bytes(digest)?, &source, &inspected)
+                    .and_then(|table| mapping::encode(&table, &run["decisions"]))
+                    .map_err(|e| ServiceError::new("unmapped", e))?;
+                let n = inspected["report"]["columns"]
+                    .as_array()
+                    .ok_or_else(invalid)?
+                    .len();
+                let values = (0..n)
+                    .map(|i| {
+                        pins[i.to_string()].as_u64().ok_or_else(|| {
+                            ServiceError::new(
+                                "unmapped",
+                                "Every column needs a SolverForge decision; no values are inferred",
+                            )
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                projected = Some(run);
+                request = json!({"mode":"check","values":values});
+                &request
+            } else if let Some(decisions) = cmd.args.get("decisions") {
                 if cmd.op != "formulation.review"
                     || cmd.args["mode"] != "completion"
                     || ["pins", "values", "claimed"]
@@ -395,7 +448,11 @@ impl Service {
                 {
                     return Err(stale());
                 }
-                result["candidate"] = self.evaluate_projection(target, &result["mapping"])?;
+                result["candidate"] =
+                    self.evaluate_projection(target, &result["mapping"], projected.as_ref())?;
+                if let Some(run) = projected {
+                    result["candidate_run"] = run;
+                }
             }
             let replay_review = !compare
                 && previous.as_ref().is_some_and(|(_, old)| {
