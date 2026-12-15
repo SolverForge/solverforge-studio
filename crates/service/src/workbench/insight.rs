@@ -18,6 +18,147 @@ const VIEW_TIMEOUT: Duration = Duration::from_secs(120);
 
 type Holders = std::collections::BTreeMap<String, (String, Option<String>)>;
 
+/// Locate intervals intersecting a reported concurrency peak. Local timestamps
+/// in the roster wire format sort chronologically; ends are exclusive.
+fn peak_shifts(plan: &Value) -> std::collections::BTreeSet<&str> {
+    let mut ids = std::collections::BTreeSet::new();
+    for rule in plan["scheduleRules"]["concurrency"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let Some(limit) = rule["max"].as_u64() else {
+            continue;
+        };
+        let mut spans = Vec::new();
+        for shift in plan["shifts"].as_array().into_iter().flatten() {
+            let matches = |key: &str| {
+                let filter = rule[key].as_array().filter(|v| !v.is_empty())?;
+                let has = |tag: &Value| {
+                    shift["tags"]
+                        .as_array()
+                        .is_some_and(|tags| tags.contains(tag))
+                };
+                Some(if rule["matchAll"] == true {
+                    filter.iter().all(has)
+                } else {
+                    filter.iter().any(has)
+                })
+            };
+            if shift["employee"].is_null()
+                || matches("withTags") == Some(false)
+                || matches("withoutTags") == Some(true)
+            {
+                continue;
+            }
+            if let (Some(start), Some(end), Some(id)) = (
+                shift["start"].as_str(),
+                shift["end"].as_str(),
+                shift["id"].as_str(),
+            ) {
+                spans.push((start, end, id));
+            }
+        }
+        spans.sort_unstable();
+        let mut ends: Vec<_> = spans.iter().map(|s| s.1).collect();
+        ends.sort_unstable();
+        let mut peaks = Vec::new();
+        for (i, &(start, _, _)) in spans.iter().enumerate() {
+            if rule["from"].as_str().is_some_and(|t| start < t)
+                || rule["to"].as_str().is_some_and(|t| start >= t)
+            {
+                continue;
+            }
+            let ended = ends.partition_point(|&end| end <= start);
+            if (i + 1).saturating_sub(ended) as u64 > limit {
+                peaks.push(start);
+            }
+        }
+        for (start, end, id) in spans {
+            if peaks
+                .get(peaks.partition_point(|&t| t < start))
+                .is_some_and(|&t| t < end)
+            {
+                ids.insert(id);
+            }
+        }
+    }
+    ids
+}
+
+/// The pinned roster reports employee rules as badges, but puts schedule-wide
+/// matches on individual shifts. Keep those distinct from employee violations.
+fn roster_rows(view: &mut Value, plan: &Value) {
+    let concurrent = std::cell::OnceCell::new();
+    let Some(lanes) = view["model"]["lanes"].as_array_mut() else {
+        return;
+    };
+    for lane in lanes {
+        let mut groups = std::collections::BTreeMap::new();
+        for item in lane["items"].as_array_mut().into_iter().flatten() {
+            let level = match item["tone"].as_str() {
+                Some("red") => "hard",
+                Some("rose") => "medium",
+                _ => continue,
+            };
+            // Only the pinned host's final note describes the match. Tags and
+            // other metadata are user data. Preserve the full note for inspection.
+            let Some((note, rules)) = item["meta"]
+                .as_str()
+                .and_then(|s| s.rsplit_once(" · breaks: "))
+            else {
+                continue;
+            };
+            if rules.is_empty() {
+                continue;
+            }
+            // A day-bucket justification also includes shifts outside the peak.
+            // Keep the host note available without accusing an unrelated row.
+            const CONCURRENT: &str = "Concurrent shifts over limit";
+            let rules = if rules.split("; ").any(|rule| rule == CONCURRENT)
+                && !concurrent
+                    .get_or_init(|| peak_shifts(plan))
+                    .contains(&item["id"].as_str().unwrap_or_default())
+            {
+                let remaining = rules
+                    .split("; ")
+                    .filter(|s| *s != CONCURRENT)
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                if remaining.is_empty() {
+                    item["meta"] = json!(format!("{note} · Schedule rule: {CONCURRENT}"));
+                    item["tone"] = json!("context");
+                    continue;
+                }
+                item["meta"] = json!(format!(
+                    "{note} · Schedule rule: {CONCURRENT} · breaks: {remaining}"
+                ));
+                remaining
+            } else {
+                rules.to_owned()
+            };
+            // The tone is the strongest level for the whole set, not each rule.
+            groups
+                .entry((level, rules))
+                .or_insert_with(Vec::new)
+                .push(item["id"].to_owned());
+            item["tone"] = json!("conflict");
+            item["level"] = json!(level);
+        }
+        if !groups.is_empty() {
+            lane["broken"] = Value::Array(groups.into_iter().map(|((level, constraint), shifts)| {
+                json!({"constraint":constraint,"level":level,"shifts":shifts})
+            }).collect());
+        }
+    }
+    if let Some((counts, _)) = view["subtitle"]
+        .as_str()
+        .and_then(|s| s.split_once(" · red: "))
+    {
+        view["subtitle"] = json!(format!("{counts} · Select a shift to inspect its rules"));
+    }
+}
+
 struct Source {
     dataset: Dataset,
     plan: Value,
@@ -156,7 +297,13 @@ impl Service {
             }
             request["fill"] = fill;
         }
-        let answer = engine_answer(&exe, &request, VIEW_TIMEOUT)?;
+        let mut answer = engine_answer(&exe, &request, VIEW_TIMEOUT)?;
+        if command == "view"
+            && model == "employee-scheduling"
+            && answer["view"]["kind"] == "timeline"
+        {
+            roster_rows(&mut answer["view"], &request["plan"]);
+        }
         Ok((dataset, what, revision, answer))
     }
 
