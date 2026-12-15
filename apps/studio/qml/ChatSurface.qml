@@ -12,6 +12,7 @@ Rectangle {
     property bool running: false
     property bool reduced: false
     property bool compact: false
+    property real centerX: parent.width / 2
     signal changeMode(string next)
     default property alias body: layout.data
     property real panelLeft: -1
@@ -24,8 +25,9 @@ Rectangle {
     clip: true
     width: floating ? Math.min(parent.width - 24, requestedWidth) : parent.width
     height: floating ? Math.min(parent.height - 24, requestedHeight > 0 ? Math.max(compact ? 184 : 340, requestedHeight) : compact ? 184 : 410) : parent.height
-    x: floating ? Math.min(parent.width - width - gap, panelLeft < 0 ? Math.round((parent.width - width) / 2) : panelLeft) : 0
-    y: floating ? Math.min(parent.height - height - gap, panelTop < 0 ? Math.round((parent.height - height) / 2) : panelTop) : 0
+    readonly property real bottomLimit: parent.height - height - gap
+    x: floating ? Math.min(parent.width - width - gap, panelLeft < 0 ? Math.max(gap, Math.round(centerX - width / 2)) : panelLeft) : 0
+    y: floating ? (panelTop < 0 ? bottomLimit : Math.min(bottomLimit, panelTop)) : 0
     color: floating ? "#fa171c23" : Theme.canvas
     border.color: floating ? Qt.rgba(Theme.mint.r, Theme.mint.g, Theme.mint.b, 0.36) : "transparent"
     radius: floating ? Theme.radius : 0
@@ -72,7 +74,7 @@ Rectangle {
                         if (!pressed) return
                         const pt = mapToItem(hud.parent, mouse.x, mouse.y)
                         hud.panelLeft = Math.max(hud.gap, Math.min(pt.x - grip.x, hud.parent.width - hud.width - hud.gap))
-                        hud.panelTop = Math.max(hud.gap, Math.min(pt.y - grip.y, hud.parent.height - hud.height - hud.gap))
+                        hud.panelTop = Math.max(hud.gap, Math.min(pt.y - grip.y, hud.bottomLimit))
                     }
                 }
             }

@@ -1196,6 +1196,7 @@ ApplicationWindow {
                 ChatSurface {
                     id: chatSurface
                     mode: root.chatMode
+                    centerX: root.width / 2 - stage.x
                     title: root.chatTitle
                     running: root.activeChat.busy
                     reduced: controller.reduceMotion
