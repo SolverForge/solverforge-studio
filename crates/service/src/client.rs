@@ -31,7 +31,10 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
         let entry = entry?;
         let file = entry.path();
         if !matches!(
-            file.extension().and_then(|e| e.to_str()),
+            file.extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
             Some("lp" | "mps")
         ) {
             continue;
@@ -51,7 +54,7 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
         );
     }
     let socket = ensure_service(data)?;
-    let receipt = call(
+    let mut receipt = call(
         &socket,
         &serde_json::json!({"v":1,"actor":"ui","op":"project.open","id":RequestId::generate(),"args":{"path":folder,"files":files}}),
     )?;
@@ -72,6 +75,7 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
     {
         return Err(io::Error::other("Snapshot journal mismatch"));
     }
+    receipt["formulations"] = serde_json::json!(files.keys().collect::<Vec<_>>());
     Ok(receipt)
 }
 

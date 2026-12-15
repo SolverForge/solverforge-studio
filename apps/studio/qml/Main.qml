@@ -60,7 +60,7 @@ ApplicationWindow {
     }
     function focusProject(space: var) {
         focused = space
-        navigate(space.lastPage || (space.dispatchCase ? "dispatch" : "models"))
+        navigate(space.lastPage || (space.dispatchCase ? "dispatch" : space.projectFiles ? "formulation" : "models"))
     }
     function selectProject(project: var) {
         const existing = workspaces.find(w => w.projectId === project.id)
@@ -216,7 +216,8 @@ ApplicationWindow {
             property bool automatic: false
             property string lastPage: ""
             property var analysis: null
-            Component.onDestruction: if (analysis) analysis.destroy()
+            property var mathView: null
+            Component.onDestruction: { if (analysis) analysis.destroy(); if (mathView) mathView.destroy() }
             Component.onCompleted: space.initialize()
             onProjectLoaded: success => {
                 if (!success) {
@@ -232,9 +233,11 @@ ApplicationWindow {
                     return
                 }
                 if (space.dispatchCase) space.analysis = analysisFactory.createObject(contentArea, {app: space})
+                if (space.projectFiles) space.mathView = mathFactory.createObject(contentArea, {app: space})
                 root.workspaces = root.workspaces.concat([space])
                 root.listError = ""
                 if (root.restore?.id === space.projectId && ["models", "datasets", "profiles", "runs", "experiments", "artifacts"].includes(root.restore.page)) space.lastPage = root.restore.page
+                if (root.restore?.id === space.projectId && root.restore.page === "formulation" && space.projectFiles) space.lastPage = "formulation"
                 root.restore = null
                 root.focusProject(space)
                 root.refreshProjects()
@@ -689,6 +692,7 @@ ApplicationWindow {
                            place("projects", qsTr("Projects"), "folder")]
             if (root.focused.dispatchCase)
                 entries.push(place("dispatch", qsTr("Load analysis"), "box"))
+            if (root.focused.projectFiles) entries.push(place("formulation", qsTr("Formulation"), "sliders-horizontal"))
             entries = entries.concat([place("models", qsTr("Models"), "shapes"),
                                           place("datasets", qsTr("Datasets"), "database"),
                                           place("profiles", qsTr("Profiles"), "sliders-horizontal"),
@@ -870,6 +874,15 @@ ApplicationWindow {
                             text: qsTr("Load analysis")
                             onClicked: root.navigate("dispatch")
                         }
+                        NavItem {
+                            Layout.fillWidth: true
+                            collapsed: rail.collapsed
+                            iconName: "sliders-horizontal"
+                            visible: root.focused.projectFiles > 0
+                            selected: root.chatMode !== "full" && root.section === "formulation"
+                            text: qsTr("Formulation")
+                            onClicked: root.navigate("formulation")
+                        }
                         Repeater {
                             model: [
                                 { key: "models", label: qsTr("Models"), icon: "shapes" },
@@ -981,7 +994,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 56
                         color: "transparent"
-                        visible: root.hasProject && ["dispatch", "settings"].includes(root.section)
+                        visible: root.hasProject && ["dispatch", "formulation", "settings"].includes(root.section)
 
                         RowLayout {
                             anchors.fill: parent
@@ -1130,6 +1143,13 @@ ApplicationWindow {
                                 requests: root.agentRequests
                                 onDecide: (request, approve) => controller.workbench("decide", "grant.decide",
                                                                                       JSON.stringify({request: request, approve: approve}))
+                            }
+                        }
+                        Component {
+                            id: mathFactory
+                            FormulationView {
+                                anchors.fill: parent
+                                visible: root.section === "formulation" && app === root.focused
                             }
                         }
                         Component {

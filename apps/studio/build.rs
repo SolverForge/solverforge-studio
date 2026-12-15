@@ -18,6 +18,7 @@ fn main() {
                 "qml/TrendsPane.qml",
                 "qml/ExperimentPane.qml",
                 "qml/DispatchView.qml",
+                "qml/FormulationView.qml",
                 "qml/WorkbenchView.qml",
                 "qml/PlanInspector.qml",
                 "qml/PlanDrawing.qml",

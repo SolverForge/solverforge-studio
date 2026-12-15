@@ -20,6 +20,8 @@ pub mod qobject {
         #[qproperty(i32, active_jobs, cxx_name = "activeJobs")]
         #[qproperty(i32, queued_jobs, cxx_name = "queuedJobs")]
         #[qproperty(QString, investigation)]
+        #[qproperty(QString, formulations)]
+        #[qproperty(QString, review)]
         #[qproperty(bool, inspecting)]
         #[qproperty(bool, dispatch_case, cxx_name = "dispatchCase")]
         #[qproperty(QString, project_path, cxx_name = "projectPath")]
@@ -181,6 +183,8 @@ pub struct AppControllerRust {
     active_jobs: i32,
     queued_jobs: i32,
     investigation: QString,
+    formulations: QString,
+    review: QString,
     inspecting: bool,
     dispatch_case: bool,
     project_path: QString,
@@ -509,13 +513,19 @@ impl qobject::AppController {
     pub fn investigate(mut self: Pin<&mut Self>, operation: &QString, args: &QString) {
         use serde_json::{Value, json};
         use studio_service::client;
-        if self.inspecting || !self.dispatch_case {
+        let op = operation.to_string();
+        let review = op == "formulation.review";
+        if self.inspecting || (!review && !self.dispatch_case) {
             return;
         }
-        let op = operation.to_string();
         if !matches!(
             op.as_str(),
-            "dispatch.inspect" | "preview_move" | "apply" | "discard" | "dispatch.capture"
+            "formulation.review"
+                | "dispatch.inspect"
+                | "preview_move"
+                | "apply"
+                | "discard"
+                | "dispatch.capture"
         ) {
             return;
         }
@@ -540,7 +550,7 @@ impl qobject::AppController {
                     )
                 };
                 let reply = request(&op, &args)?;
-                if reply["ok"] != true || op == "dispatch.inspect" {
+                if review || reply["ok"] != true || op == "dispatch.inspect" {
                     return Ok(reply);
                 }
                 let mut now = request("dispatch.current", &json!({}))?;
@@ -554,8 +564,12 @@ impl qobject::AppController {
                 .to_string();
             let _ = thread.queue(move |mut app| {
                 if generation == app.generation {
-                    app.as_mut()
-                        .set_investigation(QString::from(response.as_str()));
+                    if review {
+                        app.as_mut().set_review(QString::from(response.as_str()));
+                    } else {
+                        app.as_mut()
+                            .set_investigation(QString::from(response.as_str()));
+                    }
                     app.set_inspecting(false);
                 }
             });
@@ -649,6 +663,10 @@ impl qobject::AppController {
                     Ok(reply) if reply["ok"] == true => {
                         app.as_mut().set_dispatch_case(false);
                         app.as_mut().set_investigation(QString::default());
+                        app.as_mut().set_review(QString::default());
+                        app.as_mut().set_formulations(QString::from(
+                            reply["formulations"].to_string().as_str(),
+                        ));
                         app.as_mut().set_project_name(QString::from(
                             reply["project"]["name"].as_str().unwrap_or_default(),
                         ));
