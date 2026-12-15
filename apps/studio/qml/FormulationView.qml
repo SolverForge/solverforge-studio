@@ -17,13 +17,23 @@ ColumnLayout {
     readonly property var columns: report?.columns ?? []
     readonly property var saved: record?.regressions ?? []
     readonly property bool captured: saved.some(r => r.artifact === record?.artifact)
-    readonly property bool ready: !!report && report.supported && !app.inspecting
+    readonly property bool hasIntegers: columns.some(c => c.integer)
+    readonly property bool ready: !!report && report.supported && !app.inspecting && (!timeCap.text || timeCap.acceptableInput)
+    readonly property bool originalReady: ready && (!workCap.text || workCap.acceptableInput)
     spacing: Theme.space(3)
 
+    function limits(relaxed: bool): var {
+        const options = {presolve: !disablePresolve.checked}
+        if (timeCap.text) options.milliseconds = Number(timeCap.text)
+        const field = relaxed && hasIntegers ? relaxationCap : workCap
+        if (field.text) options[hasIntegers && !relaxed ? "nodes" : "iterations"] = Number(field.text)
+        return options
+    }
     function run(mode: string) {
         if (!source.currentText || app.inspecting) return
         failure = ""
         const args = {file: source.currentText, mode: mode}
+        if (mode !== "check" && mode !== "inspect") args.limits = limits(mode === "relaxation")
         if (mode === "check") {
             args.values = columns.map((col,i) => Number(pins[i]))
             if (claim.text.trim()) args.claimed = Number(claim.text)
@@ -84,10 +94,40 @@ ColumnLayout {
             enabled: !view.app.inspecting
             Accessible.name: qsTr("Snapshot file")
             model: JSON.parse(view.app.formulations || "[]")
-            onActivated: { view.record = null; view.pins = {}; view.choices = []; tab.currentIndex = 0; claim.clear(); view.run("inspect") }
+            onActivated: { view.record = null; view.pins = {}; view.choices = []; tab.currentIndex = 0; claim.clear(); timeCap.clear(); workCap.clear(); relaxationCap.clear(); disablePresolve.checked = false; view.run("inspect") }
         }
-        StudioButton { text: qsTr("Solve original"); enabled: view.ready; onClicked: view.run("original") }
-        StudioButton { text: qsTr("Relax integers"); enabled: view.ready && view.columns.some(c => c.integer); onClicked: view.run("relaxation") }
+        StudioButton { text: qsTr("Solve original"); enabled: view.originalReady; onClicked: view.run("original") }
+        StudioButton { text: qsTr("Relax integers"); enabled: view.ready && view.hasIntegers && (!relaxationCap.text || relaxationCap.acceptableInput); onClicked: view.run("relaxation") }
+    }
+    RowLayout {
+        visible: !!view.report
+        enabled: !view.app.inspecting
+        Caption { text: qsTr("Time (ms)") }
+        TextField {
+            id: timeCap
+            Layout.preferredWidth: 85
+            placeholderText: qsTr("0–1000 ms")
+            Accessible.name: qsTr("Time limit in milliseconds, default 1000")
+            validator: RegularExpressionValidator { regularExpression: /(?:[0-9]{1,3}|1000)/ }
+        }
+        Caption { text: view.hasIntegers ? qsTr("Nodes") : qsTr("Iterations") }
+        TextField {
+            id: workCap
+            Layout.preferredWidth: 100
+            placeholderText: qsTr("Unlimited")
+            Accessible.name: view.hasIntegers ? qsTr("Max nodes") : qsTr("Max iterations")
+            validator: RegularExpressionValidator { regularExpression: /[0-9]{1,9}/ }
+        }
+        Caption { visible: view.hasIntegers; text: qsTr("Relaxation iterations") }
+        TextField {
+            id: relaxationCap
+            visible: view.hasIntegers
+            Layout.preferredWidth: 100
+            placeholderText: qsTr("Unlimited")
+            Accessible.name: qsTr("Relaxation iterations")
+            validator: RegularExpressionValidator { regularExpression: /[0-9]{1,9}/ }
+        }
+        CheckBox { id: disablePresolve; text: qsTr("Disable presolve") }
     }
     RowLayout {
         visible: !!view.failure
@@ -106,7 +146,8 @@ ColumnLayout {
             if (!r) return ""
             if (r.mode === "inspect") return r.supported ? qsTr("Source model") : qsTr("Cannot certify quadratic curvature")
             const status = r.status === "objective_mismatch" ? qsTr("Feasible assignment, incorrect objective") : r.status.replace(/_/g, " ")
-            return qsTr("%1  ·  %2").arg(r.mode).arg(status) + (r.objective !== undefined ? qsTr("   ·   objective %1").arg(r.objective) : "") + (r.bound != null ? qsTr("   ·   bound %1").arg(r.bound) : "")
+            const incumbent = r.native_status != null ? (r.values ? qsTr("   ·   incumbent %1").arg(String(r.objective)) : qsTr("   ·   no incumbent")) : (r.objective !== undefined ? qsTr("   ·   objective %1").arg(String(r.objective)) : "")
+            return qsTr("%1  ·  %2").arg(r.mode).arg(status) + incumbent + (r.bound != null ? qsTr("   ·   bound %1").arg(String(r.bound)) : "")
         }
     }
     Caption {
@@ -127,7 +168,7 @@ ColumnLayout {
         visible: !!view.report?.conflict || view.report?.absolute_gap != null
         wrapMode: Text.Wrap
         color: view.report?.conflict ? Theme.coral : Theme.muted
-        text: view.report?.conflict ? view.conflictText() : qsTr("Absolute gap: %1").arg(view.report?.absolute_gap ?? "—") + (view.report?.relative_gap != null ? qsTr("   ·   Relative gap: %1%").arg(100 * view.report.relative_gap) : "")
+        text: view.report?.conflict ? view.conflictText() : qsTr("Absolute gap: %1").arg(String(view.report?.absolute_gap ?? "—")) + (view.report?.relative_gap != null ? qsTr("   ·   Relative gap: %1%").arg(100 * view.report.relative_gap) : "")
     }
     RowLayout {
         visible: !!view.report
@@ -215,9 +256,9 @@ ColumnLayout {
             kind: "quiet"
             text: {
                 const v = modelData
-                if (v.row !== undefined) return qsTr("%1: activity %2 outside %3 by %4").arg(view.report.rows[v.row].name ?? ("r[" + v.row + "]")).arg(v.activity).arg(view.bounds(view.report.rows[v.row])).arg(v.residual)
-                if (v.column !== undefined) return v.fractional !== undefined ? qsTr("%1 must be an integer, got %2").arg(view.variable(v.column)).arg(v.fractional) : qsTr("%1 outside bounds by %2").arg(view.variable(v.column)).arg(v.bound_residual)
-                return qsTr("Objective mismatch: claimed %1, calculated %2").arg(v.reported).arg(v.reconstructed)
+                if (v.row !== undefined) return qsTr("%1: activity %2 outside %3 by %4").arg(view.report.rows[v.row].name ?? ("r[" + v.row + "]")).arg(String(v.activity)).arg(view.bounds(view.report.rows[v.row])).arg(String(v.residual))
+                if (v.column !== undefined) return v.fractional !== undefined ? qsTr("%1 must be an integer, got %2").arg(view.variable(v.column)).arg(String(v.fractional)) : qsTr("%1 outside bounds by %2").arg(view.variable(v.column)).arg(String(v.bound_residual))
+                return qsTr("Objective mismatch: claimed %1, calculated %2").arg(String(v.reported)).arg(String(v.reconstructed))
             }
             onClicked: {
                 tab.currentIndex = modelData.row !== undefined ? 1 : 0
@@ -235,14 +276,14 @@ ColumnLayout {
         }
         Item { Layout.fillWidth: true }
         StudioButton { text: qsTr("Clear pins"); kind: "quiet"; enabled: (view.choices.length > 0 || Object.keys(view.pins).length > 0) && !view.app.inspecting; onClicked: { view.pins = {}; view.choices = []; claim.clear() } }
-        StudioButton { visible: tab.currentIndex !== -1; text: view.invalidPins ? qsTr("Check fixed values") : qsTr("Complete with %1 fixed").arg(Object.keys(view.pins).length); enabled: view.ready && !view.invalidPins && Object.keys(view.pins).length > 0; onClicked: view.run("completion") }
+        StudioButton { visible: tab.currentIndex !== -1; text: view.invalidPins ? qsTr("Check fixed values") : qsTr("Complete with %1 fixed").arg(Object.keys(view.pins).length); enabled: view.originalReady && !view.invalidPins && Object.keys(view.pins).length > 0; onClicked: view.run("completion") }
         StudioButton {
             visible: tab.currentIndex === -1
             text: qsTr("Complete decisions (%1)").arg(view.choices.length)
-            enabled: view.ready && view.choices.length > 0
+            enabled: view.originalReady && view.choices.length > 0
             onClicked: {
                 view.failure = ""
-                view.app.investigate("formulation.review", JSON.stringify({file: source.currentText, mode: "completion", decisions: view.choices}))
+                view.app.investigate("formulation.review", JSON.stringify({file: source.currentText, mode: "completion", decisions: view.choices, limits: view.limits(false)}))
             }
         }
     }
