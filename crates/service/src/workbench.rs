@@ -550,9 +550,9 @@ fn brief(service: &Service, id: &str) -> Result<Value, ServiceError> {
 fn run_points(service: &Service, run: &str) -> Result<Value, ServiceError> {
     let mut stmt = service
         .conn
-        .prepare("SELECT elapsed_ms, score FROM wb_run_points WHERE run=?1 ORDER BY elapsed_ms")?;
+        .prepare("SELECT elapsed_ms, score, plan_digest IS NOT NULL FROM wb_run_points WHERE run=?1 ORDER BY elapsed_ms")?;
     let rows = stmt.query_map(params![run], |r| {
-        Ok(json!({"elapsed_ms": r.get::<_, i64>(0)?, "score": r.get::<_, String>(1)?}))
+        Ok(json!({"elapsed_ms": r.get::<_, i64>(0)?, "score": r.get::<_, String>(1)?, "saved": r.get::<_, bool>(2)?}))
     })?;
     Ok(Value::Array(rows.collect::<Result<Vec<_>, _>>()?))
 }
@@ -1256,6 +1256,9 @@ fn drive_run(work: &mut RunWork, store: &RunStore, queue: &Queue) -> Result<(), 
     } else {
         None
     };
+    if let Some(score) = outcome["score"].as_str() {
+        add_point(store, run_id, &outcome, score, digest.as_deref());
+    }
     let _ = store.conn.execute(
         "UPDATE wb_runs SET status=?1, score=?2, feasible=?3, telemetry=?4, analysis=?5,
          kpis=?6, plan_digest=COALESCE(?7, plan_digest), finished_at=?8 WHERE id=?9",
@@ -1274,11 +1277,13 @@ fn drive_run(work: &mut RunWork, store: &RunStore, queue: &Queue) -> Result<(), 
     Ok(())
 }
 
-fn add_point(store: &RunStore, run_id: &str, event: &Value, score: &str) {
+fn add_point(store: &RunStore, run_id: &str, event: &Value, score: &str, digest: Option<&str>) {
     let elapsed = event["telemetry"]["elapsed_ms"].as_i64().unwrap_or(0);
     let _ = store.conn.execute(
-        "INSERT OR REPLACE INTO wb_run_points (run, elapsed_ms, score) VALUES (?1, ?2, ?3)",
-        params![run_id, elapsed, score],
+        "INSERT INTO wb_run_points (run, elapsed_ms, score, plan_digest) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(run, elapsed_ms) DO UPDATE SET score=excluded.score, plan_digest=excluded.plan_digest
+         WHERE excluded.plan_digest IS NOT NULL OR wb_run_points.plan_digest IS NULL",
+        params![run_id, elapsed, score, digest],
     );
 }
 
@@ -1292,9 +1297,6 @@ fn record_solve(run_id: &str, store: &RunStore, stdout: ChildStdout) -> Option<V
         match event["event"].as_str() {
             Some(kind @ ("progress" | "best")) => {
                 let score = event["best_score"].as_str();
-                if let Some(score) = score {
-                    add_point(store, run_id, &event, score);
-                }
                 let due = kind == "best"
                     && event["plan"].is_object()
                     && last_plan_write.is_none_or(|at| at.elapsed() >= PLAN_WRITE_INTERVAL);
@@ -1304,6 +1306,9 @@ fn record_solve(run_id: &str, store: &RunStore, stdout: ChildStdout) -> Option<V
                 } else {
                     None
                 };
+                if let Some(score) = score {
+                    add_point(store, run_id, &event, score, digest.as_deref());
+                }
                 let _ = store.conn.execute(
                     "UPDATE wb_runs SET score=COALESCE(?1, score), telemetry=?2,
                      plan_digest=COALESCE(?3, plan_digest) WHERE id=?4",
@@ -1311,9 +1316,6 @@ fn record_solve(run_id: &str, store: &RunStore, stdout: ChildStdout) -> Option<V
                 );
             }
             Some("done") => {
-                if let Some(score) = event["score"].as_str() {
-                    add_point(store, run_id, &event, score);
-                }
                 outcome = Some(event);
             }
             Some("error") => outcome = Some(event),

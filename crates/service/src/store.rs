@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 17;
+pub const SCHEMA_VERSION: u32 = 18;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -297,6 +297,8 @@ pub fn migrations() -> &'static [&'static str] {
          DROP INDEX active_grant;
          ALTER TABLE agent_requests RENAME TO legacy_agent_requests;
          ALTER TABLE agent_grants RENAME TO legacy_agent_grants;",
+        // Historical scores are not evidence that a plan was saved at that time.
+        "ALTER TABLE wb_run_points ADD COLUMN plan_digest TEXT REFERENCES artifacts(sha256);",
     ]
 }
 

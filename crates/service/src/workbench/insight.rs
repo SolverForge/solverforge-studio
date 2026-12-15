@@ -176,6 +176,16 @@ impl Service {
                 let mut record = run_record(self, id)?;
                 let dataset =
                     self.dataset_record(record["dataset"].as_str().unwrap_or_default())?;
+                if let Some(time) = args.get("snapshot_ms") {
+                    let digest: Option<String> = self.conn.query_row(
+                        "SELECT plan_digest FROM wb_run_points WHERE run=?1 AND elapsed_ms=?2 AND plan_digest IS NOT NULL",
+                        params![id, time.as_i64()], |r| r.get(0),
+                    ).optional()?;
+                    record["plan_digest"] = json!(digest.ok_or_else(|| ServiceError::new(
+                        "no_snapshot",
+                        "No saved plan at that time."
+                    ))?);
+                }
                 let digest = record["plan_digest"].as_str().ok_or_else(|| {
                     ServiceError::new("no_plan", format!("run {id} has no plan yet"))
                 })?;
@@ -212,6 +222,14 @@ impl Service {
         args: &Value,
         fill: Value,
     ) -> Result<(Dataset, String, String, Value), ServiceError> {
+        if args.get("snapshot_ms").is_some()
+            && (command != "view" || args["run"].as_str().is_none_or(str::is_empty))
+        {
+            return Err(ServiceError::new(
+                "no_snapshot",
+                "Only a run view can select a saved plan.",
+            ));
+        }
         let Source {
             dataset,
             mut plan,
