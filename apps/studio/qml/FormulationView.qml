@@ -20,6 +20,10 @@ ColumnLayout {
         if (!source.currentText || app.inspecting) return
         failure = ""
         const args = {file: source.currentText, mode: mode}
+        if (mode === "check") {
+            args.values = columns.map((col,i) => Number(pins[i]))
+            if (claim.text.trim()) args.claimed = Number(claim.text)
+        }
         if (mode === "completion") {
             if (invalidPins) return
             args.pins = {}
@@ -59,7 +63,7 @@ ColumnLayout {
             enabled: !view.app.inspecting
             Accessible.name: qsTr("Snapshot file")
             model: JSON.parse(view.app.formulations || "[]")
-            onActivated: { view.record = null; view.pins = {}; view.run("inspect") }
+            onActivated: { view.record = null; view.pins = {}; claim.clear(); view.run("inspect") }
         }
         StudioButton { text: qsTr("Solve original"); enabled: view.ready; onClicked: view.run("original") }
         StudioButton { text: qsTr("Relax integers"); enabled: view.ready && view.columns.some(c => c.integer); onClicked: view.run("relaxation") }
@@ -76,7 +80,13 @@ ColumnLayout {
     Heading {
         Layout.fillWidth: true
         visible: !!view.report
-        text: !view.report ? "" : !view.report.supported ? qsTr("Cannot certify quadratic curvature") : view.report.mode === "inspect" ? qsTr("Source model") : qsTr("%1  ·  %2").arg(view.report.mode).arg(view.report.status) + (view.report.objective !== undefined ? qsTr("   ·   objective %1").arg(view.report.objective) : "") + (view.report.bound != null ? qsTr("   ·   bound %1").arg(view.report.bound) : "")
+        text: {
+            const r = view.report
+            if (!r) return ""
+            if (r.mode === "inspect") return r.supported ? qsTr("Source model") : qsTr("Cannot certify quadratic curvature")
+            const status = r.status === "objective_mismatch" ? qsTr("Feasible assignment, incorrect objective") : r.status.replace(/_/g, " ")
+            return qsTr("%1  ·  %2").arg(r.mode).arg(status) + (r.objective !== undefined ? qsTr("   ·   objective %1").arg(r.objective) : "") + (r.bound != null ? qsTr("   ·   bound %1").arg(r.bound) : "")
+        }
     }
     Caption {
         Layout.fillWidth: true
@@ -92,14 +102,78 @@ ColumnLayout {
         text: view.report?.conflict ? view.conflictText() : qsTr("Absolute gap: %1").arg(view.report?.absolute_gap ?? "—") + (view.report?.relative_gap != null ? qsTr("   ·   Relative gap: %1%").arg(100 * view.report.relative_gap) : "")
     }
     RowLayout {
+        visible: !!view.report
+        StudioButton {
+            text: qsTr("Use result values")
+            enabled: !!view.report?.values && !view.app.inspecting
+            onClicked: {
+                const next = {}
+                view.report.values.forEach((v,i) => next[i] = String(v))
+                view.pins = next
+                tab.currentIndex = 0
+                claim.clear()
+            }
+        }
+        TextField {
+            id: claim
+            Layout.preferredWidth: 200
+            enabled: !view.app.inspecting
+            placeholderText: qsTr("Claimed objective (optional)")
+            Accessible.name: placeholderText
+            validator: DoubleValidator { locale: "C" }
+        }
+        StudioButton {
+            text: qsTr("Check assignment")
+            enabled: !view.app.inspecting && !view.invalidPins && view.columns.length > 0 && Object.keys(view.pins).length === view.columns.length && (!claim.text.trim() || (claim.acceptableInput && Number.isFinite(Number(claim.text))))
+            onClicked: view.run("check")
+        }
+        Caption {
+            Layout.fillWidth: true
+            text: qsTr("Enter every variable to check without solving.")
+        }
+    }
+    ListView {
+        id: problems
+        visible: count > 0
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.min(contentHeight, Theme.space(24))
+        clip: true
+        model: view.report?.check?.violations ?? []
+        ScrollBar.vertical: ScrollBar {}
+        delegate: StudioButton {
+            required property var modelData
+            kind: "quiet"
+            text: {
+                const v = modelData
+                if (v.row !== undefined) return qsTr("%1: activity %2 outside %3 by %4").arg(view.report.rows[v.row].name ?? ("r[" + v.row + "]")).arg(v.activity).arg(view.bounds(view.report.rows[v.row])).arg(v.residual)
+                if (v.column !== undefined) return v.fractional !== undefined ? qsTr("%1 must be an integer, got %2").arg(view.variable(v.column)).arg(v.fractional) : qsTr("%1 outside bounds by %2").arg(view.variable(v.column)).arg(v.bound_residual)
+                return qsTr("Objective mismatch: claimed %1, calculated %2").arg(v.reported).arg(v.reconstructed)
+            }
+            onClicked: {
+                tab.currentIndex = modelData.row !== undefined ? 1 : 0
+                items.currentIndex = modelData.row ?? modelData.column ?? 0
+                items.positionViewAtIndex(items.currentIndex, ListView.Beginning)
+            }
+        }
+    }
+    RowLayout {
         ComboBox { id: tab; model: [qsTr("Variables"), qsTr("Constraints"), qsTr("Quadratic terms")]; Accessible.name: qsTr("Show model details") }
         Item { Layout.fillWidth: true }
-        StudioButton { text: qsTr("Clear pins"); kind: "quiet"; enabled: Object.keys(view.pins).length > 0 && !view.app.inspecting; onClicked: view.pins = {} }
+        StudioButton { text: qsTr("Clear pins"); kind: "quiet"; enabled: Object.keys(view.pins).length > 0 && !view.app.inspecting; onClicked: { view.pins = {}; claim.clear() } }
         StudioButton { text: view.invalidPins ? qsTr("Check fixed values") : qsTr("Complete with %1 fixed").arg(Object.keys(view.pins).length); enabled: view.ready && !view.invalidPins && Object.keys(view.pins).length > 0; onClicked: view.run("completion") }
     }
     Rule {}
     ListView {
         id: items
+        currentIndex: -1
+        highlightMoveDuration: 0
+        highlightResizeDuration: 0
+        highlight: Rectangle {
+            color: Theme.raised
+            Rectangle { width: 3; height: parent.height; color: Theme.mint }
+        }
+        activeFocusOnTab: true
+        keyNavigationEnabled: true
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true
@@ -111,6 +185,7 @@ ColumnLayout {
             required property var modelData
             required property int index
             readonly property bool variableRow: tab.currentIndex === 0
+            TapHandler { onTapped: items.currentIndex = row.index }
             width: items.width - Theme.space(5)
             Caption { Layout.preferredWidth: 160; color: Theme.text; text: row.variableRow ? view.variable(row.index) : tab.currentIndex === 1 ? row.modelData.name ?? ("r[" + row.index + "]") : "Q[" + row.modelData[0] + ", " + row.modelData[1] + "]" }
             Caption { Layout.preferredWidth: 160; text: tab.currentIndex === 2 ? String(row.modelData[2]) : view.bounds(row.modelData) }
