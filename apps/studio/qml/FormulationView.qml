@@ -9,6 +9,8 @@ ColumnLayout {
     required property AppController app
     property var record: null
     property var pins: ({})
+    property var choices: []
+    readonly property var mapping: record?.mapping
     readonly property bool invalidPins: Object.values(pins).some(v => !Number.isFinite(Number(v)))
     property string failure: ""
     readonly property var report: record?.report
@@ -66,6 +68,7 @@ ColumnLayout {
                     view.record = result
                     if (result.replay) {
                         view.pins = {}
+                        view.choices = []
                         claim.clear()
                         tab.currentIndex = 0
                     }
@@ -81,7 +84,7 @@ ColumnLayout {
             enabled: !view.app.inspecting
             Accessible.name: qsTr("Snapshot file")
             model: JSON.parse(view.app.formulations || "[]")
-            onActivated: { view.record = null; view.pins = {}; claim.clear(); view.run("inspect") }
+            onActivated: { view.record = null; view.pins = {}; view.choices = []; tab.currentIndex = 0; claim.clear(); view.run("inspect") }
         }
         StudioButton { text: qsTr("Solve original"); enabled: view.ready; onClicked: view.run("original") }
         StudioButton { text: qsTr("Relax integers"); enabled: view.ready && view.columns.some(c => c.integer); onClicked: view.run("relaxation") }
@@ -110,7 +113,14 @@ ColumnLayout {
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         color: Theme.amber
-        text: (view.report?.mode === "relaxation" ? qsTr("Continuous bound only. Fractional: %1. ").arg(view.report.check?.fractional.map(i => view.variable(i)).join(", ") || "—") : view.report?.mode === "completion" ? qsTr("Restricted to %1. ").arg(Object.keys(view.report.pins).map(i => view.variable(Number(i)) + " = " + view.report.pins[i]).join(", ")) : "") + qsTr("Business rules unchecked. No mapping assumed.")
+        textFormat: Text.PlainText
+        text: {
+            const r = view.report
+            const scope = r?.mode === "relaxation" ? qsTr("Continuous bound only. Fractional: %1. ").arg(r.check?.fractional.map(i => view.variable(i)).join(", ") || "—") : r?.mode === "completion" ? qsTr("Restricted to %1. ").arg(Object.keys(r.pins).map(i => view.variable(Number(i)) + " = " + r.pins[i]).join(", ")) : ""
+            if (view.record?.mapping_error) return scope + qsTr("Mapping rejected: %1. Business rules unchecked.").arg(view.record.mapping_error)
+            if (!view.mapping) return scope + qsTr("Business rules unchecked. No mapping assumed.")
+            return scope + qsTr("Decisions: %1   ·   Unmapped: %2   ·   Auxiliaries: %3   ·   Units: %4   ·   Business rules unchecked.").arg(view.mapping.decisions.length).arg(view.mapping.unmapped.map(i => view.variable(i)).join(", ") || qsTr("none")).arg(view.mapping.auxiliaries.join(", ") || qsTr("none")).arg(view.mapping.units ?? qsTr("missing"))
+        }
     }
     Caption {
         Layout.fillWidth: true
@@ -128,6 +138,7 @@ ColumnLayout {
                 const next = {}
                 view.report.values.forEach((v,i) => next[i] = String(v))
                 view.pins = next
+                view.choices = []
                 tab.currentIndex = 0
                 claim.clear()
             }
@@ -176,7 +187,7 @@ ColumnLayout {
         Caption {
             Layout.fillWidth: true
             visible: !!view.record?.replay
-            text: view.record?.replay?.reproduced ? qsTr("Original and reduced checks reproduced") : qsTr("Results differ from saved evidence")
+            text: (view.record?.replay?.reproduced ? qsTr("Original and reduced checks reproduced") : qsTr("Results differ from saved evidence")) + (view.record?.replay?.mapping_changed ? qsTr(" · Mapping changed") : "")
         }
     }
     Caption {
@@ -216,14 +227,74 @@ ColumnLayout {
         }
     }
     RowLayout {
-        ComboBox { id: tab; model: [qsTr("Variables"), qsTr("Constraints"), qsTr("Quadratic terms")]; Accessible.name: qsTr("Show model details") }
+        ComboBox { id: tab; model: [qsTr("Variables"), qsTr("Constraints"), qsTr("Quadratic terms")]; displayText: currentIndex < 0 ? qsTr("Model details") : currentText; Accessible.name: qsTr("Show model details") }
+        StudioButton {
+            visible: !!view.mapping
+            text: qsTr("Decisions")
+            onClicked: tab.currentIndex = -1
+        }
         Item { Layout.fillWidth: true }
-        StudioButton { text: qsTr("Clear pins"); kind: "quiet"; enabled: Object.keys(view.pins).length > 0 && !view.app.inspecting; onClicked: { view.pins = {}; claim.clear() } }
-        StudioButton { text: view.invalidPins ? qsTr("Check fixed values") : qsTr("Complete with %1 fixed").arg(Object.keys(view.pins).length); enabled: view.ready && !view.invalidPins && Object.keys(view.pins).length > 0; onClicked: view.run("completion") }
+        StudioButton { text: qsTr("Clear pins"); kind: "quiet"; enabled: (view.choices.length > 0 || Object.keys(view.pins).length > 0) && !view.app.inspecting; onClicked: { view.pins = {}; view.choices = []; claim.clear() } }
+        StudioButton { visible: tab.currentIndex !== -1; text: view.invalidPins ? qsTr("Check fixed values") : qsTr("Complete with %1 fixed").arg(Object.keys(view.pins).length); enabled: view.ready && !view.invalidPins && Object.keys(view.pins).length > 0; onClicked: view.run("completion") }
+        StudioButton {
+            visible: tab.currentIndex === -1
+            text: qsTr("Complete decisions (%1)").arg(view.choices.length)
+            enabled: view.ready && view.choices.length > 0
+            onClicked: {
+                view.failure = ""
+                view.app.investigate("formulation.review", JSON.stringify({file: source.currentText, mode: "completion", decisions: view.choices}))
+            }
+        }
     }
     Rule {}
+    Caption {
+        visible: tab.currentIndex === -1
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+        text: qsTr("Declared assumptions: %1").arg(view.mapping?.assumptions.join("  ·  ") || qsTr("none supplied"))
+    }
+    ListView {
+        visible: tab.currentIndex === -1
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        clip: true
+        model: view.mapping?.decisions ?? []
+        ScrollBar.vertical: ScrollBar {}
+        delegate: RowLayout {
+            id: decision
+            required property var modelData
+            width: ListView.view.width - Theme.space(5)
+            Caption { Layout.preferredWidth: 120; textFormat: Text.PlainText; text: decision.modelData.id }
+            Caption {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                text: decision.modelData.entity + " · " + decision.modelData.variable + " · " + decision.modelData.rule + "\n" + decision.modelData.choices.map(c => c.column + " = " + c.value).join("   ·   ")
+            }
+            Caption { Layout.preferredWidth: 140; textFormat: Text.PlainText; text: decision.modelData.decoded ?? (decision.modelData.round_trip === false ? qsTr("Not one-hot") : "—") }
+            ComboBox {
+                Layout.preferredWidth: 160
+                Accessible.name: decision.modelData.id
+                enabled: !view.app.inspecting && !Object.keys(view.pins).length
+                model: [qsTr("Free")].concat(decision.modelData.choices.map(c => c.value))
+                currentIndex: decision.modelData.choices.findIndex(c => view.choices.some(d => d.id === decision.modelData.id && d.value === c.value)) + 1
+                onActivated: index => {
+                    const next = view.choices.filter(d => d.id !== decision.modelData.id)
+                    if (index > 0) next.push({id: decision.modelData.id, value: decision.modelData.choices[index-1].value})
+                    view.choices = next
+                }
+            }
+            StudioButton {
+                text: source.currentText + ":" + decision.modelData.line
+                kind: "quiet"
+                onClicked: { tab.currentIndex = 1; items.currentIndex = decision.modelData.row; items.positionViewAtIndex(items.currentIndex, ListView.Beginning) }
+            }
+        }
+    }
     ListView {
         id: items
+        visible: tab.currentIndex !== -1
         currentIndex: -1
         highlightMoveDuration: 0
         highlightResizeDuration: 0
@@ -256,7 +327,7 @@ ColumnLayout {
             Caption { visible: row.variableRow; Layout.preferredWidth: 120; color: Theme.mint; text: String(view.report?.values?.[row.index] ?? "—") }
             TextField {
                 visible: row.variableRow
-                enabled: !view.app.inspecting
+                enabled: !view.app.inspecting && !view.choices.length
                 Layout.preferredWidth: 120
                 Accessible.name: qsTr("Fix %1").arg(view.variable(row.index))
                 placeholderText: qsTr("Free")

@@ -684,8 +684,11 @@ impl qobject::AppController {
                         app.as_mut().set_project_revision(QString::from(
                             reply["revision"]["id"].as_str().unwrap_or_default(),
                         ));
-                        app.as_mut()
-                            .set_project_files(reply["files"].as_i64().unwrap_or_default() as i32);
+                        app.as_mut().set_project_files(
+                            reply["formulations"]
+                                .as_array()
+                                .map_or(0, |files| files.len() as i32),
+                        );
                         if reply["dispatch_case"] == true {
                             app.as_mut().set_dispatch_case(true);
                             app.as_mut().investigate(
