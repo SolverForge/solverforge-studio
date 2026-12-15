@@ -371,7 +371,7 @@ Rectangle {
         }
         Flickable {
             id: consolePane
-            SplitView.preferredHeight: outputTab.currentIndex === 0 ? 172 : 244
+            SplitView.preferredHeight: outputTab.currentIndex === 0 ? 172 : outputTab.currentIndex === 5 ? 280 : 244
             SplitView.minimumHeight: 94
             clip: true
             contentWidth: width
@@ -409,6 +409,12 @@ Rectangle {
             view.app.investigate("formulation.review", JSON.stringify(args))
         }
         onLocate: (row, column) => { matrix.highlight(row); matrix.column = column }
+        onInspectSource: (row, column, line) => {
+            inspector.visible = true
+            matrix.highlight(row)
+            matrix.column = column
+            view.readSource(line, 0)
+        }
     }
     RowLayout {
         visible: !!view.record?.feasibility_mismatch && (outputTab.currentIndex === 5 || outputTab.currentIndex === 2)

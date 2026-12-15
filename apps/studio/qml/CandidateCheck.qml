@@ -9,6 +9,16 @@ ColumnLayout {
     required property var record
     signal check(var target, var solve)
     signal locate(int row, int column)
+    signal inspectSource(int row, int column, int line)
+    readonly property var links: record?.candidate_links
+    readonly property var rules: evaluation?.analysis ?? []
+    readonly property var rule: rules[rulePicker.currentIndex]
+    readonly property var matches: rule?.matches ?? []
+    readonly property var selectedMatch: matches[matchPicker.currentIndex]
+    function location(id: string): var {
+        const map = links?.locations
+        return map && Object.prototype.hasOwnProperty.call(map, id) ? map[id] : null
+    }
     readonly property var datasets: record?.candidate_targets ?? []
     readonly property var selected: datasets[dataset.currentIndex]
     readonly property var runs: selected?.runs ?? []
@@ -72,12 +82,44 @@ ColumnLayout {
                 + (c.evaluation.feasible ? qsTr("SolverForge feasible") : qsTr("SolverForge infeasible")) + "   " + c.evaluation.score
         }
     }
-    Caption {
-        Layout.fillWidth: true
+    RowLayout {
         visible: !!pane.evaluation
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        text: (pane.evaluation?.analysis ?? []).map(c => c.name + "   " + c.score + "   (" + c.match_count + ")").join("         ")
+        ComboBox {
+            id: rulePicker
+            Layout.preferredWidth: 320
+            Accessible.name: qsTr("SolverForge constraint and score")
+            model: pane.rules.map(c => c.name + "   ·   " + c.score + "   (" + c.match_count + ")")
+            onModelChanged: currentIndex = Math.max(0, pane.rules.findIndex(c => c.matches.length > 0))
+        }
+        ComboBox {
+            id: matchPicker
+            Layout.preferredWidth: 260
+            Accessible.name: qsTr("Individual constraint match")
+            model: pane.matches.map((m, i) => qsTr("Match %1 of %2   ·   %3").arg(i + 1).arg(pane.rule?.match_count ?? 0).arg(m.score))
+            onModelChanged: currentIndex = 0
+            displayText: count ? currentText : qsTr("No recorded matches")
+            enabled: count > 0
+        }
+        Caption {
+            visible: pane.matches.length < (pane.rule?.match_count ?? 0)
+            text: qsTr("First %1 shown").arg(pane.matches.length)
+        }
+        ListView {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 36
+            orientation: ListView.Horizontal
+            clip: true
+            model: pane.selectedMatch?.entities ?? []
+            onModelChanged: positionViewAtBeginning()
+            delegate: StudioButton {
+                required property var modelData
+                readonly property var link: modelData.type === pane.links?.type && typeof modelData.id === "string" ? pane.location(modelData.id) : null
+                kind: link ? "secondary" : "quiet"
+                enabled: !!link
+                text: modelData.type + "   " + modelData.label + (link ? "   ·   " + link.symbol + "   ·   " + pane.record.file + ":" + link.line : "")
+                onClicked: pane.inspectSource(link.row, link.column, link.line)
+            }
+        }
     }
     ListView {
         visible: !!pane.result
@@ -91,8 +133,8 @@ ColumnLayout {
             kind: "quiet"
             text: modelData.id + "   ·   " + (pane.result?.variable ?? "") + " = " + modelData.value
             onClicked: {
-                const d = pane.record.mapping.decisions.find(item => item.id === modelData.id)
-                pane.locate(d.row, d.choices.find(c => c.value === modelData.value).index)
+                const d = pane.location(modelData.id)
+                if (d) pane.locate(d.row, d.column)
             }
         }
     }
