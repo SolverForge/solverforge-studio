@@ -51,8 +51,13 @@ ColumnLayout {
         more = !!reply.more
         history.positionViewAtBeginning()
     }
-    onArtifactsChanged: if (visible && app) { detail = false; filter.clear(); load(0) }
-    onVisibleChanged: if (visible && app) { detail = false; filter.clear(); load(0) }
+    function arrive() {
+        detail = false
+        filter.clear()
+        load(0)
+    }
+    onArtifactsChanged: if (visible && app) arrive()
+    onVisibleChanged: if (visible && app) arrive()
     Connections {
         target: view.app
         function onWorkbenchReply(tag: string, text: string) {
@@ -76,7 +81,7 @@ ColumnLayout {
             Layout.fillWidth: true
             placeholderText: view.artifacts ? qsTr("Filter by SHA-256") : qsTr("Filter by name, model or ID")
             Accessible.name: placeholderText
-            onTextChanged: if (view.artifacts && view.visible) view.load(0)
+            onTextEdited: if (view.artifacts && view.visible) view.load(0)
         }
         StudioButton { visible: !view.artifacts; text: qsTr("New experiment"); onClicked: view.openTrial("") }
         StudioButton {

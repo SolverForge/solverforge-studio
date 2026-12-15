@@ -31,6 +31,7 @@ ApplicationWindow {
     function navigate(place: string) {
         if (chatMode === "full") chatMode = "pill"
         const current = workbench.item as WorkbenchView
+        if (section === place && records.visible) records.arrive()
         section = place
         if (current && workbench.active) current.arrive()
         if (place === "dispatch") refreshLoad(focused)
