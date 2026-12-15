@@ -29,13 +29,16 @@ ColumnLayout {
         if (field.text) options[hasIntegers && !relaxed ? "nodes" : "iterations"] = Number(field.text)
         return options
     }
-    function run(mode: string) {
+    readonly property var countResult: record?.capacity_check
+    readonly property bool canSave: !!report?.reduced || countResult?.verdict === "fail"
+    function run(mode, recount = false) {
         if (!source.currentText || app.inspecting) return
         failure = ""
         const args = {file: source.currentText, mode: mode}
         if (mode !== "check" && mode !== "inspect") args.limits = limits(mode === "relaxation")
         if (mode === "check") {
             args.values = columns.map((col,i) => Number(pins[i]))
+            if (recount) args.reviewed_capacity = record.mapping_digest
             if (claim.text.trim()) args.claimed = Number(claim.text)
         }
         if (mode === "completion") {
@@ -160,7 +163,8 @@ ColumnLayout {
             const scope = r?.mode === "relaxation" ? qsTr("Continuous bound only. Fractional: %1. ").arg(r.check?.fractional.map(i => view.variable(i)).join(", ") || "—") : r?.mode === "completion" ? qsTr("Restricted to %1. ").arg(Object.keys(r.pins).map(i => view.variable(Number(i)) + " = " + r.pins[i]).join(", ")) : ""
             if (view.record?.mapping_error) return scope + qsTr("Mapping rejected: %1. Business rules unchecked.").arg(view.record.mapping_error)
             if (!view.mapping) return scope + qsTr("Business rules unchecked. No mapping assumed.")
-            return scope + qsTr("Decisions: %1   ·   Unmapped: %2   ·   Auxiliaries: %3   ·   Units: %4   ·   Business rules unchecked.").arg(view.mapping.decisions.length).arg(view.mapping.unmapped.map(i => view.variable(i)).join(", ") || qsTr("none")).arg(view.mapping.auxiliaries.join(", ") || qsTr("none")).arg(view.mapping.units ?? qsTr("missing"))
+            const verdict = r?.domain_verdict === "fail" ? qsTr("Business rule violated: capacity.") : qsTr("Overall business feasibility unknown.")
+            return scope + qsTr("Decisions: %1   ·   Unmapped: %2   ·   Auxiliaries: %3   ·   Units: %4   ·   ").arg(view.mapping.decisions.length).arg(view.mapping.unmapped.map(i => view.variable(i)).join(", ") || qsTr("none")).arg(view.mapping.auxiliaries.join(", ") || qsTr("none")).arg(view.mapping.units ?? qsTr("missing")) + verdict
         }
     }
     Caption {
@@ -193,6 +197,7 @@ ColumnLayout {
             validator: DoubleValidator { locale: "C" }
         }
         StudioButton {
+            id: checkAssignment
             text: qsTr("Check assignment")
             enabled: !view.app.inspecting && !view.invalidPins && view.columns.length > 0 && Object.keys(view.pins).length === view.columns.length && (!claim.text.trim() || (claim.acceptableInput && Number.isFinite(Number(claim.text))))
             onClicked: view.run("check")
@@ -203,9 +208,38 @@ ColumnLayout {
         }
     }
     RowLayout {
-        visible: !!view.report?.reduced || view.saved.length > 0
+        visible: !!view.countResult
         StudioButton {
-            visible: !!view.report?.reduced && !view.record?.replay
+            text: qsTr("Approve and check capacity")
+            enabled: checkAssignment.enabled && !!view.mapping?.capacity && (!view.countResult?.reason || !!view.record?.reviewed_capacity)
+            onClicked: view.run("check", true)
+        }
+        ScrollView {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(115, countText.implicitHeight + 8)
+            TextArea {
+                id: countText
+                readOnly: true
+                selectByMouse: true
+                textFormat: TextEdit.PlainText
+                wrapMode: TextEdit.Wrap
+                color: view.countResult?.verdict === "fail" ? Theme.coral : Theme.mint
+                text: {
+                    const c = view.mapping?.capacity
+                    const r = view.countResult
+                    if (!r) return ""
+                    if (r.reason) return qsTr("Capacity unknown: %1").arg(r.reason)
+                    const rules = qsTr("Starting loads (%1): ").arg(c.unit) + c.resources.map(v => v.id + " " + v.initial + "/" + v.capacity).join(", ") + qsTr("   ·   Demand: ") + c.demands.map(d => d.id + " × " + d.quantity).join(", ")
+                    if (!r.resources) return rules
+                    return rules + "\n" + (r.verdict === "fail" ? qsTr("Capacity exceeded: ") : qsTr("Capacity passes: ")) + r.resources.map(v => v.id + " " + v.load + "/" + v.capacity + " (" + (v.contributors.join(", ") || "—") + ")").join("   ·   ")
+                }
+            }
+        }
+    }
+    RowLayout {
+        visible: view.canSave || view.saved.length > 0
+        StudioButton {
+            visible: view.canSave && !view.record?.replay
             enabled: !view.app.inspecting && !view.captured
             text: view.captured ? qsTr("Regression saved") : qsTr("Save regression")
             onClicked: view.regression("capture", view.record.artifact)
@@ -216,7 +250,7 @@ ColumnLayout {
             Layout.preferredWidth: 290
             Accessible.name: qsTr("Saved regressions")
             enabled: !view.app.inspecting
-            model: view.saved.map(r => (r.severity === "infeasible" ? qsTr("Infeasible") : qsTr("Objective mismatch")) + "  ·  " + r.artifact.slice(0, 10))
+            model: view.saved.map(r => (r.severity === "capacity" ? qsTr("Capacity exceeded") : r.severity === "infeasible" ? qsTr("Infeasible") : qsTr("Objective mismatch")) + "  ·  " + r.artifact.slice(0, 10))
             onModelChanged: currentIndex = Math.max(0, view.saved.findIndex(r => r.artifact === (view.record?.replay?.artifact ?? view.record?.artifact)))
         }
         StudioButton {
@@ -228,7 +262,7 @@ ColumnLayout {
         Caption {
             Layout.fillWidth: true
             visible: !!view.record?.replay
-            text: (view.record?.replay?.reproduced ? qsTr("Original and reduced checks reproduced") : qsTr("Results differ from saved evidence")) + (view.record?.replay?.mapping_changed ? qsTr(" · Mapping changed") : "")
+            text: (view.record?.replay?.reproduced ? qsTr("Saved checks reproduced") : qsTr("Results differ from saved evidence")) + (view.record?.replay?.mapping_changed ? qsTr(" · Mapping changed") : "")
         }
     }
     Caption {
