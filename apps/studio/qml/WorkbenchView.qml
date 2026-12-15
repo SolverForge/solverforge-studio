@@ -301,7 +301,7 @@ Item {
         nameFilters: [qsTr("JSON (*.json)")]
         title: qsTr("Import a dataset")
         onAccepted: view.call("uploaded", "workbench.dataset_create",
-                              {model: view.modelId, path: decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, ""))})
+                              {model: view.modelId, path: view.app.localPath(selectedFile)})
     }
     RegisterPopup {
         id: registerPopup
@@ -324,7 +324,7 @@ Item {
         nameFilters: [qsTr("JSON (*.json)")]
         title: qsTr("Export solved plan")
         onAccepted: {
-            const path = decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, ""))
+            const path = view.app.localPath(selectedFile)
             view.call("exported", "workbench.export", {run: view.runId, path: path})
         }
     }

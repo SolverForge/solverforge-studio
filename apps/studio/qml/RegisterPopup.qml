@@ -80,7 +80,7 @@ Popup {
     FolderDialog {
         id: folder
         title: qsTr("A solverforge-cli project")
-        onAccepted: pathField.text = decodeURIComponent(selectedFolder.toString().replace(/^file:\/\//, ""))
+        onAccepted: pathField.text = popup.app.localPath(selectedFolder)
     }
 
     focus: true

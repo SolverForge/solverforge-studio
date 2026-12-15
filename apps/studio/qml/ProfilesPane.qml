@@ -61,7 +61,7 @@ ColumnLayout {
         }
         return word
     }
-    function path(url: var): string { return decodeURIComponent(url.toString().replace(/^file:\/\//, "")) }
+
 
     onProfileChanged: reset()
     onDatasetIdChanged: trace()
@@ -97,14 +97,14 @@ ColumnLayout {
         fileMode: FileDialog.SaveFile
         nameFilters: [qsTr("JSON (*.json)")]
         title: qsTr("Export profile")
-        onAccepted: pane.call("exported", "workbench.profile_export", {model: pane.card.id, profile: pane.selected, path: pane.path(selectedFile)})
+        onAccepted: pane.call("exported", "workbench.profile_export", {model: pane.card.id, profile: pane.selected, path: pane.app.localPath(selectedFile)})
     }
     FileDialog {
         id: importDialog
         fileMode: FileDialog.OpenFile
         nameFilters: [qsTr("JSON (*.json)")]
         title: qsTr("Import profile")
-        onAccepted: pane.call("saved", "workbench.profile_import", {path: pane.path(selectedFile)})
+        onAccepted: pane.call("saved", "workbench.profile_import", {path: pane.app.localPath(selectedFile)})
     }
 
     spacing: Theme.space(3)

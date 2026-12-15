@@ -69,7 +69,7 @@ ColumnLayout {
         nameFilters: [qsTr("JSON (*.json)")]
         title: qsTr("Export dataset")
         onAccepted: pane.call("exported", "workbench.export",
-                              {dataset: pane.datasetId, path: decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, ""))})
+                              {dataset: pane.datasetId, path: pane.app.localPath(selectedFile)})
     }
 
     spacing: Theme.space(3)

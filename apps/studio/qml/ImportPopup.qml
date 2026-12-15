@@ -71,7 +71,7 @@ Popup {
         nameFilters: [qsTr("Workbench database (*.db)")]
         title: qsTr("The Workbench plugin's database")
         onAccepted: {
-            pathField.text = decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, ""))
+            pathField.text = popup.app.localPath(selectedFile)
             popup.call("preview", "workbench.import_preview", popup.source())
         }
     }
