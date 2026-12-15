@@ -15,7 +15,9 @@ mod profiles;
 mod projection;
 mod ranking;
 mod settings;
+mod streets;
 mod tables;
+pub(crate) mod tiles;
 mod trends;
 
 use crate::dispatch::{Command, Service, ServiceError, now};

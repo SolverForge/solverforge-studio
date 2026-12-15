@@ -103,6 +103,13 @@ fn handle_connection(stream: Stream, service: Arc<Mutex<Service>>) -> std::io::R
             std::process::exit(0);
         }
         let response = match command {
+            // Network I/O must never hold the project writer lock.
+            Ok(cmd) if cmd.v == 1 && cmd.actor == "ui" && cmd.op == "workbench.tile" => service
+                .lock()
+                .map_err(|_| ServiceError::new("busy", "service is shutting down"))
+                .and_then(|service| service.tile_request(&cmd.args))
+                .and_then(crate::workbench::tiles::fetch)
+                .unwrap_or_else(|err| err.to_json()),
             Ok(cmd) => {
                 // Locks are per-command; a busy writer never blocks a
                 // different project's reads longer than one command.

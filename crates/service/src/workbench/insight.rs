@@ -310,6 +310,19 @@ impl Service {
         }
         let mut answer = engine_answer(&exe, &request, VIEW_TIMEOUT)?;
         if command == "view"
+            && answer["view"]["kind"] == "routes"
+            && let Some(cache) = self.roads_cache()
+        {
+            let places = tables::plan_places(&desc, &request["plan"]);
+            answer["view"]["streets"] = streets::layer(
+                &cache,
+                &places,
+                self.pinned_roads(&dataset.id, &desc, &request["plan"])?
+                    .map(|(r, _)| r.name),
+            )
+            .unwrap_or(Value::Null);
+        }
+        if command == "view"
             && model == "employee-scheduling"
             && answer["view"]["kind"] == "timeline"
         {
