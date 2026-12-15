@@ -146,7 +146,18 @@ fn main() -> Result<()> {
         let digest = format!("{:x}", Sha256::digest(&bytes));
         let result = match studio_validation::formulation::review(path, &args) {
             Ok(report) => json!({"digest":digest,"report":report}),
-            Err(error) => json!({"digest":digest,"error":error.to_string()}),
+            Err(error) => {
+                let code = match error.downcast_ref::<worker_highs::HighsError>() {
+                    Some(
+                        worker_highs::HighsError::EmptyModel
+                        | worker_highs::HighsError::Api {
+                            op: "read_model", ..
+                        },
+                    ) => "bad_input",
+                    _ => "validation_unknown",
+                };
+                json!({"digest":digest,"code":code,"error":error.to_string()})
+            }
         };
         println!("{result}");
         return Ok(());

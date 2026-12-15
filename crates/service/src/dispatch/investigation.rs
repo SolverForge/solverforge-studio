@@ -229,6 +229,9 @@ impl Service {
                     .and_then(|table| mapping::encode(&table, decisions))
                     .map_err(|e| ServiceError::new("unmapped", e))?;
                 request = json!({"mode":"completion","pins":pins});
+                if let Some(limits) = cmd.args.get("limits") {
+                    request["limits"] = json!(limits);
+                }
                 &request
             } else if cmd.op == "formulation.review" {
                 &cmd.args
@@ -269,6 +272,14 @@ impl Service {
                 ));
             }
             if let Some(message) = result["error"].as_str() {
+                if result["code"] == "bad_input" {
+                    return Err(ServiceError::new(
+                        "bad_input",
+                        format!(
+                            "HiGHS could not import {name} without errors or warnings: {message}"
+                        ),
+                    ));
+                }
                 return Err(ServiceError::new("validation_unknown", message));
             }
             if !result["report"].is_object() {

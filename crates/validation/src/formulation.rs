@@ -79,6 +79,53 @@ fn certified(f: &Formulation) -> bool {
     bounds.iter().all(|(diagonal, radius)| diagonal >= radius)
 }
 
+fn apply_limits(h: &HighsJob, limits: &Value, mip: bool, settings: &mut Value) -> Result<()> {
+    let options = limits.as_object().ok_or("Expected solve limits")?;
+    for (name, value) in options {
+        match name.as_str() {
+            "milliseconds" => {
+                let ms = value
+                    .as_u64()
+                    .filter(|&v| v <= 1000)
+                    .ok_or("Expected 0 to 1000 milliseconds")?;
+                let seconds = ms as f64 / 1000.;
+                h.set_double_option("time_limit", seconds)?;
+                settings["seconds"] = json!(seconds);
+            }
+            "presolve" => {
+                if !value.as_bool().ok_or("Expected a presolve flag")? {
+                    h.disable_presolve()?;
+                }
+            }
+            "nodes" | "iterations" => {
+                let n = value
+                    .as_u64()
+                    .filter(|&v| v < i32::MAX as u64)
+                    .ok_or("Invalid solve limit")? as i32;
+                match (name.as_str(), mip) {
+                    ("nodes", true) => h.set_int_option("mip_max_nodes", n)?,
+                    ("iterations", false) => {
+                        for key in [
+                            "simplex_iteration_limit",
+                            "ipm_iteration_limit",
+                            "qp_iteration_limit",
+                        ] {
+                            h.set_int_option(key, n)?;
+                        }
+                    }
+                    _ => return Err(
+                        "Node limits require integers; iteration limits require a continuous solve"
+                            .into(),
+                    ),
+                }
+            }
+            _ => return Err("Unknown solve limit".into()),
+        }
+    }
+    settings["limits"] = json!(options);
+    Ok(())
+}
+
 pub fn review(path: &Path, args: &Value) -> Result<Value> {
     let mode = args["mode"].as_str().ok_or("missing mode")?;
     if !matches!(
@@ -150,6 +197,13 @@ pub fn review(path: &Path, args: &Value) -> Result<Value> {
     let mut report = json!({"mode":mode,"highs":h.version()?,"sense":if f.maximize{"maximize"}else{"minimize"},"offset":f.offset,"rows":rows,"columns":columns,"hessian":f.hessian,"nonzeros":nz,"coefficient_range":if nz==0 {None}else{Some([min,max])},"domain_verdict":"unknown","status":"inspected","pins":args["pins"],"settings":{"threads":1,"seed":0,"seconds":1,"absolute_gap":0,"relative_gap":0,"tolerance":TOL}});
     let supported = f.hessian.is_empty() || certified(&f);
     report["supported"] = json!(supported);
+    let mip = !relaxed && f.columns.iter().any(|c| c.integer);
+    if let Some(limits) = args.get("limits") {
+        if matches!(mode, "inspect" | "check") {
+            return Err("Limits require a solve".into());
+        }
+        apply_limits(&h, limits, mip, &mut report["settings"])?;
+    }
     if mode == "inspect" {
         return Ok(report);
     }
@@ -202,11 +256,12 @@ pub fn review(path: &Path, args: &Value) -> Result<Value> {
         } => ("optimal", Some(bound), Some((objective, values))),
         Outcome::Limit {
             native_status,
+            reason,
             incumbent,
             bound,
         } => {
             report["native_status"] = json!(native_status);
-            ("limit", bound, incumbent)
+            (reason, bound, incumbent)
         }
         Outcome::Infeasible => {
             if let Some(conflict) = h.conflict() {
@@ -221,6 +276,12 @@ pub fn review(path: &Path, args: &Value) -> Result<Value> {
         Outcome::Unknown => ("unknown", None, None),
     };
     report["status"] = json!(status);
+    if mip {
+        report["nodes"] = json!(h.mip_nodes());
+        if solution.is_some() {
+            report["native_gap"] = json!(h.mip_gap());
+        }
+    }
     report["bound"] = json!(bound);
     if let Some((objective, x)) = solution {
         let check = audit(&f, &x, Some(objective), relaxed)?;

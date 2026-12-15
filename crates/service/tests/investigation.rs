@@ -440,6 +440,71 @@ fn check_assignment_never_repairs_missing_values_or_confuses_cost_with_feasibili
 }
 
 #[test]
+fn formulation_limits_keep_native_termination_and_never_invent_an_incumbent() {
+    use serde_json::json;
+    let mut f = fixture("solve-limits");
+    for (mode, limits, status, native) in [
+        (
+            "original",
+            json!({"presolve":false,"milliseconds":0}),
+            "time_limit",
+            13,
+        ),
+        (
+            "original",
+            json!({"presolve":false,"nodes":0}),
+            "node_limit",
+            16,
+        ),
+        (
+            "relaxation",
+            json!({"presolve":false,"iterations":0}),
+            "iteration_limit",
+            14,
+        ),
+    ] {
+        let response = f.call(
+            status,
+            "formulation.review",
+            json!({"file":"load.lp","mode":mode,"limits":limits}),
+        );
+        let report = &response["report"];
+        assert_eq!(report["status"], status, "{response}");
+        assert_eq!(report["native_status"], native);
+        assert_eq!(report["settings"]["limits"], limits);
+        assert!(report["values"].is_null() && report["objective"].is_null());
+        if mode == "relaxation" {
+            assert!(report["bound"].is_null());
+        } else {
+            assert_eq!(report["nodes"], 0);
+        }
+    }
+    for limits in [
+        json!({"milliseconds":1001}),
+        json!({"iterations":0}),
+        json!({"nodes":-1}),
+        json!({"presolve":"off"}),
+        json!({"typo":1}),
+    ] {
+        assert_eq!(
+            f.call(
+                &limits.to_string(),
+                "formulation.review",
+                json!({"file":"load.lp","mode":"original","limits":limits})
+            )["ok"],
+            false
+        );
+    }
+    let solved = f.call(
+        "unrestricted",
+        "formulation.review",
+        json!({"file":"load.lp","mode":"original"}),
+    );
+    assert_eq!(solved["report"]["native_gap"], 0.);
+    assert_eq!(solved["report"]["objective"], 6.);
+}
+
+#[test]
 fn formulation_review_distinguishes_completion_relaxation_and_business_truth() {
     use serde_json::json;
     let mut f = fixture("math-review");
@@ -473,10 +538,14 @@ fn formulation_review_distinguishes_completion_relaxation_and_business_truth() {
         "curve.lp":"Minimize\n cost: -4 x + [ 2 x ^ 2 ] / 2 + 5\nSubject To\n cap: x <= 4\nEnd\n",
         "mixed.lp":"Minimize\n cost: -4 x + [ 2 x ^ 2 ] / 2 + 5\nSubject To\n cap: x <= 4\nGeneral\n x\nEnd\n",
         "indef.lp":"Minimize\n cost: [ 2 x ^ 2 + 8 x * y + 2 y ^ 2 ] / 2\nSubject To\n cap: x + y <= 4\nEnd\n",
+        "bad.lp":"Not a formulation\n",
         "free.lp":"Minimize\n cost: -1 x\nSubject To\n floor: x >= 1\nEnd\n"
     }})));
     f.project = ProjectId(opened["project"]["id"].as_str().unwrap().into());
     f.revision = opened["revision"]["id"].as_str().unwrap().into();
+    let bad = f.call("bad-source", op, json!({"file":"bad.lp","mode":"original"}));
+    assert_eq!(bad["code"], "bad_input", "{bad}");
+    assert!(bad["report"].is_null());
     let relaxed = f.call("relax", op, json!({"file":"gap.mps","mode":"relaxation"}));
     assert_eq!(relaxed["report"]["bound"], 7.5, "{relaxed}");
     assert_eq!(relaxed["report"]["check"]["fractional"], json!([0]));

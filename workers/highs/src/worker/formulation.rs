@@ -151,10 +151,11 @@ impl HighsJob {
                 ffi::Highs_getHessianNumNz(self.handle) as usize,
             )
         };
-        if n == 0 || n.max(m) > 1_000_000 || nz.max(nq) > 10_000_000 {
-            return Err(HighsError::Model(
-                "Empty model or inspection size limit exceeded".into(),
-            ));
+        if n == 0 {
+            return Err(HighsError::EmptyModel);
+        }
+        if n.max(m) > 1_000_000 || nz.max(nq) > 10_000_000 {
+            return Err(HighsError::Model("Inspection size limit exceeded".into()));
         }
         let (mut cols, mut rows, mut nnz, mut qnz, mut sense, mut offset) = (0, 0, 0, 0, 0, 0.);
         let (mut cost, mut lower, mut upper, mut kinds) =

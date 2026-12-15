@@ -16,6 +16,8 @@ pub enum HighsError {
     Api { op: &'static str, code: i32 },
     #[error("HiGHS model error: {0}")]
     Model(String),
+    #[error("HiGHS imported no variables")]
+    EmptyModel,
     #[error("invalid utf-8 in HiGHS string")]
     InvalidUtf8,
 }
@@ -36,6 +38,7 @@ pub enum Outcome {
     InfeasibleOrUnbounded,
     Limit {
         native_status: i32,
+        reason: &'static str,
         incumbent: Option<(f64, Vec<f64>)>,
         bound: Option<f64>,
     },
@@ -280,13 +283,62 @@ impl HighsJob {
         }
     }
 
-    fn mip_bound(&self) -> Option<f64> {
-        let mut bound = f64::NAN;
-        // SAFETY: the double info query writes one value into bound.
-        let result = unsafe {
-            ffi::Highs_getDoubleInfoValue(self.handle, c"mip_dual_bound".as_ptr(), &mut bound)
+    pub fn disable_presolve(&self) -> Result<()> {
+        // SAFETY: both option strings have static storage and the handle is live.
+        self.check("presolve", unsafe {
+            ffi::Highs_setStringOptionValue(self.handle, c"presolve".as_ptr(), c"off".as_ptr())
+        })
+    }
+
+    fn double_info(&self, key: &CStr) -> Option<f64> {
+        let mut value = f64::NAN;
+        // SAFETY: the key lives through the call and the output is a double.
+        let result =
+            unsafe { ffi::Highs_getDoubleInfoValue(self.handle, key.as_ptr(), &mut value) };
+        (result == ffi::STATUS_OK && value.is_finite()).then_some(value)
+    }
+
+    pub fn mip_gap(&self) -> Option<f64> {
+        self.double_info(c"mip_gap").filter(|v| *v >= 0.)
+    }
+
+    pub fn mip_nodes(&self) -> Option<i64> {
+        let mut nodes = -1_i64;
+        // SAFETY: node count is an int64 info item even with 32-bit HighsInt.
+        let code = unsafe {
+            ffi::Highs_getInt64InfoValue(self.handle, c"mip_node_count".as_ptr(), &mut nodes)
         };
-        (result == ffi::STATUS_OK && bound.is_finite()).then_some(bound)
+        (code == ffi::STATUS_OK && nodes >= 0).then_some(nodes)
+    }
+
+    fn is_mip(&self) -> Result<bool> {
+        (0..self.num_col()).try_fold(false, |found, i| Ok(found || self.col_is_integral(i)?))
+    }
+
+    fn limit_reason(&self, status: i32) -> &'static str {
+        match status {
+            ffi::MODEL_STATUS_REACHED_TIME_LIMIT => "time_limit",
+            ffi::MODEL_STATUS_REACHED_ITERATION_LIMIT => "iteration_limit",
+            ffi::MODEL_STATUS_OBJECTIVE_BOUND => "objective_bound",
+            ffi::MODEL_STATUS_OBJECTIVE_TARGET => "objective_target",
+            ffi::MODEL_STATUS_REACHED_SOLUTION_LIMIT => {
+                // HiGHS 1.12 folds node, leaf and improving-solution limits into one status.
+                let mut cap = i32::MAX;
+                // SAFETY: the option writes one HighsInt, checked at job creation.
+                let code = unsafe {
+                    ffi::Highs_getIntOptionValue(self.handle, c"mip_max_nodes".as_ptr(), &mut cap)
+                };
+                if code == ffi::STATUS_OK
+                    && cap < i32::MAX
+                    && self.mip_nodes().is_some_and(|n| n >= i64::from(cap))
+                {
+                    "node_limit"
+                } else {
+                    "solution_limit"
+                }
+            }
+            _ => "unknown",
+        }
     }
 
     /// Check the API result separately from model termination and primal status.
@@ -301,11 +353,8 @@ impl HighsJob {
                     let Some((objective, values)) = self.incumbent()? else {
                         return Ok(Outcome::NumericFailure);
                     };
-                    let mip = (0..self.num_col()).try_fold(false, |found, i| -> Result<_> {
-                        Ok(found || self.col_is_integral(i)?)
-                    })?;
-                    let bound = if mip {
-                        self.mip_bound()
+                    let bound = if self.is_mip()? {
+                        self.double_info(c"mip_dual_bound")
                             .ok_or_else(|| HighsError::Model("missing MIP bound".into()))?
                     } else {
                         objective
@@ -325,8 +374,13 @@ impl HighsJob {
                 | ffi::MODEL_STATUS_OBJECTIVE_TARGET
                 | ffi::MODEL_STATUS_REACHED_SOLUTION_LIMIT => Ok(Outcome::Limit {
                     native_status: native,
+                    reason: self.limit_reason(native),
                     incumbent: self.incumbent()?,
-                    bound: self.mip_bound(),
+                    bound: if self.is_mip()? {
+                        self.double_info(c"mip_dual_bound")
+                    } else {
+                        None
+                    },
                 }),
                 ffi::MODEL_STATUS_REACHED_INTERRUPT => Ok(Outcome::Interrupted),
                 ffi::MODEL_STATUS_LOAD_ERROR
@@ -383,11 +437,7 @@ mod tests {
         let mut job = HighsJob::new().unwrap();
         job.read_model(&lp_path()).unwrap();
         // Presolve alone can prove this tiny model optimal before the clock is checked.
-        // SAFETY: both option strings have static storage and the handle is live.
-        job.check("presolve", unsafe {
-            ffi::Highs_setStringOptionValue(job.handle, c"presolve".as_ptr(), c"off".as_ptr())
-        })
-        .unwrap();
+        job.disable_presolve().unwrap();
         job.set_double_option("time_limit", 0.0).unwrap();
         let result = job.run().unwrap();
         assert!(
@@ -395,6 +445,7 @@ mod tests {
                 result,
                 Outcome::Limit {
                     native_status: ffi::MODEL_STATUS_REACHED_TIME_LIMIT,
+                    reason: "time_limit",
                     incumbent: None,
                     ..
                 }
