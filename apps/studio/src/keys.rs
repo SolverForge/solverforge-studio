@@ -14,7 +14,7 @@ pub struct Action {
     pub defaults: &'static [&'static str],
 }
 
-pub const ACTIONS: [Action; 16] = [
+pub const ACTIONS: [Action; 18] = [
     Action {
         id: "projects.switch",
         title: "Switch project",
@@ -110,6 +110,18 @@ pub const ACTIONS: [Action; 16] = [
         title: "Go to models",
         group: "Models, datasets and runs",
         defaults: &["G, H"],
+    },
+    Action {
+        id: "go.experiments",
+        title: "Go to experiments",
+        group: "Models, datasets and runs",
+        defaults: &["G, E"],
+    },
+    Action {
+        id: "go.artifacts",
+        title: "Go to artifacts",
+        group: "Models, datasets and runs",
+        defaults: &["G, A"],
     },
 ];
 

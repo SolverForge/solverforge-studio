@@ -52,8 +52,6 @@ Item {
     readonly property var shownDatasets: found(card?.datasets ?? [], datasetQuery,
                                               d => [d.name, (d.tags ?? []).join(" "), d.origin ?? ""])
     readonly property var shownRuns: found(runs, runQuery, r => [r.label || r.kind, r.status, r.score ?? ""])
-    /// Asks Main to show another rail place ("g" then a letter).
-    signal navigate(string section)
     signal networkSettings()
 
     /// `items` that match every term of `query`, best first; all of them,
@@ -170,17 +168,7 @@ Item {
     }
     Shortcut { sequences: view.keymap["page.replan"] ?? []; enabled: view.visible && !view.typing && planButton.enabled && planButton.visible && !inspector.visible; onActivated: view.inspect("edits") }
     Shortcut { sequences: view.keymap["go.dataset"] ?? []; enabled: view.visible && !view.typing && view.modelId !== ""; onActivated: view.showDataset(view.datasetId) }
-    Shortcut { sequences: view.keymap["go.datasets"] ?? []; enabled: view.visible && !view.typing; onActivated: view.navigate("datasets") }
-    Shortcut { sequences: view.keymap["go.runs"] ?? []; enabled: view.visible && !view.typing; onActivated: view.navigate("runs") }
-    Shortcut { sequences: view.keymap["go.profiles"] ?? []; enabled: view.visible && !view.typing; onActivated: view.navigate("profiles") }
-    Shortcut {
-        sequences: view.keymap["go.models"] ?? []
-        enabled: view.visible && !view.typing
-        onActivated: {
-            view.modelId = ""
-            view.navigate("models")
-        }
-    }
+
     function resetLimits() {
         limit.clear()
         idleLimit.clear()

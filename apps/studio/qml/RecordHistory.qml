@@ -30,6 +30,11 @@ ColumnLayout {
         trial.begin(id)
     }
     spacing: Theme.space(3)
+    Shortcut {
+        sequences: JSON.parse(view.app.keymap || "{}")["page.search"] ?? []
+        enabled: filter.visible && !(view.Window.activeFocusItem instanceof TextInput) && !(view.Window.activeFocusItem instanceof TextEdit)
+        onActivated: filter.forceActiveFocus()
+    }
 
     function load(start: int) {
         digest = ""

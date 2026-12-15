@@ -689,7 +689,7 @@ ApplicationWindow {
         controller: controller
         parent: Overlay.overlay
         commands: {
-            const place = (key, title, icon) => ({title: title, group: qsTr("Go to"), detail: "", icon: icon,
+            const place = (key, title, icon) => ({title: title, group: qsTr("Go to"), detail: root.keyLabel("go." + key), icon: icon,
                                                   action: {kind: "section", section: key}})
             const command = (kind, title, icon, detail) => ({title: title, group: qsTr("Command"), detail: detail ?? "",
                                                              icon: icon, action: {kind: kind}})
@@ -901,11 +901,18 @@ ApplicationWindow {
                             ]
 
                             delegate: NavItem {
+                                id: destination
                                 required property var modelData
 
                                 Layout.fillWidth: true
                                 collapsed: rail.collapsed
                                 iconName: modelData.icon
+                                detail: root.keyLabel("go." + modelData.key)
+                                Shortcut {
+                                    sequences: root.keys("go." + destination.modelData.key)
+                                    enabled: (workbench.visible || records.visible) && !(root.activeFocusItem instanceof TextInput) && !(root.activeFocusItem instanceof TextEdit)
+                                    onActivated: destination.click()
+                                }
                                 selected: root.chatMode !== "full" && root.section === modelData.key
                                 text: modelData.label
                                 onClicked: root.navigate(modelData.key)
@@ -1175,7 +1182,6 @@ ApplicationWindow {
                             sourceComponent: WorkbenchView {
                                 app: controller
                                 place: root.section
-                                onNavigate: section => root.navigate(section)
                                 onNetworkSettings: root.openSettings("network")
                             }
                         }
