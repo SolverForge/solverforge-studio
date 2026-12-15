@@ -35,7 +35,7 @@ pub mod qobject {
         #[qproperty(QString, model)]
         /// Skill names the backend advertises, as a JSON array.
         #[qproperty(QString, skills)]
-        /// The owner's queued input as JSON `{held, rows: [{id, text, status}]}`.
+        /// Queue rows use `id` for cancellation and optional `input_id` for delivery.
         #[qproperty(QString, queue)]
         /// The model catalog as JSON `{providers: [{slug, name, models, is_current}]}`.
         #[qproperty(QString, models, cxx_name = "models")]
@@ -1668,11 +1668,18 @@ fn queue_of(snapshot: &Value) -> Value {
         .map(|rows| {
             rows.iter()
                 .map(|row| {
-                    json!({
+                    let mut item = json!({
                         "id": row["admission_id"],
                         "text": row["text"],
                         "status": row["status"],
-                    })
+                    });
+                    if let Some(input) = row["input_id"].as_str().filter(|s| !s.is_empty())
+                        && row["admission_id"].as_str().is_some_and(|s| !s.is_empty())
+                        && matches!(row["status"].as_str(), Some("queued" | "started"))
+                    {
+                        item["input_id"] = json!(input);
+                    }
+                    item
                 })
                 .collect()
         })

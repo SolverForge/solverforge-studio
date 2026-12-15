@@ -179,6 +179,13 @@ ApplicationWindow {
             property bool loaded: false
             property var recovery: []
             onDeliveryFailed: record => recovery = recovery.concat(JSON.parse(record))
+            onQueueChanged: {
+                if (!loaded || !recovery.length || !queue) return
+                const rows = JSON.parse(queue).rows ?? []
+                const remaining = recovery.filter(record => !record.unknown || !record.id
+                    || !rows.some(row => row.input_id === record.id))
+                if (remaining.length !== recovery.length) recovery = remaining
+            }
             function persist() {
                 if (loaded) saveDraft(draft, JSON.stringify(files), JSON.stringify(recovery))
             }
