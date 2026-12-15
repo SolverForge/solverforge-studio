@@ -113,6 +113,9 @@ fn legacy_registrations_do_not_silently_gain_the_full_catalog() {
 fn hermes_project_binding_needs_no_studio_grant() {
     let bench = Catalog::new("direct");
     let mut mcp = bench.mcp();
+    let status = mcp.call("status", json!({}));
+    assert_eq!(status["status"]["custom_models"]["solverforge"], "0.31.1");
+    assert_eq!(status["status"]["custom_models"]["cli"], "4.1.0");
     let list = mcp.rpc("tools/list", json!({}));
     let tools = list["tools"].as_array().unwrap();
     for suffix in ["solve", "load_inspect", "dataset_delete"] {
