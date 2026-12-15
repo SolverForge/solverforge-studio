@@ -33,7 +33,11 @@ ApplicationWindow {
     }
     function openSession(s: var) {
         switcher.close()
-        resumeChat(s.project ?? "", s.path ?? "", s.request_id, false, true)
+        if (typeof s.host !== "string") {
+            listError = qsTr("Cannot identify the gateway for this conversation.")
+            return
+        }
+        resumeChat(s.project ?? "", s.path ?? "", s.request_id, false, true, s.host)
     }
     function showSessions() {
         refreshSessions()
@@ -79,7 +83,7 @@ ApplicationWindow {
     }
     function resumeChat(projectId: string, path: string, binding: string, fresh: bool, show: bool, originalHost = null) {
         const host = originalHost ?? controller.gatewayHost
-        let chat = fresh ? null : chats.find(c => binding ? (c.bindingId === binding || c.request === binding) && (c.host === host || c.backendState === "ready") : c.owner === projectId && c.host === host)
+        let chat = fresh ? null : chats.find(c => c.host === host && c.owner === projectId && (!binding || c.bindingId === binding || c.request === binding))
         if (!chat) {
             chat = chatFactory.createObject(root, {owner: projectId, folderPath: path, request: binding, fresh: fresh, host: host})
             chats = [chat].concat(chats)
@@ -662,7 +666,7 @@ ApplicationWindow {
                                     id: details
                                     Layout.leftMargin: 10
                                     Layout.fillWidth: true
-                                    text: [Theme.when(result.modelData.created_at), result.modelData.name || qsTr("No project"), result.modelData.path].filter(Boolean).join(" · ")
+                                    text: [Theme.when(result.modelData.created_at), result.modelData.profile, result.modelData.name || qsTr("No project"), result.modelData.path].filter(Boolean).join(" · ")
                                 }
                             }
                         }
@@ -708,7 +712,7 @@ ApplicationWindow {
                                           place("artifacts", qsTr("Artifacts"), "archive")])
             for (const session of root.sessions)
                 entries.push({title: (session.title || session.name || qsTr("No project")) + " · " + Theme.when(session.created_at),
-                              group: qsTr("Sessions"), detail: session.path ?? session.session_id,
+                              group: qsTr("Sessions"), detail: [session.profile, session.path ?? session.session_id].join(" · "),
                               icon: "messages-square", action: {kind: "session", session: session}})
             for (const project of root.projects)
                 entries.push({title: project.name, group: qsTr("Projects"), detail: project.data_dir,
@@ -942,7 +946,7 @@ ApplicationWindow {
                                 text: live?.title || modelData.title || modelData.name || qsTr("Untitled conversation")
                                 detail: live?.pendingApproval || live?.question ? qsTr("Input") : live?.busy ? qsTr("Working") : ""
                                 ToolTip.visible: hovered
-                                ToolTip.text: [text, modelData.path, Theme.when(modelData.created_at)].filter(Boolean).join("\n")
+                                ToolTip.text: [text, modelData.profile, modelData.path, Theme.when(modelData.created_at)].filter(Boolean).join("\n")
                                 onClicked: root.openSession(modelData)
                             }
                         }
@@ -2038,6 +2042,13 @@ ApplicationWindow {
                 }
 
                 StatusItem {
+                    visible: root.activeChat.backendState === "ready"
+                    label: qsTr("Profile")
+                    value: root.activeChat.backendDetail
+                    textLimit: Math.min(290, root.width * 0.18)
+                }
+
+                StatusItem {
                     label: qsTr("Approvals")
                     tone: root.activeChat.approvalMode === "off" ? Theme.amber : Theme.faint
                     value: root.activeChat.approvalMode
@@ -2055,7 +2066,7 @@ ApplicationWindow {
                     link: true
                     onClicked: {
                         const chat = targets[0]
-                        if (chat?.bindingId) root.resumeChat(chat.owner, chat.folderPath, chat.bindingId, false, true)
+                        if (chat?.bindingId) root.resumeChat(chat.owner, chat.folderPath, chat.bindingId, false, true, chat.host)
                     }
                 }
                 StatusItem {
@@ -2070,7 +2081,7 @@ ApplicationWindow {
 
                 StatusItem {
                     filled: true
-                    label: qsTr("Host")
+                    label: qsTr("Solver host")
                     tone: Theme.mint
                     value: controller.executionHost
                 }

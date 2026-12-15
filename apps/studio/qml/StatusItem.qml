@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import ai.solverforge.studio
 
 // Status is a word plus a shape, never colour alone (PLAN §8).
@@ -7,6 +8,9 @@ Row {
 
     property string label: ""
     property string value: ""
+    property real textLimit: Infinity
+    ToolTip.visible: hover.hovered && caption.truncated
+    ToolTip.text: caption.text
     property color tone: Theme.faint
     property bool filled: false
     /// A status that leads somewhere: clicking (or Enter) goes there.
@@ -19,7 +23,7 @@ Row {
     Keys.onReturnPressed: if (link) clicked()
     Keys.onSpacePressed: if (link) clicked()
 
-    HoverHandler { id: hover; enabled: item.link; cursorShape: Qt.PointingHandCursor }
+    HoverHandler { id: hover; enabled: item.link || caption.truncated; cursorShape: item.link ? Qt.PointingHandCursor : Qt.ArrowCursor }
     TapHandler { enabled: item.link; onTapped: item.clicked() }
     spacing: Theme.space(2)
 
@@ -34,6 +38,10 @@ Row {
     }
 
     Text {
+        id: caption
+        width: Math.min(implicitWidth, item.textLimit)
+        textFormat: Text.PlainText
+        elide: Text.ElideMiddle
         anchors.verticalCenter: parent.verticalCenter
         color: item.link && (hover.hovered || item.activeFocus) ? Theme.text : Theme.muted
         font.pixelSize: Theme.sizeMeta
