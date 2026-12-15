@@ -118,7 +118,7 @@ Rectangle {
                         view.record = Object.assign({}, view.record, {regressions: result.regressions})
                 } else {
                     view.record = result
-                    if (result.replay || result.impact) {
+                    if (result.replay || result.impact || result.candidate_run) {
                         view.pins = {}
                         view.choices = []
                         claim.clear()
@@ -381,7 +381,7 @@ Rectangle {
             spacing: 3
             RowLayout {
                 Repeater {
-                    model: [qsTr("Output"), qsTr("Assignment"), qsTr("Regressions"), qsTr("Numerics"), qsTr("Provenance")]
+                    model: [qsTr("Output"), qsTr("Assignment"), qsTr("Regressions"), qsTr("Numerics"), qsTr("Provenance"), qsTr("SolverForge")]
                     StudioButton {
                         required property int index
                         required property string modelData
@@ -393,6 +393,20 @@ Rectangle {
                 }
                 Item { id: outputTab; property int currentIndex: 0; Layout.fillWidth: true }
             }
+    CandidateCheck {
+        Layout.fillWidth: true
+        visible: outputTab.currentIndex === 5
+        enabled: !view.app.inspecting
+        record: view.record
+        onCheck: (target, run) => {
+            const args = {file: source.currentText, mode: "check", candidate: target}
+            if (run) args.candidate_run = run
+            else args.values = view.report.values
+            view.failure = ""
+            view.app.investigate("formulation.review", JSON.stringify(args))
+        }
+        onLocate: (row, column) => { matrix.highlight(row); matrix.column = column }
+    }
     TextArea {
         Layout.fillWidth: true
         visible: outputTab.currentIndex === 4 && !!view.report
