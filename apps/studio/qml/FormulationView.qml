@@ -44,7 +44,10 @@ Rectangle {
         return options
     }
     readonly property var countResult: record?.capacity_check
-    readonly property bool canSave: !!report?.reduced || countResult?.verdict === "fail"
+    readonly property var geometry: countResult?.geometry
+    readonly property var conflict: geometry?.issues[0]
+    readonly property bool canSave: !!report?.reduced || countResult?.verdict === "fail" || !!conflict
+    onGeometryChanged: if (geometry) { volume = true; showFlow = true }
     function run(mode, recount = false) {
         if (!source.currentText || app.inspecting) return
         failure = ""
@@ -214,6 +217,9 @@ Rectangle {
                         elide: Text.ElideRight
                         text: {
                             if (view.app.inspecting) return qsTr("Working…")
+                            const issue = view.conflict
+                            if (issue?.overlap) return qsTr("%1 and %2 overlap in %3").arg(issue.overlap[0]).arg(issue.overlap[1]).arg(issue.bin)
+                            if (issue?.outside) return qsTr("%1 extends outside %2").arg(issue.outside).arg(issue.bin)
                             if (view.overload) return qsTr("%1 exceeds capacity by %2").arg(view.overload.id).arg(view.overload.load - view.overload.capacity)
                             const r = view.report
                             if (r?.status === "optimal") {
@@ -240,8 +246,9 @@ Rectangle {
                     id: volumePanel
                     CapacityVolume {
                         unit: view.countResult?.unit ?? ""
+                        lengthUnit: view.geometry?.unit ?? ""
                         bins: (view.countResult?.resources ?? []).map(r => ({
-                            id:r.id, load:r.load, capacity:r.capacity,
+                            id:r.id, load:r.load, capacity:r.capacity, geometry:r.geometry,
                             items:r.contributors.map(id => ({id, quantity:view.mapping.capacity.demands.find(d => d.id === id).quantity}))
                         }))
                         selection: view.mapping?.decisions.find(d => d.choices.some(c => c.index === matrix.column && c.value === d.decoded))?.id ?? ""
@@ -331,7 +338,7 @@ Rectangle {
             const r = view.report
             if (!r) return ""
             if (r.mode === "inspect") return r.supported ? qsTr("Source model") : qsTr("Cannot certify quadratic curvature")
-            const status = r.status === "objective_mismatch" ? qsTr("Feasible assignment, incorrect objective") : r.status.replace(/_/g, " ")
+            const status = r.status === "objective_mismatch" ? qsTr("Feasible assignment, incorrect objective") : r.status === "feasible" ? qsTr("Mathematically feasible") : r.status.replace(/_/g, " ")
             const incumbent = r.native_status != null ? (r.values ? qsTr("   ·   incumbent %1").arg(String(r.objective)) : qsTr("   ·   no incumbent")) : (r.objective !== undefined ? qsTr("   ·   objective %1").arg(String(r.objective)) : "")
             return qsTr("%1  ·  %2").arg(r.mode).arg(status) + incumbent + (r.bound != null ? qsTr("   ·   bound %1").arg(String(r.bound)) : "")
         }
@@ -347,7 +354,7 @@ Rectangle {
             const scope = r?.mode === "relaxation" ? qsTr("Continuous bound only. Fractional: %1. ").arg(r.check?.fractional.map(i => view.variable(i)).join(", ") || "—") : r?.mode === "completion" ? qsTr("Restricted to %1. ").arg(Object.keys(r.pins).map(i => view.variable(Number(i)) + " = " + r.pins[i]).join(", ")) : ""
             if (view.record?.mapping_error) return scope + qsTr("Mapping rejected: %1. Business rules unchecked.").arg(view.record.mapping_error)
             if (!view.mapping) return scope + qsTr("Business rules unchecked. No mapping assumed.")
-            const verdict = r?.domain_verdict === "fail" ? qsTr("Business rule violated: capacity.") : qsTr("Overall business feasibility unknown.")
+            const verdict = view.conflict ? qsTr("Placement conflict.") : r?.domain_verdict === "fail" ? qsTr("Business rule violated: capacity.") : qsTr("Overall business feasibility unknown.")
             return scope + qsTr("Decisions: %1   ·   Unmapped: %2   ·   Auxiliaries: %3   ·   Units: %4   ·   ").arg(view.mapping.decisions.length).arg(view.mapping.unmapped.map(i => view.variable(i)).join(", ") || qsTr("none")).arg(view.mapping.auxiliaries.join(", ") || qsTr("none")).arg(view.mapping.units ?? qsTr("missing")) + verdict
         }
     }
@@ -394,7 +401,7 @@ Rectangle {
     RowLayout {
         visible: !!view.countResult && (outputTab.currentIndex === 1 || (!!view.record?.reviewed_capacity && !diagram.active))
         StudioButton {
-            text: qsTr("Approve and check capacity")
+            text: view.mapping?.capacity?.geometry ? qsTr("Approve and check placements") : qsTr("Approve and check capacity")
             visible: outputTab.currentIndex === 1
             enabled: checkAssignment.enabled && !!view.mapping?.capacity && (!view.countResult?.reason || !!view.record?.reviewed_capacity)
             onClicked: view.run("check", true)
@@ -421,9 +428,20 @@ Rectangle {
                     const r = view.countResult
                     if (!r) return ""
                     if (r.reason) return qsTr("Capacity unknown: %1").arg(r.reason)
+                    if (!c) return ""
                     const rules = qsTr("Provisional capacity check   ·   Starting loads (%1): ").arg(c.unit) + c.resources.map(v => v.id + " " + v.initial + "/" + v.capacity).join(", ") + qsTr("   ·   Demand: ") + c.demands.map(d => d.id + " × " + d.quantity).join(", ")
-                    if (!r.resources) return rules
-                    return rules + "\n" + (r.verdict === "fail" ? qsTr("Capacity exceeded: ") : qsTr("Capacity passes: ")) + r.resources.map(v => v.id + " " + v.load + "/" + v.capacity + " (" + (v.contributors.join(", ") || "—") + ")").join("   ·   ")
+                    if (!r.resources) {
+                        if (!c.geometry) return rules
+                        const g = c.geometry
+                        const bins = Object.keys(g.bins).map(id => id + " " + g.bins[id].join(" × ")).join("   ·   ")
+                        const boxes = Object.keys(g.boxes).map(id => {
+                            const b = g.boxes[id]
+                            return id + " " + b.size.join(" × ") + " @ (" + b.origin.join(", ") + ") " + b.orientation
+                        })
+                        return rules + "\n" + g.unit + ": " + bins + "\n" + boxes.join("   ·   ")
+                    }
+                    const fit = !r.geometry ? "" : r.geometry.verdict === "pass" ? qsTr("\nAll boxes inside bounds without overlap.") : "\n" + r.geometry.issues.map(i => i.bin + ": " + (i.overlap ? qsTr("Overlap: ") + i.overlap.join(" + ") : qsTr("Outside: ") + i.outside)).join("   ·   ") + qsTr("   ·   Overlapping pairs: %1").arg(r.geometry.overlap_count)
+                    return rules + "\n" + (r.verdict === "fail" ? qsTr("Capacity exceeded: ") : qsTr("Capacity passes: ")) + r.resources.map(v => v.id + " " + v.load + "/" + v.capacity + " (" + (v.contributors.join(", ") || "—") + ")").join("   ·   ") + fit
                 }
             }
         }
@@ -442,7 +460,7 @@ Rectangle {
             Layout.preferredWidth: 290
             Accessible.name: qsTr("Saved regressions")
             enabled: !view.app.inspecting
-            model: view.saved.map(r => (r.severity === "capacity" ? qsTr("Capacity exceeded") : r.severity === "infeasible" ? qsTr("Infeasible") : qsTr("Objective mismatch")) + "  ·  " + r.artifact.slice(0, 10))
+            model: view.saved.map(r => (r.severity === "geometry" ? qsTr("Placement conflict") : r.severity === "capacity" ? qsTr("Capacity exceeded") : r.severity === "infeasible" ? qsTr("Infeasible") : qsTr("Objective mismatch")) + "  ·  " + r.artifact.slice(0, 10))
             onModelChanged: currentIndex = Math.max(0, view.saved.findIndex(r => r.artifact === (view.record?.replay?.artifact ?? view.record?.artifact)))
         }
         StudioButton {

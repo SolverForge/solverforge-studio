@@ -10,6 +10,9 @@ ColumnLayout {
     id: scene
     required property var bins
     required property string unit
+    property string lengthUnit: ""
+    readonly property bool physical: lengthUnit.length > 0
+    readonly property var selectedBox: bins.find(b => b.geometry?.boxes.some(item => item.id === selection))?.geometry.boxes.find(item => item.id === selection)
     property string selection: ""
     signal picked(string bin, string entity)
     property real yaw: 0.53
@@ -30,7 +33,17 @@ ColumnLayout {
     spacing: 0
     RowLayout {
         Layout.fillWidth: true
-        Caption { Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText; text: qsTr("Schematic · %1").arg(scene.unit) }
+        Caption {
+            Layout.fillWidth: true
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
+            text: {
+                if (!scene.physical) return qsTr("Schematic · %1").arg(scene.unit)
+                const item = scene.selectedBox
+                const mode = scene.exploded ? qsTr("Exploded") : qsTr("Fixed placements")
+                return mode + " · " + scene.lengthUnit + (item ? "    " + item.extent.join(" × ") + "   @ (" + item.origin.join(", ") + ")   " + item.orientation : "")
+            }
+        }
         Caption { visible: scene.width > 860; text: scene.hasSelection ? scene.selection : qsTr("Drag to orbit · Right-drag to pan · Scroll to zoom"); textFormat: Text.PlainText; color: scene.hasSelection ? Theme.mint : Theme.muted; Layout.maximumWidth: scene.width * 0.4; elide: Text.ElideRight }
         StudioButton { kind: "quiet"; text: qsTr("Fit"); onClicked: scene.fit() }
         StudioButton { kind: "quiet"; text: scene.exploded ? qsTr("Assemble") : qsTr("Explode"); onClicked: scene.exploded = !scene.exploded }
@@ -53,14 +66,15 @@ ColumnLayout {
             width: strip.width / Math.max(1, Math.min(strip.count, Math.floor(strip.width / 360)))
             height: strip.height - (strip.contentWidth > strip.width ? 14 : 0)
             readonly property bool over: modelData.load > modelData.capacity
-            readonly property int slots: Math.min(1001, Math.max(modelData.load, modelData.capacity))
+            readonly property var geometry: modelData.geometry
+            readonly property int slots: geometry ? 0 : Math.min(1001, Math.max(modelData.load, modelData.capacity))
             readonly property int nx: Math.max(1, Math.round(Math.cbrt(Math.min(1000, modelData.capacity) * 10)))
             readonly property int ny: Math.max(1, Math.round(nx/2))
             readonly property int plane: nx * ny
             readonly property int shellHeight: Math.ceil(Math.min(1000, modelData.capacity) / plane)
             readonly property int layers: Math.max(1, shellHeight + Math.max(scene.overflow ? 1 : 0, Math.ceil((slots-modelData.capacity)/plane)))
             readonly property var owners: {
-                if (slots > 1000) return []
+                if (geometry || slots > 1000) return []
                 const ids = []
                 let end = modelData.load
                 for (let j = modelData.items.length - 1; j >= 0; --j) {
@@ -84,12 +98,21 @@ ColumnLayout {
                     if (bin.slots > 1000 || width < 2 || height < 2) return
                     const c = Math.cos(scene.yaw), s = Math.sin(scene.yaw)
                     const t = Math.sin(scene.pitch), u = Math.cos(scene.pitch)
-                    const l = bin.nx, w = bin.ny, h = bin.layers
-                    const span = Math.abs(s)*l + Math.abs(c)*w
-                    const scale = scene.zoom * 0.91 * Math.min(width / (Math.abs(c)*l + Math.abs(s)*w), height / (span*t + h*u))
+                    const geo = bin.geometry
+                    const [l,w,h] = geo ? geo.size : [bin.nx,bin.ny,bin.layers]
+                    const low = [0,0,0], high = [l,w,h]
+                    if (geo) for (const item of geo.boxes) {
+                        for (let k=0; k<3; ++k) {
+                            low[k] = Math.min(low[k],item.origin[k])
+                            high[k] = Math.max(high[k],item.origin[k]+item.extent[k])
+                        }
+                    }
+                    const dx = high[0]-low[0], dy = high[1]-low[1], dz = high[2]-low[2]
+                    const span = Math.abs(s)*dx + Math.abs(c)*dy
+                    const scale = scene.zoom * 0.91 * Math.min(width / (Math.abs(c)*dx + Math.abs(s)*dy), height / (span*t + dz*u))
                     const gap = scene.exploded ? 0.28 : 0.035
                     function project(x,y,z) {
-                        x -= l/2; y -= w/2; z -= h/2
+                        x -= low[0]+dx/2; y -= low[1]+dy/2; z -= low[2]+dz/2
                         return [width/2 + scene.pan.x + scale*(c*x-s*y), height/2 + scene.pan.y + scale*((s*x+c*y)*t-u*z)]
                     }
                     function box(x,y,z,a,b,d) {
@@ -105,12 +128,22 @@ ColumnLayout {
                         ctx.strokeStyle = edge; ctx.lineWidth = line; ctx.stroke()
                         if (id !== null) surface.faces.push({path, id})
                     }
-                    const shell = box(0,0,0,l,w,bin.shellHeight)
+                    const shell = box(0,0,0,l,w,geo ? h : bin.shellHeight)
                     const front = c >= 0 ? [2,3,7,6] : [0,1,5,4]
                     const side = s >= 0 ? [1,3,7,5] : [0,2,6,4]
                     const roof = [4,5,7,6]
                     face(shell,[0,1,3,2],Theme.surface,Theme.separator,1,null)
                     const cells = []
+                    if (geo) for (const item of geo.boxes) {
+                        if (scene.isolated && item.id !== scene.selection) continue
+                        const [x,y,z] = item.origin
+                        const a = item.extent[0], b = item.extent[1], d = item.extent[2]
+                        const cut = scene.section === 1 ? d : Math.min(d,scene.section*h-z)
+                        if (cut <= 0) continue
+                        const inset = scene.exploded ? 0.14 : 0
+                        const p = box(x+a*inset,y+b*inset,z+cut*inset,a*(1-2*inset),b*(1-2*inset),cut*(1-2*inset))
+                        cells.push({id:item.id,failed:item.failed,p,depth:(s*(x+a/2)+c*(y+b/2))*u+(z+cut/2)*t})
+                    }
                     for (let i=0; i<bin.slots; ++i) {
                         const id = bin.owners[i] ?? ""
                         if (scene.isolated && id !== scene.selection) continue
@@ -123,10 +156,10 @@ ColumnLayout {
                     for (const cell of cells) {
                         const {x,y,z,id,i} = cell
                         const selected = !!id && id === scene.selection
-                        const ink = i >= bin.modelData.capacity ? Theme.coral : id ? Theme.mint : Theme.muted
+                        const ink = (geo ? cell.failed : i >= bin.modelData.capacity) ? Theme.coral : id ? Theme.mint : Theme.muted
                         const edge = selected ? Theme.text : Theme.canvas
-                        const p = box(x+gap/2,y+gap/2,z+gap/2,1-gap,1-gap,1-gap)
-                        const alpha = i >= bin.modelData.load ? 0.06 : 1
+                        const p = geo ? cell.p : box(x+gap/2,y+gap/2,z+gap/2,1-gap,1-gap,1-gap)
+                        const alpha = !geo && i >= bin.modelData.load ? 0.06 : 1
                         const paint = (indices,light) => face(p,indices,Qt.rgba(ink.r*light,ink.g*light,ink.b*light,alpha),edge,selected ? 2 : 0.8,id)
                         paint(side,0.44); paint(front,0.69); paint(roof,1)
                     }
@@ -169,6 +202,7 @@ ColumnLayout {
                 height: 34
                 spacing: 12
                 StudioButton { text: bin.modelData.id; kind: "quiet"; onClicked: scene.picked(bin.modelData.id,"") }
+                Caption { visible: !!bin.geometry; text: bin.geometry ? bin.geometry.size.join(" × ") + " " + scene.lengthUnit : "" }
                 Caption { font.family: "JetBrains Mono"; color: bin.over ? Theme.coral : Theme.text; text: bin.modelData.load + " / " + bin.modelData.capacity + (bin.over ? qsTr("  over by %1").arg(bin.modelData.load-bin.modelData.capacity) : "") }
             }
         }

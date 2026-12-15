@@ -71,7 +71,7 @@ ColumnLayout {
             Cell {
                 required property int index
                 readonly property int j: grid.first + index
-                label: grid.report.columns[j]?.name ?? ("x[" + j + "]")
+                label: grid.report?.columns?.[j]?.name ?? ("x[" + j + "]")
                 color: Theme.canvas
                 ink: j === grid.column ? Theme.mint : Theme.text
                 Rectangle { width: parent.width; height: 2; anchors.bottom: parent.bottom; color: Theme.mint; visible: parent.j === grid.column }
@@ -149,7 +149,7 @@ ColumnLayout {
                     readonly property int j: grid.first + index
                     color: Theme.canvas
                     ink: j === grid.column ? Theme.mint : Theme.muted
-                    label: String((footer.index === 0 ? grid.report.columns[j]?.cost : footer.index === 1 ? grid.report.values?.[j] : grid.pins[j]) ?? "—")
+                    label: String((footer.index === 0 ? grid.report?.columns?.[j]?.cost : footer.index === 1 ? grid.report?.values?.[j] : grid.pins[j]) ?? "—")
                     TapHandler { onTapped: { grid.column = parent.j; grid.editColumn(parent.j) } }
                 }
             }

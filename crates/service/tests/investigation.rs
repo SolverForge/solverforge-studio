@@ -260,6 +260,13 @@ fn checked_placements_distinguish_contact_overlap_and_bounds() {
         json!([{"bin":"Rack X","overlap":["A","B"]}])
     );
     let args = json!({"file":"packing.lp","artifact":result["artifact"]});
+    let separated = f.call(
+        "separate-racks",
+        "formulation.review",
+        json!({"file":"packing.lp","mode":"check","values":[1,0,1,0,1,0],"reviewed_capacity":result["mapping_digest"]}),
+    );
+    assert_eq!(separated["report"]["status"], "feasible");
+    assert_eq!(separated["capacity_check"]["geometry"]["verdict"], "pass");
     assert_eq!(
         f.call("save-fit", "formulation.capture", json!(args))["regressions"][0]["severity"],
         "geometry"

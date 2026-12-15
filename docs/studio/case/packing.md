@@ -1,0 +1,15 @@
+# Checking fixed placements
+
+Open a project containing `packing.lp` and `packing.lp.mapping.json`. In Formulation, select `packing.lp`, solve the original, then choose Assignment → Use result values. Review the coordinates and choose **Approve and check placements**.
+
+The optimum costs three minutes. The three cartons meet the count limit in Rack X. A and B intersect: A ends at x = 60 cm and B starts at x = 50 cm. C only touches them at y = 40 cm. Select B in 3D to reveal the oriented dimensions and its matrix column. Save the regression before changing the assignment. Moving B to Rack Y (`ax=1, bx=0, cx=1, ay=0, by=1, cy=0`) removes the intersection.
+
+## Mapping other models
+
+Add `capacity.geometry` to a source-bound `studio-one-hot/1` mapping. Use the exact resource and decision IDs. The optional geometry object contains:
+
+- `unit`: one length unit for the entire scene (`mm`, `cm`, `m`, `in`, `ft`). This is separate from objective and capacity units.
+- `bins`: resource ID to positive integer interior dimensions `[x,y,z]`. Each bin has its own origin at the lower corner. Initial anonymous loads must be zero.
+- `boxes`: decision ID to one cuboid, up to 1,000 decisions. `origin` is the minimum corner in the assigned bin, `size` the three positive local dimensions, `orientation` the local axis used along each bin axis. For example `yxz` transforms `[40,60,30]` into `[60,40,30]`. Origins are signed 32-bit integers; sizes are unsigned 32-bit integers. Choose a smaller unit for fractional lengths.
+
+Positions stay fixed relative to whichever bin the assignment selects. A demand's quantity contributes to the capacity rule; it does not duplicate its box. The check tests bounds and positive-volume intersection in the same bin. It does not search for alternative placements, evaluate support or certify stability. Without geometry, the display is schematic. The section and exploded views change only the display.
