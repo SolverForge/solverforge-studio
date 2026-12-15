@@ -1171,7 +1171,12 @@ ApplicationWindow {
                             // Models, Datasets, Profiles and Runs are places in one view.
                             active: ["models", "datasets", "profiles", "runs"].includes(root.section)
                             visible: active
-                            sourceComponent: WorkbenchView { app: controller; place: root.section; onNavigate: section => root.navigate(section) }
+                            sourceComponent: WorkbenchView {
+                                app: controller
+                                place: root.section
+                                onNavigate: section => root.navigate(section)
+                                onNetworkSettings: root.openSettings("network")
+                            }
                         }
                     }
                 }

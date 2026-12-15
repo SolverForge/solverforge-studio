@@ -54,6 +54,7 @@ Item {
     readonly property var shownRuns: found(runs, runQuery, r => [r.label || r.kind, r.status, r.score ?? ""])
     /// Asks Main to show another rail place ("g" then a letter).
     signal navigate(string section)
+    signal networkSettings()
 
     /// `items` that match every term of `query`, best first; all of them,
     /// in order, when it is empty (the desktop search's rules).
@@ -767,7 +768,9 @@ Item {
                                 anchors.fill: parent
                                 anchors.margins: Theme.space(3)
                                 spacing: Theme.space(1)
-                                Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.amber; text: view.roads?.due ? qsTr("Road access is needed to measure travel.") : qsTr("Drawing routes may download roads. Solving can use the stored matrix offline.") }
+                                Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.amber; text: view.roads?.blocked === "offline" ? qsTr("Offline mode prevents this road download.")
+                                    : view.roads?.blocked === "openstreetmap_off" ? qsTr("OpenStreetMap roads are disabled in Network settings.")
+                                    : view.roads?.due ? qsTr("Road access is needed to measure travel.") : qsTr("Drawing routes may download roads. Solving can use the stored matrix offline.") }
                                 Meta {
                                     Layout.fillWidth: true
                                     wrapMode: Text.WrapAnywhere
@@ -785,8 +788,11 @@ Item {
                                 }
                                 Meta { text: view.roads?.attribution ?? "" }
                                 StudioButton {
-                                    text: qsTr("Allow download")
-                                    onClicked: view.call("roads", "workbench.roads_allow", {dataset: view.datasetId})
+                                    text: view.roads?.blocked ? qsTr("Open network settings") : qsTr("Allow download")
+                                    onClicked: {
+                                        if (view.roads?.blocked) view.networkSettings()
+                                        else view.call("roads", "workbench.roads_allow", {dataset: view.datasetId})
+                                    }
                                 }
                             }
                         }
