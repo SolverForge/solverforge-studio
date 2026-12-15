@@ -1918,7 +1918,7 @@ mod tests {
         let queue = queue_of(&json!({
             "queue_held": true,
             "pending": [
-                {"admission_id": "adm-1", "text": "then the shifts", "status": "queued"},
+                {"admission_id": "adm-1", "input_id":"studio-second", "text": "then the shifts", "status": "queued"},
                 {"admission_id": "adm-2", "text": "also this", "status": "started"},
             ],
         }));
@@ -1927,7 +1927,7 @@ mod tests {
             json!({
                 "held": true,
                 "rows": [
-                    {"id": "adm-1", "text": "then the shifts", "status": "queued"},
+                    {"id": "adm-1", "input_id":"studio-second", "text": "then the shifts", "status": "queued"},
                     {"id": "adm-2", "text": "also this", "status": "started"},
                 ],
             })
