@@ -249,6 +249,21 @@ fn preview_apply_then_stale_writes_are_refused() {
     assert_eq!(p["ok"], true, "{p}");
     assert_eq!(p["diff"]["plan"]["minutes"], 6);
     assert_eq!(p["diff"]["plan"]["loads"], serde_json::json!([99, 100]));
+    let changes = &p["diff"]["changes"];
+    assert_eq!(
+        changes["columns"],
+        serde_json::json!([
+            {"symbol":"b2","before":0,"after":1},
+            {"symbol":"b3","before":1,"after":0}
+        ])
+    );
+    assert_eq!(
+        changes["rows"],
+        serde_json::json!([
+            {"id":"Van 2 capacity","line":6,"before":0,"after":1},
+            {"id":"Van 3 capacity","line":7,"before":2,"after":1}
+        ])
+    );
 
     // A digest from somewhere else cannot confirm this preview.
     let wrong = f.service.dispatch(&f.with_revision(cmd(
@@ -280,6 +295,7 @@ fn preview_apply_then_stale_writes_are_refused() {
     let current = f.call("cur", "dispatch.current", serde_json::json!({}));
     assert_eq!(current["active"], applied["digest"]);
     assert_eq!(current["child"]["plan"]["minutes"], 6);
+    assert_eq!(&current["child"]["changes"], changes);
     assert_eq!(current["child"]["cause"][0]["implicated"][0], "C-100");
 
     // The consumed preview cannot be applied or discarded twice, and no
