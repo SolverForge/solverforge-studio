@@ -73,6 +73,13 @@ Rectangle {
         if (visible && !record && !failure && !app.inspecting) run("inspect")
     }
     function variable(i: int): string { return columns[i]?.name ?? ("x[" + i + "]") }
+    function probe(without: var) {
+        const args = {file: source.currentText, mode: report.mode, without}
+        if (report.pins) args.pins = report.pins
+        if (report.settings.limits) args.limits = report.settings.limits
+        failure = ""
+        app.investigate("formulation.review", JSON.stringify(args))
+    }
     function conflictText(): string {
         const conflict = report?.conflict
         if (!conflict) return ""
@@ -416,6 +423,41 @@ Rectangle {
         wrapMode: Text.Wrap
         color: view.report?.conflict ? Theme.coral : Theme.muted
         text: view.report?.conflict ? view.conflictText() : qsTr("Absolute gap: %1").arg(String(view.report?.absolute_gap ?? "—")) + (view.report?.relative_gap != null ? qsTr("   ·   Relative gap: %1%").arg(100 * view.report.relative_gap) : "")
+    }
+    RowLayout {
+        id: diagnosis
+        visible: view.report?.status === "infeasible" && view.report?.mode !== "check"
+        enabled: !view.app.inspecting
+        Layout.fillWidth: true
+        readonly property var trial: view.report?.probe
+        readonly property int selectedRow: matrix.rowIndex
+        function rowName(i: int): string { return view.report?.rows?.[i]?.name ?? ("row[" + i + "]") }
+        StudioButton {
+            kind: "quiet"
+            enabled: diagnosis.selectedRow >= 0
+            text: diagnosis.selectedRow < 0 ? qsTr("Select a constraint") : qsTr("Test without %1").arg(diagnosis.rowName(diagnosis.selectedRow))
+            onClicked: view.probe({row: diagnosis.selectedRow})
+        }
+        StudioButton {
+            kind: "quiet"
+            visible: !!view.report?.pins
+            enabled: view.report?.pins?.[matrix.column] != null
+            text: enabled ? qsTr("Test freeing %1").arg(view.variable(matrix.column)) : qsTr("Select a fixed variable")
+            onClicked: view.probe({pin: matrix.column})
+        }
+        Caption {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            text: {
+                const p = diagnosis.trial
+                if (!p) return qsTr("Select a row or fixed variable to test its removal on a copy.")
+                const name = p.without.row != null ? diagnosis.rowName(p.without.row) : view.variable(p.without.pin) + " = " + view.report.pins[p.without.pin]
+                if (p.result === "still_infeasible") return qsTr("Still infeasible without %1.").arg(name)
+                if (p.result === "feasible_without") return qsTr("Feasible without %1. Original unchanged.").arg(name)
+                return qsTr("Without %1: inconclusive (%2).").arg(name).arg(p.status.replace(/_/g, " "))
+            }
+        }
     }
     RowLayout {
         visible: !!view.report && outputTab.currentIndex === 1
