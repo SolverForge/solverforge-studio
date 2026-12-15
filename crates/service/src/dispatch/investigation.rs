@@ -239,6 +239,9 @@ impl Service {
                     .and_then(|table| mapping::encode(&table, decisions))
                     .map_err(|e| ServiceError::new("unmapped", e))?;
                 request = json!({"mode":"completion","pins":pins});
+                if let Some(target) = cmd.args.get("without") {
+                    request["without"] = json!(target);
+                }
                 if let Some(limits) = cmd.args.get("limits") {
                     request["limits"] = json!(limits);
                 }

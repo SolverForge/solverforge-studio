@@ -173,6 +173,64 @@ fn apply_limits(h: &HighsJob, limits: &Value, mip: bool, settings: &mut Value) -
 }
 
 pub fn review(path: &Path, args: &Value) -> Result<Value> {
+    let probe = args.get("without");
+    if let Some(target) = probe
+        && (!target.as_object().is_some_and(|o| o.len() == 1)
+            || !matches!(
+                args["mode"].as_str(),
+                Some("original" | "completion" | "relaxation")
+            ))
+    {
+        return Err("Select one row or pin for a diagnostic solve".into());
+    }
+    let mut report = review_once(path, args, None)?;
+    let Some(target) = probe else {
+        return Ok(report);
+    };
+    let row = target["row"].as_u64().and_then(|i| usize::try_from(i).ok());
+    let pin = target["pin"].as_u64().and_then(|i| usize::try_from(i).ok());
+    let mut trial = json!({"mode":args["mode"]});
+    for key in ["pins", "limits"] {
+        if let Some(value) = args.get(key) {
+            trial[key] = value.to_owned();
+        }
+    }
+    if let Some(i) = pin {
+        let pins = trial["pins"].as_object_mut().ok_or("No pins to release")?;
+        pins.remove(&i.to_string()).ok_or("Unknown pin")?;
+        if pins.is_empty() {
+            trial = json!({"mode":"original"});
+            if let Some(limits) = args.get("limits") {
+                trial["limits"] = limits.to_owned();
+            }
+        }
+    } else if !row.is_some_and(|i| report["rows"].get(i).is_some()) {
+        return Err("Unknown diagnostic row or pin".into());
+    }
+    if report["status"] != "infeasible" {
+        report["probe"] =
+            json!({"without":target,"status":"baseline_not_infeasible","result":"unknown"});
+        return Ok(report);
+    }
+    // One explicit counterfactual on a fresh handle. Never promote its objective,
+    // bound or assignment to a result on the unchanged source.
+    let mut alternate = review_once(path, &trial, row)?;
+    let result = if alternate["status"] == "infeasible" {
+        "still_infeasible"
+    } else if alternate["status"] != "numeric_failure"
+        && alternate["check"]["consistent"] == true
+        && alternate["values"].is_array()
+    {
+        "feasible_without"
+    } else {
+        "unknown"
+    };
+    report["probe"] = json!({"without":target,"status":alternate["status"],"result":result,
+        "settings":alternate["settings"],"check":alternate["check"],"values":alternate["values"].take()});
+    Ok(report)
+}
+
+fn review_once(path: &Path, args: &Value, omitted: Option<usize>) -> Result<Value> {
     let mode = args["mode"].as_str().ok_or("missing mode")?;
     if !matches!(
         mode,
@@ -196,7 +254,13 @@ pub fn review(path: &Path, args: &Value) -> Result<Value> {
         h.set_double_option(k, v)?;
     }
     h.read_model(path)?;
-    let f = h.formulation()?;
+    let mut f = h.formulation()?;
+    if let Some(i) = omitted {
+        let row = f.rows.get_mut(i).ok_or("Missing diagnostic row")?;
+        row.lower = f64::NEG_INFINITY;
+        row.upper = f64::INFINITY;
+        h.change_row_bounds(i, row.lower, row.upper)?;
+    }
     let relaxed = mode == "relaxation";
     if relaxed {
         if !f.columns.iter().any(|c| c.integer) {

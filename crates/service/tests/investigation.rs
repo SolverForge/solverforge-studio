@@ -697,6 +697,15 @@ fn formulation_review_distinguishes_completion_relaxation_and_business_truth() {
     );
     assert_eq!(odd["report"]["status"], "infeasible", "{odd}");
     assert!(odd["report"]["conflict"].is_null());
+    let isolated = f.call(
+        "odd-probe",
+        op,
+        json!({"file":"odd.lp","mode":"original","without":{"row":0}}),
+    );
+    assert_eq!(isolated["report"]["probe"]["result"], "feasible_without");
+    assert_eq!(isolated["report"]["probe"]["values"], json!([0.0]));
+    assert_eq!(isolated["report"]["rows"], odd["report"]["rows"]);
+    assert!(isolated["report"]["values"].is_null());
     let bad = f.call("bad-source", op, json!({"file":"bad.lp","mode":"original"}));
     assert_eq!(bad["code"], "bad_input", "{bad}");
     assert!(bad["report"].is_null());
@@ -725,6 +734,51 @@ fn formulation_review_distinguishes_completion_relaxation_and_business_truth() {
         let result = f.call(file, op, json!({"file":file,"mode":"original"}));
         assert_eq!(result["ok"], false, "{result}");
     }
+}
+
+#[test]
+fn removal_probes_keep_original_pins_and_witnesses_separate() {
+    use serde_json::json;
+    let mut f = fixture("removal-probes");
+    let op = "formulation.review";
+    let pins = json!({"2":1,"3":1});
+    for (id, without, expected) in [
+        ("release", json!({"pin":2}), "feasible_without"),
+        ("remove", json!({"row":3}), "feasible_without"),
+        ("unrelated", json!({"row":2}), "still_infeasible"),
+    ] {
+        let result = f.call(id,op,json!({"file":"load.lp","mode":"completion","pins":pins,"without":without,"limits":{"milliseconds":500}}));
+        let r = &result["report"];
+        assert_eq!(r["status"], "infeasible", "{result}");
+        assert_eq!(r["pins"], pins);
+        assert!(r["values"].is_null() && r["bound"].is_null());
+        assert_eq!(r["probe"]["without"], without);
+        assert_eq!(r["probe"]["result"], expected);
+        assert_eq!(r["probe"]["settings"], r["settings"]);
+        if expected == "feasible_without" {
+            assert_eq!(r["probe"]["check"]["consistent"], true);
+            assert_eq!(r["probe"]["values"][3], 1.);
+        }
+    }
+    for (id, target) in [
+        ("missing", json!({"pin":0})),
+        ("outside", json!({"row":4})),
+        ("both", json!({"pin":2,"row":3})),
+    ] {
+        let rejected = f.call(
+            id,
+            op,
+            json!({"file":"load.lp","mode":"completion","pins":pins,"without":target}),
+        );
+        assert_eq!(rejected["ok"], false);
+    }
+    let feasible = f.call(
+        "baseline",
+        op,
+        json!({"file":"load.lp","mode":"original","without":{"row":3}}),
+    );
+    assert_eq!(feasible["report"]["probe"]["result"], "unknown");
+    assert_eq!(feasible["report"]["objective"], 6.);
 }
 
 #[test]
