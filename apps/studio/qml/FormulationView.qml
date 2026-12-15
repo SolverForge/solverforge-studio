@@ -321,18 +321,64 @@ Rectangle {
             spacing: 3
             RowLayout {
                 Repeater {
-                    model: [qsTr("Output"), qsTr("Assignment"), qsTr("Regressions")]
+                    model: [qsTr("Output"), qsTr("Assignment"), qsTr("Regressions"), qsTr("Numerics")]
                     StudioButton {
                         required property int index
                         required property string modelData
                         text: modelData
                         kind: "quiet"
-                        onClicked: outputTab.currentIndex = index
+                        onClicked: { outputTab.currentIndex = index; consolePane.contentY = 0 }
                         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; visible: parent.index === outputTab.currentIndex; color: Theme.mint }
                     }
                 }
                 Item { id: outputTab; property int currentIndex: 0; Layout.fillWidth: true }
             }
+    ColumnLayout {
+        visible: outputTab.currentIndex === 3 && !!view.report
+        Layout.fillWidth: true
+        spacing: 6
+        Caption {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: {
+                const m = view.report?.magnitudes
+                if (!m) return ""
+                const range = a => a ? (a[0] === a[1] ? String(a[0]) : a.join(" … ")) : "—"
+                return qsTr("Nonzero magnitudes    Matrix %1    Linear cost %2    Hessian %3    Variable bounds %4    Row bounds %5")
+                    .arg(range(m.matrix)).arg(range(m.linear)).arg(range(m.quadratic)).arg(range(m.bounds)).arg(range(m.rows))
+            }
+        }
+        Meta {
+            Layout.fillWidth: true
+            text: view.report?.residuals ? qsTr("Maximum residuals   ·   Absolute tolerance %1").arg(String(view.report.settings.tolerance)) : qsTr("No assignment to check")
+        }
+        Flow {
+            Layout.fillWidth: true
+            spacing: 8
+            Repeater {
+                model: view.report?.residuals ? (view.hasIntegers ? ["rows", "bounds", "integrality"] : ["rows", "bounds"]) : []
+                StudioButton {
+                    required property string modelData
+                    readonly property var peak: view.report?.residuals?.[modelData]
+                    readonly property bool rowPeak: modelData === "rows"
+                    readonly property bool relaxed: modelData === "integrality" && !!view.report?.residuals?.relaxed
+                    kind: "quiet"
+                    enabled: peak?.index != null
+                    text: {
+                        if (!peak) return ""
+                        const name = rowPeak ? qsTr("Row") : modelData === "bounds" ? qsTr("Bound") : relaxed ? qsTr("Distance to integer (relaxed)") : qsTr("Integrality")
+                        const target = peak.index == null ? "" : rowPeak ? view.report.rows[peak.index].name ?? ("row[" + peak.index + "]") : view.variable(peak.index)
+                        return name + "   " + String(peak.value) + (target ? "   ·   " + target : "")
+                    }
+                    onClicked: {
+                        inspector.visible = true
+                        if (rowPeak) view.selectRow(peak.index)
+                        else { matrix.column = peak.index; matrix.editColumn(peak.index) }
+                    }
+                }
+            }
+        }
+    }
     Caption {
         visible: outputTab.currentIndex === 2 && !view.canSave && !view.saved.length
         text: qsTr("No saved discrepancies for this source.")
