@@ -226,6 +226,11 @@ impl Gateway {
         }
     }
 
+    /// Fetch configured models. `picker_usage` requests usage alone, never a catalog.
+    pub fn model_catalog(&mut self, sid: &str) -> Result<Value, AgentError> {
+        self.call("model.options", json!({"session_id":sid}))
+    }
+
     /// Session edits are fenced at the last state visible to this client.
     pub fn mutate(
         &mut self,

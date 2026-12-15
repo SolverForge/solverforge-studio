@@ -300,12 +300,7 @@ fn a_model_pick_switches_and_confirms_expensive_models_once() {
     let (mut gateway, sid) = setup(script.clone());
 
     // The picker's catalog reaches the client.
-    let options = gateway
-        .call(
-            "model.options",
-            serde_json::json!({"session_id": sid, "picker_usage": true}),
-        )
-        .unwrap();
+    let options = gateway.model_catalog(&sid).unwrap();
     assert_eq!(options["providers"][0]["slug"], "openai");
 
     let mut fences = Fences::new("pick");

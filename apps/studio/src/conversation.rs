@@ -1079,10 +1079,7 @@ fn run_attached(
     let asked = prompt_of(&snapshot, "clarify");
     // The composer bar's model menu reads the owner's cached catalog.
     let models = gateway
-        .call(
-            "model.options",
-            json!({"session_id": sid, "picker_usage": true}),
-        )
+        .model_catalog(&sid)
         .map(|reply| {
             let providers: Vec<Value> = reply["providers"]
                 .as_array()
