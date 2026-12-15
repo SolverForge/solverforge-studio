@@ -132,6 +132,18 @@ ColumnLayout {
             text: qsTr("Enter every variable to check without solving.")
         }
     }
+    Caption {
+        Layout.fillWidth: true
+        visible: !!view.report?.reduced
+        color: Theme.coral
+        elide: Text.ElideRight
+        text: {
+            const r = view.report?.reduced
+            if (!r) return ""
+            const values = r.source_columns.map((j,i) => view.variable(j) + " = " + r.values[i])
+            return qsTr("Reduced case reproduced the first discrepancy: %1").arg(values.join(", ") || qsTr("constant term only"))
+        }
+    }
     ListView {
         id: problems
         visible: count > 0

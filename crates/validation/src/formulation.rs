@@ -6,6 +6,8 @@ use worker_highs::{HighsJob, Outcome, worker::Formulation};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const TOL: f64 = 1e-7;
 
+mod reduction;
+
 fn audit(f: &Formulation, x: &[f64], objective: Option<f64>, relaxed: bool) -> Result<Value> {
     if f.columns.len() != x.len() {
         return Err("wrong solution dimension".into());
@@ -173,6 +175,9 @@ pub fn review(path: &Path, args: &Value) -> Result<Value> {
             })
             .transpose()?;
         let check = audit(&f, &values, claimed, false)?;
+        if let Some(first) = check["violations"].get(0) {
+            report["reduced"] = reduction::reproduce(&f, &values, claimed, first)?;
+        }
         report["status"] = json!(if check["feasible"] != true {
             "infeasible"
         } else if check["objective_agreement"] == false {

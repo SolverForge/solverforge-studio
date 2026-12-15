@@ -243,9 +243,31 @@ fn check_assignment_never_repairs_missing_values_or_confuses_cost_with_feasibili
     assert_eq!(drift["report"]["check"]["feasible"], true);
     assert_eq!(drift["report"]["objective"], 6.);
     assert_eq!(drift["report"]["domain_verdict"], "unknown");
+    let objective = &drift["report"]["reduced"];
+    assert_eq!(objective["source_columns"], json!([0, 1]));
+    assert_eq!(objective["replay"]["objective_agreement"], false);
+    assert_eq!(objective["replay"]["reconstructed"], 6.);
     let overload = check("overload", json!([0, 0, 1, 1]), 0.);
     assert_eq!(overload["report"]["check"]["objective_agreement"], true);
     assert_eq!(overload["report"]["status"], "infeasible");
+    let reduced = &overload["report"]["reduced"];
+    assert_eq!(reduced["source_columns"], json!([2, 3]));
+    assert_eq!(reduced["values"], json!([1., 1.]));
+    assert_eq!(reduced["source_row"], 3);
+    assert_eq!(reduced["rows"][0]["terms"], json!([[0, 1.], [1, 1.]]));
+    assert_eq!(
+        reduced["replay"]["violations"],
+        json!([{"row":0,"activity":2.,"residual":1.}])
+    );
+    assert_eq!(
+        check("bound", json!([-1, 1, 2, 0]), -3.)["report"]["reduced"]["source_columns"],
+        json!([0])
+    );
+    assert!(
+        check("valid", json!([0, 1, 1, 0]), 6.)["report"]
+            .get("reduced")
+            .is_none()
+    );
     assert_eq!(
         overload["report"]["check"]["violations"],
         json!([{"row":3,"activity":2.,"residual":1.}])
