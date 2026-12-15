@@ -1,7 +1,7 @@
 Vendored from: blackopsrepl/hermes-solverforge-workbench
 Revision:      e8510a26b783d872fb4356065cf25a6ee8b716cb
 Path:          engine/ (host, app, models/*, testkit), unmodified
-License:       Apache-2.0 (see engine/LICENSE)
+License:       Apache-2.0 (upstream root LICENSE matches Studio root LICENSE)
 Pinned:        solverforge =0.31.1 via the vendored workspace's own Cargo.lock
 Rule:          PLAN §3 — port behavior, never fork the engine or reformulate
                the models. Upstream changes are adopted deliberately, by
