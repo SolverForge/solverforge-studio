@@ -9,8 +9,7 @@ ColumnLayout {
     id: grid
     required property var report
     required property var pins
-    required property var mapping
-    required property var counts
+
     property int column: 0
     property alias rowIndex: rows.currentIndex
     signal editColumn(int index)
@@ -44,7 +43,7 @@ ColumnLayout {
         property bool flushLeft: false
         implicitWidth: grid.pitch
         implicitHeight: 34
-        color: Theme.surface
+        color: Theme.canvas
         clip: true
         Text {
             anchors.fill: parent
@@ -73,7 +72,7 @@ ColumnLayout {
                 required property int index
                 readonly property int j: grid.first + index
                 label: grid.report.columns[j]?.name ?? ("x[" + j + "]")
-                color: j === grid.column ? "#203b39" : Theme.raised
+                color: Theme.canvas
                 ink: j === grid.column ? Theme.mint : Theme.text
                 Rectangle { width: parent.width; height: 2; anchors.bottom: parent.bottom; color: Theme.mint; visible: parent.j === grid.column }
                 TapHandler { onTapped: { grid.column = parent.j; grid.editColumn(parent.j) } }
@@ -83,8 +82,7 @@ ColumnLayout {
     }
     ListView {
         id: rows
-        Layout.fillHeight: !flow.active
-        Layout.preferredHeight: flow.active ? contentHeight : 100
+        Layout.fillHeight: true
         Layout.fillWidth: true
         clip: true
         reuseItems: true
@@ -101,7 +99,7 @@ ColumnLayout {
             required property var modelData
             readonly property bool failed: !!grid.failures[index]
             readonly property bool selected: ListView.isCurrentItem
-            readonly property color base: selected ? Theme.raised : index % 2 ? Theme.surface : Theme.canvas
+            readonly property color base: selected ? Theme.surface : Theme.canvas
             readonly property var coefficients: {
                 const values = {}
                 for (const t of modelData.terms) values[t[0]] = t[1]
@@ -121,8 +119,8 @@ ColumnLayout {
                     required property int index
                     readonly property int j: grid.first + index
                     readonly property var value: line.coefficients[j]
-                    color: value === undefined ? line.base : line.failed ? "#48282b" : value < 0 ? "#223348" : "#193630"
-                    ink: value === undefined ? Theme.faint : line.failed ? Theme.coral : value < 0 ? Theme.blue : Theme.mint
+                    color: line.base
+                    ink: value === undefined ? Theme.faint : line.failed ? Theme.coral : Theme.text
                     label: value === undefined ? "·" : String(value)
                     border.width: line.selected && grid.column === j ? 1 : 0
                     border.color: Theme.mint
@@ -135,20 +133,7 @@ ColumnLayout {
             Cell { width: 148; color: line.base; ink: line.failed ? Theme.coral : Theme.muted; label: (line.modelData.lower ?? "−∞") + " … " + (line.modelData.upper ?? "∞") }
         }
     }
-    Loader {
-        id: flow
-        visible: active
-        Layout.fillWidth: true
-        Layout.fillHeight: true
-        Layout.topMargin: active ? 12 : 0
-        Layout.bottomMargin: active ? 12 : 0
-        active: grid.width > 590 && !!grid.mapping?.capacity && !grid.counts?.reason && grid.height - rows.contentHeight - 170 > Math.max(150, 52 * Math.max(grid.mapping.decisions.length, grid.mapping.capacity.resources?.length ?? 0) + 44)
-        sourceComponent: AllocationTrace {
-            mapping: grid.mapping
-            counts: grid.counts
-            onInspectColumn: i => { grid.column = i; grid.editColumn(i) }
-        }
-    }
+    Rule {}
     Repeater {
         model: [qsTr("Objective"), qsTr("Result"), qsTr("Fixed")]
         Row {
@@ -162,8 +147,8 @@ ColumnLayout {
                 Cell {
                     required property int index
                     readonly property int j: grid.first + index
-                    color: j === grid.column ? Theme.raised : Theme.surface
-                    ink: footer.index === 1 ? Theme.mint : footer.index === 2 ? Theme.amber : Theme.text
+                    color: Theme.canvas
+                    ink: j === grid.column ? Theme.mint : Theme.muted
                     label: String((footer.index === 0 ? grid.report.columns[j]?.cost : footer.index === 1 ? grid.report.values?.[j] : grid.pins[j]) ?? "—")
                     TapHandler { onTapped: { grid.column = parent.j; grid.editColumn(parent.j) } }
                 }

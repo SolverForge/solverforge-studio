@@ -6,11 +6,10 @@ import ai.solverforge.studio
 
 Rectangle {
     id: view
-    gradient: Gradient {
-        GradientStop { position: 0; color: "#1c2127" }
-        GradientStop { position: 0.38; color: Theme.canvas }
-        GradientStop { position: 1; color: "#13171c" }
-    }
+    color: Theme.canvas
+    readonly property bool mapped: !!mapping?.capacity && !countResult?.reason && !!mapping.capacity.resources?.length && !!mapping.decisions.length
+    readonly property var overload: countResult?.resources?.find(r => r.load > r.capacity)
+    property bool showFlow: true
     readonly property int inset: Theme.space(6)
     required property AppController app
     property var record: null
@@ -121,11 +120,12 @@ Rectangle {
             onActivated: { view.record = null; matrix.column = 0; view.pins = {}; view.choices = []; tab.currentIndex = 0; claim.clear(); timeCap.clear(); workCap.clear(); relaxationCap.clear(); disablePresolve.checked = false; view.run("inspect") }
         }
         StudioButton { text: qsTr("Solve original"); kind: "primary"; enabled: view.originalReady; onClicked: view.run("original") }
-        StudioButton { text: qsTr("Relax integers"); enabled: view.ready && view.hasIntegers && (!relaxationCap.text || relaxationCap.acceptableInput); onClicked: view.run("relaxation") }
+        StudioButton { text: qsTr("Relax integers"); kind: "quiet"; enabled: view.ready && view.hasIntegers && (!relaxationCap.text || relaxationCap.acceptableInput); onClicked: view.run("relaxation") }
         StudioButton { text: qsTr("Limits…"); kind: "quiet"; onClicked: limitsPopup.open() }
         Item { Layout.fillWidth: true }
-        StudioButton { text: inspector.visible ? qsTr("Hide inspector") : qsTr("Inspector"); kind: "quiet"; onClicked: inspector.visible = !inspector.visible }
-        StudioButton { text: consolePane.visible ? qsTr("Hide output") : qsTr("Output"); kind: "quiet"; onClicked: consolePane.visible = !consolePane.visible }
+        StudioButton { visible: view.mapped; text: qsTr("Flow"); kind: "quiet"; onClicked: view.showFlow = !view.showFlow; Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: view.showFlow } }
+        StudioButton { text: qsTr("Inspector"); kind: "quiet"; onClicked: inspector.visible = !inspector.visible; Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: inspector.visible } }
+        StudioButton { text: qsTr("Console"); kind: "quiet"; onClicked: consolePane.visible = !consolePane.visible; Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: consolePane.visible } }
     }
     }
     Popup {
@@ -176,6 +176,7 @@ Rectangle {
         Caption { Layout.fillWidth: true; color: Theme.coral; text: view.failure; wrapMode: Text.Wrap }
         StudioButton { text: qsTr("Inspect again"); enabled: !view.app.inspecting; onClicked: view.run("inspect") }
     }
+    Rule {}
     component Divider: Rectangle {
         implicitWidth: 7; implicitHeight: 7
         color: SplitHandle.pressed ? Theme.mint : SplitHandle.hovered ? Theme.hover : "transparent"
@@ -196,39 +197,91 @@ Rectangle {
                 SplitView.fillHeight: true
                 SplitView.minimumHeight: 210
                 SplitView.minimumWidth: 390
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 10
+                    Layout.bottomMargin: 6
+                    Text {
+                        Layout.fillWidth: true
+                        font.pixelSize: 26
+                        font.weight: Font.DemiBold
+                        color: Theme.text
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        text: {
+                            if (view.app.inspecting) return qsTr("Working…")
+                            if (view.overload) return qsTr("%1 exceeds capacity by %2").arg(view.overload.id).arg(view.overload.load - view.overload.capacity)
+                            const r = view.report
+                            if (r?.status === "optimal") {
+                                if (r.mode === "relaxation") return qsTr("Continuous relaxation")
+                                if (r.mode === "completion") return qsTr("Optimal completion")
+                                return qsTr("Optimal assignment")
+                            }
+                            if (r?.status === "infeasible") return r.mode === "check" ? qsTr("Infeasible assignment") : qsTr("No feasible solution")
+                            return view.mapped ? qsTr("Resource allocation") : source.currentText
+                        }
+                    }
+                    Caption { text: view.overload ? view.overload.contributors.join("   +   ") : (view.report?.objective != null ? qsTr("Objective  %1").arg(String(view.report.objective)) : ""); color: view.overload ? Theme.coral : Theme.text; textFormat: Text.PlainText; Layout.maximumWidth: parent.width * 0.4; elide: Text.ElideRight }
+                }
+                Loader {
+                    id: diagram
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 156
+                    visible: active
+                    active: view.mapped && view.showFlow && matrix.width >= 660 && view.height > 680
+                    sourceComponent: Flickable {
+                        clip: true
+                        contentWidth: width
+                        contentHeight: Math.max(height, 64 * Math.max(view.mapping?.decisions.length ?? 0, view.mapping?.capacity?.resources?.length ?? 0) + 52)
+                        ScrollBar.vertical: ScrollBar {}
+                        AllocationTrace {
+                            width: parent.width; height: parent.height
+                            mapping: view.mapping
+                            counts: view.countResult
+                            onInspectColumn: i => { matrix.column = i; matrix.editColumn(i) }
+                        }
+                    }
+                }
+                Rule { visible: diagram.active }
                 Caption {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
+                    visible: !diagram.active
                     text: !view.report ? (view.failure ? "" : qsTr("Reading snapshot…")) : qsTr("%1   ·   offset %2   ·   Variables: %3   ·   Constraints: %4   ·   Nonzeros: %5   ·   |coefficient| %6").arg(view.report.sense).arg(view.report.offset).arg(view.columns.length).arg(view.report.rows.length).arg(view.report.nonzeros).arg(view.report.coefficient_range?.join(" … ") ?? "—")
                 }
                 CoefficientMatrix {
                     id: matrix
-                    Layout.fillHeight: true
+                    Layout.fillHeight: !diagram.active
+                    Layout.preferredHeight: diagram.active ? Math.min(290, view.height * 0.32) : 220
                     Layout.fillWidth: true
                     report: view.report
                     pins: view.pins
-                    mapping: view.mapping
-                    counts: view.countResult
                     onEditColumn: i => { inspector.visible = true; tab.currentIndex = 0; items.currentIndex = i; items.positionViewAtIndex(i, ListView.Contain) }
                     onRowIndexChanged: if (tab.currentIndex === 1 && rowIndex >= 0) items.currentIndex = rowIndex
                 }
             }
             ColumnLayout {
                 id: inspector
+                visible: false
                 SplitView.preferredWidth: Math.min(510, view.width * 0.37)
                 SplitView.preferredHeight: 190
                 SplitView.minimumWidth: 470
                 spacing: 3
             }
         }
-        ScrollView {
+        Flickable {
             id: consolePane
-            SplitView.preferredHeight: Math.min(282, view.height * 0.30)
+            SplitView.preferredHeight: outputTab.currentIndex === 0 ? 172 : 244
             SplitView.minimumHeight: 94
             clip: true
-            contentWidth: availableWidth
+            contentWidth: width
+            contentHeight: consoleBody.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar {}
             ColumnLayout {
-            width: consolePane.availableWidth
+            id: consoleBody
+            width: consolePane.width - Theme.space(4)
             spacing: 3
             RowLayout {
                 Repeater {
@@ -237,7 +290,7 @@ Rectangle {
                         required property int index
                         required property string modelData
                         text: modelData
-                        kind: outputTab.currentIndex === index ? "secondary" : "quiet"
+                        kind: "quiet"
                         onClicked: outputTab.currentIndex = index
                         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; visible: parent.index === outputTab.currentIndex; color: Theme.mint }
                     }
@@ -248,7 +301,7 @@ Rectangle {
         visible: outputTab.currentIndex === 2 && !view.canSave && !view.saved.length
         text: qsTr("No saved discrepancies for this source.")
     }
-    Heading {
+    Caption {
         Layout.fillWidth: true
         visible: !!view.report
         text: {
@@ -263,7 +316,8 @@ Rectangle {
     Caption {
         Layout.fillWidth: true
         wrapMode: Text.Wrap
-        color: Theme.amber
+        visible: outputTab.currentIndex === 1 || !!view.record?.mapping_error || view.report?.mode === "completion" || view.report?.mode === "relaxation"
+        color: Theme.muted
         textFormat: Text.PlainText
         text: {
             const r = view.report
@@ -315,23 +369,30 @@ Rectangle {
         }
     }
     RowLayout {
-        visible: !!view.countResult && (outputTab.currentIndex === 1 || !!view.record?.reviewed_capacity)
+        visible: !!view.countResult && (outputTab.currentIndex === 1 || (!!view.record?.reviewed_capacity && !diagram.active))
         StudioButton {
             text: qsTr("Approve and check capacity")
             visible: outputTab.currentIndex === 1
             enabled: checkAssignment.enabled && !!view.mapping?.capacity && (!view.countResult?.reason || !!view.record?.reviewed_capacity)
             onClicked: view.run("check", true)
         }
-        ScrollView {
+        Flickable {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(115, countText.implicitHeight + 8)
+            clip: true
+            contentWidth: width
+            contentHeight: countText.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar {}
             TextArea {
                 id: countText
+                width: parent.width - Theme.space(4)
                 readOnly: true
                 selectByMouse: true
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.Wrap
-                color: view.countResult?.verdict === "fail" ? Theme.coral : Theme.mint
+                background: null
+                color: Theme.text
                 text: {
                     const c = view.mapping?.capacity
                     const r = view.countResult
@@ -376,7 +437,7 @@ Rectangle {
     Caption {
         Layout.fillWidth: true
         visible: !!view.report?.reduced
-        color: Theme.coral
+        color: Theme.muted
         elide: Text.ElideRight
         text: {
             const r = view.report?.reduced
@@ -403,8 +464,8 @@ Rectangle {
                 return qsTr("Objective mismatch: claimed %1, calculated %2").arg(String(v.reported)).arg(String(v.reconstructed))
             }
             onClicked: {
-                inspector.visible = true
                 if (modelData.row !== undefined) { view.selectRow(modelData.row); return }
+                inspector.visible = true
                 tab.currentIndex = 0
                 matrix.column = modelData.column ?? 0
                 items.currentIndex = modelData.row ?? modelData.column ?? 0
@@ -540,6 +601,6 @@ Rectangle {
         }
     }
     }
-    Meta { Layout.fillWidth: true; text: view.record ? "HiGHS " + view.record.report.highs + "   ·   SHA-256  " + view.record.digest : "" }
+    Meta { Layout.fillWidth: true; visible: outputTab.currentIndex === 2; text: view.record ? "HiGHS " + view.record.report.highs + "   ·   SHA-256  " + view.record.digest : "" }
     }
 }

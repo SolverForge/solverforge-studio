@@ -11,32 +11,26 @@ Rectangle {
     signal inspectColumn(int index)
     readonly property var decisions: mapping?.decisions ?? []
     readonly property var resources: mapping?.capacity?.resources ?? []
-    readonly property real rightX: width - 260
-    readonly property real leftX: 164
+    readonly property real rightX: width * 0.70
+    readonly property real leftX: width * 0.27
     property string hoveredId: ""
     clip: true
-    gradient: Gradient {
-        orientation: Gradient.Horizontal
-        GradientStop { position: 0; color: "#171e24" }
-        GradientStop { position: 0.62; color: "#14191f" }
-        GradientStop { position: 1; color: "#192224" }
-    }
+    color: Theme.canvas
     function position(i: int, n: int): real { return 32 + (height - 44) * (i + 0.5) / Math.max(1, n) }
     function loadFor(id: string): var { return counts?.resources?.find(r => r.id === id) }
     function tint(id: string): color {
         const r = loadFor(id)
-        return r && r.load > r.capacity ? Theme.coral : r ? Theme.mint : Theme.blue
+        return r && r.load > r.capacity ? Theme.coral : Theme.mint
     }
     component Legend: Text {
         y: 12
         color: Theme.muted
-        font.pixelSize: 11
-        font.weight: Font.DemiBold
-        font.letterSpacing: 1.6
+        font.pixelSize: 14
+        font.weight: Font.Medium
         textFormat: Text.PlainText
     }
-    Legend { x: 22; text: qsTr("DECISIONS") }
-    Legend { x: trace.rightX + 18; text: trace.counts?.resources ? qsTr("CHECKED LOAD") : qsTr("STARTING LOAD") }
+    Legend { x: trace.leftX - 160; text: qsTr("Decisions") }
+    Legend { x: trace.rightX + 22; text: (trace.counts?.resources ? qsTr("Checked load") : qsTr("Starting load")) + "  /  " + trace.mapping.capacity.unit }
     Canvas {
         id: loom
         anchors.fill: parent
@@ -51,9 +45,7 @@ Rectangle {
         onPaint: {
             const ctx = getContext("2d")
             ctx.reset()
-            ctx.fillStyle = "#303840"
-            for (let x = trace.leftX + 16; x < trace.rightX - 10; x += 16)
-                for (let y = 16; y < height; y += 16) ctx.fillRect(x, y, 1, 1)
+
             const a = trace.leftX, b = trace.rightX, mid = (a+b)/2
             trace.decisions.forEach((d,i) => {
                 const y = trace.position(i, trace.decisions.length)
@@ -62,18 +54,13 @@ Rectangle {
                     if (!d.choices.some(c => c.value === r.id)) return
                     const lit = trace.hoveredId === d.id || trace.hoveredId === r.id
                     const end = trace.position(j, trace.resources.length)
-                    const gradient = ctx.createLinearGradient(a,0,b,0)
-                    gradient.addColorStop(0, "#82baff")
-                    gradient.addColorStop(1, String(trace.tint(r.id)))
+                    if (d.decoded && !picked && !lit) return
                     ctx.beginPath()
                     ctx.moveTo(a,y)
                     ctx.bezierCurveTo(mid,y,mid,end,b,end)
-                    ctx.strokeStyle = gradient
-                    ctx.globalAlpha = picked ? 0.12 : 0.04
-                    ctx.lineWidth = picked ? 12 : 4
-                    ctx.stroke()
-                    ctx.globalAlpha = lit ? 1 : picked ? (trace.hoveredId ? 0.35 : 0.9) : 0.2
-                    ctx.lineWidth = picked ? 2.5 : 1
+                    ctx.strokeStyle = picked ? trace.tint(r.id) : Theme.muted
+                    ctx.globalAlpha = lit ? 1 : picked ? (trace.hoveredId ? 0.35 : 1) : 0.4
+                    ctx.lineWidth = picked ? (lit ? 4 : 2) : 1
                     ctx.stroke()
                     ctx.globalAlpha = 1
                 })
@@ -86,7 +73,7 @@ Rectangle {
             id: node
             required property var modelData
             required property int index
-            x: 20; width: trace.leftX - 14; height: 34
+            x: trace.leftX - 160; width: 166; height: 42
             y: trace.position(index, trace.decisions.length) - height / 2
             hoverEnabled: true
             onHoveredChanged: trace.hoveredId = hovered ? modelData.id : ""
@@ -101,10 +88,10 @@ Rectangle {
                 text: node.modelData.id
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
-                color: node.hovered || node.visualFocus ? Theme.blue : Theme.text
-                font.pixelSize: 16; font.weight: Font.DemiBold
+                color: node.hovered || node.visualFocus ? Theme.mint : Theme.text
+                font.pixelSize: 21; font.weight: Font.DemiBold
             }
-            Rectangle { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; width: 12; height: 12; rotation: 45; color: Theme.blue }
+            Rectangle { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; width: 12; height: 12; radius: 6; color: Theme.canvas; border.width: 2; border.color: node.modelData.decoded ? trace.tint(node.modelData.decoded) : Theme.muted }
         }
     }
     Repeater {
@@ -117,20 +104,20 @@ Rectangle {
 
             readonly property real amount: checkedLoad?.load ?? modelData.initial
             readonly property color ink: trace.tint(modelData.id)
-            x: trace.rightX; width: 236; height: 44
+            x: trace.rightX; width: Math.min(290, trace.width - x - 12); height: 44
             y: trace.position(index, trace.resources.length) - 22
             HoverHandler { onHoveredChanged: trace.hoveredId = hovered ? resource.modelData.id : "" }
             Rectangle { x: -5; y: 17; width: 10; height: 10; radius: 5; color: resource.ink }
-            Text { x: 18; width: 102; elide: Text.ElideRight; textFormat: Text.PlainText; text: resource.modelData.id; color: Theme.text; font.weight: Font.DemiBold; font.pixelSize: 16 }
-            Text { anchors.right: parent.right; text: resource.amount + " / " + resource.modelData.capacity; color: resource.ink; font.family: "JetBrains Mono"; font.pixelSize: 14 }
+            Text { x: 22; width: parent.width - total.width - 30; elide: Text.ElideRight; textFormat: Text.PlainText; text: resource.modelData.id; color: Theme.text; font.weight: Font.DemiBold; font.pixelSize: 19 }
+            Text { id: total; anchors.right: parent.right; text: resource.amount + " / " + resource.modelData.capacity; color: resource.ink; font.family: "JetBrains Mono"; font.pixelSize: 15 }
             Rectangle {
-                x: 18; y: 29; height: 5; width: 218; color: Theme.separator
+                x: 22; y: 34; height: 4; width: parent.width - 22; color: Theme.separator
                 Rectangle {
                     height: parent.height; color: resource.ink
                     width: parent.width * Math.min(1, resource.amount / Math.max(1, resource.modelData.capacity))
                     Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
                 }
-                Repeater { model: 19; Rectangle { required property int index; x: (index + 1) * 10.9; width: 2; height: 5; color: "#192224" } }
+
             }
         }
     }
