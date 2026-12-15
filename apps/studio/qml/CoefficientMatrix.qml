@@ -32,9 +32,12 @@ ColumnLayout {
     }
     spacing: 1
     function reveal(index: int) {
+        highlight(index)
+        rows.forceActiveFocus()
+    }
+    function highlight(index: int) {
         rows.currentIndex = index
         rows.positionViewAtIndex(index, ListView.Contain)
-        rows.forceActiveFocus()
     }
     component Cell: Rectangle {
         id: cell

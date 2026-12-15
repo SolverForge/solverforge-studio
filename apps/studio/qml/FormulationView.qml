@@ -254,7 +254,13 @@ Rectangle {
                         selection: view.mapping?.decisions.find(d => d.choices.some(c => c.index === matrix.column && c.value === d.decoded))?.id ?? ""
                         onPicked: (bin,entity) => {
                             const decision = view.mapping.decisions.find(d => d.id === entity)
-                            if (decision) matrix.column = decision.choices.find(c => c.value === bin).index
+                            if (!decision) return
+                            matrix.highlight(decision.row)
+                            matrix.column = decision.choices.find(c => c.value === bin).index
+                            if (tab.currentIndex === 0) {
+                                items.currentIndex = matrix.column
+                                items.positionViewAtIndex(matrix.column, ListView.Contain)
+                            }
                         }
                     }
                 }

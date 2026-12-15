@@ -21,6 +21,7 @@ ColumnLayout {
     property point pan: Qt.point(0, 0)
     property bool exploded: false
     property bool isolated: false
+    property bool tabular: false
     property real section: 1
     readonly property bool hasSelection: bins.some(b => b.items.some(i => i.id === selection))
     readonly property bool overflow: bins.some(b => b.load > b.capacity)
@@ -44,15 +45,37 @@ ColumnLayout {
                 return mode + " · " + scene.lengthUnit + (item ? "    " + item.extent.join(" × ") + "   @ (" + item.origin.join(", ") + ")   " + item.orientation : "")
             }
         }
-        Caption { visible: scene.width > 860; text: scene.hasSelection ? scene.selection : qsTr("Drag to orbit · Right-drag to pan · Scroll to zoom"); textFormat: Text.PlainText; color: scene.hasSelection ? Theme.mint : Theme.muted; Layout.maximumWidth: scene.width * 0.4; elide: Text.ElideRight }
-        StudioButton { kind: "quiet"; text: qsTr("Fit"); onClicked: scene.fit() }
-        StudioButton { kind: "quiet"; text: scene.exploded ? qsTr("Assemble") : qsTr("Explode"); onClicked: scene.exploded = !scene.exploded }
-        StudioButton { kind: "quiet"; enabled: scene.hasSelection; text: scene.isolated ? qsTr("Show all") : qsTr("Isolate"); onClicked: scene.isolated = !scene.isolated }
-        Caption { text: qsTr("Section") }
-        Slider { Layout.preferredWidth: 105; from: 0.01; to: 1; value: scene.section; onMoved: scene.section = value; Accessible.name: qsTr("Section height") }
+        Caption { visible: scene.width > 860; text: scene.hasSelection ? scene.selection : scene.tabular ? qsTr("Select a row to inspect its assignment") : qsTr("Drag to orbit · Right-drag to pan · Scroll to zoom"); textFormat: Text.PlainText; color: scene.hasSelection ? Theme.mint : Theme.muted; Layout.maximumWidth: scene.width * 0.4; elide: Text.ElideRight }
+        StudioButton { visible: !scene.tabular; kind: "quiet"; text: qsTr("Fit"); onClicked: scene.fit() }
+        StudioButton { visible: !scene.tabular; kind: "quiet"; text: scene.exploded ? qsTr("Assemble") : qsTr("Explode"); onClicked: scene.exploded = !scene.exploded }
+        StudioButton { visible: !scene.tabular; kind: "quiet"; enabled: scene.hasSelection; text: scene.isolated ? qsTr("Show all") : qsTr("Isolate"); onClicked: scene.isolated = !scene.isolated }
+        Caption { visible: !scene.tabular; text: qsTr("Section") }
+        Slider { visible: !scene.tabular; Layout.preferredWidth: 105; from: 0.01; to: 1; value: scene.section; onMoved: scene.section = value; Accessible.name: qsTr("Section height") }
+        StudioButton { kind: "quiet"; text: scene.tabular ? qsTr("Back to 3D") : qsTr("Table"); onClicked: scene.tabular = !scene.tabular }
+    }
+    Loader {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        active: scene.tabular
+        visible: active
+        sourceComponent: LoadTable {
+            bins: scene.bins
+            selection: scene.selection
+            unit: scene.unit
+            lengthUnit: scene.lengthUnit
+            onPicked: (bin,entity) => {
+                scene.fit()
+                scene.picked(bin,entity)
+            }
+        }
     }
     ListView {
         id: strip
+        visible: !scene.tabular
+        onVisibleChanged: if (visible) {
+            const i = scene.bins.findIndex(b => b.items.some(item => item.id === scene.selection))
+            if (i >= 0) positionViewAtIndex(i, ListView.Contain)
+        }
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true
@@ -88,13 +111,17 @@ ColumnLayout {
                 anchors.fill: parent
                 anchors.bottomMargin: 36
                 clip: true
-                property var faces: []
+                // Index the painted polygons, preserving draw order inside each tile.
+                property var tiles: []
+                readonly property int stride: Math.max(1, Math.ceil(width / 64))
+                onVisibleChanged: if (visible) requestPaint()
                 readonly property var camera: [scene.yaw, scene.pitch, scene.zoom, scene.pan, scene.exploded, scene.section, scene.isolated, scene.selection, bin.owners, bin.modelData, bin.layers]
                 onCameraChanged: requestPaint()
                 onPaint: {
                     const ctx = getContext("2d")
                     ctx.reset()
-                    surface.faces = []
+                    const index = []
+                    surface.tiles = index
                     if (bin.slots > 1000 || width < 2 || height < 2) return
                     const c = Math.cos(scene.yaw), s = Math.sin(scene.yaw)
                     const t = Math.sin(scene.pitch), u = Math.cos(scene.pitch)
@@ -126,7 +153,18 @@ ColumnLayout {
                         for (let j=1; j<4; ++j) ctx.lineTo(path[j][0],path[j][1])
                         ctx.closePath(); ctx.fillStyle = fill; ctx.fill()
                         ctx.strokeStyle = edge; ctx.lineWidth = line; ctx.stroke()
-                        if (id !== null) surface.faces.push({path, id})
+                        if (id === null) return
+                        const hit = {path, id}
+                        const xs = path.map(v => v[0]), ys = path.map(v => v[1])
+                        const x0 = Math.max(0, Math.floor(Math.min(...xs)/64))
+                        const x1 = Math.min(surface.stride-1, Math.floor(Math.max(...xs)/64))
+                        const y0 = Math.max(0, Math.floor(Math.min(...ys)/64))
+                        const y1 = Math.min(Math.ceil(surface.height/64)-1, Math.floor(Math.max(...ys)/64))
+                        for (let y=y0; y<=y1; ++y) for (let x=x0; x<=x1; ++x) {
+                            const key = y*surface.stride+x
+                            if (!index[key]) index[key] = []
+                            index[key].push(hit)
+                        }
                     }
                     const shell = box(0,0,0,l,w,geo ? h : bin.shellHeight)
                     const front = c >= 0 ? [2,3,7,6] : [0,1,5,4]
@@ -167,6 +205,7 @@ ColumnLayout {
                     for (const f of [front,side,roof]) face(shell,f,glass,Theme.faint,1,null)
                 }
                 function pick(x: real, y: real) {
+                    const faces = tiles[Math.floor(y/64)*stride + Math.floor(x/64)] ?? []
                     for (let i=faces.length-1; i>=0; --i) {
                         const f = faces[i], p = f.path
                         let inside = false
