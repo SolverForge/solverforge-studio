@@ -200,6 +200,8 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
     assert_eq!(original["report"]["objective"], 7., "{original}");
     let mut target = original["candidate_targets"][0].to_owned();
     assert_eq!(target["dataset"], data["dataset"]["id"], "{original}");
+    assert_eq!(target["runs"][0]["id"], solved["id"]);
+    assert_eq!(target["runs"][0]["plan_digest"], solved["plan_digest"]);
     target["mapping_digest"] = json!(original["mapping_digest"]);
     let mut from_run = json!({"file":"crew.lp","mode":"check","candidate":target,"candidate_run":{"id":solved["id"],"plan_digest":solved["plan_digest"]}});
     let checked = review("from-run", json!(from_run));

@@ -36,7 +36,19 @@ impl Service {
     pub(crate) fn candidate_targets(&self) -> Result<Value, ServiceError> {
         let mut stmt = self.conn.prepare("SELECT d.id,d.name,d.model,d.plan_digest,m.version FROM wb_datasets d JOIN wb_models m ON m.id=d.model WHERE d.plan_digest IS NOT NULL ORDER BY d.rowid DESC")?;
         let rows = stmt.query_map([],|r| Ok(json!({"dataset":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"model":r.get::<_,String>(2)?,"plan_digest":r.get::<_,String>(3)?,"version":r.get::<_,String>(4)?})))?;
-        Ok(Value::Array(rows.collect::<rusqlite::Result<Vec<_>>>()?))
+        let mut targets = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut solves = self.conn.prepare(
+            "SELECT id,plan_digest,score FROM wb_runs
+            WHERE dataset=?1 AND model=?2 AND kind='solve' AND status IN ('completed','incomplete')
+            AND plan_digest IS NOT NULL AND score IS NOT NULL ORDER BY rowid DESC LIMIT 20",
+        )?;
+        for target in &mut targets {
+            let runs = solves.query_map(params![target["dataset"].as_str(),target["model"].as_str()], |row| {
+                Ok(json!({"id":row.get::<_,String>(0)?,"plan_digest":row.get::<_,String>(1)?,"score":row.get::<_,String>(2)?}))
+            })?;
+            target["runs"] = Value::Array(runs.collect::<rusqlite::Result<Vec<_>>>()?);
+        }
+        Ok(Value::Array(targets))
     }
 
     fn projection_model(
