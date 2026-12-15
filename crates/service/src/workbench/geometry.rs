@@ -148,6 +148,22 @@ mod tests {
         ]
         .map(|(i, j)| (i, j, 100., 1000.));
         let net = RoadNetwork::from_test_data(&nodes, &edges);
+        let mut offset = json!({
+            "start":{"lat":45.,"lon":7.6},
+            "stops":[{"lat":45.011,"lon":7.61}],
+            "end":{"lat":45.02,"lon":7.6}
+        });
+        verify(&mut offset, Some(&net));
+        assert_eq!(
+            decode_polyline(offset["path"].as_str().unwrap()),
+            [
+                Coord::new(45., 7.6),
+                Coord::new(45.01, 7.61),
+                Coord::new(45.02, 7.6)
+            ]
+        );
+        assert_eq!(offset["stops"][0]["lat"], 45.011);
+        assert!(offset["access"][1]["meters"].as_f64().unwrap() > 100.);
         let point =
             |i: usize| json!({"id":i,"lat":nodes[i].0,"lon":nodes[i].1,"label":format!("P{i}")});
         let inspect = |ids: &[usize], network: Option<&RoadNetwork>| {
