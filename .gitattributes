@@ -1,0 +1,2 @@
+# The example mapping binds to the exact source bytes on all platforms.
+docs/studio/case/load.lp text eol=lf

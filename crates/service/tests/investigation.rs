@@ -228,6 +228,84 @@ fn unlocked_preview_recomputes_the_restricted_optimum_without_pins() {
 }
 
 #[test]
+fn one_hot_maps_only_explicit_verified_choices_and_preserves_partial_coverage() {
+    use serde_json::{Value, json};
+    let mut f = fixture("one-hot");
+    let mut mapping: Value = serde_json::from_str(include_str!(
+        "../../../docs/studio/case/load.lp.mapping.json"
+    ))
+    .unwrap();
+    let review = |f: &mut Fixture, id: &str, map: &Value, values: Value| {
+        let opened=f.service.dispatch(&cmd(&format!("open-{id}"),"project.open",None,json!({"path":f.dir.join(id),"files":{"load.lp":String::from_utf8_lossy(LP),"load.lp.mapping.json":map.to_string()}})));
+        f.project = ProjectId(opened["project"]["id"].as_str().unwrap().into());
+        f.revision = opened["revision"]["id"].as_str().unwrap().into();
+        f.call(
+            id,
+            "formulation.review",
+            json!({"file":"load.lp","mode":"check","values":values}),
+        )
+    };
+    let full = review(&mut f, "full", &mapping, json!([0, 1, 1, 0]));
+    assert_eq!(full["mapping"]["unmapped"], json!([]), "{full}");
+    assert_eq!(full["mapping"]["decisions"][0]["decoded"], "van-3");
+    assert_eq!(full["mapping"]["decisions"][1]["decoded"], "van-2");
+    assert_eq!(full["mapping"]["decisions"][1]["round_trip"], true);
+    assert_eq!(full["report"]["domain_verdict"], "unknown");
+    for (id, v) in [
+        ("fraction", json!([0.5, 1, 0.5, 0])),
+        ("double", json!([1, 0, 1, 1])),
+        ("missing", json!([0, 1, 0, 0])),
+    ] {
+        let invalid = review(&mut f, id, &mapping, v);
+        assert_eq!(invalid["mapping"]["decisions"][0]["round_trip"], false);
+        assert!(invalid["mapping"]["decisions"][0]["decoded"].is_null());
+    }
+    mapping["decisions"].as_array_mut().unwrap().pop();
+    let partial = review(&mut f, "partial", &mapping, json!([1, 0, 0, 1]));
+    assert_eq!(partial["mapping"]["unmapped"], json!([1, 3]));
+    let choice = json!({"id":"C-100","value":"van-2"});
+    let mut complete = |id: &str, decisions: Value| {
+        f.call(
+            id,
+            "formulation.review",
+            json!({"file":"load.lp","mode":"completion","decisions":decisions}),
+        )
+    };
+    let restricted = complete("restricted", json!([choice]));
+    assert_eq!(
+        restricted["report"]["pins"],
+        json!({"0":1,"2":0}),
+        "{restricted}"
+    );
+    assert_eq!(restricted["report"]["objective"], 9.);
+    assert_eq!(restricted["mapping"]["decisions"][0]["decoded"], "van-2");
+    assert_eq!(
+        complete("duplicate", json!([choice, choice]))["code"],
+        "unmapped"
+    );
+    assert_eq!(
+        complete("unknown", json!([{"id":"C-101","value":"van-2"}]))["code"],
+        "unmapped"
+    );
+    mapping["decisions"][0]["choices"][1]["column"] = json!("b3");
+    let wrong = review(&mut f, "wrong-row", &mapping, json!([1, 0, 0, 1]));
+    assert_eq!(wrong["report"]["status"], "feasible");
+    assert!(
+        wrong["mapping_error"]
+            .as_str()
+            .unwrap()
+            .contains("exactly one")
+    );
+    mapping["source_sha256"] = json!("stale");
+    assert!(
+        review(&mut f, "stale", &mapping, json!([1, 0, 0, 1]))["mapping_error"]
+            .as_str()
+            .unwrap()
+            .contains("digest")
+    );
+}
+
+#[test]
 fn saved_discrepancies_replay_after_reopen_without_accepting_unverified_reports() {
     use serde_json::json;
     let mut f = fixture("regression");

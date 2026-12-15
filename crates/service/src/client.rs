@@ -19,7 +19,16 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
         std::fs::create_dir_all(&folder)?;
         let model = folder.join("load.lp");
         match std::fs::File::create_new(model) {
-            Ok(mut f) => f.write_all(include_bytes!("../../../docs/studio/case/load.lp"))?,
+            Ok(mut f) => {
+                f.write_all(include_bytes!("../../../docs/studio/case/load.lp"))?;
+                match std::fs::File::create_new(folder.join("load.lp.mapping.json")) {
+                    Ok(mut mapping) => mapping.write_all(include_bytes!(
+                        "../../../docs/studio/case/load.lp.mapping.json"
+                    ))?,
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+                    Err(e) => return Err(e),
+                }
+            }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
             Err(e) => return Err(e),
         }
@@ -53,6 +62,22 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
             text,
         );
     }
+    let formulations = files.keys().cloned().collect::<Vec<_>>();
+    for name in &formulations {
+        let sidecar = format!("{name}.mapping.json");
+        let path = folder.join(&sidecar);
+        let meta = match path.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        if !meta.is_file() || meta.len() > 1024 * 1024 {
+            return Err(io::Error::other(
+                "Expected a regular mapping file up to 1 MiB",
+            ));
+        }
+        files.insert(sidecar, std::fs::read_to_string(path)?);
+    }
     let socket = ensure_service(data)?;
     let mut receipt = call(
         &socket,
@@ -75,7 +100,7 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
     {
         return Err(io::Error::other("Snapshot journal mismatch"));
     }
-    receipt["formulations"] = serde_json::json!(files.keys().collect::<Vec<_>>());
+    receipt["formulations"] = serde_json::json!(formulations);
     Ok(receipt)
 }
 

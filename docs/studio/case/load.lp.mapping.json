@@ -1,0 +1,13 @@
+{
+  "schema": "studio-one-hot/1",
+  "source_sha256": "ebf794d680b41c84fd089e83a94b9b8c884e2b762a7232b02e7e9e98766146f5",
+  "units": "minutes",
+  "assumptions": ["Each crate travels on exactly one van.", "The two vans are distinct. No rounding is permitted."],
+  "auxiliaries": [],
+  "decisions": [
+    {"id":"C-100", "entity":"crate C-100", "variable":"vehicle", "rule":"count crates per van", "row":"dispatch100", "line":4,
+     "choices":[{"value":"van-2", "column":"a2"}, {"value":"van-3", "column":"a3"}]},
+    {"id":"C-101", "entity":"crate C-101", "variable":"vehicle", "rule":"count crates per van", "row":"dispatch101", "line":5,
+     "choices":[{"value":"van-2", "column":"b2"}, {"value":"van-3", "column":"b3"}]}
+  ]
+}

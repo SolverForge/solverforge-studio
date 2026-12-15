@@ -1,4 +1,5 @@
 //! A proposal binds a verified repair to one actor, source revision and plan.
+mod mapping;
 use super::{Command, Result, Service, ServiceError, now};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -204,7 +205,32 @@ impl Service {
             };
             let mut previous = None;
             let mut request;
-            let args = if cmd.op == "formulation.review" {
+            let args = if let Some(decisions) = cmd.args.get("decisions") {
+                if cmd.op != "formulation.review"
+                    || cmd.args["mode"] != "completion"
+                    || ["pins", "values", "claimed"]
+                        .iter()
+                        .any(|&k| cmd.args.get(k).is_some())
+                {
+                    return Err(ServiceError::new(
+                        "invalid_argument",
+                        "Use domain choices alone for completion",
+                    ));
+                }
+                let digest = manifest[format!("{name}.mapping.json")]
+                    .as_str()
+                    .ok_or_else(|| ServiceError::new("unmapped", "Missing decision mapping"))?;
+                let inspected =
+                    self.compute_dossier(&source, extension, Some(&json!({"mode":"inspect"})))?;
+                if inspected["digest"] != key {
+                    return Err(stale());
+                }
+                let pins = mapping::project(&self.verified_bytes(digest)?, &source, &inspected)
+                    .and_then(|table| mapping::encode(&table, decisions))
+                    .map_err(|e| ServiceError::new("unmapped", e))?;
+                request = json!({"mode":"completion","pins":pins});
+                &request
+            } else if cmd.op == "formulation.review" {
                 &cmd.args
             } else {
                 let artifact = cmd.args["artifact"].as_str().ok_or_else(invalid)?;
@@ -251,13 +277,27 @@ impl Service {
             result["revision"] = json!(rev);
             result["file"] = json!(name);
             result["studio_version"] = json!(env!("CARGO_PKG_VERSION"));
+            if let Some(decisions) = cmd.args.get("decisions") {
+                result["requested_decisions"] = json!(decisions);
+            }
+            if let Some(digest) = manifest[format!("{name}.mapping.json")].as_str() {
+                let bytes = self.verified_bytes(digest)?;
+                result["mapping_digest"] = json!(digest);
+                match mapping::project(&bytes, &source, &result) {
+                    Ok(table) => result["mapping"] = table,
+                    Err(error) => result["mapping_error"] = json!(error),
+                }
+            }
             if let Some((artifact, original)) = previous {
                 let reproduced = [
                     "status", "check", "reduced", "columns", "rows", "hessian", "offset", "sense",
                 ]
                 .iter()
                 .all(|&field| result["report"][field] == original["report"][field]);
-                result["replay"] = json!({"artifact":artifact,"reproduced":reproduced});
+                let mapping_changed = result["mapping_digest"] != original["mapping_digest"]
+                    || result["mapping"] != original["mapping"]
+                    || result["mapping_error"] != original["mapping_error"];
+                result["replay"] = json!({"artifact":artifact,"reproduced":reproduced,"mapping_changed":mapping_changed});
             }
             let artifact = self.save_record(&result)?;
             if result["report"]["reduced"].is_object() && result.get("replay").is_none() {
