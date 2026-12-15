@@ -19,6 +19,7 @@ fn main() {
                 "qml/ExperimentPane.qml",
                 "qml/DispatchView.qml",
                 "qml/FormulationView.qml",
+                "qml/CoefficientMatrix.qml",
                 "qml/WorkbenchView.qml",
                 "qml/PlanInspector.qml",
                 "qml/PlanDrawing.qml",

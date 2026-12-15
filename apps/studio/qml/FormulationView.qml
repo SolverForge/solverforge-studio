@@ -4,8 +4,9 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-ColumnLayout {
+Rectangle {
     id: view
+    color: Theme.canvas
     required property AppController app
     property var record: null
     property var pins: ({})
@@ -20,7 +21,13 @@ ColumnLayout {
     readonly property bool hasIntegers: columns.some(c => c.integer)
     readonly property bool ready: !!report && report.supported && !app.inspecting && (!timeCap.text || timeCap.acceptableInput)
     readonly property bool originalReady: ready && (!workCap.text || workCap.acceptableInput)
-    spacing: Theme.space(3)
+    function selectRow(i: int) {
+        matrix.column = report.rows[i]?.terms?.[0]?.[0] ?? 0
+        matrix.reveal(i)
+        tab.currentIndex = 1
+        items.currentIndex = i
+        items.positionViewAtIndex(i, ListView.Contain)
+    }
 
     function limits(relaxed: bool): var {
         const options = {presolve: !disablePresolve.checked}
@@ -89,21 +96,36 @@ ColumnLayout {
             }
         }
     }
+    ColumnLayout {
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.top: parent.top
+    spacing: 3
     RowLayout {
-        Heading { text: qsTr("Formulation") }
+        spacing: 3
         ComboBox {
             id: source
-            Layout.fillWidth: true
+            Layout.preferredWidth: view.width < 950 ? 130 : 212
+            Layout.preferredHeight: 32
             enabled: !view.app.inspecting
             Accessible.name: qsTr("Snapshot file")
             model: JSON.parse(view.app.formulations || "[]")
-            onActivated: { view.record = null; view.pins = {}; view.choices = []; tab.currentIndex = 0; claim.clear(); timeCap.clear(); workCap.clear(); relaxationCap.clear(); disablePresolve.checked = false; view.run("inspect") }
+            onActivated: { view.record = null; matrix.column = 0; view.pins = {}; view.choices = []; tab.currentIndex = 0; claim.clear(); timeCap.clear(); workCap.clear(); relaxationCap.clear(); disablePresolve.checked = false; view.run("inspect") }
         }
         StudioButton { text: qsTr("Solve original"); enabled: view.originalReady; onClicked: view.run("original") }
         StudioButton { text: qsTr("Relax integers"); enabled: view.ready && view.hasIntegers && (!relaxationCap.text || relaxationCap.acceptableInput); onClicked: view.run("relaxation") }
+        StudioButton { text: qsTr("Limits…"); kind: "quiet"; onClicked: limitsPopup.open() }
+        Item { Layout.fillWidth: true }
+        StudioButton { text: inspector.visible ? qsTr("Hide inspector") : qsTr("Inspector"); kind: "quiet"; onClicked: inspector.visible = !inspector.visible }
+        StudioButton { text: consolePane.visible ? qsTr("Hide output") : qsTr("Output"); kind: "quiet"; onClicked: consolePane.visible = !consolePane.visible }
     }
-    RowLayout {
-        visible: !!view.report
+    }
+    Popup {
+        id: limitsPopup
+        anchors.centerIn: Overlay.overlay
+        background: Rectangle { color: Theme.raised; border.color: Theme.separator }
+        contentItem: GridLayout {
+        columns: 2
         enabled: !view.app.inspecting
         Caption { text: qsTr("Time (ms)") }
         TextField {
@@ -131,15 +153,86 @@ ColumnLayout {
             validator: RegularExpressionValidator { regularExpression: /[0-9]{1,9}/ }
         }
         CheckBox { id: disablePresolve; text: qsTr("Disable presolve") }
+        StudioButton { text: qsTr("Done"); onClicked: limitsPopup.close() }
+        }
     }
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.topMargin: 38
+        spacing: 3
     RowLayout {
         visible: !!view.failure
         Caption { Layout.fillWidth: true; color: Theme.coral; text: view.failure; wrapMode: Text.Wrap }
         StudioButton { text: qsTr("Inspect again"); enabled: !view.app.inspecting; onClicked: view.run("inspect") }
     }
-    Caption {
+    component Divider: Rectangle {
+        implicitWidth: 7; implicitHeight: 7
+        color: SplitHandle.pressed ? Theme.mint : SplitHandle.hovered ? Theme.hover : Theme.rail
+    }
+    SplitView {
         Layout.fillWidth: true
-        text: !view.report ? (view.failure ? "" : qsTr("Reading snapshot…")) : qsTr("%1   ·   offset %2   ·   Variables: %3   ·   Constraints: %4   ·   Nonzeros: %5   ·   |coefficient| %6").arg(view.report.sense).arg(view.report.offset).arg(view.columns.length).arg(view.report.rows.length).arg(view.report.nonzeros).arg(view.report.coefficient_range?.join(" … ") ?? "—")
+        Layout.fillHeight: true
+        orientation: Qt.Vertical
+        handle: Divider {}
+        SplitView {
+            SplitView.fillHeight: true
+            SplitView.minimumHeight: 230
+            orientation: width < 890 ? Qt.Vertical : Qt.Horizontal
+            handle: Divider {}
+            ColumnLayout {
+                SplitView.fillWidth: true
+                SplitView.fillHeight: true
+                SplitView.minimumHeight: 210
+                SplitView.minimumWidth: 390
+                Caption {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    text: !view.report ? (view.failure ? "" : qsTr("Reading snapshot…")) : qsTr("%1   ·   offset %2   ·   Variables: %3   ·   Constraints: %4   ·   Nonzeros: %5   ·   |coefficient| %6").arg(view.report.sense).arg(view.report.offset).arg(view.columns.length).arg(view.report.rows.length).arg(view.report.nonzeros).arg(view.report.coefficient_range?.join(" … ") ?? "—")
+                }
+                CoefficientMatrix {
+                    id: matrix
+                    Layout.fillHeight: true
+                    Layout.fillWidth: true
+                    report: view.report
+                    pins: view.pins
+                    onEditColumn: i => { inspector.visible = true; tab.currentIndex = 0; items.currentIndex = i; items.positionViewAtIndex(i, ListView.Contain) }
+                    onRowIndexChanged: if (tab.currentIndex === 1 && rowIndex >= 0) items.currentIndex = rowIndex
+                }
+            }
+            ColumnLayout {
+                id: inspector
+                SplitView.preferredWidth: Math.min(620, view.width * 0.4)
+                SplitView.preferredHeight: 190
+                SplitView.minimumWidth: 470
+                spacing: 3
+            }
+        }
+        ScrollView {
+            id: consolePane
+            SplitView.preferredHeight: Math.min(282, view.height * 0.30)
+            SplitView.minimumHeight: 94
+            clip: true
+            contentWidth: availableWidth
+            ColumnLayout {
+            width: consolePane.availableWidth
+            spacing: 3
+            RowLayout {
+                Repeater {
+                    model: [qsTr("Output"), qsTr("Assignment"), qsTr("Regressions")]
+                    StudioButton {
+                        required property int index
+                        required property string modelData
+                        text: modelData
+                        kind: outputTab.currentIndex === index ? "secondary" : "quiet"
+                        onClicked: outputTab.currentIndex = index
+                        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; visible: parent.index === outputTab.currentIndex; color: Theme.mint }
+                    }
+                }
+                Item { id: outputTab; property int currentIndex: 0; Layout.fillWidth: true }
+            }
+    Caption {
+        visible: outputTab.currentIndex === 2 && !view.canSave && !view.saved.length
+        text: qsTr("No saved discrepancies for this source.")
     }
     Heading {
         Layout.fillWidth: true
@@ -175,7 +268,7 @@ ColumnLayout {
         text: view.report?.conflict ? view.conflictText() : qsTr("Absolute gap: %1").arg(String(view.report?.absolute_gap ?? "—")) + (view.report?.relative_gap != null ? qsTr("   ·   Relative gap: %1%").arg(100 * view.report.relative_gap) : "")
     }
     RowLayout {
-        visible: !!view.report
+        visible: !!view.report && outputTab.currentIndex === 1
         StudioButton {
             text: qsTr("Use result values")
             enabled: !!view.report?.values && !view.app.inspecting
@@ -208,9 +301,10 @@ ColumnLayout {
         }
     }
     RowLayout {
-        visible: !!view.countResult
+        visible: !!view.countResult && (outputTab.currentIndex === 1 || !!view.record?.reviewed_capacity)
         StudioButton {
             text: qsTr("Approve and check capacity")
+            visible: outputTab.currentIndex === 1
             enabled: checkAssignment.enabled && !!view.mapping?.capacity && (!view.countResult?.reason || !!view.record?.reviewed_capacity)
             onClicked: view.run("check", true)
         }
@@ -229,7 +323,7 @@ ColumnLayout {
                     const r = view.countResult
                     if (!r) return ""
                     if (r.reason) return qsTr("Capacity unknown: %1").arg(r.reason)
-                    const rules = qsTr("Starting loads (%1): ").arg(c.unit) + c.resources.map(v => v.id + " " + v.initial + "/" + v.capacity).join(", ") + qsTr("   ·   Demand: ") + c.demands.map(d => d.id + " × " + d.quantity).join(", ")
+                    const rules = qsTr("Provisional capacity check   ·   Starting loads (%1): ").arg(c.unit) + c.resources.map(v => v.id + " " + v.initial + "/" + v.capacity).join(", ") + qsTr("   ·   Demand: ") + c.demands.map(d => d.id + " × " + d.quantity).join(", ")
                     if (!r.resources) return rules
                     return rules + "\n" + (r.verdict === "fail" ? qsTr("Capacity exceeded: ") : qsTr("Capacity passes: ")) + r.resources.map(v => v.id + " " + v.load + "/" + v.capacity + " (" + (v.contributors.join(", ") || "—") + ")").join("   ·   ")
                 }
@@ -237,7 +331,7 @@ ColumnLayout {
         }
     }
     RowLayout {
-        visible: view.canSave || view.saved.length > 0
+        visible: outputTab.currentIndex === 2 && (view.canSave || view.saved.length > 0)
         StudioButton {
             visible: view.canSave && !view.record?.replay
             enabled: !view.app.inspecting && !view.captured
@@ -279,7 +373,7 @@ ColumnLayout {
     }
     ListView {
         id: problems
-        visible: count > 0
+        visible: count > 0 && outputTab.currentIndex === 0
         Layout.fillWidth: true
         Layout.preferredHeight: Math.min(contentHeight, Theme.space(24))
         clip: true
@@ -295,12 +389,22 @@ ColumnLayout {
                 return qsTr("Objective mismatch: claimed %1, calculated %2").arg(String(v.reported)).arg(String(v.reconstructed))
             }
             onClicked: {
-                tab.currentIndex = modelData.row !== undefined ? 1 : 0
+                inspector.visible = true
+                if (modelData.row !== undefined) { view.selectRow(modelData.row); return }
+                tab.currentIndex = 0
+                matrix.column = modelData.column ?? 0
                 items.currentIndex = modelData.row ?? modelData.column ?? 0
                 items.positionViewAtIndex(items.currentIndex, ListView.Beginning)
             }
         }
     }
+            }
+        }
+    }
+    ColumnLayout {
+    parent: inspector
+    Layout.fillWidth: true
+    Layout.fillHeight: true
     RowLayout {
         ComboBox { id: tab; model: [qsTr("Variables"), qsTr("Constraints"), qsTr("Quadratic terms")]; displayText: currentIndex < 0 ? qsTr("Model details") : currentText; Accessible.name: qsTr("Show model details") }
         StudioButton {
@@ -308,6 +412,8 @@ ColumnLayout {
             text: qsTr("Decisions")
             onClicked: tab.currentIndex = -1
         }
+    }
+    RowLayout {
         Item { Layout.fillWidth: true }
         StudioButton { text: qsTr("Clear pins"); kind: "quiet"; enabled: (view.choices.length > 0 || Object.keys(view.pins).length > 0) && !view.app.inspecting; onClicked: { view.pins = {}; view.choices = []; claim.clear() } }
         StudioButton { visible: tab.currentIndex !== -1; text: view.invalidPins ? qsTr("Check fixed values") : qsTr("Complete with %1 fixed").arg(Object.keys(view.pins).length); enabled: view.originalReady && !view.invalidPins && Object.keys(view.pins).length > 0; onClicked: view.run("completion") }
@@ -363,7 +469,7 @@ ColumnLayout {
             StudioButton {
                 text: source.currentText + ":" + decision.modelData.line
                 kind: "quiet"
-                onClicked: { tab.currentIndex = 1; items.currentIndex = decision.modelData.row; items.positionViewAtIndex(items.currentIndex, ListView.Beginning) }
+                onClicked: view.selectRow(decision.modelData.row)
             }
         }
     }
@@ -390,20 +496,21 @@ ColumnLayout {
             required property var modelData
             required property int index
             readonly property bool variableRow: tab.currentIndex === 0
-            TapHandler { onTapped: items.currentIndex = row.index }
+            TapHandler { onTapped: { items.currentIndex = row.index; if (row.variableRow) matrix.column = row.index; else if (tab.currentIndex === 1) matrix.reveal(row.index) } }
             width: items.width - Theme.space(5)
-            Caption { Layout.preferredWidth: 160; color: Theme.text; text: row.variableRow ? view.variable(row.index) : tab.currentIndex === 1 ? row.modelData.name ?? ("r[" + row.index + "]") : "Q[" + row.modelData[0] + ", " + row.modelData[1] + "]" }
-            Caption { Layout.preferredWidth: 160; text: tab.currentIndex === 2 ? String(row.modelData[2]) : view.bounds(row.modelData) }
+            Caption { Layout.preferredWidth: 90; elide: Text.ElideRight; color: Theme.text; text: row.variableRow ? view.variable(row.index) : tab.currentIndex === 1 ? row.modelData.name ?? ("r[" + row.index + "]") : "Q[" + row.modelData[0] + ", " + row.modelData[1] + "]" }
+            Caption { Layout.preferredWidth: 76; elide: Text.ElideRight; text: tab.currentIndex === 2 ? String(row.modelData[2]) : view.bounds(row.modelData) }
             Caption {
                 Layout.fillWidth: true
                 wrapMode: Text.WrapAnywhere
                 text: row.variableRow ? (row.modelData.integer ? qsTr("Integer") : qsTr("Continuous")) + qsTr("  ·  cost %1").arg(row.modelData.cost) : tab.currentIndex === 1 ? (row.modelData.terms ?? []).map(t => t[1] + " × " + view.variable(t[0])).join(" + ") : view.variable(row.modelData[0]) + " × " + view.variable(row.modelData[1])
             }
-            Caption { visible: row.variableRow; Layout.preferredWidth: 120; color: Theme.mint; text: String(view.report?.values?.[row.index] ?? "—") }
+            Caption { visible: row.variableRow; Layout.preferredWidth: 64; elide: Text.ElideRight; color: Theme.mint; text: String(view.report?.values?.[row.index] ?? "—") }
             TextField {
                 visible: row.variableRow
                 enabled: !view.app.inspecting && !view.choices.length
-                Layout.preferredWidth: 120
+                Layout.preferredWidth: 86
+                onActiveFocusChanged: if (activeFocus) { matrix.column = row.index; items.currentIndex = row.index }
                 Accessible.name: qsTr("Fix %1").arg(view.variable(row.index))
                 placeholderText: qsTr("Free")
                 text: String(view.pins[row.index] ?? "")
@@ -417,5 +524,7 @@ ColumnLayout {
             }
         }
     }
+    }
     Meta { Layout.fillWidth: true; text: view.record ? "HiGHS " + view.record.report.highs + "   ·   SHA-256  " + view.record.digest : "" }
+    }
 }
