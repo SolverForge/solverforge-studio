@@ -132,11 +132,77 @@ Popup {
             app: inspector.app
             onRank: item => inspector.show("fill", item)
         }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: inspector.mode === "fill"
+            enabled: !inspector.pending && !inspector.stale
+            Caption {
+                visible: !!inspector.answer?.items
+                text: rankings.count === 0 ? qsTr("No open items.")
+                      : rankings.count === 1 ? qsTr("1 open item") : qsTr("%1 open items").arg(rankings.count)
+            }
+            ListView {
+                id: rankings
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {}
+                spacing: 10
+                reuseItems: true
+                model: inspector.answer?.items ?? []
+                delegate: ColumnLayout {
+                    id: entry
+                    required property var modelData
+                    width: rankings.width - 16
+                    Heading { Layout.fillWidth: true; text: entry.modelData.label ?? entry.modelData.id }
+                    Repeater {
+                        model: entry.modelData.options
+                        delegate: RowLayout {
+                            id: option
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: true
+                            spacing: 12
+                            Meta { text: String(option.index + 1) }
+                            ColumnLayout {
+                                Layout.preferredWidth: 310
+                                Layout.maximumWidth: 340
+                                Caption { Layout.fillWidth: true; color: Theme.text; font.weight: Font.DemiBold; text: option.modelData.label ?? option.modelData.id }
+                                Caption { Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone; font.family: inspector.app.monoFamily; text: option.modelData.score; color: option.modelData.feasible ? Theme.mint : Theme.amber }
+                                Caption { Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone; text: "Δ  " + option.modelData.delta }
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                Repeater {
+                                    model: option.modelData.changes
+                                    delegate: RowLayout {
+                                        id: effect
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        Caption { Layout.fillWidth: true; text: effect.modelData.constraint; wrapMode: Text.WordWrap; elide: Text.ElideNone }
+                                        Meta { color: Theme.muted; font.family: inspector.app.monoFamily; text: effect.modelData.delta }
+                                    }
+                                }
+                            }
+                            StudioButton {
+                                text: qsTr("Apply to copy")
+                                onClicked: inspector.request("fill_apply", Object.assign({}, inspector.source, {
+                                    item: entry.modelData.id, value: option.modelData.id, profile: inspector.profile,
+                                    expected_revision: inspector.answer.revision}))
+                            }
+                        }
+                    }
+                    Rule {}
+                }
+            }
+        }
         Flickable {
             id: scroll
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: inspector.mode !== "view" || !inspector.drawing
+            visible: inspector.mode !== "fill" && (inspector.mode !== "view" || !inspector.drawing)
             enabled: !inspector.pending && !inspector.stale
             clip: true
             contentWidth: width
@@ -147,53 +213,6 @@ Popup {
                 id: contents
                 width: scroll.width - 16
                 spacing: 10
-                Caption { visible: inspector.answer?.items?.length === 0; text: qsTr("No open items.") }
-                Repeater {
-                    model: inspector.answer?.items ?? []
-                    delegate: ColumnLayout {
-                        id: entry
-                        required property var modelData
-                        Layout.fillWidth: true
-                        Heading { Layout.fillWidth: true; text: entry.modelData.label ?? entry.modelData.id }
-                        Repeater {
-                            model: entry.modelData.options
-                            delegate: RowLayout {
-                                id: option
-                                required property var modelData
-                                required property int index
-                                Layout.fillWidth: true
-                                Meta { text: String(option.index + 1) }
-                                ColumnLayout {
-                                    Layout.preferredWidth: 310
-                                    Layout.maximumWidth: 340
-                                    Caption { Layout.fillWidth: true; color: Theme.text; font.weight: Font.DemiBold; text: option.modelData.label ?? option.modelData.id }
-                                    Caption { Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone; font.family: inspector.app.monoFamily; text: option.modelData.score; color: option.modelData.feasible ? Theme.mint : Theme.amber }
-                                    Caption { Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone; text: "Δ  " + option.modelData.delta }
-                                }
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    Repeater {
-                                        model: option.modelData.changes
-                                        delegate: RowLayout {
-                                            id: effect
-                                            required property var modelData
-                                            Layout.fillWidth: true
-                                            Caption { Layout.fillWidth: true; text: effect.modelData.constraint; wrapMode: Text.WordWrap; elide: Text.ElideNone }
-                                            Meta { color: Theme.muted; font.family: inspector.app.monoFamily; text: effect.modelData.delta }
-                                        }
-                                    }
-                                }
-                                StudioButton {
-                                    text: qsTr("Apply to copy")
-                                    onClicked: inspector.request("fill_apply", Object.assign({}, inspector.source, {
-                                        item: entry.modelData.id, value: option.modelData.id, profile: inspector.profile,
-                                        expected_revision: inspector.answer.revision}))
-                                }
-                            }
-                        }
-                        Rule {}
-                    }
-                }
                 Caption { visible: inspector.answer?.edits?.length === 0; text: qsTr("This model has no replanning actions.") }
                 ComboBox {
                     id: operation
