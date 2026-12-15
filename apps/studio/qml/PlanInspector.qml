@@ -66,8 +66,11 @@ Popup {
             if (reply.dataset?.id) {
                 inspector.close()
                 inspector.created(reply.dataset.id)
-            } else if (reply.view) inspector.drawing = reply
-            else {
+            } else if (reply.view) {
+                // Replacing an identical snapshot resets the route, day and board filter.
+                if (reply.revision !== inspector.drawing?.revision)
+                    inspector.drawing = reply
+            } else {
                 inspector.answer = reply
                 inspector.values = {}
                 operation.currentIndex = 0

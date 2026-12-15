@@ -114,7 +114,7 @@ ColumnLayout {
         visible: drawing.mapShown
         Layout.fillHeight: true
         Layout.fillWidth: true
-        routes: drawing.mapShown ? drawing.planData : null
+        routes: drawing.planData.kind === "routes" ? drawing.planData : null
         onRank: item => drawing.rank(item)
     }
     RowLayout {
