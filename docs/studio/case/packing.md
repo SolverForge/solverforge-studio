@@ -13,3 +13,9 @@ Add `capacity.geometry` to a source-bound `studio-one-hot/1` mapping. Use the ex
 - `boxes`: decision ID to one cuboid, up to 1,000 decisions. `origin` is the minimum corner in the assigned bin, `size` the three positive local dimensions, `orientation` the local axis used along each bin axis. For example `yxz` transforms `[40,60,30]` into `[60,40,30]`. Origins are signed 32-bit integers; sizes are unsigned 32-bit integers. Choose a smaller unit for fractional lengths.
 
 Positions stay fixed relative to whichever bin the assignment selects. A demand's quantity contributes to the capacity rule; it does not duplicate its box. The check tests bounds and positive-volume intersection in the same bin. It does not search for alternative placements, evaluate support or certify stability. Without geometry, the display is schematic. The section and exploded views change only the display.
+
+## Keeping items apart
+
+Set `capacity.forbidden_pairs` to `[["A","B"]]` in a copy of the mapping and move B's x origin to 60. Solve the unchanged LP and check the result after reviewing the load rules. All three cartons fit in Rack X without overlap, but A and B cannot share a rack. Moving B to Rack Y satisfies the separation rule.
+
+Each pair names two distinct decision IDs. Order does not matter. Unknown IDs, self-pairs and repeated pairs invalidate the declaration. Separation applies to the assigned resource even without geometry and regardless of demand quantity. It does not test distance between items.

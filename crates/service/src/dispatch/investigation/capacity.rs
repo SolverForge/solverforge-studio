@@ -10,6 +10,8 @@ struct Contract {
     unit: String,
     resources: Vec<Resource>,
     demands: Vec<Demand>,
+    #[serde(default)]
+    forbidden_pairs: Vec<[String; 2]>,
     geometry: Option<geometry::Geometry>,
 }
 #[derive(Deserialize)]
@@ -56,11 +58,24 @@ pub(super) fn recount(table: &Value, reviewed: bool) -> Result<Value, &'static s
     {
         return Err("Capacity requires a complete decision mapping");
     }
-    let mut assigned = HashSet::new();
+    let mut pairs = HashSet::new();
+    for [a, b] in &contract.forbidden_pairs {
+        if a == b
+            || !quantities.contains_key(a.as_str())
+            || !quantities.contains_key(b.as_str())
+            || !pairs.insert((a.min(b), a.max(b)))
+        {
+            return Err("Expected distinct, known decisions in each unique forbidden pair");
+        }
+    }
+    let mut assigned = BTreeMap::new();
     for entry in entries {
         let id = entry["id"].as_str().ok_or("Missing decision")?;
         let quantity = quantities.get(id).ok_or("Unknown demand")?;
-        if !assigned.insert(id)
+        let selected = entry["decoded"]
+            .as_str()
+            .filter(|_| entry["round_trip"] == true);
+        if assigned.insert(id, selected).is_some()
             || !entry["choices"].as_array().is_some_and(|choices| {
                 choices
                     .iter()
@@ -72,10 +87,8 @@ pub(super) fn recount(table: &Value, reviewed: bool) -> Result<Value, &'static s
         if !reviewed {
             continue;
         }
-        let resource = entry["decoded"]
-            .as_str()
-            .filter(|_| entry["round_trip"] == true)
-            .ok_or("Every decision must select exactly one resource without rounding")?;
+        let resource =
+            selected.ok_or("Every decision must select exactly one resource without rounding")?;
         let (load, _, contributors) = loads.get_mut(resource).ok_or("Unknown resource")?;
         *load = load
             .checked_add(*quantity)
@@ -97,6 +110,17 @@ pub(super) fn recount(table: &Value, reviewed: bool) -> Result<Value, &'static s
         })
         .collect();
     let mut result = json!({"unit":contract.unit,"verdict":if failed {"fail"} else {"pass"}});
+    if !contract.forbidden_pairs.is_empty() {
+        let mut issues = Vec::new();
+        for [a, b] in &contract.forbidden_pairs {
+            let resource = assigned[a.as_str()];
+            if resource == assigned[b.as_str()] {
+                issues.push(json!({"resource":resource,"pair":[a,b]}));
+            }
+        }
+        result["separation"] =
+            json!({"verdict":if issues.is_empty(){"pass"}else{"fail"},"issues":issues});
+    }
     if let Some(geometry) = contract.geometry {
         result["geometry"] = geometry.inspect(&mut rows)?;
     }

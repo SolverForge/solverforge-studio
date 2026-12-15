@@ -293,6 +293,41 @@ fn checked_placements_distinguish_contact_overlap_and_bounds() {
         check(&mut f, "invalid", &map)["capacity_check"]["verdict"],
         "unknown"
     );
+    map["capacity"]["geometry"]["boxes"]["B"]["orientation"] = json!("yxz");
+    map["capacity"]["geometry"]["boxes"]["B"]["origin"][0] = json!(60);
+    map["capacity"]["forbidden_pairs"] = json!([["A", "B"]]);
+    let together = check(&mut f, "pair", &map);
+    assert_eq!(together["report"]["status"], "feasible");
+    assert_eq!(together["capacity_check"]["verdict"], "pass");
+    assert_eq!(together["capacity_check"]["geometry"]["verdict"], "pass");
+    assert_eq!(together["report"]["domain_verdict"], "fail");
+    assert_eq!(
+        together["capacity_check"]["separation"],
+        json!({"verdict":"fail","issues":[{"resource":"Rack X","pair":["A","B"]}]})
+    );
+    let evidence = json!({"file":"packing.lp","artifact":together["artifact"]});
+    assert_eq!(
+        f.call("save-pair", "formulation.capture", json!(evidence))["regressions"][0]["severity"],
+        "separation"
+    );
+    assert_eq!(
+        f.call("repeat-pair", "formulation.replay", evidence)["replay"]["reproduced"],
+        true
+    );
+    let apart = f.call("apart","formulation.review",json!({"file":"packing.lp","mode":"check","values":[1,0,1,0,1,0],"reviewed_capacity":together["mapping_digest"]}));
+    assert_eq!(apart["capacity_check"]["separation"]["verdict"], "pass");
+    assert_eq!(apart["report"]["domain_verdict"], "unknown");
+    for (id, pairs) in [
+        ("same", json!([["A", "A"]])),
+        ("unknown", json!([["B", "Z"]])),
+        ("twice", json!([["B", "A"], ["A", "B"]])),
+        ("short", json!([["A"]])),
+    ] {
+        map["capacity"]["forbidden_pairs"] = pairs;
+        let invalid = check(&mut f, id, &map);
+        assert_eq!(invalid["capacity_check"]["verdict"], "unknown");
+        assert!(invalid["capacity_check"]["reason"].is_string());
+    }
 }
 
 #[test]

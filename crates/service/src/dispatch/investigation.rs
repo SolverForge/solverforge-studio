@@ -325,6 +325,7 @@ impl Service {
                     .unwrap_or_else(|reason| json!({"verdict":"unknown","reason":reason}));
                 if result["capacity_check"]["verdict"] == "fail"
                     || result["capacity_check"]["geometry"]["verdict"] == "fail"
+                    || result["capacity_check"]["separation"]["verdict"] == "fail"
                 {
                     result["report"]["domain_verdict"] = json!("fail");
                 }
@@ -343,14 +344,15 @@ impl Service {
                 result["replay"] = json!({"artifact":artifact,"reproduced":reproduced && capacity_reproduced,"mapping_changed":mapping_changed});
             }
             let artifact = self.save_record(&result)?;
-            let capacity_failure = result["capacity_check"]["verdict"] == "fail";
-            let geometry_failure = result["capacity_check"]["geometry"]["verdict"] == "fail";
-            if (result["report"]["reduced"].is_object() || capacity_failure || geometry_failure)
+            if (result["report"]["reduced"].is_object()
+                || result["report"]["domain_verdict"] == "fail")
                 && result.get("replay").is_none()
             {
-                let severity = if geometry_failure {
+                let severity = if result["capacity_check"]["geometry"]["verdict"] == "fail" {
                     "geometry"
-                } else if capacity_failure {
+                } else if result["capacity_check"]["separation"]["verdict"] == "fail" {
+                    "separation"
+                } else if result["capacity_check"]["verdict"] == "fail" {
                     "capacity"
                 } else {
                     result["report"]["status"].as_str().ok_or_else(invalid)?
