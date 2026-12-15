@@ -65,10 +65,9 @@ fn verify(route: &mut Value, network: Option<&RoadNetwork>) {
         .iter()
         .map(|p| {
             let coord = Coord::try_new(p["lat"].as_f64()?, p["lon"].as_f64()?).ok()?;
-            let snap = network?
+            network?
                 .snap_road_index_with_access(coord, SnapAccess::Both)
-                .ok()?;
-            Some((coord, snap))
+                .ok()
         })
         .collect();
     let flush = |line: &mut Vec<Coord>, spans: &mut Vec<String>| {
@@ -79,12 +78,9 @@ fn verify(route: &mut Value, network: Option<&RoadNetwork>) {
     };
     for (i, pair) in snaps.windows(2).enumerate() {
         let reason = match (network, &pair[0], &pair[1]) {
-            (Some(net), Some((a, from)), Some((b, to))) => match net.route_snapped(from, to) {
+            (Some(net), Some(from), Some(to)) => match net.route_snapped(from, to) {
                 Ok(leg) => {
-                    for p in std::iter::once(*a)
-                        .chain(leg.geometry)
-                        .chain(std::iter::once(*b))
-                    {
+                    for p in leg.geometry {
                         if line.last() != Some(&p) {
                             line.push(p);
                         }
@@ -116,6 +112,17 @@ fn verify(route: &mut Value, network: Option<&RoadNetwork>) {
     } else if let Some(fields) = route.as_object_mut() {
         fields.remove("path");
     }
+    route["access"] = Value::Array(
+        snaps
+            .iter()
+            .map(|snap| match snap {
+                Some(s) => {
+                    json!({"lat":s.snapped.lat,"lon":s.snapped.lng,"meters":s.snap_distance_m})
+                }
+                None => Value::Null,
+            })
+            .collect(),
+    );
     route["spans"] = json!(spans);
     route["gaps"] = json!(gaps);
 }

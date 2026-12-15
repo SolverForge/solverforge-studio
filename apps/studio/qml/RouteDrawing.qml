@@ -10,9 +10,24 @@ ColumnLayout {
     required property var routes
     signal rank(string item)
     property int focusRoute: -1
-    readonly property var vehicles: routes?.vehicles ?? []
+    property int firstMinute: -1
+    readonly property var dayItems: {
+        const items = new Map()
+        if (firstMinute >= 0) {
+            for (const lane of routes?.timeline?.model?.lanes ?? []) {
+                for (const item of lane.items ?? []) {
+                    const overlaps = item.endMinute > firstMinute && item.startMinute < firstMinute + 1440
+                    items.set(item.id, overlaps || !!items.get(item.id))
+                }
+            }
+        }
+        return items
+    }
+    function onDay(stop: var): bool { return dayItems.get(stop.id) !== false }
+    // Keep overnight shifts intact when they have work on the selected day.
+    readonly property var vehicles: (routes?.vehicles ?? []).filter(v => !v.stops.length || v.stops.some(p => onDay(p)))
     readonly property var selected: vehicles[focusRoute] ?? null
-    readonly property var unplanned: routes?.unassigned ?? []
+    readonly property var unplanned: (routes?.unassigned ?? []).filter(p => onDay(p))
     readonly property var paths: vehicles.map(v => (v.spans ?? []).map(span => decode(span)))
     readonly property var gaps: {
         const result = []
@@ -135,6 +150,7 @@ ColumnLayout {
         surface.requestPaint()
     }
     function refit() { fit(true) }
+    onFirstMinuteChanged: { activeStop = -1; focusRoute = -1; Qt.callLater(refit) }
     onRoutesChanged: { activeStop = -1; focusRoute = -1; online = false; Qt.callLater(refit) }
     onFocusRouteChanged: { activeStop = -1; Qt.callLater(refit) }
     onWorldChanged: surface.requestPaint()
@@ -245,7 +261,7 @@ ColumnLayout {
                 let missing = 0
                 function marker(p, label, ink, small) {
                     const x = map.px(p.lon), y = map.py(p.lat)
-                    if (x < 0 || y < 0 || x > width || y > height) { if (label !== "S") ++missing; return }
+                    if (x < 0 || y < 0 || x > width || y > height) { if (label === "!" || Number(label) > 0) ++missing; return }
                     ctx.beginPath(); ctx.arc(x, y, small ? 3.5 : 10, 0, Math.PI * 2)
                     ctx.fillStyle = small ? ink : Theme.surface; ctx.fill()
                     ctx.strokeStyle = small ? Theme.canvas : ink; ctx.lineWidth = small ? 1 : 2; ctx.stroke()
@@ -272,10 +288,24 @@ ColumnLayout {
                     ctx.strokeStyle = tone(i); ctx.lineWidth = dense ? 1.6 : 3; ctx.stroke()
                     ctx.globalAlpha = 1
                 }
+                function accessPoint(p, road) {
+                    if (!road) return
+                    const x = map.px(road.lon), y = map.py(road.lat)
+                    if (Math.hypot(map.px(p.lon) - x, map.py(p.lat) - y) < 10) return
+                    ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2)
+                    ctx.fillStyle = Theme.amber; ctx.fill()
+                }
                 for (let i = 0; i < map.vehicles.length; ++i) {
                     if (map.selected && i !== map.focusRoute) continue
                     const v = map.vehicles[i]
-                    marker(v.start, "S", tone(i), dense)
+                    if (map.selected && v.access) {
+                        accessPoint(v.start, v.access[0])
+                        v.stops.forEach((p, n) => accessPoint(p, v.access[n + 1]))
+                        accessPoint(v.end, v.access[v.stops.length + 1])
+                    }
+                    const loop = v.start.lat === v.end.lat && v.start.lon === v.end.lon
+                    marker(v.start, loop ? "S/E" : "S", tone(i), dense)
+                    if (!loop) marker(v.end, "E", tone(i), dense)
                     v.stops.forEach((p, n) => marker(p, String(n + 1), tone(i), dense))
                 }
                 if (!map.selected) map.unplanned.forEach(p => marker(p, "!", Theme.coral, false))
@@ -346,6 +376,12 @@ ColumnLayout {
                     color: map.activeStop === row.index ? Theme.amber : locateStop.visualFocus || locateStop.hovered ? Theme.mint : Theme.text
                 }
                 onClicked: map.locate(row.index)
+            }
+            Meta {
+                readonly property var road: map.selected?.access?.[row.index + 1]
+                visible: !!road
+                text: road ? qsTr("%1 m to road").arg(Math.round(road.meters)) : ""
+                color: Theme.amber
             }
             Meta { text: row.modelData.arrival ?? "" }
             StudioButton { visible: !map.selected; text: qsTr("Find a place"); onClicked: map.rank(String(row.modelData.id)) }

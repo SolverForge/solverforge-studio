@@ -102,7 +102,7 @@ ColumnLayout {
             onClicked: drawing.mapMode = !drawing.mapMode
         }
         ComboBox {
-            visible: !drawing.mapShown && drawing.days.length > 0
+            visible: drawing.days.length > 0 && (!drawing.mapShown || drawing.days.length > 1)
             Accessible.name: qsTr("Day")
             model: drawing.days.map(d => d.label + "  " + (d.subLabel ?? ""))
             currentIndex: drawing.day
@@ -112,6 +112,7 @@ ColumnLayout {
     Caption { Layout.fillWidth: true; text: drawing.planData.subtitle ?? "" }
     RouteDrawing {
         app: drawing.app
+        firstMinute: drawing.days.length > 1 ? drawing.first : -1
         visible: drawing.mapShown
         Layout.fillHeight: true
         Layout.fillWidth: true
