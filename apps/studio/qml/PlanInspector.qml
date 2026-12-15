@@ -13,9 +13,28 @@ Popup {
     readonly property string latest: observed?.plan_digest ?? ""
     property string requested: ""
     property bool following: true
+    property int snapshotMs: -1
+    property int seeking: -1
+    property var queuedPoint: null
+    function replay(point: var) {
+        if (!run || !point.saved || mode !== "view") return
+        if (pending) {
+            queuedPoint = point
+            return
+        }
+        following = false
+        seeking = point.elapsed_ms
+        request("view", {run: run, snapshot_ms: seeking})
+    }
     // Keep at most one view request in flight. If the worker publishes again
     // during analysis, read the newest saved plan after this reply, even on completion.
     function followLatest() {
+        if (visible && mode === "view" && !pending && queuedPoint) {
+            const point = queuedPoint
+            queuedPoint = null
+            replay(point)
+            return
+        }
         if (visible && following && mode === "view" && !pending && !error && latest && latest !== requested)
             show("view", "")
     }
@@ -49,10 +68,14 @@ Popup {
         app.workbench(pending, "workbench." + op, JSON.stringify(args))
     }
     function show(op: string, item: string) {
+        queuedPoint = null
         stale = false
         scroll.contentY = 0
         mode = op
-        if (op === "view") requested = latest
+        if (op === "view") {
+            requested = latest
+            seeking = -1
+        }
         answer = null
         if (op === "fill") {
             request(op, Object.assign({}, source, {items: item ? [item] : [], profile: profile}))
@@ -63,6 +86,7 @@ Popup {
         dataset = id
         run = runId
         following = true
+        snapshotMs = -1
         title = label
         profile = card.default_profile
         open()
@@ -83,6 +107,7 @@ Popup {
                 inspector.close()
                 inspector.created(reply.dataset.id)
             } else if (reply.view) {
+                inspector.snapshotMs = inspector.seeking
                 // Replacing an identical snapshot resets the route, day and board filter.
                 if (reply.revision !== inspector.drawing?.revision)
                     inspector.drawing = reply
@@ -96,7 +121,7 @@ Popup {
     modal: true
     focus: true
     closePolicy: saving ? Popup.NoAutoClose : Popup.CloseOnEscape
-    onClosed: pending = ""
+    onClosed: { queuedPoint = null; pending = "" }
     anchors.centerIn: Overlay.overlay
     width: Math.min(1480, Overlay.overlay.width - 64)
     height: Overlay.overlay.height - 96
@@ -109,14 +134,19 @@ Popup {
             Heading { Layout.fillWidth: true; text: inspector.title }
             Meta {
                 visible: !!inspector.observed && inspector.mode === "view"
-                color: inspector.observed?.status === "solving" ? Theme.mint : Theme.muted
-                text: qsTr("Search · %1 · %2").arg(inspector.observed?.status ?? "").arg(inspector.observed?.score ?? "—")
+                color: inspector.snapshotMs >= 0 ? Theme.blue : inspector.observed?.status === "solving" ? Theme.mint : inspector.observed?.feasible === false ? Theme.coral : Theme.muted
+                text: inspector.snapshotMs >= 0 ? qsTr("Replay · read only") : !inspector.following ? qsTr("View held")
+                      : inspector.observed?.status === "completed" && typeof inspector.observed.feasible === "boolean" ? (inspector.observed.feasible ? qsTr("Completed · feasible") : qsTr("Completed · infeasible"))
+                      : qsTr("Search · %1").arg(inspector.observed?.status ?? "")
             }
             StudioButton {
                 visible: inspector.mode === "view" && !!inspector.observed && (inspector.observed.status === "solving" || !inspector.following)
                 text: inspector.following ? qsTr("Hold view") : qsTr("Follow latest")
                 enabled: !inspector.pending
-                onClicked: inspector.following = !inspector.following
+                onClicked: {
+                    inspector.following = !inspector.following
+                    if (inspector.following) inspector.show("view", "")
+                }
             }
             Meta { text: inspector.revision ? inspector.revision.slice(0, 10) + (inspector.redrawing ? qsTr("  ·  redrawing…") : "") : "" }
             StudioButton { text: qsTr("Close"); enabled: !inspector.saving; onClicked: inspector.close() }
@@ -128,9 +158,10 @@ Popup {
                 delegate: StudioButton {
                     required property var modelData
                     visible: modelData.op !== "changes" || !!inspector.run
+                    enabled: inspector.following || modelData.op === "view"
                     kind: inspector.mode === modelData.op ? "primary" : "quiet"
                     text: modelData.label
-                    onClicked: inspector.show(modelData.op, "")
+                    onClicked: { inspector.following = true; inspector.show(modelData.op, "") }
                 }
             }
             ComboBox {
@@ -150,6 +181,15 @@ Popup {
             text: qsTr("Reload choices")
             onClicked: inspector.show(inspector.mode, "")
         }
+        SearchTrace {
+            Layout.fillWidth: true
+            visible: inspector.mode === "view" && points.length > 0
+            points: inspector.observed?.points ?? []
+            monoFamily: inspector.app.monoFamily
+            interactive: !!inspector.drawing
+            selectedMs: inspector.snapshotMs
+            onInspect: point => inspector.replay(point)
+        }
         PlanDrawing {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -157,7 +197,7 @@ Popup {
             enabled: !inspector.pending && !inspector.error
             planData: inspector.drawing?.view ?? ({})
             app: inspector.app
-            onRank: item => inspector.show("fill", item)
+            onRank: item => { if (inspector.following) inspector.show("fill", item) }
         }
         ColumnLayout {
             Layout.fillWidth: true

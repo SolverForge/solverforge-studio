@@ -962,47 +962,11 @@ Item {
                             Meta { text: qsTr("Reason"); visible: !!view.run?.error }
                             Caption { visible: !!view.run?.error; color: Theme.coral; Layout.maximumWidth: 520; wrapMode: Text.WordWrap; elide: Text.ElideNone; text: view.run?.error ? view.run.error.code + ": " + view.run.error.message : "" }
                         }
-                        // Score history: one point per engine report.
-                        Canvas {
-                            id: chart
+                        SearchTrace {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 140
-                            visible: (view.run?.points?.length ?? 0) > 1
-                            Accessible.name: qsTr("Score history, %1 points").arg(view.run?.points?.length ?? 0)
-                            property var points: view.run?.points ?? []
-                            onPointsChanged: requestPaint()
-                            // The lowest score level that changes is the one drawn.
-                            function level(points: var): var {
-                                const parts = points.map(p => p.score.split("/").map(s => parseFloat(s)))
-                                for (let i = 0; i < (parts[0]?.length ?? 0); i++) {
-                                    if (parts.some(p => p[i] !== parts[0][i]))
-                                        return parts.map(p => p[i])
-                                }
-                                return parts.map(p => p[p.length - 1])
-                            }
-                            onPaint: {
-                                const ctx = getContext("2d")
-                                ctx.reset()
-                                if (points.length < 2)
-                                    return
-                                const ys = level(points)
-                                const xs = points.map(p => p.elapsed_ms)
-                                const x0 = Math.min(...xs)
-                                const x1 = Math.max(...xs)
-                                const y0 = Math.min(...ys)
-                                const y1 = Math.max(...ys)
-                                ctx.strokeStyle = Theme.separator
-                                ctx.strokeRect(0.5, 0.5, width - 1, height - 1)
-                                ctx.strokeStyle = Theme.mint
-                                ctx.lineWidth = 2
-                                ctx.beginPath()
-                                points.forEach((p, i) => {
-                                    const x = 4 + (width - 8) * (xs[i] - x0) / Math.max(1, x1 - x0)
-                                    const y = height - 4 - (height - 8) * (y1 === y0 ? 0.5 : (ys[i] - y0) / (y1 - y0))
-                                    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)
-                                })
-                                ctx.stroke()
-                            }
+                            visible: points.length > 0
+                            points: view.run?.points ?? []
+                            monoFamily: view.app.monoFamily
                         }
                         Rule {}
                         RowLayout {

@@ -27,6 +27,7 @@ fn main() {
                 "qml/LoadTable.qml",
                 "qml/WorkbenchView.qml",
                 "qml/PlanInspector.qml",
+                "qml/SearchTrace.qml",
                 "qml/PlanDrawing.qml",
                 "qml/RouteDrawing.qml",
                 "qml/StreetTiles.qml",
