@@ -698,6 +698,17 @@ fn every_stock_model_runs_the_full_matrix() {
                 .iter()
                 .filter(|r| !r["stops"].as_array().unwrap().is_empty())
             {
+                assert_eq!(
+                    route["gaps"],
+                    json!([]),
+                    "{model}: unverified route {}",
+                    route["id"]
+                );
+                assert_eq!(
+                    route["spans"],
+                    json!([route["path"]]),
+                    "{model}: complete route changed"
+                );
                 assert!(
                     route["path"].as_str().is_some_and(|p| !p.is_empty()),
                     "{model}"
