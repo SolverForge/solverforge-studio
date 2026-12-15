@@ -228,6 +228,67 @@ fn unlocked_preview_recomputes_the_restricted_optimum_without_pins() {
 }
 
 #[test]
+fn checked_placements_distinguish_contact_overlap_and_bounds() {
+    use serde_json::{Value, json};
+    let mut f = fixture("rack-fit");
+    let mut map: Value = serde_json::from_str(include_str!(
+        "../../../docs/studio/case/packing.lp.mapping.json"
+    ))
+    .unwrap();
+    let check = |f: &mut Fixture, id: &str, map: &Value| {
+        let files = json!({"packing.lp":include_str!("../../../docs/studio/case/packing.lp"),"packing.lp.mapping.json":map.to_string()});
+        let opened = f.service.dispatch(&cmd(
+            id,
+            "project.open",
+            None,
+            json!({"path":f.dir.join("racks"),"files":files}),
+        ));
+        f.project = ProjectId(opened["project"]["id"].as_str().unwrap().into());
+        f.revision = opened["revision"]["id"].as_str().unwrap().into();
+        let mut args = json!({"file":"packing.lp","mode":"check","values":[1,1,1,0,0,0]});
+        let plain = f.call(&format!("plain-{id}"), "formulation.review", json!(args));
+        assert_eq!(plain["capacity_check"]["verdict"], "unknown", "{plain}");
+        args["reviewed_capacity"] = json!(plain["mapping_digest"]);
+        f.call(&format!("check-{id}"), "formulation.review", args)
+    };
+    let result = check(&mut f, "overlap", &map);
+    assert_eq!(result["report"]["status"], "feasible");
+    assert_eq!(result["capacity_check"]["verdict"], "pass", "{result}");
+    assert_eq!(result["report"]["domain_verdict"], "fail");
+    assert_eq!(
+        result["capacity_check"]["geometry"]["issues"],
+        json!([{"bin":"Rack X","overlap":["A","B"]}])
+    );
+    let args = json!({"file":"packing.lp","artifact":result["artifact"]});
+    assert_eq!(
+        f.call("save-fit", "formulation.capture", json!(args))["regressions"][0]["severity"],
+        "geometry"
+    );
+    assert_eq!(
+        f.call("replay-fit", "formulation.replay", args)["replay"]["reproduced"],
+        true
+    );
+    for (x, id, verdict) in [
+        (60, "contact", "pass"),
+        (61, "outside", "fail"),
+        (-1, "negative", "fail"),
+    ] {
+        map["capacity"]["geometry"]["boxes"]["B"]["origin"][0] = json!(x);
+        let checked = check(&mut f, id, &map);
+        let geometry = &checked["capacity_check"]["geometry"];
+        assert_eq!(geometry["verdict"], verdict);
+        if x != 60 {
+            assert_eq!(geometry["issues"][0]["outside"], "B");
+        }
+    }
+    map["capacity"]["geometry"]["boxes"]["B"]["orientation"] = json!("xxx");
+    assert_eq!(
+        check(&mut f, "invalid", &map)["capacity_check"]["verdict"],
+        "unknown"
+    );
+}
+
+#[test]
 fn reviewed_capacity_exposes_a_missing_constraint_without_changing_math() {
     use serde_json::{Value, json};
     let mut f = fixture("capacity-contract");

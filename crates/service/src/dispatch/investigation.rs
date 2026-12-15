@@ -320,7 +320,9 @@ impl Service {
                 }
                 result["capacity_check"] = capacity::recount(&result["mapping"], approved)
                     .unwrap_or_else(|reason| json!({"verdict":"unknown","reason":reason}));
-                if result["capacity_check"]["verdict"] == "fail" {
+                if result["capacity_check"]["verdict"] == "fail"
+                    || result["capacity_check"]["geometry"]["verdict"] == "fail"
+                {
                     result["report"]["domain_verdict"] = json!("fail");
                 }
             }
@@ -339,10 +341,13 @@ impl Service {
             }
             let artifact = self.save_record(&result)?;
             let capacity_failure = result["capacity_check"]["verdict"] == "fail";
-            if (result["report"]["reduced"].is_object() || capacity_failure)
+            let geometry_failure = result["capacity_check"]["geometry"]["verdict"] == "fail";
+            if (result["report"]["reduced"].is_object() || capacity_failure || geometry_failure)
                 && result.get("replay").is_none()
             {
-                let severity = if capacity_failure {
+                let severity = if geometry_failure {
+                    "geometry"
+                } else if capacity_failure {
                     "capacity"
                 } else {
                     result["report"]["status"].as_str().ok_or_else(invalid)?

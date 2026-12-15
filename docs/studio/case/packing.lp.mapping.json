@@ -1,0 +1,26 @@
+{
+  "schema":"studio-one-hot/1",
+  "source_sha256":"621331ce9e1b622c26d7e3b915ee479640cd081b1576cc5c0e4d27dd1e221e71",
+  "units":"minutes",
+  "assumptions":["Fixed placements relative to the selected rack. Face contact is allowed."],
+  "auxiliaries":[],
+  "capacity":{
+    "unit":"cartons",
+    "resources":[{"id":"Rack X","initial":0,"capacity":3},{"id":"Rack Y","initial":0,"capacity":3}],
+    "demands":[{"id":"A","quantity":1},{"id":"B","quantity":1},{"id":"C","quantity":1}],
+    "geometry":{
+      "unit":"cm",
+      "bins":{"Rack X":[120,80,60],"Rack Y":[120,80,60]},
+      "boxes":{
+        "A":{"origin":[0,0,0],"size":[60,40,45],"orientation":"xyz"},
+        "B":{"origin":[50,0,0],"size":[40,60,30],"orientation":"yxz"},
+        "C":{"origin":[0,40,0],"size":[80,40,20],"orientation":"xyz"}
+      }
+    }
+  },
+  "decisions":[
+    {"id":"A","entity":"Carton A","variable":"rack","rule":"rack fit","row":"packA","line":4,"choices":[{"value":"Rack X","column":"ax"},{"value":"Rack Y","column":"ay"}]},
+    {"id":"B","entity":"Carton B","variable":"rack","rule":"rack fit","row":"packB","line":5,"choices":[{"value":"Rack X","column":"bx"},{"value":"Rack Y","column":"by"}]},
+    {"id":"C","entity":"Carton C","variable":"rack","rule":"rack fit","row":"packC","line":6,"choices":[{"value":"Rack X","column":"cx"},{"value":"Rack Y","column":"cy"}]}
+  ]
+}

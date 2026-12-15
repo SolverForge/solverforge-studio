@@ -1,4 +1,5 @@
 //! Recount declared business quantities independently of matrix coefficients.
+mod geometry;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -9,6 +10,7 @@ struct Contract {
     unit: String,
     resources: Vec<Resource>,
     demands: Vec<Demand>,
+    geometry: Option<geometry::Geometry>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -80,16 +82,24 @@ pub(super) fn recount(table: &Value, reviewed: bool) -> Result<Value, &'static s
             .ok_or("Capacity count overflow")?;
         contributors.push(id);
     }
+    if let Some(geometry) = &contract.geometry {
+        geometry.validate(&contract)?;
+    }
     if !reviewed {
         return Ok(json!({"verdict":"unknown"}));
     }
     let mut failed = false;
-    let rows: Vec<_> = loads
+    let mut rows: Vec<_> = loads
         .into_iter()
         .map(|(id, (load, capacity, contributors))| {
             failed |= load > capacity;
             json!({"id":id,"load":load,"capacity":capacity,"contributors":contributors})
         })
         .collect();
-    Ok(json!({"unit":contract.unit,"resources":rows,"verdict":if failed {"fail"} else {"pass"}}))
+    let mut result = json!({"unit":contract.unit,"verdict":if failed {"fail"} else {"pass"}});
+    if let Some(geometry) = contract.geometry {
+        result["geometry"] = geometry.inspect(&mut rows)?;
+    }
+    result["resources"] = Value::Array(rows);
+    Ok(result)
 }
