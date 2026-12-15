@@ -410,6 +410,24 @@ fn a_real_absence_reopens_future_work_and_keeps_the_committed_roster() {
     };
     let initial = solve(&mut f, "baseline", &dataset, None);
     let parent = &initial["run"];
+    let points = parent["points"].as_array().unwrap();
+    let saved: Vec<_> = points.iter().filter(|p| p["saved"] == true).collect();
+    assert!(
+        saved.len() >= 2,
+        "expected historical and final plans: {points:?}"
+    );
+    let replay = |point: &Value| json!({"run":parent["id"],"snapshot_ms":point["elapsed_ms"]});
+    let first = f.call("first", "workbench.view", replay(saved[0]));
+    let last = f.call("last", "workbench.view", replay(saved.last().unwrap()));
+    let latest = f.call("latest", "workbench.view", json!({"run":parent["id"]}));
+    assert_ne!(first["revision"], last["revision"]);
+    assert_eq!(last["revision"], latest["revision"]);
+    let absent = f.service.dispatch(&cmd(
+        "missing",
+        "workbench.view",
+        json!({"run":parent["id"],"snapshot_ms":-1}),
+    ));
+    assert_eq!(absent["code"], "no_snapshot");
     let shifts = parent["plan"]["shifts"].as_array().unwrap();
     let future = shifts
         .iter()
