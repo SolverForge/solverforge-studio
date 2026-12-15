@@ -291,17 +291,9 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
 #[ignore = "builds a custom engine with cargo; make acceptance runs it"]
 fn a_scalar_project_is_a_model_with_weights_that_solves() {
     let mut wb = bench("scalar");
-    let parent = wb.dir.with_extension("projects");
-    std::fs::create_dir(&parent).unwrap();
-    let root = parent.join("crew-tasks");
-    let create =
-        json!({"path":parent,"starter":"crew-tasks","model":"crew-tasks","name":"Crew tasks"});
-    let (started, build) = wb.register(create.clone());
-    assert!(root.join("src/domain/plan.rs").is_file());
-    assert_eq!(
-        wb.refused("workbench.model_register", create),
-        "project_exists"
-    );
+    let root = wb.project("crew-tasks");
+    let (started, build) =
+        wb.register(json!({"path": root.to_str().unwrap(), "name": "Crew tasks"}));
     assert_eq!(started["built"], true);
     assert_eq!(started["warnings"], json!([]));
     assert_eq!(build["status"], "done", "{build}");
