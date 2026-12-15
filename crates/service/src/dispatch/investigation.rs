@@ -387,6 +387,16 @@ impl Service {
                     Err(error) => result["mapping_error"] = json!(error),
                 }
             }
+            if let Some(target) = cmd.args.get("candidate") {
+                if cmd.op != "formulation.review"
+                    || cmd.args["mode"] != "check"
+                    || !result["mapping_digest"].is_string()
+                    || target["mapping_digest"] != result["mapping_digest"]
+                {
+                    return Err(stale());
+                }
+                result["candidate"] = self.evaluate_projection(target, &result["mapping"])?;
+            }
             let replay_review = !compare
                 && previous.as_ref().is_some_and(|(_, old)| {
                     old["reviewed_capacity"].is_string()
@@ -463,6 +473,9 @@ impl Service {
                 Ok(json!({"artifact":row.get::<_,String>(0)?,"source":row.get::<_,String>(1)?,"severity":row.get::<_,String>(2)?,"revision":row.get::<_,String>(3)?}))
             })?;
             result["prior_checks"] = Value::Array(rows.collect::<rusqlite::Result<Vec<_>>>()?);
+            if result["mapping"].is_object() {
+                result["candidate_targets"] = self.candidate_targets()?;
+            }
             result["ok"] = json!(true);
             return Ok(result);
         }

@@ -12,6 +12,7 @@ mod import;
 mod insight;
 mod patching;
 mod profiles;
+mod projection;
 mod ranking;
 mod settings;
 mod tables;

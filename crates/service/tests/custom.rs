@@ -46,6 +46,14 @@ fn bench(name: &str) -> Bench {
     unsafe {
         std::env::set_var("STUDIO_WORKBENCH_ENGINE", TESTKIT);
         std::env::set_var("STUDIO_CUSTOM_TARGET", &shared);
+        std::env::set_var(
+            "STUDIO_DISPATCH_WORKER",
+            shared
+                .parent()
+                .unwrap()
+                .join("debug")
+                .join(format!("studio-dispatch{}", std::env::consts::EXE_SUFFIX)),
+        );
     }
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("studio-custom-{name}-{}", std::process::id()));
@@ -147,6 +155,79 @@ impl Bench {
             std::thread::sleep(Duration::from_millis(200));
         }
     }
+}
+
+#[test]
+#[ignore = "builds the CLI project and checks the same assignment through both engines"]
+fn one_hot_assignment_executes_the_registered_scalar_model() {
+    let mut wb = bench("projection");
+    let root = wb.project("crew-tasks");
+    let (_, build) = wb.register(json!({"path": root}));
+    assert_eq!(build["status"], "done", "{build}");
+    let plan = json!({"resources":[
+        {"id":"ada","name":"Ada","skill":"electrical","slot":0},
+        {"id":"ben","name":"Ben","skill":"plumbing","slot":1}],
+        "tasks":[{"id":"pipe","name":"Plumbing","skill":"plumbing","hours":1,"resource_idx":null},
+                 {"id":"wire","name":"Wiring","skill":"electrical","hours":1,"resource_idx":null}],"score":null});
+    let data = wb.call(
+        "workbench.dataset_create",
+        json!({"model":"crew-tasks","name":"Projection","plan":plan}),
+    );
+    let opened = wb.call(
+        "project.open",
+        json!({"path":root,"files":{
+        "crew.lp":include_str!("../../../docs/studio/case/crew.lp"),
+        "crew.lp.mapping.json":include_str!("../../../docs/studio/case/crew.lp.mapping.json")}}),
+    );
+    let mut review = |id: &str, args: Value| {
+        wb.service.dispatch(&Command {
+            v: 1,
+            id: id.into(),
+            project: Some(studio_project::id::ProjectId(
+                opened["project"]["id"].as_str().unwrap().into(),
+            )),
+            expected_revision: Some(studio_project::RevisionId(
+                opened["revision"]["id"].as_str().unwrap().into(),
+            )),
+            op: "formulation.review".into(),
+            actor: "ui".into(),
+            args,
+        })
+    };
+    let original = review("solve", json!({"file":"crew.lp","mode":"original"}));
+    assert_eq!(original["report"]["objective"], 7., "{original}");
+    let mut target = original["candidate_targets"][0].to_owned();
+    assert_eq!(target["dataset"], data["dataset"]["id"], "{original}");
+    target["mapping_digest"] = json!(original["mapping_digest"]);
+    let check =
+        |values: Value| json!({"file":"crew.lp","mode":"check","values":values,"candidate":target});
+    let good = review("good", check(json!(original["report"]["values"])));
+    assert_eq!(good["candidate"]["evaluation"]["feasible"], true, "{good}");
+    assert_eq!(good["candidate"]["plan"]["tasks"][0]["resource_idx"], 1);
+    let bad = review("bad", check(json!([1, 0, 0, 1])));
+    assert_eq!(bad["report"]["status"], "feasible");
+    assert_eq!(bad["report"]["objective"], 10.);
+    assert_eq!(bad["report"]["domain_verdict"], "unknown");
+    assert_eq!(bad["candidate"]["evaluation"]["feasible"], false, "{bad}");
+    assert!(
+        bad["candidate"]["evaluation"]["analysis"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "skill_match" && c["match_count"] == 2)
+    );
+    assert_eq!(
+        review("partial", check(json!([0, 0, 0, 1])))["code"],
+        "unmapped"
+    );
+    let mut stale = check(json!([1, 0, 0, 1]));
+    stale["candidate"]["plan_digest"] = json!("changed");
+    assert_eq!(review("stale", stale)["code"], "stale_preview");
+    let stored = wb.call(
+        "workbench.dataset",
+        json!({"dataset":target["dataset"],"include_plan":true}),
+    );
+    assert_eq!(stored["dataset"]["plan"], plan);
 }
 
 #[test]
