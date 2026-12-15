@@ -727,7 +727,7 @@ studio_surface = "Trends view (per-series drill-down)"
 native_route = "crates/service command workbench.trends"
 agent_route = "MCP tool solverforge_studio_trends, scoped project grant, stdio adapter"
 fixtures = ["test_watch.py::test_a_new_score_point_moves_a_run_even_when_its_score_is_unchanged", "test_workbench.py::test_a_solve_runs_in_the_background_and_keeps_its_score_history"]
-evidence = "pending"
+evidence = "S08 0dd6697 · crates/service/tests/mcp.rs::every_catalog_tool_answers_through_the_adapter checks evaluation exclusion, numeric series and matching UI/agent replies. Lumen studio-mp: Employee scheduling → Trends → Open selected solve, 0hard/0medium/-352219soft."
 
 [[tool]]
 key = "solverforge_workbench_compare"
