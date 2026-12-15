@@ -102,7 +102,15 @@ pub mod qobject {
         fn read_draft(self: &Conversation) -> QString;
         #[qinvokable]
         #[cxx_name = "saveDraft"]
-        fn save_draft(self: Pin<&mut Conversation>, text: &QString, files: &QString);
+        fn save_draft(
+            self: Pin<&mut Conversation>,
+            text: &QString,
+            files: &QString,
+            recovery: &QString,
+        );
+        #[qsignal]
+        #[cxx_name = "deliveryFailed"]
+        fn delivery_failed(self: Pin<&mut Conversation>, record: QString);
         #[qinvokable]
         #[cxx_name = "historyAction"]
         fn history_action(
@@ -533,13 +541,15 @@ impl qobject::Conversation {
         QString::from(value.to_string().as_str())
     }
 
-    pub fn save_draft(self: Pin<&mut Self>, text: &QString, files: &QString) {
+    pub fn save_draft(self: Pin<&mut Self>, text: &QString, files: &QString, recovery: &QString) {
         let Some(path) = self.draft_path() else {
             return;
         };
         let files = serde_json::from_str::<Vec<String>>(&files.to_string()).unwrap_or_default();
+        let recovery =
+            serde_json::from_str::<Vec<Value>>(&recovery.to_string()).unwrap_or_default();
         let saved = (|| -> std::io::Result<()> {
-            if text.is_empty() && files.is_empty() {
+            if text.is_empty() && files.is_empty() && recovery.is_empty() {
                 if path.try_exists()? {
                     std::fs::remove_file(path)?;
                 }
@@ -554,7 +564,10 @@ impl qobject::Conversation {
                 options.mode(0o600);
             }
             let file = options.write(true).create_new(true).open(&tmp)?;
-            serde_json::to_writer(file, &json!({"text":text.to_string(),"files":files}))?;
+            serde_json::to_writer(
+                file,
+                &json!({"text":text.to_string(),"files":files,"recovery":recovery}),
+            )?;
             std::fs::rename(tmp, path)
         })();
         if let Err(e) = saved {
@@ -614,10 +627,7 @@ impl qobject::Conversation {
         if has_files && matches!(action, "redirect" | "steer") {
             action = "queue";
         }
-        let attached = files
-            .iter()
-            .map(|path| path.rsplit('/').next().unwrap_or(path).to_owned())
-            .collect::<Vec<_>>();
+
         if matches!(action, "redirect" | "steer") {
             // The turn shows the correction once the owner takes it.
             let _ = commands.send(Command::Correct {
@@ -627,18 +637,15 @@ impl qobject::Conversation {
             });
             return;
         }
-        let mut row = Row::new("user", text.clone());
-        row.files = attached;
         if commands
             .send(Command::Send {
-                text: text.clone(),
+                text,
                 submission_id,
                 attachments: files,
             })
             .is_ok()
         {
             self.as_mut().set_busy(true);
-            self.push(row);
         }
     }
 
@@ -1004,6 +1011,15 @@ fn run(
     }
 }
 
+fn failed_delivery(thread: &Thread, err: &AgentError, id: &str, text: &str, files: &[String]) {
+    let unknown = matches!(err, AgentError::Timeout(_) | AgentError::Transport(_));
+    let record = json!({"id":id,"unknown":unknown,"text":text,"files":files,"reason":refusal(err)})
+        .to_string();
+    post(thread, move |conv| {
+        conv.delivery_failed(QString::from(record.as_str()))
+    });
+}
+
 fn run_attached(
     thread: &Thread,
     commands: &mpsc::Receiver<Command>,
@@ -1108,26 +1124,45 @@ fn run_attached(
                     submission_id,
                     attachments,
                 } => {
-                    let sent = if text.starts_with('/') && attachments.is_empty() {
-                        slash(&mut gateway, &sid, &submission_id, &text, thread)
+                    let is_command = text.starts_with('/') && attachments.is_empty();
+                    let sent = if is_command {
+                        slash(
+                            &mut gateway,
+                            &sid,
+                            &submission_id,
+                            &text,
+                            thread,
+                            &mut fences,
+                        )
                     } else {
                         stage_images(&mut gateway, &sid, &attachments)
+                            .map_err(|err| {
+                                AgentError::Protocol(format!("Image upload failed: {err}"))
+                            })
                             .and_then(|staged| gateway.submit(&sid, &submission_id, &text, &staged))
                             .inspect(|receipt| fences.adopt_receipt(receipt))
-                            .map(drop)
+                            .map(|receipt| receipt["voice_stopped"] != true)
                     };
-                    if let Err(err) = sent {
-                        let message = match err {
-                            AgentError::Protocol(message) => message,
-                            AgentError::Timeout(_) | AgentError::Transport(_) => format!(
-                                "Delivery unknown ({submission_id}). Check the resumed session before sending again."
-                            ),
-                            err => format!("Not sent: {err}"),
-                        };
-                        post(thread, move |mut conv| {
-                            conv.as_mut().set_busy(false);
-                            conv.notice(message);
-                        });
+                    match sent {
+                        Ok(true) => {
+                            let mut row = Row::new("user", text);
+                            row.files = attachments
+                                .iter()
+                                .map(|name| {
+                                    name.rsplit(['/', '\\']).next().unwrap_or(name).to_owned()
+                                })
+                                .collect();
+                            post(thread, move |conv| conv.push(row));
+                        }
+                        Ok(false) => post(thread, |conv| conv.set_busy(false)),
+                        Err(err) => {
+                            failed_delivery(thread, &err, &submission_id, &text, &attachments);
+                            if matches!(err, AgentError::Timeout(_) | AgentError::Transport(_)) {
+                                return Err(err);
+                            }
+                            let running = gateway.resume(&sid)?["running"] == true;
+                            post(thread, move |conv| conv.set_busy(running));
+                        }
                     }
                     refresh_queue(&mut gateway, &sid, thread);
                 }
@@ -1171,7 +1206,12 @@ fn run_attached(
                     } else if undelivered_correction(&verdict) {
                         // The turn this pane saw running is gone: the words
                         // are the next prompt instead.
-                        let sent = gateway.submit(&sid, &submission_id, &text, &[]);
+                        let sent = gateway
+                            .submit(&sid, &submission_id, &text, &[])
+                            .inspect(|receipt| fences.adopt_receipt(receipt));
+                        if let Err(err) = &sent {
+                            failed_delivery(thread, err, &submission_id, &text, &[]);
+                        }
                         post(thread, move |mut conv| match sent {
                             Ok(_) => {
                                 conv.as_mut().set_busy(true);
@@ -1180,7 +1220,13 @@ fn run_attached(
                             Err(err) => conv.notice(format!("Not sent: {}", refusal(&err))),
                         });
                     } else {
+                        if let Err(err) = &verdict {
+                            failed_delivery(thread, err, &submission_id, &text, &[]);
+                        }
                         let message = match verdict {
+                            Err(AgentError::Transport(_) | AgentError::Timeout(_)) => {
+                                "Correction delivery unknown.".into()
+                            }
                             Err(err) => format!("Not sent: {}", refusal(&err)),
                             Ok(_) => "Hermes did not take the correction.".to_owned(),
                         };
@@ -1409,6 +1455,7 @@ fn run_attached(
                                 gateway
                                     .submit(&sid, &submission, &prompt, &[])
                                     .map_err(|err| {
+                                        failed_delivery(thread, &err, &submission, &prompt, &[]);
                                         AgentError::Protocol(format!(
                                             "History rewound. Replacement not confirmed: {err}"
                                         ))
@@ -1537,12 +1584,16 @@ fn slash(
     submission_id: &str,
     text: &str,
     thread: &Thread,
-) -> Result<(), AgentError> {
+    fences: &mut Fences,
+) -> Result<bool, AgentError> {
     let reply = match gateway.call("slash.exec", json!({"session_id": sid, "command": text})) {
         Ok(reply) => reply,
         // A backend without slash commands takes the text as a prompt.
         Err(AgentError::Rpc { code: -32601, .. }) => {
-            return gateway.submit(sid, submission_id, text, &[]).map(drop);
+            return gateway
+                .submit(sid, submission_id, text, &[])
+                .inspect(|r| fences.adopt_receipt(r))
+                .map(|r| r["voice_stopped"] != true);
         }
         Err(AgentError::Rpc { message, .. }) if message.contains("unsupported_command") => {
             return Err(AgentError::Protocol(format!(
@@ -1555,15 +1606,20 @@ fn slash(
     match reply["type"].as_str() {
         Some("skill") => {
             let message = reply["message"].as_str().unwrap_or_default();
-            gateway.submit(sid, submission_id, message, &[]).map(drop)
+            gateway
+                .submit(sid, submission_id, message, &[])
+                .inspect(|r| fences.adopt_receipt(r))
+                .map(|r| r["voice_stopped"] != true)
         }
         Some("exec") => {
             let output = reply["output"].as_str().unwrap_or_default().to_owned();
+            let command = text.to_owned();
             post(thread, move |mut conv| {
                 conv.as_mut().set_busy(false);
+                conv.as_mut().push(Row::new("user", command));
                 conv.push(Row::new("assistant", output));
             });
-            Ok(())
+            Ok(false)
         }
         _ => Err(AgentError::Protocol(format!(
             "Hermes does not run {} from Studio",

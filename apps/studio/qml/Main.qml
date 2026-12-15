@@ -164,7 +164,7 @@ ApplicationWindow {
         transcript.following = true
     }
 
-    Conversation { id: idleChat; property string request: ""; property string draft: ""; property string owner: ""; property string folderPath: ""; property var files: [] }
+    Conversation { id: idleChat; property string request: ""; property string draft: ""; property string owner: ""; property string folderPath: ""; property var files: []; property var recovery: [] }
     Component {
         id: chatFactory
         Conversation {
@@ -177,19 +177,26 @@ ApplicationWindow {
             property string draft: ""
             property var files: []
             property bool loaded: false
+            property var recovery: []
+            onDeliveryFailed: record => recovery = recovery.concat(JSON.parse(record))
+            function persist() {
+                if (loaded) saveDraft(draft, JSON.stringify(files), JSON.stringify(recovery))
+            }
+            onRecoveryChanged: persist()
             onBindingIdChanged: {
                 if (!bindingId || loaded) return
                 const saved = JSON.parse(readDraft() || "null")
+                recovery = saved?.recovery ?? []
                 if (saved && !draft && !files.length) {
                     draft = saved.text
                     files = saved.files
                     if (root.activeChat === chat) composer.text = draft
                 }
                 loaded = true
-                if (draft || files.length) saveDraft(draft, JSON.stringify(files))
+                if (draft || files.length) persist()
             }
-            onFilesChanged: if (loaded) saveDraft(draft, JSON.stringify(files))
-            onDraftChanged: if (loaded) saveDraft(draft, JSON.stringify(files))
+            onFilesChanged: persist()
+            onDraftChanged: persist()
             function start() {
                 connectBackend(controller.dataDir, owner, folderPath, bindingId || request, host, fresh)
             }
@@ -1740,6 +1747,40 @@ ApplicationWindow {
                         Accessible.name: qsTr("Queued messages")
                     }
 
+                    RowLayout {
+                        id: recoveryRow
+                        readonly property var item: root.activeChat.recovery[0]
+                        visible: !!item
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.space(4)
+                        Layout.rightMargin: Theme.space(4)
+                        Caption {
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 3
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                            text: !recoveryRow.item ? "" : (recoveryRow.item.unknown
+                                ? qsTr("Delivery unknown. Check the resumed transcript and queue before restoring.")
+                                : qsTr("Not sent: %1").arg(recoveryRow.item.reason)) + "\n" + recoveryRow.item.text
+                        }
+                        StudioButton {
+                            text: qsTr("Dismiss")
+                            kind: "quiet"
+                            onClicked: root.activeChat.recovery = root.activeChat.recovery.slice(1)
+                        }
+                        StudioButton {
+                            enabled: !composer.text && !root.pendingFiles.length && root.activeChat.backendState === "ready"
+                            text: recoveryRow.item?.unknown ? qsTr("Checked · restore draft") : qsTr("Restore draft")
+                            onClicked: {
+                                const record = recoveryRow.item
+                                composer.text = record.text
+                                root.activeChat.files = record.files
+                                root.activeChat.recovery = root.activeChat.recovery.slice(1)
+                                composer.forceActiveFocus()
+                            }
+                        }
+                    }
                     // Files chosen for the next send, as removable chips.
                     Flow {
                         visible: root.pendingFiles.length > 0
