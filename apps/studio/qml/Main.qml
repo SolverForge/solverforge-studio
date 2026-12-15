@@ -77,10 +77,11 @@ ApplicationWindow {
         if (space.analysis) { space.analysis.destroy(); space.analysis = null }
         space.destroy()
     }
-    function resumeChat(projectId: string, path: string, binding: string, fresh: bool, show: bool) {
-        let chat = fresh ? null : chats.find(c => binding ? c.bindingId === binding || c.request === binding : c.owner === projectId)
+    function resumeChat(projectId: string, path: string, binding: string, fresh: bool, show: bool, originalHost = null) {
+        const host = originalHost ?? controller.gatewayHost
+        let chat = fresh ? null : chats.find(c => binding ? (c.bindingId === binding || c.request === binding) && (c.host === host || c.backendState === "ready") : c.owner === projectId && c.host === host)
         if (!chat) {
-            chat = chatFactory.createObject(root, {owner: projectId, folderPath: path, request: binding, fresh: fresh})
+            chat = chatFactory.createObject(root, {owner: projectId, folderPath: path, request: binding, fresh: fresh, host: host})
             chats = [chat].concat(chats)
         }
         chat.start()
@@ -169,6 +170,7 @@ ApplicationWindow {
         Conversation {
             id: chat
             property string owner
+            property string host
             property string folderPath
             property string request
             property bool fresh
@@ -189,12 +191,12 @@ ApplicationWindow {
             onFilesChanged: if (loaded) saveDraft(draft, JSON.stringify(files))
             onDraftChanged: if (loaded) saveDraft(draft, JSON.stringify(files))
             function start() {
-                connectBackend(controller.dataDir, owner, folderPath, bindingId || request, fresh)
+                connectBackend(controller.dataDir, owner, folderPath, bindingId || request, host, fresh)
             }
             onTitleChanged: root.refreshSessions()
             onBranched: binding => {
                 root.refreshSessions()
-                if (root.activeChat === chat) root.resumeChat(chat.owner, chat.folderPath, binding, false, true)
+                if (root.activeChat === chat) root.resumeChat(chat.owner, chat.folderPath, binding, false, true, chat.host)
             }
             onBackendStateChanged: if (backendState === "ready") root.refreshSessions()
             Component.onDestruction: chat.disconnectBackend()
@@ -1872,7 +1874,7 @@ ApplicationWindow {
                                   : send.intent === "steer" ? qsTr("Enter steers this turn · Esc stops")
                                   : send.intent === "queue" ? qsTr("Enter queues it for the next turn")
                                   : root.activeChat.busy ? qsTr("Hermes is working…")
-                                  : root.activeChat.backendState === "ready" ? qsTr("Enter to send · Shift+Enter for a new line")
+                                  : root.activeChat.backendState === "ready" ? root.activeChat.backendDetail + qsTr(" · Enter to send · Shift+Enter for a new line")
                                   : root.activeChat.backendState === "unavailable" ? qsTr("Draft only · Hermes is unavailable") : root.activeChat.backendDetail
                             width: send.x - Theme.space(8)
                         }

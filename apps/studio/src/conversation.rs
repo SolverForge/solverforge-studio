@@ -124,6 +124,7 @@ pub mod qobject {
             project_id: &QString,
             project_path: &QString,
             binding: &QString,
+            host: &QString,
             fresh: bool,
         );
 
@@ -193,7 +194,7 @@ use cxx_qt_lib::{
     QByteArray, QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QVariant,
 };
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 use studio_agent::{Admission, AgentError, Fences, Gateway, SessionEvent, undelivered_correction};
@@ -470,6 +471,7 @@ impl qobject::Conversation {
         project_id: &QString,
         project_path: &QString,
         binding: &QString,
+        host: &QString,
         fresh: bool,
     ) {
         if self.commands.is_some() {
@@ -489,6 +491,7 @@ impl qobject::Conversation {
             project: project_id.to_string(),
             cwd: PathBuf::from(project_path.to_string()),
             binding: binding.to_string(),
+            host: host.to_string(),
             fresh,
         };
         std::thread::spawn(move || {
@@ -805,6 +808,7 @@ impl qobject::Conversation {
 }
 
 struct Link {
+    host: String,
     data: PathBuf,
     project: String,
     cwd: PathBuf,
@@ -929,7 +933,8 @@ fn project_session(
     if let Some(sid) = conversation["session_id"].as_str() {
         return Ok((sid.to_owned(), request_id.to_owned()));
     }
-    let cwd = (!link.cwd.as_os_str().is_empty()).then_some(link.cwd.as_path());
+    let cwd =
+        (link.host.is_empty() && !link.cwd.as_os_str().is_empty()).then_some(link.cwd.as_path());
     let created = gateway.create_session(request_id, cwd)?;
     let sid = created["session_id"]
         .as_str()
@@ -956,15 +961,13 @@ fn run(
     commands: &mpsc::Receiver<Command>,
     mut link: Link,
 ) -> Result<(), AgentError> {
-    let hermes = studio_agent::attach::locate_hermes(None)
-        .ok_or_else(|| AgentError::Unavailable("hermes is not installed for this user".into()))?;
     // A lost connection (owner restart, network blip) reconnects in place:
     // the session binding is durable, so the conversation resumes from the
     // owner's snapshot. Contract failures do not retry.
 
     let mut attempts = 0u32;
     loop {
-        let outcome = run_attached(thread, commands, &mut link, &hermes);
+        let outcome = run_attached(thread, commands, &mut link);
         match outcome {
             Ok(()) => return Ok(()),
             Err(err)
@@ -1005,9 +1008,15 @@ fn run_attached(
     thread: &Thread,
     commands: &mpsc::Receiver<Command>,
     link: &mut Link,
-    hermes: &Path,
 ) -> Result<(), AgentError> {
-    let mut gateway = Gateway::connect(hermes)?;
+    let mut gateway = if link.host.is_empty() {
+        let hermes = studio_agent::attach::locate_hermes(None).ok_or_else(|| {
+            AgentError::Unavailable("hermes is not installed for this user".into())
+        })?;
+        Gateway::connect(&hermes)?
+    } else {
+        Gateway::connect_ssh(&link.host)?
+    };
     let profile = gateway.endpoint.profile_id.clone();
     let stale = gateway.stale_owner;
     let (sid, request) = project_session(&mut gateway, link, thread)?;

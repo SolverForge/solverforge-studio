@@ -42,6 +42,7 @@ impl SessionEvent {
 
 pub struct Gateway {
     connection: Connection,
+    _tunnel: Option<crate::ssh::Tunnel>,
     pub endpoint: Endpoint,
     pub stale_owner: bool,
     /// `runtime.describe` as the owner answered it.
@@ -57,9 +58,27 @@ impl Gateway {
     /// Dial, describe and label from an already-built attach verdict — how
     /// tests and the scripted fake gateway skip discovery.
     pub fn open_direct(attach: attach::Attach) -> Result<Self, AgentError> {
+        Self::open(attach, None)
+    }
+
+    pub(crate) fn open_forwarded(
+        attach: attach::Attach,
+        stream: std::net::TcpStream,
+        tunnel: crate::ssh::Tunnel,
+    ) -> Result<Self, AgentError> {
+        Self::open(attach, Some((stream, tunnel)))
+    }
+
+    fn open(
+        attach: attach::Attach,
+        forward: Option<(std::net::TcpStream, crate::ssh::Tunnel)>,
+    ) -> Result<Self, AgentError> {
         let endpoint = attach.endpoint.clone();
         let stale_owner = attach.stale_owner;
-        let mut connection = Connection::open(attach)?;
+        let (mut connection, tunnel) = match forward {
+            None => (Connection::open(attach)?, None),
+            Some((stream, tunnel)) => (Connection::open_stream(attach, stream)?, Some(tunnel)),
+        };
         let describe = connection.call("runtime.describe", json!({}), CALL)?;
         if describe["instance_id"].as_str() != Some(endpoint.instance_id.as_str()) {
             return Err(AgentError::Protocol(
@@ -68,6 +87,7 @@ impl Gateway {
         }
         let mut gateway = Self {
             connection,
+            _tunnel: tunnel,
             endpoint,
             stale_owner,
             describe,

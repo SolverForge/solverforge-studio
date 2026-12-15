@@ -635,7 +635,33 @@ Item {
                     // Connections ------------------------------------------
                     SectionTitle {
                         section: "connections"
-                        onReset: settings.app.enableHermes(settings.project.projectId, false)
+                        onReset: {
+                            settings.app.enableHermes(settings.project.projectId, false)
+                            settings.app.chooseGateway("")
+                            sshHost.text = ""
+                        }
+                    }
+
+                    SettingRow {
+                        title: qsTr("Execution host")
+                        source: settings.app.gatewayHost ? "user" : "default"
+                        visible: settings.sectionShown("connections") && settings.shows("hermes")
+                        detail: sshHost.invalid ? qsTr("Enter a valid OpenSSH alias.")
+                            : qsTr("New connections: %1. Use a verified OpenSSH alias or leave blank for local Hermes. Existing chats stay on their original host. Remote sessions use the remote workspace.").arg(settings.app.gatewayHost || qsTr("local"))
+                        onReset: { settings.app.chooseGateway(""); sshHost.text = ""; sshHost.invalid = false }
+                        TextField {
+                            id: sshHost
+                            property bool invalid: false
+                            Accessible.name: qsTr("OpenSSH host alias")
+                            placeholderText: qsTr("Local Hermes")
+                            text: settings.app.gatewayHost
+                            Layout.preferredWidth: 180
+                            onAccepted: invalid = !settings.app.chooseGateway(text.trim())
+                        }
+                        StudioButton {
+                            text: qsTr("Apply")
+                            onClicked: sshHost.invalid = !settings.app.chooseGateway(sshHost.text.trim())
+                        }
                     }
 
                     SettingRow {

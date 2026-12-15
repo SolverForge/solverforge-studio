@@ -60,6 +60,11 @@ impl Connection {
         let authority = loopback_authority(&attach.url)?;
         let transport = |e: &dyn std::fmt::Display| AgentError::Transport(e.to_string());
         let stream = TcpStream::connect(&authority).map_err(|e| transport(&e))?;
+        Self::open_stream(attach, stream)
+    }
+
+    pub(crate) fn open_stream(attach: Attach, stream: TcpStream) -> Result<Self, AgentError> {
+        let transport = |e: &dyn std::fmt::Display| AgentError::Transport(e.to_string());
         stream.set_nodelay(true).map_err(|e| transport(&e))?;
         let mut request = attach
             .url

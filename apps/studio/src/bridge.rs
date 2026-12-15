@@ -37,6 +37,7 @@ pub mod qobject {
         #[qproperty(QString, density)]
         #[qproperty(QString, keymap)]
         #[qproperty(QStringList, user_settings, cxx_name = "userSettings")]
+        #[qproperty(QString, gateway_host, cxx_name = "gatewayHost")]
         #[namespace = "studio"]
         type AppController = super::AppControllerRust;
 
@@ -63,6 +64,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "lastWorkspace"]
         fn last_workspace(self: &Self) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "chooseGateway"]
+        fn choose_gateway(self: Pin<&mut Self>, host: &QString) -> bool;
 
         #[qinvokable]
         #[cxx_name = "clipboardImage"]
@@ -191,6 +196,7 @@ pub struct AppControllerRust {
     density: QString,
     keymap: QString,
     user_settings: QStringList,
+    gateway_host: QString,
     project_id: QString,
     data_dir: QString,
     data_path: Option<PathBuf>,
@@ -243,6 +249,22 @@ impl qobject::AppController {
 
     pub fn local_path(&self, url: &cxx_qt_lib::QUrl) -> QString {
         url.to_local_file().unwrap_or_default()
+    }
+
+    pub fn choose_gateway(mut self: Pin<&mut Self>, host: &QString) -> bool {
+        let host = host.to_string();
+        if !host.is_empty() && !studio_agent::ssh::valid_host(&host) {
+            return false;
+        }
+        self.as_mut().remember(
+            "gateway_host",
+            if host.is_empty() {
+                false.into()
+            } else {
+                host.clone().into()
+            },
+        );
+        self.gateway_host.to_string() == host
     }
 
     pub fn last_workspace(&self) -> QString {
@@ -314,6 +336,9 @@ impl qobject::AppController {
             return;
         };
         let settings = crate::settings::read(&data);
+        self.as_mut().set_gateway_host(QString::from(
+            settings["gateway_host"].as_str().unwrap_or_default(),
+        ));
         let mut set = QStringList::default();
         for key in settings.as_object().into_iter().flat_map(|s| s.keys()) {
             set.append(QString::from(key.as_str()));
