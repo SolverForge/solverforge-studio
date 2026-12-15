@@ -1,5 +1,26 @@
 [
  {
+  "name":"solverforge_studio_experiment_create","op":"workbench.experiment_create",
+  "description":"Queue every dataset × profile combination with one common evaluation profile. Up to 200 runs.",
+  "inputSchema":{"type":"object","properties":{"datasets":{"type":"array","items":{"type":"string"},"minItems":1},"profiles":{"type":"array","items":{"type":"string"},"minItems":1},"judge":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":10},"name":{"type":"string"},"overrides":{"type":"object"},"repeats":{"type":"integer","minimum":1,"maximum":20},"request_id":{"type":"string"}},"required":["datasets","profiles","request_id"],"additionalProperties":false}
+ },
+ {
+  "name":"solverforge_studio_experiment","op":"workbench.experiment","description":"Read experiment progress, common-profile results and ranking.",
+  "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"}},"required":["experiment"],"additionalProperties":false}
+ },
+ {
+  "name":"solverforge_studio_experiments","op":"workbench.experiments","description":"List experiments newest first, optionally for one model.",
+  "inputSchema":{"type":"object","properties":{"model":{"type":"string"}},"required":[],"additionalProperties":false}
+ },
+ {
+  "name":"solverforge_studio_experiment_cancel","op":"workbench.experiment_cancel","description":"Cancel pending and running solves of an experiment.",
+  "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"request_id":{"type":"string"}},"required":["experiment","request_id"],"additionalProperties":false}
+ },
+ {
+  "name":"solverforge_studio_experiment_delete","op":"workbench.experiment_delete","description":"Ask the user to delete an experiment and its runs.",
+  "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"request_id":{"type":"string"}},"required":["experiment","request_id"],"additionalProperties":false}
+ },
+ {
   "name": "solverforge_studio_trends",
   "op": "workbench.trends",
   "description": "Finished solves and KPI series in time order for one model, with source run IDs.",

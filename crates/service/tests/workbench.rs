@@ -128,6 +128,195 @@ fn code(out: &Value) -> &str {
 }
 
 #[test]
+fn matrix_compares_two_profiles_on_two_datasets_with_repeats() {
+    let mut f = fixture("matrix-repeats");
+    let model = "employee-scheduling";
+    let first = f.first_demo_dataset(model);
+    let second = f.call(
+        "second",
+        "workbench.dataset_patch",
+        json!({"dataset":first,"operations":[],"name":"Second week"}),
+    );
+    let variant = f.call(
+        "variant",
+        "workbench.profile_save",
+        json!({"model":model,"name":"Variant","copy_from":"Standard"}),
+    );
+    let created=f.call("admit","workbench.experiment_create",json!({"datasets":[first,second["dataset"]["id"]],"profiles":["Standard",variant["profile"]["id"]],"repeats":2,"overrides":{"solve":{"seconds":2}}}));
+    let start = Instant::now();
+    let report = loop {
+        let report = f.call(
+            "watch",
+            "workbench.experiment",
+            json!({"experiment":created["experiment"]["id"]}),
+        );
+        let e = &report["experiment"];
+        assert_eq!(e["judge_errors"], json!([]));
+        if e["done"] == true {
+            break e.clone();
+        }
+        assert!(start.elapsed().as_secs() < 120, "{report}");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert_eq!(report["ranking"].as_array().unwrap().len(), 2);
+    assert_eq!(report["ranking"][0]["finished"], 4);
+    let cells = report["cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 4);
+    let mut seen = std::collections::BTreeSet::new();
+    for cell in cells {
+        assert_eq!(cell["finished"], 2, "{cell}");
+        assert_eq!(cell["best"]["score"], cell["median"]);
+        for id in cell["run_ids"].as_array().unwrap() {
+            assert!(seen.insert(id.as_str().unwrap()));
+            let reply = f.call("detail", "workbench.run", json!({"run":id}));
+            let run = &reply["run"];
+            assert_eq!(run["dataset"], cell["dataset_id"]);
+            assert_eq!(run["profile"], cell["profile_id"]);
+            assert_eq!(run["score"], run["judged_score"]);
+        }
+    }
+    assert_eq!(seen.len(), 8);
+}
+
+#[test]
+fn restart_recovers_evaluation_without_running_search_again() {
+    let mut f = fixture("judge-recovery");
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let created = f.call(
+        "create",
+        "workbench.experiment_create",
+        json!({"datasets":[dataset],"profiles":["Standard"],"overrides":{"solve":{"seconds":2}}}),
+    );
+    let args = json!({"experiment":created["experiment"]["id"]});
+    let wait = |f: &mut Fixture| {
+        let start = Instant::now();
+        loop {
+            let result = f.call("poll", "workbench.experiment", args.clone());
+            if result["experiment"]["done"] == true {
+                return result;
+            }
+            assert!(start.elapsed().as_secs() < 30, "{result}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let original = wait(&mut f);
+    let run = &original["experiment"]["cells"][0]["best"]["run_id"];
+    let before = f.call("run", "workbench.run", json!({"run":run}));
+    // Reproduce a shutdown between the solve commit and common evaluation.
+    let db = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE wb_runs SET judged_score=NULL,judged_feasible=NULL WHERE id=?1",
+            [run.as_str().unwrap()]
+        )
+        .unwrap(),
+        1
+    );
+    f.service = Service::open(&f.dir).unwrap();
+    let pending = f.call("poll", "workbench.experiment", args.clone());
+    assert_eq!(pending["experiment"]["awaiting_judge"], 1);
+    assert_eq!(pending["experiment"]["done"], false);
+    assert!(pending["experiment"]["cells"][0]["best"].is_null());
+    f.service.resume_workbench();
+    assert_eq!(wait(&mut f), original);
+    assert_eq!(f.call("run", "workbench.run", json!({"run":run})), before);
+}
+
+#[test]
+fn experiments_admit_atomically_cancel_and_require_confirmation() {
+    let mut f = fixture("matrix");
+    f.service.set_parallel_solves(1);
+    let a = f.first_demo_dataset("employee-scheduling");
+    let b = f.first_demo_dataset("task-scheduling");
+    let op = "workbench.experiment_create";
+    for (error, args) in [
+        (
+            "mixed_models",
+            json!({"datasets":[a,b],"profiles":["Standard"]}),
+        ),
+        (
+            "invalid_repeats",
+            json!({"datasets":[a],"profiles":["Standard"],"repeats":21}),
+        ),
+        (
+            "unknown_profile",
+            json!({"datasets":[a],"profiles":["Standard","absent"]}),
+        ),
+        (
+            "invalid_datasets",
+            json!({"datasets":[],"profiles":["Standard"]}),
+        ),
+    ] {
+        assert_eq!(f.service.dispatch(&cmd(error, op, args))["code"], error);
+    }
+    let mut ids = vec![a.clone()];
+    for i in 0..10 {
+        let copied = f.call(
+            &format!("copy-{i}"),
+            "workbench.dataset_create",
+            json!({"model":"employee-scheduling","demo":"","name":format!("Week {i}")}),
+        );
+        ids.push(copied["dataset"]["id"].as_str().unwrap().to_string());
+    }
+    assert_eq!(
+        f.service.dispatch(&cmd(
+            "big",
+            op,
+            json!({"datasets":ids,"profiles":["Standard"],"repeats":20})
+        ))["code"],
+        "too_many_runs"
+    );
+    assert_eq!(
+        f.call("list", "workbench.experiments", json!({}))["experiments"],
+        json!([])
+    );
+    assert_eq!(
+        f.call("runs", "workbench.runs", json!({}))["runs"],
+        json!([])
+    );
+    let args = json!({"datasets":[a],"profiles":["Standard"],"repeats":3,"overrides":{"solve":{"seconds":30}}});
+    let receipt = f.call("create", op, args.clone());
+    assert_eq!(receipt, f.call("create", op, args));
+    let id = &receipt["experiment"]["id"];
+    let delete = "workbench.experiment_delete";
+    let confirmed = json!({"experiment":id,"confirmed":true});
+    assert_eq!(
+        f.service
+            .dispatch(&cmd("no", delete, json!({"experiment":id})))["code"],
+        "confirmation_required"
+    );
+    assert_eq!(
+        f.service.dispatch(&cmd("busy", delete, confirmed.clone()))["code"],
+        "busy"
+    );
+    f.call(
+        "cancel",
+        "workbench.experiment_cancel",
+        json!({"experiment":id}),
+    );
+    let start = Instant::now();
+    loop {
+        let report = f.call("read", "workbench.experiment", json!({"experiment":id}));
+        if report["experiment"]["done"] == true {
+            assert!(
+                report["experiment"]["statuses"]["incomplete"]
+                    .as_u64()
+                    .unwrap()
+                    >= 2
+            );
+            break;
+        }
+        assert!(start.elapsed().as_secs() < 30, "{report}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    f.call("delete", delete, confirmed);
+    assert_eq!(
+        f.call("runs", "workbench.runs", json!({}))["runs"],
+        json!([])
+    );
+}
+
+#[test]
 fn status_reports_the_engine_and_unknown_models_are_refused() {
     let mut f = fixture("status");
     let status = f.call("s", "workbench.status", json!({}))["status"].clone();

@@ -1,0 +1,170 @@
+//! Order host-reported results; no plan evaluation occurs here.
+use serde_json::{Map, Value, json};
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+fn levels(score: &Value) -> Vec<f64> {
+    score
+        .as_str()
+        .unwrap_or_default()
+        .split('/')
+        .filter_map(|s| s.trim_end_matches(char::is_alphabetic).parse().ok())
+        .collect()
+}
+fn order(a: &Value, b: &Value) -> Ordering {
+    (b["feasible"] == true)
+        .cmp(&(a["feasible"] == true))
+        .then_with(|| {
+            levels(&b["score"])
+                .partial_cmp(&levels(&a["score"]))
+                .unwrap_or(Ordering::Equal)
+        })
+}
+fn cell(dataset: &Value, profile: &Value, runs: &[Value]) -> Value {
+    let mut ranked = Vec::new();
+    let mut ids = Vec::new();
+    let mut elapsed = Vec::new();
+    let mut metrics: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+    for r in runs
+        .iter()
+        .filter(|r| r["dataset"] == *dataset && r["profile"] == *profile)
+    {
+        ids.push(&r["id"]);
+        if !matches!(r["status"].as_str(), Some("completed" | "incomplete"))
+            || !r["judged_score"].is_string()
+            || !r["judged_feasible"].is_boolean()
+        {
+            continue;
+        }
+        ranked.push(
+            json!({"run_id":r["id"],"score":r["judged_score"],"feasible":r["judged_feasible"]}),
+        );
+        if let Some(ms) = r["telemetry"]["elapsed_ms"].as_f64() {
+            elapsed.push(ms);
+        }
+        for k in r["kpis"].as_array().into_iter().flatten() {
+            if let (Some(key), Some(n)) = (k["id"].as_str(), k["value"].as_f64()) {
+                metrics.entry(key).or_default().push(n);
+            }
+        }
+    }
+    ranked.sort_by(order);
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+    let kpis = metrics
+        .into_iter()
+        .map(|(key, v)| (key, (mean(&v) * 1000.).round_ties_even() / 1000.))
+        .collect::<BTreeMap<_, _>>();
+    let median = (!ranked.is_empty()).then(|| &ranked[(ranked.len() - 1) / 2]["score"]);
+    json!({"dataset_id":dataset,"profile_id":profile,"runs":ids.len(),"run_ids":ids,"finished":ranked.len(),"feasible":ranked.iter().filter(|r|r["feasible"]==true).count(),"best":ranked.first(),"median":median,"worst":ranked.last().map(|r|&r["score"]),"mean_elapsed_ms":(!elapsed.is_empty()).then(||mean(&elapsed).round_ties_even() as i64),"kpis":kpis})
+}
+
+pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
+    let mut statuses = BTreeMap::new();
+    let mut waiting = 0;
+    let mut errors = Vec::new();
+    let mut names = Map::new();
+    let mut profiles = Map::new();
+    let mut kpis: Vec<Value> = Vec::new();
+    for run in runs {
+        *statuses
+            .entry(run["status"].as_str().unwrap_or("unknown"))
+            .or_insert(0usize) += 1;
+        if run["score"].is_string()
+            && (!run["judged_score"].is_string() || !run["judged_feasible"].is_boolean())
+        {
+            if run["judge_error"].is_null() {
+                waiting += 1;
+            } else {
+                errors.push(json!({"run":run["id"],"error":run["judge_error"]}));
+            }
+        }
+        for (map, id, name) in [
+            (&mut names, "dataset", "dataset_name"),
+            (&mut profiles, "profile", "profile_name"),
+        ] {
+            if let Some(key) = run[id].as_str() {
+                map.insert(key.to_owned(), run[name].as_str().unwrap_or(key).into());
+            }
+        }
+        for k in run["kpis"].as_array().into_iter().flatten() {
+            if !kpis.iter().any(|m| m["id"] == k["id"]) {
+                kpis.push(json!({"id":k["id"],"label":k["label"],"unit":k["unit"].as_str().unwrap_or_default()}));
+            }
+        }
+    }
+    let mut cells = Vec::new();
+    let mut places: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for d in report["datasets"].as_array().into_iter().flatten() {
+        let start = cells.len();
+        for p in report["profiles"].as_array().into_iter().flatten() {
+            cells.push(cell(d, p, runs));
+        }
+        let mut group = cells[start..]
+            .iter()
+            .filter(|c| !c["best"].is_null())
+            .collect::<Vec<_>>();
+        group.sort_by(|a, b| order(&a["best"], &b["best"]));
+        for (i, c) in group.iter().enumerate() {
+            places
+                .entry(c["profile_id"].as_str().unwrap_or_default().to_owned())
+                .or_default()
+                .push(i + 1);
+        }
+    }
+    let mut ranking = Vec::new();
+    for p in report["profiles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        let mine = cells
+            .iter()
+            .filter(|c| c["profile_id"] == p)
+            .collect::<Vec<_>>();
+        let total = |key: &str| mine.iter().filter_map(|c| c[key].as_u64()).sum::<u64>();
+        let finished = total("finished");
+        let feasible = total("feasible");
+        let share = if finished == 0 {
+            -1.
+        } else {
+            feasible as f64 / finished as f64
+        };
+        let avg = places.get(p).map(|v| {
+            (100. * v.iter().sum::<usize>() as f64 / v.len() as f64).round_ties_even() / 100.
+        });
+        let medians = mine
+            .iter()
+            .filter(|c| !c["median"].is_null())
+            .map(|c| levels(&c["median"]))
+            .collect::<Vec<_>>();
+        ranking.push((share,avg.unwrap_or(f64::INFINITY),medians,json!({"profile_id":p,"profile":profiles.get(p).and_then(Value::as_str).unwrap_or(p),"finished":finished,"feasible":feasible,"runs":total("runs"),"average_place":avg})));
+    }
+    ranking.sort_by(|a, b| {
+        b.0.total_cmp(&a.0)
+            .then_with(|| a.1.total_cmp(&b.1))
+            .then_with(|| b.2.partial_cmp(&a.2).unwrap_or(Ordering::Equal))
+    });
+    let ranking = ranking
+        .into_iter()
+        .enumerate()
+        .map(|(i, (_, _, _, mut r))| {
+            r["place"] = json!(i + 1);
+            r
+        })
+        .collect::<Vec<_>>();
+    let done = waiting == 0
+        && errors.is_empty()
+        && !statuses.contains_key("queued")
+        && !statuses.contains_key("solving")
+        && !runs.is_empty();
+    report["done"] = json!(done);
+    report["statuses"] = json!(statuses);
+    report["awaiting_judge"] = json!(waiting);
+    report["judge_errors"] = json!(errors);
+    report["cells"] = json!(cells);
+    report["ranking"] = json!(ranking);
+    report["dataset_names"] = Value::Object(names);
+    report["profile_names"] = Value::Object(profiles);
+    report["kpis"] = json!(kpis);
+}

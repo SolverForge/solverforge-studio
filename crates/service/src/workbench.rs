@@ -6,11 +6,13 @@
 
 mod custom;
 mod datasets;
+mod experiments;
 mod guards;
 mod import;
 mod insight;
 mod patching;
 mod profiles;
+mod ranking;
 mod settings;
 mod tables;
 mod trends;
@@ -440,7 +442,7 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
             "SELECT r.id, r.dataset, r.model, r.kind, r.status, r.priority, r.profile, r.label,
                     r.plan_digest, r.initial_score, r.score, r.feasible, r.config, r.overrides,
                     r.telemetry, r.analysis, r.kpis, r.issues, r.error, r.created_at,
-                    r.started_at, r.finished_at, d.name, p.name
+                    r.started_at, r.finished_at, d.name, p.name, r.experiment, r.judged_score, r.judged_feasible, r.judge_error
              FROM wb_runs r LEFT JOIN wb_datasets d ON d.id = r.dataset
                             LEFT JOIN wb_profiles p ON p.id = r.profile
              WHERE r.id = ?1",
@@ -472,6 +474,10 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
                     "finished_at": r.get::<_, Option<String>>(21)?,
                     "dataset_name": r.get::<_, Option<String>>(22)?,
                     "profile_name": r.get::<_, Option<String>>(23)?,
+                    "experiment_id":r.get::<_,Option<String>>(24)?,
+                    "judged_score":r.get::<_,Option<String>>(25)?,
+                    "judged_feasible":r.get::<_,Option<bool>>(26)?,
+                    "judge_error":parse(r.get(27)?),
                 }))
             },
         )
@@ -494,6 +500,10 @@ fn run_brief(record: &Value) -> Value {
         "dataset_name",
         "label",
         "initial_score",
+        "experiment_id",
+        "judged_score",
+        "judged_feasible",
+        "judge_error",
         "score",
         "feasible",
         "created_at",
@@ -985,7 +995,7 @@ const PLAN_WRITE_INTERVAL: Duration = Duration::from_secs(2);
 /// then runs the engine and records its events as they arrive on its own
 /// connection (WAL keeps readers live); it never touches the service
 /// mutex. When the run ends the worker drops the run's job.
-fn run_worker(queue: Arc<Queue>, db_path: PathBuf, run_id: String) {
+fn run_worker(queue: Arc<Queue>, db_path: PathBuf, run_id: String, evaluate_only: bool) {
     let conn = crate::store::open(&db_path).ok();
     let artifacts = crate::artifact::ArtifactStore::open(
         db_path.parent().unwrap_or(Path::new(".")).join("artifacts"),
@@ -993,11 +1003,19 @@ fn run_worker(queue: Arc<Queue>, db_path: PathBuf, run_id: String) {
     .ok();
     if let (Some(conn), Some(artifacts)) = (&conn, &artifacts) {
         let store = RunStore { conn, artifacts };
-        let _ = store.conn.execute(
-            "UPDATE wb_runs SET started_at=?1 WHERE id=?2",
-            params![now(), run_id],
-        );
-        run_now(&store, &run_id, &queue);
+        if !evaluate_only {
+            let _ = store.conn.execute(
+                "UPDATE wb_runs SET started_at=?1 WHERE id=?2",
+                params![now(), run_id],
+            );
+            run_now(&store, &run_id, &queue);
+        }
+        if let Err(error) = experiments::judge(&store, &run_id) {
+            let _ = conn.execute(
+                "UPDATE wb_runs SET judge_error=?1 WHERE id=?2 AND experiment IS NOT NULL",
+                params![error.to_json().to_string(), run_id],
+            );
+        }
     }
     queue.jobs.lock().unwrap().remove(&run_id);
     kick(&queue, &db_path);
@@ -1028,16 +1046,16 @@ fn kick(queue: &Arc<Queue>, db_path: &Path) {
     let Ok(conn) = crate::store::open(db_path) else {
         return;
     };
-    let active: usize = conn
-        .query_row(
-            "SELECT count(*) FROM wb_runs WHERE status='solving' AND kind='solve'",
-            [],
-            |r| r.get::<_, i64>(0),
-        )
-        .map_or(0, |n| n as usize);
+    let active = queue.jobs.lock().unwrap().len();
+    let mut pending = match conn.prepare("SELECT id FROM wb_runs WHERE status IN ('completed','incomplete') AND score IS NOT NULL AND judge_config IS NOT NULL AND judge_error IS NULL AND judged_score IS NULL ORDER BY rowid") {
+        Ok(mut stmt)=>match stmt.query_map([],|r|r.get::<_,String>(0)).and_then(|rows|rows.collect::<rusqlite::Result<Vec<_>>>()) {Ok(ids)=>ids.into_iter(),Err(_)=>return},
+        Err(_)=>return,
+    };
     for _ in active..queue.slots() {
-        let claimed: Option<String> = conn
-            .query_row(
+        let recovery = pending.find(|id| !queue.jobs.lock().unwrap().contains_key(id));
+        let evaluate_only = recovery.is_some();
+        let claimed: Option<String> = recovery.or_else(|| {
+            conn.query_row(
                 "UPDATE wb_runs SET status='solving'
                  WHERE id = (SELECT id FROM wb_runs WHERE status='queued' AND kind='solve'
                              ORDER BY priority DESC, created_at, rowid LIMIT 1)
@@ -1047,7 +1065,8 @@ fn kick(queue: &Arc<Queue>, db_path: &Path) {
             )
             .optional()
             .ok()
-            .flatten();
+            .flatten()
+        });
         let Some(run_id) = claimed else {
             return;
         };
@@ -1057,7 +1076,7 @@ fn kick(queue: &Arc<Queue>, db_path: &Path) {
             .unwrap()
             .insert(run_id.clone(), Job::default());
         let (queue, db_path) = (Arc::clone(queue), db_path.to_path_buf());
-        std::thread::spawn(move || run_worker(queue, db_path, run_id));
+        std::thread::spawn(move || run_worker(queue, db_path, run_id, evaluate_only));
     }
 }
 
@@ -1183,7 +1202,10 @@ fn drive_run(work: &mut RunWork, store: &RunStore, queue: &Queue) -> Result<(), 
     } else {
         None
     };
-    queue.jobs.lock().unwrap().remove(&work.run_id);
+    // Close the control pipe but retain the slot through common evaluation.
+    if let Some(job) = queue.jobs.lock().unwrap().get_mut(&work.run_id) {
+        job.stdin = None;
+    }
     let code = child.wait().ok().and_then(|s| s.code());
     let Some(outcome) = outcome else {
         return Err((
@@ -1804,6 +1826,13 @@ impl Service {
         Ok(json!({"ok": true, "run": brief(self, &run_id)?}))
     }
 
+    /// Resume admitted work after binding the service socket, without replaying a solve.
+    pub fn resume_workbench(&self) {
+        if let Some(path) = self.conn.path() {
+            kick(&self.queue, Path::new(path));
+        }
+    }
+
     /// Starts queued solves into free slots once the command that queued
     /// them commits. A rolled-back command started nothing.
     pub(crate) fn workbench_committed(&mut self, committed: bool) {
@@ -1889,6 +1918,10 @@ impl Service {
     pub(super) fn workbench_op(&mut self, op: &str, args: &Value) -> Result<Value, ServiceError> {
         match op {
             "workbench.trends" => self.trends(args),
+            "workbench.experiment_create" => self.create_experiment(args),
+            "workbench.experiment"
+            | "workbench.experiment_cancel"
+            | "workbench.experiment_delete" => self.experiment(op, args),
             "workbench.status" => {
                 let exe = engine_path().ok_or_else(engine_missing)?;
                 let version = run_sync(&exe, &["--version"], None, DESCRIBE_TIMEOUT)

@@ -40,13 +40,6 @@ fn main() {
         }
     }
 
-    let service = match Service::open(&data_dir) {
-        Ok(service) => service,
-        Err(err) => {
-            eprintln!("studio-service: {err}");
-            std::process::exit(1);
-        }
-    };
     let listener = match server::bind(&socket) {
         Ok(listener) => listener,
         Err(err) => {
@@ -54,6 +47,15 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // Only the socket owner can mark previous workers interrupted or recover jobs.
+    let service = match Service::open(&data_dir) {
+        Ok(service) => service,
+        Err(err) => {
+            eprintln!("studio-service: {err}");
+            std::process::exit(1);
+        }
+    };
+    service.resume_workbench();
     println!("studio-service: listening on {}", socket.display());
     if let Err(err) = server::serve(listener, Arc::new(Mutex::new(service))) {
         eprintln!("studio-service: {err}");

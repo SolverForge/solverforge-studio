@@ -294,9 +294,9 @@ fn a_catalog_grant_confines_files_and_waits_for_the_user_to_delete() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(names.len(), 32);
+    assert_eq!(names.len(), 37);
     assert!(names.contains(&"solverforge_studio_dataset_patch"));
-    assert!(!names.iter().any(|n| n.contains("experiment")));
+    assert!(names.contains(&"solverforge_studio_experiment_create"));
 
     let created = mcp.call(
         "dataset_create",
@@ -383,7 +383,7 @@ fn a_catalog_grant_confines_files_and_waits_for_the_user_to_delete() {
 }
 
 /// Every tool a catalog grant advertises answers through the adapter, and
-/// the four the user confirms wait for that answer.
+/// destructive operations wait for the user's answer.
 #[test]
 fn every_catalog_tool_answers_through_the_adapter() {
     let bench = Catalog::new("tools");
@@ -498,6 +498,54 @@ fn every_catalog_tool_answers_through_the_adapter() {
     call(
         "cancel",
         json!({"run":long["run"]["id"],"request_id":"cancel"}),
+    );
+
+    let matrix = call(
+        "experiment_create",
+        json!({"datasets":[dataset,dataset],"profiles":["Standard","employee-scheduling-standard"],"name":"Agent trial","overrides":{"solve":{"seconds":2}},"request_id":"matrix"}),
+    );
+    let experiment = &matrix["experiment"]["id"];
+    assert_eq!(matrix["experiment"]["cells"][0]["runs"], 1);
+    let begin = std::time::Instant::now();
+    loop {
+        let report = call("experiment", json!({"experiment":experiment}));
+        let result = &report["experiment"];
+        assert_eq!(result["judge_errors"], json!([]), "{result}");
+        if result["done"] == true {
+            assert_eq!(result["ranking"][0]["finished"], 1, "{result}");
+            let best = &result["cells"][0]["best"];
+            assert_eq!(
+                best["score"],
+                bench.ui("workbench.run", json!({"run":best["run_id"]}))["run"]["score"]
+            );
+            break;
+        }
+        assert!(begin.elapsed().as_secs() < 60, "{report}");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(
+        call("experiments", json!({"model":model}))["experiments"][0]["id"],
+        *experiment
+    );
+    call(
+        "experiment_cancel",
+        json!({"experiment":experiment,"request_id":"cancel-matrix"}),
+    );
+    let user = bench.answer(true, false);
+    assert_eq!(
+        call(
+            "experiment_delete",
+            json!({"experiment":experiment,"request_id":"delete-matrix"})
+        )["deleted"],
+        *experiment
+    );
+    assert_eq!(
+        user.join().unwrap(),
+        "Delete the experiment “Agent trial” and its 1 run?"
+    );
+    assert_eq!(
+        bench.ui("workbench.experiment", json!({"experiment":experiment}))["code"],
+        "unknown_experiment"
     );
 
     // Behavior outside the keys reaches agents unchanged.

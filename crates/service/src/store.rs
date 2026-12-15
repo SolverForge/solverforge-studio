@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 13;
+pub const SCHEMA_VERSION: u32 = 14;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -254,6 +254,9 @@ pub fn migrations() -> &'static [&'static str] {
          );",
         // v13: the session's title, as Hermes last reported it, for the list.
         "ALTER TABLE conversations ADD COLUMN title TEXT;",
+        // v14: freeze the common evaluation at experiment admission.
+        "ALTER TABLE wb_runs ADD COLUMN judge_config TEXT;
+         ALTER TABLE wb_runs ADD COLUMN judge_error TEXT;",
     ]
 }
 

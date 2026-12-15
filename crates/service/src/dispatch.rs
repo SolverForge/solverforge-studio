@@ -191,6 +191,7 @@ impl Service {
             | "workbench.runs"
             | "workbench.compare"
             | "workbench.trends"
+            | "workbench.experiment"
             | "workbench.roads"
             | "workbench.datasets"
             | "workbench.dataset"
@@ -686,7 +687,9 @@ impl Service {
     fn experiment_list(&self, cmd: &Command) -> Result<Value> {
         let mut query = self.conn.prepare(
             "SELECT e.id,e.name,e.model,e.created_at,e.repeats,count(r.id),
-                    count(CASE WHEN r.status='completed' THEN 1 END)
+                    count(CASE WHEN r.status='completed' THEN 1 END),
+                    count(CASE WHEN r.status NOT IN ('queued','solving') THEN 1 END),
+                    count(CASE WHEN r.score IS NOT NULL AND (r.judged_score IS NULL OR r.judged_feasible IS NULL) THEN 1 END)
              FROM wb_experiments e LEFT JOIN wb_runs r ON r.experiment=e.id
              WHERE ?1 IS NULL OR e.model=?1 GROUP BY e.rowid
              ORDER BY CAST(e.created_at AS INTEGER) DESC,e.rowid DESC",
@@ -694,7 +697,8 @@ impl Service {
         let rows=query.query_map([cmd.args["model"].as_str()],|r|Ok(serde_json::json!({
             "id":r.get::<_,String>(0)?, "name":r.get::<_,String>(1)?, "model":r.get::<_,String>(2)?,
             "created_at":r.get::<_,String>(3)?, "repeats":r.get::<_,i64>(4)?,
-            "runs":r.get::<_,i64>(5)?, "completed":r.get::<_,i64>(6)?
+            "runs":r.get::<_,i64>(5)?, "completed":r.get::<_,i64>(6)?,"model_id":r.get::<_,String>(2)?,
+            "finished":r.get::<_,i64>(7)?,"done":r.get::<_,i64>(5)?>0 && r.get::<_,i64>(5)?==r.get::<_,i64>(7)? && r.get::<_,i64>(8)?==0
         })))?;
         let experiments = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(serde_json::json!({"ok":true,"experiments":experiments}))

@@ -14,7 +14,12 @@ const STOCK: &str = "model IN ('employee-scheduling','task-scheduling',
     'pickup-delivery-routing','field-service-routing')";
 
 /// Every Workbench operation a catalog grant covers.
-pub const CATALOG: [&str; 32] = [
+pub const CATALOG: [&str; 37] = [
+    "workbench.experiment_create",
+    "workbench.experiment",
+    "workbench.experiments",
+    "workbench.experiment_cancel",
+    "workbench.experiment_delete",
     "workbench.trends",
     "workbench.status",
     "workbench.models",
@@ -50,7 +55,8 @@ pub const CATALOG: [&str; 32] = [
 ];
 
 /// Operations an agent may only ask for; the user confirms each in Studio.
-pub const CONFIRMED: [&str; 4] = [
+pub const CONFIRMED: [&str; 5] = [
+    "workbench.experiment_delete",
     "workbench.model_register",
     "workbench.model_remove",
     "workbench.dataset_delete",
@@ -345,8 +351,11 @@ impl Service {
             .ok_or_else(|| ServiceError::new("not_found", "No pending request"))?;
         let approved = cmd.args["approve"] == true;
         let result = if approved {
-            let args: Value = serde_json::from_str(&args)
+            let mut args: Value = serde_json::from_str(&args)
                 .map_err(|e| ServiceError::new("storage", e.to_string()))?;
+            if op == "workbench.experiment_delete" {
+                args["confirmed"] = json!(true);
+            }
             let run = Command {
                 v: 1,
                 id: id.to_owned(),
@@ -410,6 +419,22 @@ impl Service {
                 format!(
                     "Remove the custom model “{name}” with its {} and their runs? The project's files stay.",
                     count(n, "dataset")
+                )
+            }
+            "workbench.experiment_delete" => {
+                let (Some(name), n) = one(
+                    "SELECT e.name,(SELECT count(*) FROM wb_runs WHERE experiment=e.id) FROM wb_experiments e WHERE e.id=?1",
+                    &[text("experiment")],
+                )?
+                else {
+                    return Err(ServiceError::new(
+                        "unknown_experiment",
+                        "Experiment not found",
+                    ));
+                };
+                format!(
+                    "Delete the experiment “{name}” and its {}?",
+                    count(n, "run")
                 )
             }
             "workbench.dataset_delete" => {
