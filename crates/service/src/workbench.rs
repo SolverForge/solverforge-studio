@@ -1962,6 +1962,7 @@ impl Service {
                     .map(|m| m["id"].clone())
                     .collect();
                 Ok(json!({"ok": true, "status": {
+                    "custom_models": custom::compatibility(),
                     "engine": {
                         "installed": true,
                         "path": exe.display().to_string(),

@@ -34,7 +34,7 @@
  {
   "name": "solverforge_studio_status",
   "op": "workbench.status",
-  "description": "Engine installation, its models, and how many solves are queued or running.",
+  "description": "Engine installation, stock models and running or queued solves. Before creating a custom model, read status.custom_models.solverforge (required runtime) and .cli (known compatible solverforge-cli version). Check the CLI's scaffold target with solverforge --version. Use solverforge new <name> --shell cli --skip-git in an empty parent, extend via solverforge generate, implement the rule predicates and data, run solverforge check and register the resulting project with solverforge_studio_model_register. Never overwrite an existing project.",
   "inputSchema": {
    "type": "object",
    "properties": {},

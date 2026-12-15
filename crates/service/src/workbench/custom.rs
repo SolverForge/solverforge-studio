@@ -151,15 +151,36 @@ pub(super) fn host_solverforge(sources: &Path) -> Result<String, CustomError> {
     let workspace: toml::Table = text
         .parse()
         .map_err(|e: toml::de::Error| refuse("engine_sources_missing", e.to_string()))?;
-    let spec = &workspace["workspace"]["dependencies"]["solverforge"];
+    let spec = workspace
+        .get("workspace")
+        .and_then(|w| w.get("dependencies"))
+        .and_then(|deps| deps.get("solverforge"))
+        .ok_or_else(|| {
+            refuse(
+                "engine_sources_missing",
+                "Missing SolverForge host dependency",
+            )
+        })?;
     let version = spec
         .get("version")
         .and_then(toml::Value::as_str)
         .or_else(|| spec.as_str());
-    Ok(version
-        .unwrap_or_default()
-        .trim_start_matches('=')
-        .to_string())
+    version
+        .map(|s| s.trim_start_matches('='))
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| refuse("engine_sources_missing", "Missing SolverForge host version"))
+}
+
+/// Report the host's actual target without assuming the agent's CLI matches it.
+pub(super) fn compatibility() -> Value {
+    match sources().and_then(|root| host_solverforge(&root)) {
+        Ok(version) => {
+            let cli = (version == "0.31.1").then_some("4.1.0");
+            json!({"solverforge":version,"cli":cli})
+        }
+        Err(error) => json!({"code":error.code,"error":error.message}),
+    }
 }
 
 fn dependency_version(spec: Option<&toml::Value>) -> Option<String> {
