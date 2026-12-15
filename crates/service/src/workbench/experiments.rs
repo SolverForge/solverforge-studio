@@ -163,7 +163,11 @@ pub(super) fn judge(store: &RunStore<'_>, id: &str) -> Result<(), ServiceError> 
         .ok_or_else(|| ServiceError::new("invalid_artifact", "Missing result plan"))?;
     let mut plan = parse(&bytes)?;
     settings::with_params(&mut plan, &judge["params"]);
-    let mut request = json!({"command":"evaluate","model":model,"plan":plan,"weights":judge["weights"],"max_matches":0});
+    let mut request = json!({
+        "command":"evaluate", "model":model, "plan":plan,
+        "weights":comparison_weights(&judge["weights"],&config["weights"]),
+        "max_matches":0
+    });
     if let Some(cache) = config["roads"]["cache_dir"].as_str() {
         request["roads"] = json!({"cache_dir":cache});
     }

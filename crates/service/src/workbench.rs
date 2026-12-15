@@ -485,6 +485,18 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
         .ok_or_else(|| ServiceError::new("unknown_run", format!("no run {id:?}")))
 }
 
+/// A returned plan can carry the solver's multipliers. The host overlays
+/// only supplied keys, so a missing judge key must reset a run override.
+fn comparison_weights(judge: &Value, original: &Value) -> Value {
+    let mut weights = judge.as_object().cloned().unwrap_or_default();
+    if let Some(overrides) = original.as_object() {
+        for key in overrides.keys() {
+            weights.entry(key).or_insert(json!(1));
+        }
+    }
+    Value::Object(weights)
+}
+
 /// What a run list shows of a run: identity, state, scores and timing,
 /// without its analysis or plan.
 fn run_brief(record: &Value) -> Value {
@@ -1620,7 +1632,7 @@ impl Service {
                     "command": "evaluate",
                     "model": run["model"],
                     "plan": plan,
-                    "weights": judge,
+                    "weights": comparison_weights(&judge,&run["config"]["weights"]),
                     "max_matches": 0,
                 });
                 let mut judged = run_sync(&exe, &[], Some(&request), EVALUATE_TIMEOUT)?;

@@ -954,3 +954,65 @@ fn a_profile_save_checks_names_revisions_weights_and_the_limit() {
         json!({"model": "toy", "name": "Fits again"}),
     );
 }
+
+#[test]
+fn a_profile_cannot_win_by_switching_off_the_rule_used_to_compare_it() {
+    let mut wb = bench("blind");
+    let first = wb.demo(json!({}));
+    let second = wb.demo(json!({"name":"Second"}));
+    wb.call("workbench.profile_save",json!({"model":"toy","name":"Blind","settings":{"weights":{"Shift for the first nurse":0}}}));
+    let trial = wb.call(
+        "workbench.experiment_create",
+        json!({
+            "datasets":[first["id"],second["id"]],"profiles":["Standard","Blind"],"repeats":2,
+            "overrides":{"solve":{"seconds":30,"best_score":"0hard/0soft"}}
+        }),
+    );
+    let args = json!({"experiment":trial["experiment"]["id"]});
+    let start = Instant::now();
+    let done = loop {
+        let report = wb.call("workbench.experiment", args.clone());
+        let e = &report["experiment"];
+        if e["done"] == true {
+            break e.clone();
+        }
+        assert!(start.elapsed().as_secs() < 120, "{report}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(done["judge_name"], "Standard");
+    assert_eq!(done["statuses"], json!({"completed":8}));
+    assert_eq!(done["ranking"][0]["profile"], "Standard");
+    assert_eq!(done["ranking"][0]["average_place"], 1.0);
+    assert_eq!(done["ranking"][1]["profile"], "Blind");
+    assert_eq!(done["kpis"][0]["id"], "assigned");
+    assert_eq!(done["cells"].as_array().unwrap().len(), 4);
+    for cell in done["cells"].as_array().unwrap() {
+        assert_eq!(cell["feasible"], 2);
+        assert_eq!(cell["kpis"]["assigned"], 6.0);
+        if cell["profile_id"] == "toy-standard" {
+            assert_eq!(cell["best"]["score"], "0hard/0soft");
+            assert_eq!(cell["worst"], "0hard/0soft");
+        } else {
+            assert_ne!(cell["best"]["score"], "0hard/0soft");
+        }
+    }
+    let model = json!({"model":"toy"});
+    assert_eq!(
+        wb.call("workbench.experiments", model.clone())["experiments"][0]["runs"],
+        8
+    );
+    let trends = wb.call("workbench.trends", model.clone());
+    assert_eq!(trends["solves"].as_array().unwrap().len(), 8);
+    assert_eq!(trends["feasible_share"], 1.0);
+    assert_eq!(trends["kpis"][0]["id"], "assigned");
+    assert_eq!(trends["kpis"][0]["points"].as_array().unwrap().len(), 8);
+    wb.call(
+        "workbench.experiment_delete",
+        json!({"experiment":args["experiment"],"confirmed":true}),
+    );
+    assert_eq!(
+        wb.call("workbench.experiments", model.clone())["experiments"],
+        json!([])
+    );
+    assert_eq!(wb.call("workbench.runs", model)["runs"], json!([]));
+}
