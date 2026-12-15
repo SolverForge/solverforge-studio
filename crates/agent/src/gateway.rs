@@ -148,6 +148,23 @@ impl Gateway {
         self.connection.call("prompt.submit", params, CALL)
     }
 
+    /// Session edits are fenced at the last state visible to this client.
+    pub fn mutate(
+        &mut self,
+        fences: &mut crate::Fences,
+        sid: &str,
+        operation: &str,
+        payload: Value,
+    ) -> Result<Value, AgentError> {
+        let params = fences.mutation(sid, operation, payload, operation != "rename")?;
+        let reply = self.call("session.mutate", params.clone());
+        match &reply {
+            Ok(receipt) => fences.applied(&params, receipt),
+            Err(err) => fences.refused(&params, err),
+        }
+        reply
+    }
+
     /// Any other read or call the owner advertises. Controls, answers and
     /// edits take their params from [`crate::Fences`].
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value, AgentError> {

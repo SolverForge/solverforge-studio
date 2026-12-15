@@ -1182,6 +1182,8 @@ ApplicationWindow {
                                 hoverEnabled: true
                                 text: root.activeChat.model
                                 Accessible.name: qsTr("Model: %1 · pick").arg(text)
+                                enabled: root.activeChat.backendState === "ready" && !root.activeChat.busy
+                                         && !root.activeChat.modelWarning && modelMenu.count > 0
                                 onClicked: modelMenu.popup()
                                 contentItem: RowLayout {
                                     spacing: Theme.space(1)
@@ -1215,7 +1217,7 @@ ApplicationWindow {
                                         }
                                         delegate: MenuItem {
                                             required property var modelData
-                                            text: modelData.model
+                                            text: modelData.model + "  ·  " + modelData.name
                                             checkable: true
                                             checked: modelData.current
                                             Accessible.name: qsTr("%1 by %2").arg(modelData.model).arg(modelData.name)
@@ -1231,6 +1233,28 @@ ApplicationWindow {
                             color: Theme.separator
                             height: 1
                             width: parent.width
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.space(4)
+                        Layout.rightMargin: Theme.space(4)
+                        visible: root.activeChat.modelWarning !== ""
+                        Caption {
+                            Layout.fillWidth: true
+                            text: root.activeChat.modelWarning
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                        }
+                        StudioButton {
+                            kind: "quiet"
+                            text: qsTr("Cancel")
+                            onClicked: root.activeChat.answerModelWarning(false)
+                        }
+                        StudioButton {
+                            text: qsTr("Switch model")
+                            enabled: !root.activeChat.busy && root.activeChat.backendState === "ready"
+                            onClicked: root.activeChat.answerModelWarning(true)
                         }
                     }
                     Item {

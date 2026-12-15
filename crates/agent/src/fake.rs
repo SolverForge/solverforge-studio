@@ -32,6 +32,8 @@ struct ScriptInner {
     /// Every `prompt.submit` starts a turn spread over this duration.
     auto_turn: Option<Duration>,
     generation: i64,
+    edits: i64,
+    model: Option<String>,
     busy: bool,
     /// A Stop held the queue (`hold_queue`): submissions wait until
     /// `prompt.resume_queue` or the FIFO drains them.
@@ -145,7 +147,7 @@ impl Script {
 fn snapshot_from(inner: &ScriptInner) -> Value {
     json!({
         "session_id": SESSION,
-        "revision": 1,
+        "revision": 1 + inner.edits,
         "execution_generation": inner.generation,
         "running": inner.busy,
         "queue_held": inner.held,
@@ -156,7 +158,7 @@ fn snapshot_from(inner: &ScriptInner) -> Value {
             {"role": "assistant", "content": "Ready."},
         ],
         "title": "Scripted session",
-        "model": "fake-model",
+        "model": inner.model.as_deref().unwrap_or("fake-model"),
         "approval_mode": "once",
         "skills": ["humanizer"],
     })
@@ -207,38 +209,50 @@ fn handle(script: &Script, line: &str) -> Vec<String> {
                     record(&mut inner, &method, &params);
                     json!({"jsonrpc": "2.0", "id": id, "result": snapshot_from(&inner)})
                 }
+                "config.set" => json!({"jsonrpc":"2.0","id":id,"error":{"code":4009,
+                    "message":"use_session_mutation_model","data":{"reason":"use_session_mutation_model"}}}),
+                "session.mutate" if params["operation"] == "model" => {
+                    record(&mut inner, &method, &params);
+                    let payload = &params["payload"];
+                    let revision = 1 + inner.edits;
+                    let generation = inner.generation;
+                    let reason = if params["session_id"] != SESSION
+                        || params["request_id"].as_str().is_none_or(str::is_empty)
+                        || !payload["model"].is_string()
+                        || !payload["provider"].is_string()
+                    {
+                        Some("invalid_params")
+                    } else if params["expected_revision"] != revision {
+                        Some("revision_conflict")
+                    } else if params["expected_generation"] != generation {
+                        Some("stale_generation")
+                    } else if inner.busy {
+                        Some("session_busy")
+                    } else {
+                        None
+                    };
+                    if let Some(reason) = reason {
+                        json!({"jsonrpc":"2.0","id":id,"error":{"code":4009,"message":reason,
+                            "data":{"reason":reason,"revision":revision,"execution_generation":generation}}})
+                    } else if payload["model"] == "gpt-5.2-expensive"
+                        && payload["confirm"] != format!("guard-{revision}-{generation}")
+                    {
+                        json!({"jsonrpc":"2.0","id":id,"result":{"session_id":SESSION,"operation":"model",
+                            "status":"confirmation_required","confirm_required":true,"confirm":format!("guard-{revision}-{generation}"),
+                            "confirm_message":"This model costs more per turn."}})
+                    } else {
+                        inner.model = payload["model"].as_str().map(str::to_owned);
+                        inner.edits += 1;
+                        let info = snapshot_from(&inner);
+                        drop(inner);
+                        script.stamp_later("session.info", info, Duration::ZERO);
+                        json!({"jsonrpc":"2.0","id":id,"result":{"session_id":SESSION,"operation":"model",
+                            "revision":revision+1,"model":payload["model"]}})
+                    }
+                }
                 "client.capabilities" | "session.mutate" => {
                     record(&mut inner, &method, &params);
                     json!({"jsonrpc": "2.0", "id": id, "result": {"ok": true}})
-                }
-                "config.set" => {
-                    record(&mut inner, &method, &params);
-                    let value = params["value"].as_str().unwrap_or_default();
-                    if params["key"] == "model"
-                        && value.contains("expensive")
-                        && params["confirm_expensive_model"] != true
-                    {
-                        json!({"jsonrpc": "2.0", "id": id, "result": {
-                            "confirm_required": true}})
-                    } else {
-                        // A landed switch publishes session.info, and that is
-                        // what re-syncs every client surface (the owner's
-                        // contract; a deferred pick publishes at turn start).
-                        let model = value
-                            .split(" --provider ")
-                            .next()
-                            .unwrap_or_default()
-                            .to_owned();
-                        let reply = json!({"jsonrpc": "2.0", "id": id, "result": {
-                            "key": params["key"], "deferred": false}});
-                        drop(inner);
-                        script.stamp_later(
-                            "session.info",
-                            json!({"model": model}),
-                            Duration::from_millis(300),
-                        );
-                        reply
-                    }
                 }
                 "config.get" => json!({"jsonrpc": "2.0", "id": id, "result": {
                     "key": params["key"],

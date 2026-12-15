@@ -2,7 +2,6 @@
 //! controls and answers all name the execution Studio actually displayed,
 //! and a refused Stop stays a refusal.
 
-use serde_json::Value;
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::Duration;
@@ -247,46 +246,34 @@ fn a_model_pick_switches_and_confirms_expensive_models_once() {
         .unwrap();
     assert_eq!(options["providers"][0]["slug"], "openai");
 
-    // A plain pick writes the session-scoped model with its provider.
+    let mut fences = Fences::new("pick");
+    fences.snapshot(&sid, &gateway.resume(&sid).unwrap());
+    let mut other = Fences::new("viewer");
+    other.snapshot(&sid, &gateway.resume(&sid).unwrap());
+    let pick = serde_json::json!({"model":"claude-fake-4","provider":"anthropic"});
     gateway
-        .call(
-            "config.set",
-            serde_json::json!({
-                "session_id": sid, "key": "model",
-                "value": "claude-fake-4 --provider anthropic",
-            }),
-        )
+        .mutate(&mut fences, &sid, "model", pick.clone())
         .unwrap();
-    // An expensive model asks once; the same pick again confirms.
-    let refused = gateway
-        .call(
-            "config.set",
-            serde_json::json!({
-                "session_id": sid, "key": "model",
-                "value": "gpt-5.2-expensive --provider openai",
-            }),
-        )
+    assert_eq!(gateway.resume(&sid).unwrap()["model"], pick["model"]);
+    assert!(gateway.mutate(&mut other, &sid, "model", pick).is_err());
+    let mut guarded = serde_json::json!({"model":"gpt-5.2-expensive","provider":"openai"});
+    let challenge = gateway
+        .mutate(&mut other, &sid, "model", guarded.clone())
         .unwrap();
-    assert_eq!(refused["confirm_required"], true);
-    let confirmed = gateway
-        .call(
-            "config.set",
-            serde_json::json!({
-                "session_id": sid, "key": "model",
-                "value": "gpt-5.2-expensive --provider openai",
-                "confirm_expensive_model": true,
-            }),
-        )
-        .unwrap();
-    assert_eq!(confirmed["deferred"], false);
-
-    let picks: Vec<(String, Value)> = script
-        .calls()
-        .into_iter()
-        .filter(|(m, _)| m == "config.set")
-        .collect();
-    assert_eq!(picks.len(), 3);
-    assert!(picks.iter().all(|(_, p)| p["session_id"] == sid));
+    assert_eq!(challenge["status"], "confirmation_required");
+    assert_eq!(gateway.resume(&sid).unwrap()["model"], "claude-fake-4");
+    guarded["confirm"] = challenge["confirm"].clone();
+    gateway.mutate(&mut other, &sid, "model", guarded).unwrap();
+    assert_eq!(gateway.resume(&sid).unwrap()["model"], "gpt-5.2-expensive");
+    let legacy = gateway.call(
+        "config.set",
+        serde_json::json!({
+            "session_id":sid,"key":"model","value":"gpt-5.2 --provider openai"
+        }),
+    );
+    assert!(
+        matches!(legacy, Err(studio_agent::AgentError::Rpc { data, .. }) if data["reason"] == "use_session_mutation_model")
+    );
 }
 
 #[test]
