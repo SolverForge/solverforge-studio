@@ -57,7 +57,7 @@ Rectangle {
     readonly property var geometry: countResult?.geometry
     readonly property var conflict: geometry?.issues[0]
     readonly property var forbidden: countResult?.separation?.issues[0]
-    readonly property bool canSave: !!report?.reduced || report?.domain_verdict === "fail"
+    readonly property bool canSave: !!report?.reduced || report?.domain_verdict === "fail" || !!record?.feasibility_mismatch
     onGeometryChanged: if (geometry) { volume = true; showFlow = true }
     function run(mode, recount = false) {
         if (!source.currentText || app.inspecting) return
@@ -78,7 +78,10 @@ Rectangle {
     }
     function regression(action: string, artifact: string) {
         failure = ""
-        app.investigate("formulation." + action, JSON.stringify({file: source.currentText, artifact: artifact}))
+        const args = {file: source.currentText, artifact: artifact}
+        if (action === "replay" && saved.some(r => r.artifact === artifact && r.severity === "solverforge"))
+            args.recheck_candidate = true
+        app.investigate("formulation." + action, JSON.stringify(args))
     }
     function initial() {
         if (visible && !record && !failure && !app.inspecting) run("inspect")
@@ -407,6 +410,26 @@ Rectangle {
         }
         onLocate: (row, column) => { matrix.highlight(row); matrix.column = column }
     }
+    RowLayout {
+        visible: !!view.record?.feasibility_mismatch && (outputTab.currentIndex === 5 || outputTab.currentIndex === 2)
+        Caption {
+            Layout.fillWidth: true
+            color: Theme.coral
+            wrapMode: Text.Wrap
+            text: view.report?.check?.feasible ? qsTr("The source accepts this assignment. SolverForge rejects it.") : qsTr("SolverForge accepts this assignment. The source rejects it.")
+        }
+        StudioButton {
+            visible: outputTab.currentIndex === 5 && !view.record?.replay
+            enabled: !view.app.inspecting && !view.captured
+            text: view.captured ? qsTr("Regression saved") : qsTr("Save discrepancy")
+            onClicked: view.regression("capture", view.record.artifact)
+        }
+        StudioButton {
+            visible: outputTab.currentIndex === 2
+            text: qsTr("Inspect scores")
+            onClicked: { outputTab.currentIndex = 5; consolePane.contentY = 0 }
+        }
+    }
     TextArea {
         Layout.fillWidth: true
         visible: outputTab.currentIndex === 4 && !!view.report
@@ -696,12 +719,12 @@ Rectangle {
             Layout.preferredWidth: 290
             Accessible.name: qsTr("Saved regressions")
             enabled: !view.app.inspecting
-            model: view.saved.map(r => (r.severity === "geometry" ? qsTr("Placement conflict") : r.severity === "separation" ? qsTr("Forbidden pair") : r.severity === "capacity" ? qsTr("Capacity exceeded") : r.severity === "infeasible" ? qsTr("Infeasible") : qsTr("Objective mismatch")) + "  ·  " + r.artifact.slice(0, 10))
+            model: view.saved.map(r => (r.severity === "solverforge" ? qsTr("SolverForge disagreement") : r.severity === "geometry" ? qsTr("Placement conflict") : r.severity === "separation" ? qsTr("Forbidden pair") : r.severity === "capacity" ? qsTr("Capacity exceeded") : r.severity === "infeasible" ? qsTr("Infeasible") : qsTr("Objective mismatch")) + "  ·  " + r.artifact.slice(0, 10))
             onModelChanged: currentIndex = Math.max(0, view.saved.findIndex(r => r.artifact === (view.record?.replay?.artifact ?? view.record?.artifact)))
         }
         StudioButton {
             visible: regressionPicker.visible
-            text: qsTr("Replay regression")
+            text: view.saved[regressionPicker.currentIndex]?.severity === "solverforge" ? qsTr("Replay with SolverForge") : qsTr("Replay regression")
             enabled: !view.app.inspecting && !!view.saved[regressionPicker.currentIndex]
             onClicked: view.regression("replay", view.saved[regressionPicker.currentIndex].artifact)
         }
