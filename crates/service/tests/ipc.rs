@@ -120,6 +120,123 @@ fn start_service(data: &Path, endpoint: &Path) -> Server {
     server
 }
 
+/// A separate IPC client exits immediately after admission. The service must
+/// still own the engine and a reconnect must see the same run, even on retry.
+#[cfg(target_os = "linux")]
+#[test]
+fn solve_outlives_client_and_queue_recovers_after_engine_kill() {
+    use serde_json::json;
+    use std::time::{Duration, Instant};
+    const CHILD: &str = "STUDIO_IPC_SOLVE_FIXTURE";
+    let child = std::env::var_os(CHILD);
+    let data = child
+        .as_ref()
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("worker-{}", studio_project::RequestId::generate()))
+        });
+    let endpoint = ipc::endpoint(&data);
+    let call = |id: &str, op: &str, args: serde_json::Value| {
+        let reply = client::call(
+            &endpoint,
+            &json!({"v":1,"actor":"ui","op":op,"id":id,"args":args}),
+        )
+        .unwrap();
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply
+    };
+    let submit = |id: &str| {
+        let card = call(
+            "card",
+            "workbench.model",
+            json!({"model":"employee-scheduling"}),
+        );
+        let reply = call(
+            id,
+            "workbench.solve",
+            json!({"dataset":card["model"]["datasets"][0]["id"],"overrides":{"solve":{"seconds":30}}}),
+        );
+        reply["run"]["id"].as_str().unwrap().to_owned()
+    };
+    let receipt = data.join("admission");
+    if child.is_some() {
+        std::fs::write(receipt, submit("first")).unwrap();
+        return;
+    }
+    let server = start_service(&data, &endpoint);
+    assert!(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "solve_outlives_client_and_queue_recovers_after_engine_kill"
+            ])
+            .env(CHILD, &data)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let first = std::fs::read_to_string(receipt).unwrap();
+    assert_eq!(submit("first"), first);
+    let wait = |id: &str, status: &str| {
+        let start = Instant::now();
+        loop {
+            let reply = call("read", "workbench.run", json!({"run":id}));
+            let run = &reply["run"];
+            if run["status"] == status && run["points"].as_array().is_some_and(|p| !p.is_empty()) {
+                return reply;
+            }
+            assert!(
+                matches!(run["status"].as_str(), Some("queued" | "solving"))
+                    && start.elapsed() < Duration::from_secs(60),
+                "{id}: {} {:?}",
+                run["status"],
+                run["error"]
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    wait(&first, "solving");
+    let pid = server.0.id();
+    let engine = Path::new(env!("CARGO_BIN_EXE_studio-service"))
+        .with_file_name("solverforge-workbench")
+        .canonicalize()
+        .unwrap();
+    let mut workers = Vec::new();
+    for task in std::fs::read_dir(format!("/proc/{pid}/task"))
+        .unwrap()
+        .flatten()
+    {
+        let children = std::fs::read_to_string(task.path().join("children")).unwrap_or_default();
+        for id in children.split_whitespace() {
+            if std::fs::read_link(format!("/proc/{id}/exe")).is_ok_and(|exe| exe == engine) {
+                workers.push(id.parse::<i32>().unwrap());
+            }
+        }
+    }
+    assert_eq!(workers.len(), 1);
+    // SAFETY: the isolated service owns this one active stock engine.
+    assert_eq!(unsafe { libc::kill(workers[0], libc::SIGKILL) }, 0);
+    let failed = wait(&first, "failed");
+    assert_eq!(failed["run"]["error"]["code"], "engine_failed");
+    let second = submit("next");
+    wait(&second, "solving");
+    call("stop", "workbench.cancel", json!({"run":second}));
+    let stopped = wait(&second, "incomplete");
+    assert!(stopped["run"]["plan_digest"].is_string());
+    drop(server);
+    let reopened = start_service(&data, &endpoint);
+    assert_eq!(
+        wait(&second, "incomplete")["run"]["plan_digest"],
+        stopped["run"]["plan_digest"]
+    );
+    assert_eq!(
+        wait(&first, "failed")["run"]["points"],
+        failed["run"]["points"]
+    );
+    drop(reopened);
+    std::fs::remove_dir_all(data).unwrap();
+}
+
 #[test]
 fn lost_snapshot_reply_after_service_kill_cannot_roll_back_a_newer_revision() {
     use serde_json::json;
