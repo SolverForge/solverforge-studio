@@ -21,6 +21,7 @@ fn main() {
                 "qml/FormulationView.qml",
                 "qml/CoefficientMatrix.qml",
                 "qml/AllocationTrace.qml",
+                "qml/CapacityVolume.qml",
                 "qml/WorkbenchView.qml",
                 "qml/PlanInspector.qml",
                 "qml/PlanDrawing.qml",

@@ -10,6 +10,9 @@ Rectangle {
     readonly property bool mapped: !!mapping?.capacity && !countResult?.reason && !!mapping.capacity.resources?.length && !!mapping.decisions.length
     readonly property var overload: countResult?.resources?.find(r => r.load > r.capacity)
     property bool showFlow: true
+    property bool volume: false
+    readonly property bool checkedLoads: !!countResult?.resources && mapped
+    onCheckedLoadsChanged: if (!checkedLoads) volume = false
     readonly property int inset: Theme.space(6)
     required property AppController app
     property var record: null
@@ -123,7 +126,8 @@ Rectangle {
         StudioButton { text: qsTr("Relax integers"); kind: "quiet"; enabled: view.ready && view.hasIntegers && (!relaxationCap.text || relaxationCap.acceptableInput); onClicked: view.run("relaxation") }
         StudioButton { text: qsTr("Limits…"); kind: "quiet"; onClicked: limitsPopup.open() }
         Item { Layout.fillWidth: true }
-        StudioButton { visible: view.mapped; text: qsTr("Flow"); kind: "quiet"; onClicked: view.showFlow = !view.showFlow; Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: view.showFlow } }
+        StudioButton { visible: view.checkedLoads; text: qsTr("3D"); kind: "quiet"; onClicked: { view.volume = !view.volume; view.showFlow = true } Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: view.volume } }
+        StudioButton { visible: view.mapped; text: qsTr("Flow"); kind: "quiet"; onClicked: { view.showFlow = view.volume || !view.showFlow; view.volume = false } Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: view.showFlow && !view.volume } }
         StudioButton { text: qsTr("Inspector"); kind: "quiet"; onClicked: inspector.visible = !inspector.visible; Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: inspector.visible } }
         StudioButton { text: qsTr("Console"); kind: "quiet"; onClicked: consolePane.visible = !consolePane.visible; Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: consolePane.visible } }
     }
@@ -230,7 +234,26 @@ Rectangle {
                     Layout.minimumHeight: 156
                     visible: active
                     active: view.mapped && view.showFlow && matrix.width >= 660 && view.height > 680
-                    sourceComponent: Flickable {
+                    sourceComponent: view.volume && view.checkedLoads ? volumePanel : flowPanel
+                }
+                Component {
+                    id: volumePanel
+                    CapacityVolume {
+                        unit: view.countResult?.unit ?? ""
+                        bins: (view.countResult?.resources ?? []).map(r => ({
+                            id:r.id, load:r.load, capacity:r.capacity,
+                            items:r.contributors.map(id => ({id, quantity:view.mapping.capacity.demands.find(d => d.id === id).quantity}))
+                        }))
+                        selection: view.mapping?.decisions.find(d => d.choices.some(c => c.index === matrix.column && c.value === d.decoded))?.id ?? ""
+                        onPicked: (bin,entity) => {
+                            const decision = view.mapping.decisions.find(d => d.id === entity)
+                            if (decision) matrix.column = decision.choices.find(c => c.value === bin).index
+                        }
+                    }
+                }
+                Component {
+                    id: flowPanel
+                    Flickable {
                         clip: true
                         contentWidth: width
                         contentHeight: Math.max(height, 64 * Math.max(view.mapping?.decisions.length ?? 0, view.mapping?.capacity?.resources?.length ?? 0) + 52)

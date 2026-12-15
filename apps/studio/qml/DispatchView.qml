@@ -6,6 +6,7 @@ import ai.solverforge.studio
 
 ScrollView {
     id: view
+    background: Rectangle { color: Theme.canvas }
     required property AppController app
     readonly property var state: app.investigation ? JSON.parse(app.investigation) : ({})
     readonly property var data: state.dossier
@@ -59,6 +60,22 @@ ScrollView {
                     StudioButton { text: view.state.regression ? qsTr("Regression saved") : qsTr("Save regression"); enabled: view.ready && !view.state.regression && !view.preview; onClicked: view.act("dispatch.capture", {}) }
                 }
                 Rule {}
+                CapacityVolume {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(380, view.height * 0.4)
+                    unit: qsTr("crates")
+                    selection: view.selection
+                    bins: {
+                        const plan = view.preview && scrub.value >= 0.5 ? view.preview.diff.plan : view.plan
+                        if (!plan) return []
+                        const assigned = plan.candidate.assignments
+                        return ["van-2", "van-3"].map((id,i) => ({
+                            id, load: plan.loads[i], capacity: 100,
+                            items: Object.keys(assigned).filter(k => assigned[k].normalized === id).map(k => ({id:k, quantity:1}))
+                        }))
+                    }
+                    onPicked: (bin,entity) => view.selection = entity || (bin === "van-2" ? "Van 2 capacity" : "Van 3 capacity")
+                }
                 Repeater {
                     model: view.data ? ["van-2", "van-3"] : []
                     delegate: RowLayout {
