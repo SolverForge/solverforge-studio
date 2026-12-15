@@ -3,6 +3,7 @@ mod capacity;
 mod impact;
 mod mapping;
 mod provenance;
+mod transfer;
 use super::{Command, Result, Service, ServiceError, now};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -615,7 +616,12 @@ impl Service {
         let parent = &dossier["parent"];
         match cmd.op.as_str() {
             "dispatch.inspect" | "dispatch.current" => {
-                let applied = child.as_deref().map(|k| self.record(k)).transpose()?;
+                let mut applied = child.as_deref().map(|k| self.record(k)).transpose()?;
+                if let Some(record) = &mut applied
+                    && record.get("changes").is_none()
+                {
+                    record["changes"] = transfer::changes(&dossier, record)?;
+                }
                 Ok(
                     json!({"ok":true,"revision":rev,"active":active,"child":applied,"regression":regression,"dossier":dossier}),
                 )
@@ -654,6 +660,7 @@ impl Service {
                     proposal["plan"]["digest"] = json!(candidate.signature());
                     proposal["plan"]["candidate"] = json!(candidate);
                 }
+                proposal["changes"] = transfer::changes(&dossier, &proposal)?;
                 let sha = self.save_record(&proposal)?;
                 let id = RequestId::generate();
                 let expires = clock()? + 600;
