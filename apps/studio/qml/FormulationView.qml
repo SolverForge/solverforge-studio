@@ -48,6 +48,11 @@ Rectangle {
         return options
     }
     readonly property var countResult: record?.capacity_check
+    readonly property var reducedLoad: record?.reduced_load
+    property bool reducedScene: false
+    readonly property var displayedLoad: reducedScene && reducedLoad ? reducedLoad.replay : countResult
+    onReducedLoadChanged: reducedScene = false
+    onVolumeChanged: if (!volume) reducedScene = false
     readonly property var geometry: countResult?.geometry
     readonly property var conflict: geometry?.issues[0]
     readonly property var forbidden: countResult?.separation?.issues[0]
@@ -250,6 +255,34 @@ Rectangle {
                     }
                     Caption { text: view.overload ? view.overload.contributors.join("   +   ") : (view.report?.objective != null ? qsTr("Objective  %1").arg(String(view.report.objective)) : ""); color: view.overload ? Theme.coral : Theme.text; textFormat: Text.PlainText; Layout.maximumWidth: parent.width * 0.4; elide: Text.ElideRight }
                 }
+                RowLayout {
+                    visible: !!view.reducedLoad && view.checkedLoads && matrix.width >= 660 && view.height > 680
+                    StudioButton {
+                        text: view.reducedScene ? qsTr("Show full load") : qsTr("Show reduced case")
+                        kind: "quiet"
+                        onClicked: {
+                            if (view.reducedScene) { view.reducedScene = false; return }
+                            const first = view.reducedLoad.input.decisions[0]
+                            matrix.highlight(first.row)
+                            matrix.column = first.choices[0].index
+                            view.volume = true
+                            view.showFlow = true
+                            view.reducedScene = true
+                        }
+                    }
+                    Caption {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        text: {
+                            const r = view.record?.reduced_load
+                            if (!r) return ""
+                            const rule = r.rule === "geometry" ? qsTr("Placement conflict") : r.rule === "separation" ? qsTr("Forbidden pair") : qsTr("Overload")
+                            return qsTr("%1 reproduced with %2 of %3 items").arg(rule).arg(r.input.decisions.length).arg(view.record.mapping.decisions.length)
+                                + (view.reducedScene ? qsTr("   ·   Reduced load only. Matrix shows the original.") : "")
+                        }
+                    }
+                }
                 Loader {
                     id: diagram
                     Layout.fillWidth: true
@@ -262,12 +295,21 @@ Rectangle {
                 Component {
                     id: volumePanel
                     CapacityVolume {
-                        unit: view.countResult?.unit ?? ""
-                        lengthUnit: view.geometry?.unit ?? ""
-                        bins: (view.countResult?.resources ?? []).map(r => ({
-                            id:r.id, load:r.load, capacity:r.capacity, geometry:r.geometry,
-                            items:r.contributors.map(id => ({id, quantity:view.mapping.capacity.demands.find(d => d.id === id).quantity}))
-                        }))
+                        unit: view.displayedLoad?.unit ?? ""
+                        lengthUnit: view.displayedLoad?.geometry?.unit ?? ""
+                        bins: {
+                            const record = view.record
+                            const reduced = view.reducedScene ? record?.reduced_load : null
+                            const resources = (reduced?.replay ?? record?.capacity_check)?.resources
+                            if (!resources) return []
+                            const quantities = new Map()
+                            for (const demand of (reduced?.input ?? record.mapping).capacity.demands)
+                                quantities.set(demand.id, demand.quantity)
+                            return resources.map(r => ({
+                                id:r.id, load:r.load, capacity:r.capacity, geometry:r.geometry,
+                                items:r.contributors.map(id => ({id, quantity:quantities.get(id)}))
+                            }))
+                        }
                         selection: view.mapping?.decisions.find(d => d.choices.some(c => c.index === matrix.column && c.value === d.decoded))?.id ?? ""
                         onPicked: (bin,entity) => {
                             const decision = view.mapping.decisions.find(d => d.id === entity)
