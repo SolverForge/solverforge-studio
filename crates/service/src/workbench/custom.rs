@@ -127,7 +127,7 @@ pub(super) fn engine_sources() -> Option<PathBuf> {
         exe_dir.join("workbench"),
         exe_dir.join("../share/solverforge-studio/workbench"),
         exe_dir.join("../Resources/workbench"),
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../workers/workbench/engine"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/host-runtime"),
     ];
     candidates
         .into_iter()
@@ -176,7 +176,7 @@ pub(super) fn host_solverforge(sources: &Path) -> Result<String, CustomError> {
 pub(super) fn compatibility() -> Value {
     match sources().and_then(|root| host_solverforge(&root)) {
         Ok(version) => {
-            let cli = (version == "0.31.1").then_some("4.1.0");
+            let cli = (version == "0.32.2").then_some("4.3.0");
             json!({"solverforge":version,"cli":cli})
         }
         Err(error) => json!({"code":error.code,"error":error.message}),
@@ -189,7 +189,7 @@ fn dependency_version(spec: Option<&toml::Value>) -> Option<String> {
         .get("version")
         .and_then(toml::Value::as_str)
         .or_else(|| spec.as_str())?;
-    Some(version.trim_start_matches(['=', '^', ' ']).to_string())
+    Some(version.trim().to_string())
 }
 
 fn pascal(name: &str) -> String {
@@ -369,7 +369,12 @@ pub(super) fn inspect(root: &Path, solverforge: &str) -> Result<Project, CustomE
     let app = parse(&manifest_path)?;
     let cargo = parse(&cargo_path)?;
     let found = dependency_version(cargo.get("dependencies").and_then(|d| d.get("solverforge")));
-    if found.as_deref() != Some(solverforge) {
+    let compatible = found
+        .as_deref()
+        .and_then(|spec| semver::VersionReq::parse(spec).ok())
+        .zip(semver::Version::parse(solverforge).ok())
+        .is_some_and(|(req, version)| req.matches(&version));
+    if !compatible {
         let shown = found.clone().unwrap_or_else(|| "(none)".into());
         return Err(CustomError {
             code: "version_mismatch",
@@ -536,9 +541,11 @@ pub(super) fn tree_hash(root: &Path) -> String {
 /// What a registered engine is built from: the project, the host and this
 /// generator. A change to any needs a new engine.
 pub(super) fn custom_version(project_root: &Path) -> Result<String, CustomError> {
-    let host = tree_hash(&sources()?.join("host"));
+    let source = sources()?;
+    let host = tree_hash(&source.join("host"));
+    let runtime = host_solverforge(&source)?;
     let generator = hex_digest(&Sha256::digest(GENERATOR.as_bytes()));
-    let text = format!("{}:{host}:{generator}", tree_hash(project_root));
+    let text = format!("{}:{host}:{runtime}:{generator}", tree_hash(project_root));
     Ok(hex_digest(&Sha256::digest(text.as_bytes())))
 }
 
@@ -1694,6 +1701,24 @@ mod tests {
             "{:?}",
             found.warnings
         );
+    }
+
+    #[test]
+    fn cli_patch_range_accepts_the_host_but_an_exact_pin_does_not() {
+        let root = copy("crew-tasks");
+        let cargo = root.join("Cargo.toml");
+        let text = std::fs::read_to_string(&cargo).unwrap();
+        let dep = format!("version = \"{}\"", release());
+        for (requirement, accepted) in [("0.32.1", true), ("=0.32.1", false)] {
+            let manifest = text.replace(&dep, &format!("version = \"{requirement}\""));
+            std::fs::write(&cargo, manifest).unwrap();
+            let result = inspect(&root, &release());
+            if accepted {
+                assert_eq!(result.unwrap().solverforge, release());
+            } else {
+                assert_eq!(result.unwrap_err().code, "version_mismatch");
+            }
+        }
     }
 
     #[test]

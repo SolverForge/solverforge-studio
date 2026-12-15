@@ -11,7 +11,7 @@ name = "dispatch"
 path = "src/main.rs"
 
 [dependencies]
-solverforge = { version = "=0.32.1", features = ["serde"] }
+solverforge = { version = "=0.32.2", features = ["serde"] }
 
 # Command-line shell
 clap = { version = "4.6.1", features = ["derive"] }

@@ -529,7 +529,7 @@ fn a_project_is_refused_before_any_build() {
     let cargo = root.join("Cargo.toml");
     let text = std::fs::read_to_string(&cargo)
         .unwrap()
-        .replace("version = \"0.31.1\"", "version = \"0.26.1\"");
+        .replace("version = \"0.32.2\"", "version = \"0.26.1\"");
     std::fs::write(&cargo, text).unwrap();
     assert_eq!(
         wb.refused(

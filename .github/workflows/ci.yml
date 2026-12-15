@@ -86,7 +86,8 @@ jobs:
           fi
           exe=""; [[ $RUNNER_OS == Windows ]] && exe=.exe
           # The vendored engine builds in its own workspace, outside its tree.
-          cargo build --locked --release --manifest-path workers/workbench/engine/Cargo.toml \
+          bash packaging/model-host.sh target/host-runtime
+          cargo build --locked --release --manifest-path target/host-runtime/Cargo.toml \
             --target-dir target/workbench-build -p solverforge-workbench -p solverforge-workbench-testkit
           mkdir -p target/workbench
           cp "target/workbench-build/release/solverforge-workbench$exe" \

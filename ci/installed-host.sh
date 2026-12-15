@@ -7,7 +7,10 @@ if [[ ! -s $host/host/Cargo.toml || ! -s $host/Cargo.toml ]]; then
     exit 1
 fi
 git -C workers/workbench/engine ls-files -z -- . | while IFS= read -r -d '' path; do
-    cmp "workers/workbench/engine/$path" "$host/$path"
+    case "$path" in
+        Cargo.toml|Cargo.lock) cmp "workers/workbench/runtime/$path" "$host/$path" ;;
+        *) cmp "workers/workbench/engine/$path" "$host/$path" ;;
+    esac
 done
 cargo metadata --locked --format-version 1 --no-deps --manifest-path "$host/Cargo.toml" |
     jq -e 'any(.packages[]; .name == "solverforge-workbench-host")'

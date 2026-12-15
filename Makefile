@@ -95,16 +95,19 @@ clippy: banner $(HIGHS_LIB)/pkgconfig/highs.pc
 
 WORKBENCH_EXE := target/workbench/solverforge-workbench
 
-$(WORKBENCH_EXE): | banner
-	cargo build --locked --release --manifest-path workers/workbench/engine/Cargo.toml \
+target/host-runtime/Cargo.toml: workers/workbench/runtime/Cargo.toml workers/workbench/runtime/Cargo.lock packaging/model-host.sh ci/installed-host.sh $(shell git ls-files workers/workbench/engine)
+	rm -rf target/host-runtime
+	bash packaging/model-host.sh target/host-runtime
+
+$(WORKBENCH_EXE): target/host-runtime/Cargo.toml | banner
+	cargo build --locked --release --manifest-path target/host-runtime/Cargo.toml \
 	  --target-dir target/workbench-build -p solverforge-workbench -p solverforge-workbench-testkit
 	mkdir -p target/workbench target/debug
 	cp target/workbench-build/release/solverforge-workbench $@
 	# Upstream's own test model, which the dataset and profile tests run on.
 	cp target/workbench-build/release/workbench-testkit target/workbench/
 
-# The vendored engine keeps its own workspace and lockfile (solverforge
-# 0.31.1 as upstream pinned it); never absorb it into this workspace.
+# The staged host shares the packaged runtime without changing the baseline.
 .PHONY: workbench
 workbench: banner $(WORKBENCH_EXE)
 	@$(call step,Stage the pinned engine and test model)

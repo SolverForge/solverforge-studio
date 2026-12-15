@@ -13,6 +13,7 @@ thiserror = { workspace = true }
 rusqlite = { workspace = true }
 ureq = "3"
 regex = "1"
+semver = "1"
 toml = "1"
 flate2 = "1"
 png = "0.17"

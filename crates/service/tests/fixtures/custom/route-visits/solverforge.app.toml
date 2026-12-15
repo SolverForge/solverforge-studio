@@ -1,4 +1,3 @@
-facts = []
 scalar_groups = []
 conflict_repairs = []
 
@@ -9,8 +8,8 @@ shell = "cli"
 cli_version = "4.0.4"
 
 [runtime]
-target = "solverforge 0.31.1"
-runtime_source = "crates.io: solverforge 0.31.1"
+target = "solverforge 0.32.2"
+runtime_source = "crates.io: solverforge 0.32.2"
 
 [demo]
 default_size = "standard"
@@ -26,10 +25,10 @@ score = "HardSoftScore"
 scalar_groups_path = ""
 conflict_repairs_path = ""
 
-[[entities]]
+[[facts]]
 name = "visit"
 plural = "visits"
-kind = "planning_entity"
+kind = "problem_fact"
 
 [[entities]]
 name = "route"

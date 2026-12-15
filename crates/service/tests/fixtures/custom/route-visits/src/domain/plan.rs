@@ -19,7 +19,7 @@ use super::Visit;
 #[derive(Serialize, Deserialize)]
 pub struct Plan {
     // @solverforge:begin solution-collections
-    #[planning_entity_collection]
+    #[problem_fact_collection]
     pub visits: Vec<Visit>,
     #[planning_entity_collection]
     pub routes: Vec<Route>,
