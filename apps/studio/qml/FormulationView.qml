@@ -24,6 +24,7 @@ Rectangle {
     readonly property var report: record?.report
     readonly property var columns: report?.columns ?? []
     readonly property var saved: record?.regressions ?? []
+    readonly property var prior: record?.prior_checks ?? []
     readonly property bool captured: saved.some(r => r.artifact === record?.artifact)
     readonly property bool hasIntegers: columns.some(c => c.integer)
     readonly property bool ready: !!report && report.supported && !app.inspecting && (!timeCap.text || timeCap.acceptableInput)
@@ -117,7 +118,7 @@ Rectangle {
                         view.record = Object.assign({}, view.record, {regressions: result.regressions})
                 } else {
                     view.record = result
-                    if (result.replay) {
+                    if (result.replay || result.impact) {
                         view.pins = {}
                         view.choices = []
                         claim.clear()
@@ -479,7 +480,7 @@ Rectangle {
         }
     }
     Caption {
-        visible: outputTab.currentIndex === 2 && !view.canSave && !view.saved.length
+        visible: outputTab.currentIndex === 2 && !view.canSave && !view.saved.length && !view.prior.length
         text: qsTr("No saved discrepancies for this source.")
     }
     Caption {
@@ -632,6 +633,39 @@ Rectangle {
                     return rules + "\n" + (r.verdict === "fail" ? qsTr("Capacity exceeded: ") : qsTr("Capacity passes: ")) + r.resources.map(v => v.id + " " + v.load + "/" + v.capacity + " (" + (v.contributors.join(", ") || "—") + ")").join("   ·   ") + fit
                 }
             }
+        }
+    }
+    RowLayout {
+        visible: outputTab.currentIndex === 2 && view.prior.length > 0
+        enabled: !view.app.inspecting
+        Caption { text: qsTr("Other snapshots") }
+        ComboBox {
+            id: priorPicker
+            Layout.preferredWidth: 340
+            Accessible.name: qsTr("Saved checks from other source versions")
+            model: view.prior.map(p => p.severity.replace(/_/g, " ") + "   ·   " + p.source.slice(0, 10) + "   ·   " + p.artifact.slice(0, 10))
+            onModelChanged: currentIndex = Math.max(0, view.prior.findIndex(p => p.artifact === view.record?.impact?.artifact))
+        }
+        StudioButton {
+            text: qsTr("Compare by column name")
+            enabled: !!view.prior[priorPicker.currentIndex]
+            onClicked: {
+                const p = view.prior[priorPicker.currentIndex]
+                view.failure = ""
+                view.app.investigate("formulation.compare", JSON.stringify({file: source.currentText, artifact: p.artifact, source: p.source, target: view.record.digest}))
+            }
+        }
+    }
+    Caption {
+        visible: outputTab.currentIndex === 2 && !!view.record?.impact
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+        text: {
+            const i = view.record?.impact
+            if (!i) return ""
+            return qsTr("Saved %1: %2, %3 %4   ·   Current %5: %6, %7 %8").arg(i.source.slice(0, 10)).arg(i.before.replace(/_/g, " ")).arg(i.previous_sense).arg(String(i.previous_objective)).arg(view.record.digest.slice(0, 10)).arg(i.after.replace(/_/g, " ")).arg(i.sense).arg(String(i.objective))
+                + (i.reordered ? qsTr("   ·   Reordered by name") : "") + qsTr("\nFixed assignment only. Business rules unchecked.")
         }
     }
     RowLayout {

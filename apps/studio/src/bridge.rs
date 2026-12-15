@@ -524,6 +524,7 @@ impl qobject::AppController {
                 | "formulation.source"
                 | "formulation.capture"
                 | "formulation.replay"
+                | "formulation.compare"
                 | "dispatch.inspect"
                 | "preview_move"
                 | "apply"
