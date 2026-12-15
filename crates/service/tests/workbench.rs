@@ -340,6 +340,52 @@ fn status_reports_the_engine_and_unknown_models_are_refused() {
 }
 
 #[test]
+fn roster_links_concurrent_shifts_to_their_rows() {
+    let mut f = fixture("concurrent-shifts");
+    let plan = json!({
+        "schedule":{"start":"2027-03-01T00:00","end":"2027-03-02T00:00"},
+        "employees":[{"id":"ann"},{"id":"bob"},{"id":"cy"}],
+        "scheduleRules":{"concurrency":[{"max":1,"withTags":["icu"]}]},
+        "shifts":[
+            {"id":"a","employee":"ann","tags":["icu"],"start":"2027-03-01T07:00","end":"2027-03-01T15:00"},
+            {"id":"b","employee":"bob","tags":["icu"],"start":"2027-03-01T07:00","end":"2027-03-01T15:00"},
+            {"id":"c","employee":"cy","tags":["icu"],"start":"2027-03-01T16:00","end":"2027-03-01T18:00"}
+        ]
+    });
+    let dataset = f.call(
+        "create",
+        "workbench.dataset_create",
+        json!({"model":"employee-scheduling","plan":plan}),
+    );
+    let drawing = f.call(
+        "draw",
+        "workbench.view",
+        json!({"dataset":dataset["dataset"]["id"]}),
+    );
+    let lanes = drawing["view"]["model"]["lanes"].as_array().unwrap();
+    assert_eq!(lanes.len(), 3);
+    for (lane, shift) in lanes.iter().zip(["a", "b", "c"]) {
+        let item = &lane["items"][0];
+        assert_eq!(item["id"], shift);
+        assert_ne!(item["tone"], "red", "{item}");
+        if shift == "c" {
+            assert!(lane["broken"].is_null());
+        } else {
+            assert_eq!(
+                lane["broken"],
+                json!([{"constraint":"Concurrent shifts over limit","level":"hard","shifts":[shift]}])
+            );
+            assert!(
+                item["meta"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Concurrent shifts over limit")
+            );
+        }
+    }
+}
+
+#[test]
 fn every_stock_model_runs_the_full_matrix() {
     for model in MODELS {
         let name = format!("matrix-{model}");
