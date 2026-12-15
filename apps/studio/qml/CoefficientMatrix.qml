@@ -9,6 +9,8 @@ ColumnLayout {
     id: grid
     required property var report
     required property var pins
+    required property var mapping
+    required property var counts
     property int column: 0
     property alias rowIndex: rows.currentIndex
     signal editColumn(int index)
@@ -23,7 +25,7 @@ ColumnLayout {
     onColumnChanged: keepVisible()
     onShownChanged: keepVisible()
     onNChanged: keepVisible()
-    readonly property int pitch: Math.min(176, Math.max(78, Math.floor((width - gutter - 168) / Math.max(1, shown))))
+    readonly property int pitch: Math.max(78, Math.floor((width - gutter - 168) / Math.max(1, shown)))
     readonly property var failures: {
         const result = {}
         for (const v of report?.check?.violations ?? []) if (v.row !== undefined) result[v.row] = true
@@ -71,8 +73,9 @@ ColumnLayout {
                 required property int index
                 readonly property int j: grid.first + index
                 label: grid.report.columns[j]?.name ?? ("x[" + j + "]")
-                color: j === grid.column ? Theme.mint : Theme.raised
-                ink: j === grid.column ? Theme.mintInk : Theme.text
+                color: j === grid.column ? "#203b39" : Theme.raised
+                ink: j === grid.column ? Theme.mint : Theme.text
+                Rectangle { width: parent.width; height: 2; anchors.bottom: parent.bottom; color: Theme.mint; visible: parent.j === grid.column }
                 TapHandler { onTapped: { grid.column = parent.j; grid.editColumn(parent.j) } }
             }
         }
@@ -80,7 +83,8 @@ ColumnLayout {
     }
     ListView {
         id: rows
-        Layout.fillHeight: true
+        Layout.fillHeight: !flow.active
+        Layout.preferredHeight: flow.active ? contentHeight : 100
         Layout.fillWidth: true
         clip: true
         reuseItems: true
@@ -129,6 +133,20 @@ ColumnLayout {
                 }
             }
             Cell { width: 148; color: line.base; ink: line.failed ? Theme.coral : Theme.muted; label: (line.modelData.lower ?? "−∞") + " … " + (line.modelData.upper ?? "∞") }
+        }
+    }
+    Loader {
+        id: flow
+        visible: active
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.topMargin: active ? 12 : 0
+        Layout.bottomMargin: active ? 12 : 0
+        active: grid.width > 590 && !!grid.mapping?.capacity && !grid.counts?.reason && grid.height - rows.contentHeight - 170 > Math.max(150, 52 * Math.max(grid.mapping.decisions.length, grid.mapping.capacity.resources?.length ?? 0) + 44)
+        sourceComponent: AllocationTrace {
+            mapping: grid.mapping
+            counts: grid.counts
+            onInspectColumn: i => { grid.column = i; grid.editColumn(i) }
         }
     }
     Repeater {

@@ -6,7 +6,11 @@ import ai.solverforge.studio
 
 Rectangle {
     id: view
-    color: Theme.canvas
+    gradient: Gradient {
+        GradientStop { position: 0; color: "#1c2127" }
+        GradientStop { position: 0.38; color: Theme.canvas }
+        GradientStop { position: 1; color: "#13171c" }
+    }
     readonly property int inset: Theme.space(6)
     required property AppController app
     property var record: null
@@ -116,7 +120,7 @@ Rectangle {
             model: JSON.parse(view.app.formulations || "[]")
             onActivated: { view.record = null; matrix.column = 0; view.pins = {}; view.choices = []; tab.currentIndex = 0; claim.clear(); timeCap.clear(); workCap.clear(); relaxationCap.clear(); disablePresolve.checked = false; view.run("inspect") }
         }
-        StudioButton { text: qsTr("Solve original"); enabled: view.originalReady; onClicked: view.run("original") }
+        StudioButton { text: qsTr("Solve original"); kind: "primary"; enabled: view.originalReady; onClicked: view.run("original") }
         StudioButton { text: qsTr("Relax integers"); enabled: view.ready && view.hasIntegers && (!relaxationCap.text || relaxationCap.acceptableInput); onClicked: view.run("relaxation") }
         StudioButton { text: qsTr("Limits…"); kind: "quiet"; onClicked: limitsPopup.open() }
         Item { Layout.fillWidth: true }
@@ -174,7 +178,8 @@ Rectangle {
     }
     component Divider: Rectangle {
         implicitWidth: 7; implicitHeight: 7
-        color: SplitHandle.pressed ? Theme.mint : SplitHandle.hovered ? Theme.hover : Theme.rail
+        color: SplitHandle.pressed ? Theme.mint : SplitHandle.hovered ? Theme.hover : "transparent"
+        Rectangle { anchors.centerIn: parent; width: parent.width > parent.height ? parent.width : 1; height: parent.width > parent.height ? 1 : parent.height; color: Theme.separator }
     }
     SplitView {
         Layout.fillWidth: true
@@ -202,13 +207,15 @@ Rectangle {
                     Layout.fillWidth: true
                     report: view.report
                     pins: view.pins
+                    mapping: view.mapping
+                    counts: view.countResult
                     onEditColumn: i => { inspector.visible = true; tab.currentIndex = 0; items.currentIndex = i; items.positionViewAtIndex(i, ListView.Contain) }
                     onRowIndexChanged: if (tab.currentIndex === 1 && rowIndex >= 0) items.currentIndex = rowIndex
                 }
             }
             ColumnLayout {
                 id: inspector
-                SplitView.preferredWidth: Math.min(620, view.width * 0.4)
+                SplitView.preferredWidth: Math.min(510, view.width * 0.37)
                 SplitView.preferredHeight: 190
                 SplitView.minimumWidth: 470
                 spacing: 3
@@ -410,6 +417,7 @@ Rectangle {
     }
     ColumnLayout {
     parent: inspector
+    Layout.leftMargin: Theme.space(3)
     Layout.fillWidth: true
     Layout.fillHeight: true
     RowLayout {
