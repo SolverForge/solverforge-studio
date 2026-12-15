@@ -69,10 +69,12 @@ impl HighsJob {
     pub fn conflict(&mut self) -> Option<Conflict> {
         let (n, m) = (self.num_col(), self.num_row());
         let (mut cols, mut rows) = (0, 0);
-        let (mut ci, mut cb, mut cs) = (vec![-1; n], vec![-1; n], vec![-1; n]);
-        let (mut ri, mut rb, mut rs) = (vec![-1; m], vec![-1; m], vec![-1; m]);
+        let (mut ci, mut cb) = (vec![-1; n], vec![-1; n]);
+        let (mut ri, mut rb) = (vec![-1; m], vec![-1; m]);
         // SAFETY: all output buffers cover the full corresponding dimension;
-        // an IIS can contain at most that many original indices.
+        // an IIS can contain at most that many original indices. Leave both
+        // optional status outputs null: HiGHS 1.12 copies full dimensions
+        // from empty status vectors when the relaxation is feasible.
         let status = unsafe {
             ffi::Highs_getIis(
                 self.handle,
@@ -82,8 +84,8 @@ impl HighsJob {
                 ri.as_mut_ptr(),
                 cb.as_mut_ptr(),
                 rb.as_mut_ptr(),
-                cs.as_mut_ptr(),
-                rs.as_mut_ptr(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
             )
         };
         if status != ffi::STATUS_OK || (cols == 0 && rows == 0) {
