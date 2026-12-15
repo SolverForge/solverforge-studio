@@ -257,6 +257,8 @@ pub struct ConversationRust {
     busy: bool,
     pending_approval: QString,
     question: QString,
+    approval_prompt: Option<Value>,
+    clarify_prompt: Option<Value>,
     title: QString,
     model: QString,
     skills: QString,
@@ -290,10 +292,8 @@ enum Command {
         steer: bool,
     },
     Respond {
-        choice: String,
-    },
-    Answer {
-        text: String,
+        displayed: Value,
+        response: String,
     },
     Stop,
     Rename {
@@ -507,7 +507,7 @@ impl qobject::Conversation {
             post(&thread, move |mut conv| {
                 conv.as_mut().rust_mut().commands = None;
                 conv.as_mut().set_busy(false);
-                conv.as_mut().set_pending_approval(QString::default());
+                conv.as_mut().show_prompts(None, None);
                 match outcome {
                     Ok(()) => conv.set_backend_state(QString::from("offline")),
                     Err(err) => {
@@ -659,13 +659,30 @@ impl qobject::Conversation {
         ))
     }
 
+    fn show_prompts(mut self: Pin<&mut Self>, approval: Option<Value>, clarify: Option<Value>) {
+        let label = approval.as_ref().map(approval_text).unwrap_or_default();
+        let question = clarify.as_ref().map(question_json).unwrap_or_default();
+        self.as_mut().rust_mut().approval_prompt = approval;
+        self.as_mut().rust_mut().clarify_prompt = clarify;
+        self.as_mut()
+            .set_pending_approval(QString::from(label.as_str()));
+        self.set_question(QString::from(question.as_str()));
+    }
+
     pub fn respond(mut self: Pin<&mut Self>, choice: &QString) {
         let choice = choice.to_string();
         if !matches!(choice.as_str(), "once" | "deny") || self.pending_approval.is_empty() {
             return;
         }
-        if let Some(commands) = &self.commands
-            && commands.send(Command::Respond { choice }).is_ok()
+        if self.backend_state.to_string() == "ready"
+            && let Some(displayed) = self.as_mut().rust_mut().approval_prompt.take()
+            && let Some(commands) = &self.commands
+            && commands
+                .send(Command::Respond {
+                    displayed,
+                    response: choice,
+                })
+                .is_ok()
         {
             self.as_mut().set_pending_approval(QString::default());
         }
@@ -676,12 +693,22 @@ impl qobject::Conversation {
         if self.question.is_empty() {
             return;
         }
-        if let Some(commands) = &self.commands
+        if self.backend_state.to_string() == "ready"
+            && let Some(displayed) = self.as_mut().rust_mut().clarify_prompt.take()
+            && let Some(commands) = &self.commands
             && commands
-                .send(Command::Answer { text: text.clone() })
+                .send(Command::Respond {
+                    displayed,
+                    response: text,
+                })
                 .is_ok()
         {
             self.as_mut().set_question(QString::default());
+        }
+    }
+
+    fn confirmed_answer(mut self: Pin<&mut Self>, text: String) {
+        if !text.is_empty() {
             // The reply so far stops streaming; the turn continues below it.
             if self
                 .rows
@@ -805,8 +832,7 @@ impl qobject::Conversation {
         self.as_mut().set_models(QString::default());
         self.as_mut().set_model(QString::default());
         self.as_mut().replace_rows(Vec::new());
-        self.as_mut().set_pending_approval(QString::default());
-        self.as_mut().set_question(QString::default());
+        self.as_mut().show_prompts(None, None);
         self.as_mut().set_approval_mode(QString::default());
         self.as_mut().set_busy(false);
         self.as_mut().set_backend_detail(QString::default());
@@ -956,11 +982,14 @@ fn project_session(
 }
 
 fn approval_text(prompt: &Value) -> String {
-    ["description", "command", "message", "title"]
+    let label = ["description", "message", "title"]
         .iter()
-        .find_map(|k| prompt[*k].as_str().filter(|s| !s.is_empty()))
-        .map(str::to_owned)
-        .unwrap_or_else(|| "The agent asks to run a tool.".into())
+        .find_map(|k| prompt[*k].as_str().filter(|s| !s.is_empty()));
+    match (label, prompt["command"].as_str().filter(|s| !s.is_empty())) {
+        (Some(label), Some(command)) if label != command => format!("{label}\n{command}"),
+        (_, Some(command)) => command.to_owned(),
+        (label, None) => label.unwrap_or("The agent asks to run a tool.").to_owned(),
+    }
 }
 
 fn run(
@@ -992,6 +1021,7 @@ fn run(
                 post(thread, move |mut conv| {
                     conv.as_mut()
                         .set_backend_state(QString::from("reconnecting"));
+                    conv.as_mut().show_prompts(None, None);
                     conv.notice(message);
                 });
                 for _ in 0..30 {
@@ -1045,8 +1075,8 @@ fn run_attached(
     let rows = snapshot_rows(&snapshot);
     let running = snapshot["running"] == true;
     let mut preview = None;
-    let mut pending = prompt_of(&snapshot, "approval");
-    let mut asked = prompt_of(&snapshot, "clarify");
+    let pending = prompt_of(&snapshot, "approval");
+    let asked = prompt_of(&snapshot, "clarify");
     // The composer bar's model menu reads the owner's cached catalog.
     let models = gateway
         .call(
@@ -1076,8 +1106,7 @@ fn run_attached(
         .as_str()
         .unwrap_or("unknown")
         .to_owned();
-    let pending_text = pending.as_ref().map(approval_text).unwrap_or_default();
-    let question = asked.as_ref().map(question_json).unwrap_or_default();
+
     let model = info["model"].as_str().unwrap_or_default().to_owned();
     let skills = skill_names(&info["skills"]).to_string();
     let title = info["title"].as_str().unwrap_or_default().to_owned();
@@ -1101,9 +1130,7 @@ fn run_attached(
         conv.as_mut().set_busy(running);
         conv.as_mut()
             .set_approval_mode(QString::from(mode.as_str()));
-        conv.as_mut()
-            .set_pending_approval(QString::from(pending_text.as_str()));
-        conv.as_mut().set_question(QString::from(question.as_str()));
+        conv.as_mut().show_prompts(pending, asked);
         conv.as_mut().set_model(QString::from(model.as_str()));
         conv.as_mut().set_skills(QString::from(skills.as_str()));
         conv.as_mut().set_title(QString::from(title.as_str()));
@@ -1233,29 +1260,30 @@ fn run_attached(
                         post(thread, move |conv| conv.notice(message));
                     }
                 }
-                Command::Respond { choice } => {
-                    if let Some(prompt) = pending.take() {
-                        let answered = fences
-                            .answer(&sid, prompt_id(&prompt), "choice", json!(choice))
-                            .and_then(|params| gateway.call("approval.respond", params));
-                        let message = match answered {
-                            Ok(_) if choice == "deny" => "You denied the action.".to_owned(),
-                            Ok(_) => "You allowed the action once.".to_owned(),
-                            Err(err) => format!("Not answered: {}", refusal(&err)),
-                        };
-                        post(thread, move |conv| conv.notice(message));
-                    }
-                }
-                Command::Answer { text } => {
-                    if let Some(prompt) = asked.take() {
-                        let answered = fences
-                            .answer(&sid, prompt_id(&prompt), "answer", json!(text))
-                            .and_then(|params| gateway.call("clarify.respond", params));
-                        if let Err(err) = answered {
-                            let message = format!("Not answered: {}", refusal(&err));
+                Command::Respond {
+                    displayed,
+                    response,
+                } => {
+                    match gateway.respond(&fences, &sid, &displayed, &response) {
+                        Ok(()) if displayed["kind"] == "clarify" => {
+                            post(thread, move |conv| conv.confirmed_answer(response))
+                        }
+                        Ok(()) => post(thread, move |conv| {
+                            conv.notice(if response == "deny" {
+                                "You denied the action.".into()
+                            } else {
+                                "You allowed the action once.".into()
+                            })
+                        }),
+                        Err(err) => {
+                            let message = format!("Response not confirmed: {}", refusal(&err));
                             post(thread, move |conv| conv.notice(message));
+                            if matches!(err, AgentError::Timeout(_) | AgentError::Transport(_)) {
+                                return Err(err);
+                            }
                         }
                     }
+                    refresh_prompts(&mut gateway, &sid, &mut fences, thread)?;
                 }
                 Command::Stop => {
                     let stopped = fences
@@ -1492,17 +1520,7 @@ fn run_attached(
         }
         match event.kind.as_str() {
             "approval.request" | "clarify.request" | "approval.settled" | "clarify.settled" => {
-                let snapshot = gateway.resume(&sid)?;
-                fences.snapshot(&sid, &snapshot);
-                pending = prompt_of(&snapshot, "approval");
-                asked = prompt_of(&snapshot, "clarify");
-                let text = pending.as_ref().map(approval_text).unwrap_or_default();
-                let question = asked.as_ref().map(question_json).unwrap_or_default();
-                post(thread, move |mut conv| {
-                    conv.as_mut()
-                        .set_pending_approval(QString::from(text.as_str()));
-                    conv.set_question(QString::from(question.as_str()));
-                });
+                refresh_prompts(&mut gateway, &sid, &mut fences, thread)?;
             }
             other => {
                 let settled = other == "message.complete";
@@ -1535,8 +1553,22 @@ fn prompt_of(snapshot: &Value, kind: &str) -> Option<Value> {
         .cloned()
 }
 
-fn prompt_id(prompt: &Value) -> &str {
-    prompt["prompt_id"].as_str().unwrap_or_default()
+fn refresh_prompts(
+    gateway: &mut Gateway,
+    sid: &str,
+    fences: &mut Fences,
+    thread: &Thread,
+) -> Result<(), AgentError> {
+    let snapshot = gateway.resume(sid)?;
+    fences.snapshot(sid, &snapshot);
+    let approval = prompt_of(&snapshot, "approval");
+    let clarify = prompt_of(&snapshot, "clarify");
+    let running = snapshot["running"] == true;
+    post(thread, move |mut conv| {
+        conv.as_mut().set_busy(running);
+        conv.show_prompts(approval, clarify);
+    });
+    Ok(())
 }
 
 /// The owner's typed refusals in the user's words; anything else as is.
@@ -1903,10 +1935,10 @@ mod tests {
     }
 
     #[test]
-    fn approval_text_prefers_the_description() {
+    fn approval_text_keeps_the_command_visible_under_the_description() {
         assert_eq!(
             approval_text(&json!({"description": "Delete a folder", "command": "rm"})),
-            "Delete a folder"
+            "Delete a folder\nrm"
         );
         assert_eq!(approval_text(&json!({})), "The agent asks to run a tool.");
     }

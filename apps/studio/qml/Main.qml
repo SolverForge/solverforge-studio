@@ -1559,7 +1559,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.leftMargin: Theme.space(6)
                         Layout.maximumWidth: 960
-                        Layout.preferredHeight: 52
+                        Layout.preferredHeight: Math.max(52, Math.min(160, approvalDetails.implicitHeight + 20))
                         Layout.rightMargin: Theme.space(6)
                         Accessible.name: qsTr("Approval requested: %1").arg(root.activeChat.pendingApproval)
                         border.color: Theme.amber
@@ -1574,12 +1574,27 @@ ApplicationWindow {
                             anchors.rightMargin: Theme.space(2)
                             spacing: Theme.space(2)
 
-                            Text {
+                            Flickable {
                                 Layout.fillWidth: true
-                                color: Theme.text
-                                elide: Text.ElideRight
-                                font.pixelSize: Theme.sizeUi
-                                text: qsTr("Approval needed · %1").arg(root.activeChat.pendingApproval)
+                                Layout.fillHeight: true
+                                Layout.topMargin: 10
+                                Layout.bottomMargin: 10
+                                clip: true
+                                contentHeight: approvalDetails.implicitHeight
+                                boundsBehavior: Flickable.StopAtBounds
+                                ScrollBar.vertical: ScrollBar {}
+                                TextEdit {
+                                    id: approvalDetails
+                                    width: parent.width - 12
+                                    readOnly: true
+                                    selectByMouse: true
+                                    wrapMode: TextEdit.Wrap
+                                    textFormat: TextEdit.PlainText
+                                    color: Theme.text
+                                    font.pixelSize: Theme.sizeUi
+                                    text: qsTr("Approval needed · %1").arg(root.activeChat.pendingApproval)
+                                    onTextChanged: cursorPosition = 0
+                                }
                             }
 
                             StudioButton {
