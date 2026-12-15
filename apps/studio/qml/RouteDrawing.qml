@@ -13,7 +13,21 @@ ColumnLayout {
     readonly property var vehicles: routes?.vehicles ?? []
     readonly property var selected: vehicles[focusRoute] ?? null
     readonly property var unplanned: routes?.unassigned ?? []
-    readonly property var paths: vehicles.map(v => decode(v.path ?? ""))
+    readonly property var paths: vehicles.map(v => (v.spans ?? []).map(span => decode(span)))
+    readonly property var gaps: {
+        const result = []
+        for (let i = 0; i < vehicles.length; ++i) {
+            if (selected && i !== focusRoute) continue
+            for (const gap of vehicles[i].gaps ?? [])
+                result.push({route: i, gap: gap})
+        }
+        return result
+    }
+    function endpoint(p: var): string {
+        if (p.kind === "start") return qsTr("Start: %1").arg(p.label)
+        if (p.kind === "end") return qsTr("End: %1").arg(p.label)
+        return p.label || String(p.id)
+    }
     function decode(text: string): var {
         let at = 0
         function delta() {
@@ -101,7 +115,7 @@ ColumnLayout {
         for (let i = 0; i < vehicles.length; ++i) {
             if (selected && i !== focusRoute) continue
             const v = vehicles[i]
-            include(v.start); include(v.end); v.stops.forEach(stop); paths[i].forEach(include)
+            include(v.start); include(v.end); v.stops.forEach(stop); paths[i].forEach(span => span.forEach(include))
         }
         if (!selected) unplanned.forEach(stop)
         if (east < west) return
@@ -153,6 +167,35 @@ ColumnLayout {
         visible: map.original && !map.online
         Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Cached only. Loading visible tiles sends the displayed area and zoom to tile.openstreetmap.org while you explore this plan.") }
         StudioButton { text: qsTr("Load visible tiles"); onClicked: map.online = true }
+    }
+    ListView {
+        id: warnings
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.min(count, 2) * 32
+        visible: count > 0
+        clip: true
+        model: map.gaps
+        ScrollBar.vertical: ScrollBar {}
+        delegate: AbstractButton {
+            id: warningRow
+            required property var modelData
+            readonly property var gap: modelData.gap
+            width: warnings.width - 14
+            height: 32
+            text: (gap.reason === "unreachable" ? qsTr("Unreachable") : qsTr("Geometry unavailable"))
+                  + "   ·   " + map.vehicles[modelData.route].label + "   ·   " + map.endpoint(gap.from) + " → " + map.endpoint(gap.to)
+            contentItem: Caption {
+                text: warningRow.text
+                color: warningRow.visualFocus || warningRow.hovered ? Theme.text : Theme.coral
+                verticalAlignment: Text.AlignVCenter
+            }
+            ToolTip.visible: hovered || visualFocus
+            ToolTip.text: text
+            onClicked: {
+                map.focusRoute = modelData.route
+                map.fit(false)
+            }
+        }
     }
     Rectangle {
         id: viewport
@@ -216,12 +259,13 @@ ColumnLayout {
                 const dense = !map.selected && map.vehicles.length > 8
                 for (let i = 0; i < map.vehicles.length; ++i) {
                     if (map.selected && i !== map.focusRoute) continue
-                    const line = map.paths[i]
                     ctx.beginPath()
-                    for (let k = 0; k < line.length; ++k) {
-                        const p = line[k], x = (p.wx - map.cx) * map.world + width / 2, y = (p.wy - map.cy) * map.world + height / 2
-                        if (k === 0) ctx.moveTo(x, y)
-                        else ctx.lineTo(x, y)
+                    for (const line of map.paths[i]) {
+                        for (let k = 0; k < line.length; ++k) {
+                            const p = line[k], x = (p.wx - map.cx) * map.world + width / 2, y = (p.wy - map.cy) * map.world + height / 2
+                            if (k === 0) ctx.moveTo(x, y)
+                            else ctx.lineTo(x, y)
+                        }
                     }
                     if (!dense) { ctx.strokeStyle = "#121724"; ctx.lineWidth = 5; ctx.stroke() }
                     ctx.globalAlpha = dense ? 0.67 : 1
@@ -235,6 +279,12 @@ ColumnLayout {
                     v.stops.forEach((p, n) => marker(p, String(n + 1), tone(i), dense))
                 }
                 if (!map.selected) map.unplanned.forEach(p => marker(p, "!", Theme.coral, false))
+                for (const issue of map.gaps) {
+                    for (const p of [issue.gap.from, issue.gap.to]) {
+                        ctx.beginPath(); ctx.arc(map.px(p.lon), map.py(p.lat), dense ? 7 : 13, 0, Math.PI * 2)
+                        ctx.strokeStyle = Theme.coral; ctx.lineWidth = 2; ctx.stroke()
+                    }
+                }
                 const chosen = stops.model[map.activeStop]
                 if (chosen) {
                     ctx.beginPath(); ctx.arc(map.px(chosen.lon), map.py(chosen.lat), 15, 0, Math.PI * 2)

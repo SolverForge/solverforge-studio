@@ -19,3 +19,7 @@ thiserror = "2"
 rusqlite = { version = "0.37", features = ["bundled"] }
 rand = "0.9"
 libc = "0.2"
+
+# The desktop inspects the same city-scale graphs as the release worker.
+[profile.dev.package.solverforge-maps]
+opt-level = 3

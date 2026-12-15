@@ -7,6 +7,7 @@
 mod custom;
 mod datasets;
 mod experiments;
+mod geometry;
 mod guards;
 mod import;
 mod insight;

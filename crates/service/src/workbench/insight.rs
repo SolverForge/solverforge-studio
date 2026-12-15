@@ -292,7 +292,7 @@ impl Service {
             }
         }
         request["plan"] = plan;
-        let revision = if command == "edits" {
+        let mut revision = if command == "edits" {
             digest
         } else {
             hex_digest(request.to_string().as_bytes())
@@ -309,18 +309,21 @@ impl Service {
             request["fill"] = fill;
         }
         let mut answer = engine_answer(&exe, &request, VIEW_TIMEOUT)?;
-        if command == "view"
-            && answer["view"]["kind"] == "routes"
-            && let Some(cache) = self.roads_cache()
-        {
+        if command == "view" && answer["view"]["kind"] == "routes" {
             let places = tables::plan_places(&desc, &request["plan"]);
-            answer["view"]["streets"] = streets::layer(
-                &cache,
-                &places,
-                self.pinned_roads(&dataset.id, &desc, &request["plan"])?
-                    .map(|(r, _)| r.name),
-            )
-            .unwrap_or(Value::Null);
+            let cache = self.roads_cache();
+            geometry::check(&mut answer["view"], cache.as_deref(), &places);
+            // A recovered leg must replace the drawing even if the plan did not change.
+            revision = hex_digest(format!("{revision}:{}", answer["view"]["vehicles"]).as_bytes());
+            if let Some(cache) = cache {
+                answer["view"]["streets"] = streets::layer(
+                    &cache,
+                    &places,
+                    self.pinned_roads(&dataset.id, &desc, &request["plan"])?
+                        .map(|(r, _)| r.name),
+                )
+                .unwrap_or(Value::Null);
+            }
         }
         if command == "view"
             && model == "employee-scheduling"
