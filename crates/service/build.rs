@@ -19,6 +19,14 @@ fn collect(dir: &Path, files: &mut Vec<PathBuf>) {
 fn main() {
     let roots = [
         PathBuf::from("src"),
+        PathBuf::from("export"),
+        PathBuf::from("../../workers/workbench/PROVENANCE"),
+        PathBuf::from("../../LICENSE"),
+        PathBuf::from("../../docs/studio/case/load.lp.mapping.json"),
+        PathBuf::from("../../workers/solverforge/dispatch/tests"),
+        PathBuf::from("../../workers/solverforge/dispatch/Cargo.toml"),
+        PathBuf::from("../../workers/solverforge/dispatch/solver.toml"),
+        PathBuf::from("../../workers/solverforge/dispatch/solverforge.app.toml"),
         PathBuf::from("Cargo.toml"),
         PathBuf::from("../project/src"),
         PathBuf::from("../project/Cargo.toml"),

@@ -17,6 +17,20 @@ fn main() {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "export-dispatch" => {
+                let (Some(destination), None) = (args.next(), args.next()) else {
+                    eprintln!("Usage: studio-service export-dispatch NEW_DIRECTORY");
+                    std::process::exit(2);
+                };
+                match studio_service::optimizer::export_dispatch(&destination, Some(&data_dir)) {
+                    Ok(path) => println!("Exported dispatch source to {path}"),
+                    Err(error) => {
+                        eprintln!("Dispatch export failed: {}", error.message);
+                        std::process::exit(1);
+                    }
+                }
+                return;
+            }
             "--data-dir" => {
                 data_dir = args
                     .next()

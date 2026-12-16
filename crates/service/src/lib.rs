@@ -7,6 +7,7 @@ pub mod dispatch;
 pub mod ipc;
 pub mod journal;
 pub mod mcp;
+pub mod optimizer;
 pub mod preferences;
 pub mod server;
 pub mod store;
