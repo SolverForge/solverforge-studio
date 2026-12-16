@@ -30,6 +30,12 @@ Keep one persistent directory (mode 0700) for the cohort. Store each case there 
 
 Retry the identical request in the same directory after interruption. The journal preserves attempts and charges, and the directory records which request claimed each case. Never copy or reset this state to rerun a cohort. For a public rehearsal under the Studio account use `rehearse-holdout` instead. Its results are exploratory and cannot qualify a candidate.
 
+### Review a returned report
+
+On the Studio account run `./studio-service --data-dir DIR import-holdout SELECTION_SHA256 < result.json`. Use the original installation and Linux boot. The deadline may have passed: importing evidence cannot start trials. Studio reconstructs the request, checks its digest, row order, counts and CPU accounting, and refuses exposed cases and conflicting replacements. Reopen **Plan investigation** for coverage or read `frozen.holdout_result` through `solverforge_studio_study_sources`.
+
+A matching request does not authenticate the sender or prove the reported costs. File imports remain exploratory and cannot promote a candidate.
+
 ## Linux acceptance runs
 
 From the repository root with the native HiGHS build installed in `target/highs`, run `bash ci/prepare-routing.sh` once into an absent `target/studio-bc`. This requires sibling `vrp-benchmark` and `solverforge-bench` checkouts with the revisions in that script. It exports the generated model without changing either checkout. The adapter loads the chosen TOML at runtime. Distances are EUC_2D, rounded separately per edge. Each customer can have a dedicated vehicle; `k` in an X filename is not a fleet constraint in this experiment.

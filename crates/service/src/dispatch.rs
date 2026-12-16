@@ -305,6 +305,8 @@ impl Service {
             #[cfg(target_os = "linux")]
             "study.select" => self.investigate(cmd),
             #[cfg(target_os = "linux")]
+            "study.import_holdout" => self.import_holdout(cmd),
+            #[cfg(target_os = "linux")]
             "study.freeze" if self.studies.running_for(cmd) => Err(ServiceError::new(
                 "busy",
                 "Finish or cancel the current investigation before replacing it",

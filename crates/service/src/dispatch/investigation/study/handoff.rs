@@ -47,7 +47,9 @@ impl Service {
             return Err(stale());
         }
         let remaining = &frozen["holdout_budget"];
-        if !remaining.is_object() || !remaining["exhausted"].is_null() {
+        if !remaining.is_object()
+            || (cmd.op == "study.handoff" && !remaining["exhausted"].is_null())
+        {
             return Err(bad(
                 "The remaining study budget cannot admit a holdout trial",
             ));

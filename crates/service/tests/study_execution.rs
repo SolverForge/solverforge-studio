@@ -324,7 +324,33 @@ fn exercise(interrupt: bool, ipc: bool) {
     let mut wrong = handoff.clone();
     wrong.args["worker"] = json!(hash(b"other"));
     assert_eq!(reopened.dispatch(&wrong)["code"], "invalid_study");
-    rehearse(&root, packet, &worker, &judge, &hgs, &public_case);
+    let report = rehearse(&root, packet, &worker, &judge, &hgs, &public_case);
+
+    let import = |report: &Value| {
+        request(
+            "study.import_holdout",
+            json!({"selection":selection["artifact"],"worker":binary,"report":report}),
+        )
+    };
+    for (pointer, value) in [
+        ("/request", json!(hash(b"wrong"))),
+        ("/coverage/rows/0/ordinal", json!(2)),
+        ("/coverage/staging_cpu_us", json!(u64::MAX)),
+        ("/scope", json!("separate_account")),
+    ] {
+        let mut wrong = report.clone();
+        *wrong.pointer_mut(pointer).unwrap() = value;
+        assert_eq!(reopened.dispatch(&import(&wrong))["code"], "invalid_study");
+    }
+    let mut leaked = report.clone();
+    leaked["coverage"]["rows"][0]["output"] = json!("private");
+    assert_eq!(reopened.dispatch(&import(&leaked))["code"], "invalid_study");
+    let receipt = reopened.dispatch(&import(&report));
+    assert_eq!(receipt["verified_sender"], false, "{receipt}");
+    assert_eq!(
+        reopened.dispatch(&source)["frozen"]["holdout_result"]["report"],
+        report
+    );
     // Expiry after selection must not change its evidence or renew the clock.
     rusqlite::Connection::open(&db)
         .unwrap()
@@ -335,8 +361,14 @@ fn exercise(interrupt: bool, ipc: bool) {
     assert_eq!(expired["frozen"]["holdout_budget"]["exhausted"], "wall");
     assert_eq!(expired["frozen"]["selection"], selection);
     assert_eq!(reopened.dispatch(&handoff)["code"], "invalid_study");
+    // Rewriting the absolute deadline also changes the request digest.
+    assert_eq!(reopened.dispatch(&import(&report))["code"], "invalid_study");
     let exposed = reopened.dispatch(&request("artifact.put", json!({"bytes":public_case})));
     assert_eq!(exposed["sha256"], draft["holdout"][0]);
+    assert_eq!(
+        reopened.dispatch(&import(&report))["error"],
+        "A holdout was imported into Studio"
+    );
     assert_eq!(reopened.dispatch(&compare)["holdout_exposed"], true);
     assert_eq!(reopened.dispatch(&select("lean"))["code"], "invalid_study");
     drop(reopened);
@@ -358,7 +390,7 @@ fn rehearse(
     judge: &std::path::Path,
     hgs: &std::path::Path,
     case: &str,
-) {
+) -> Value {
     use std::{
         os::unix::fs::{PermissionsExt, symlink},
         process::Command as Process,
@@ -419,6 +451,7 @@ fn rehearse(
     let replay = run("rehearse-holdout");
     assert!(replay.status.success());
     assert_eq!(replay.stdout, result.stdout);
+    report
 }
 
 fn recover(root: &std::path::Path, trial: &Command, source: &Command) {

@@ -58,21 +58,30 @@ fn main() {
                 return;
             }
             #[cfg(target_os = "linux")]
-            "export-holdout" => {
+            mode @ ("export-holdout" | "import-holdout") => {
                 use sha2::{Digest, Sha256};
                 let (Some(selection), None) = (args.next(), args.next()) else {
-                    eprintln!(
-                        "Usage: studio-service [--data-dir DIR] export-holdout SELECTION_SHA256"
-                    );
+                    eprintln!("Usage: studio-service [--data-dir DIR] {mode} SELECTION_SHA256");
                     std::process::exit(2);
                 };
                 let export = || -> std::io::Result<()> {
                     let worker = std::env::current_exe()?.with_file_name("route-trial");
                     let mut digest = Sha256::new();
                     std::io::copy(&mut std::fs::File::open(worker)?, &mut digest)?;
-                    let args = serde_json::json!({"selection":selection,"worker":format!("{:x}",digest.finalize())});
-                    let reply =
-                        studio_service::client::request(&data_dir, "study.handoff", None, args)?;
+                    let mut args = serde_json::json!({"selection":selection,"worker":format!("{:x}",digest.finalize())});
+                    let op = if mode == "import-holdout" {
+                        use std::io::Read;
+                        let mut bytes = Vec::new();
+                        std::io::stdin().take(2_097_153).read_to_end(&mut bytes)?;
+                        if bytes.len() > 2_097_152 {
+                            return Err(std::io::Error::other("Holdout report exceeds 2 MiB"));
+                        }
+                        args["report"] = serde_json::from_slice(&bytes)?;
+                        "study.import_holdout"
+                    } else {
+                        "study.handoff"
+                    };
+                    let reply = studio_service::client::request(&data_dir, op, None, args)?;
                     if reply["ok"] != true {
                         return Err(std::io::Error::other(
                             reply["error"]
@@ -81,11 +90,18 @@ fn main() {
                                 .to_owned(),
                         ));
                     }
-                    serde_json::to_writer(std::io::stdout().lock(), &reply["packet"])?;
+                    serde_json::to_writer(
+                        std::io::stdout().lock(),
+                        if mode == "import-holdout" {
+                            &reply
+                        } else {
+                            &reply["packet"]
+                        },
+                    )?;
                     Ok(())
                 };
                 if let Err(error) = export() {
-                    eprintln!("Cannot export holdout request: {error}");
+                    eprintln!("{mode}: {error}");
                     std::process::exit(1);
                 }
                 return;

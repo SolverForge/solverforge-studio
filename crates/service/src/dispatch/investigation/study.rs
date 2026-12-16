@@ -9,6 +9,8 @@ mod execution;
 #[cfg(target_os = "linux")]
 mod handoff;
 #[cfg(target_os = "linux")]
+mod returned;
+#[cfg(target_os = "linux")]
 mod selection;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -177,6 +179,11 @@ impl Service {
                     frozen["coverage"] = coverage;
                     frozen["holdout_budget"] = remaining;
                     frozen["selection"] = self.selection(&key)?;
+                    if let Some(id) = frozen["selection"]["artifact"].as_str()
+                        && let Some(report) = self.returned(id)?
+                    {
+                        frozen["holdout_result"] = json!({"verified_sender":false,"report":report});
+                    }
                 }
             }
             #[cfg(target_os = "linux")]

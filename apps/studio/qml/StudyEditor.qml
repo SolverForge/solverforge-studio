@@ -14,9 +14,10 @@ Popup {
     property var coverage: null
     property var holdoutBudget: null
     property var selection: null
+    property var returnedCoverage: null
     property var report: null
     property bool exposed: false
-    onArtifactChanged: { selection = null; report = null; exposed = false; holdoutBudget = null }
+    onArtifactChanged: { returnedCoverage = null; selection = null; report = null; exposed = false; holdoutBudget = null }
     onRunningTrialChanged: if (runningTrial) report = null
     property var execution: null
     property string refreshTag
@@ -117,6 +118,7 @@ Popup {
                 if (editor.report && (editor.report.attempted !== update.frozen.coverage?.attempted || editor.coverage?.valid !== update.frozen.coverage?.valid)) editor.report = null
                 editor.exposed = update.frozen.holdout_exposed === true
                 editor.selection = update.frozen.selection ?? null
+                editor.returnedCoverage = update.frozen.holdout_result?.report?.coverage ?? null
                 editor.holdoutBudget = update.frozen.holdout_budget ?? null
                 editor.coverage = update.frozen.coverage ?? null
                 editor.execution = update.frozen.execution ?? null
@@ -139,6 +141,7 @@ Popup {
                 editor.artifact = reply.frozen?.review ?? ""
                 editor.exposed = reply.frozen?.holdout_exposed === true
                 editor.selection = reply.frozen?.selection ?? null
+                editor.returnedCoverage = reply.frozen?.holdout_result?.report?.coverage ?? null
                 editor.holdoutBudget = reply.frozen?.holdout_budget ?? null
                 editor.coverage = reply.frozen?.coverage ?? null
                 editor.execution = reply.frozen?.execution ?? null
@@ -339,6 +342,8 @@ Popup {
                     Accessible.role: Accessible.StaticText
                     Accessible.name: text
                     text: {
+                        const result = editor.returnedCoverage
+                        if (result) return qsTr("Exploratory result · %1 valid · %2 of %3 attempted. Sender unverified. No promotion.").arg(result.valid).arg(result.attempted).arg(result.planned)
                         const b = editor.holdoutBudget
                         if (!b) return qsTr("Holdout evaluation unavailable: no confirmed budget remaining.")
                         if (b.exhausted === "wall") return qsTr("Study deadline reached. Holdout trials cannot start.")
