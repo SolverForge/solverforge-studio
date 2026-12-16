@@ -245,6 +245,62 @@ fn artifacts_are_content_addressed_and_refuse_unknown_digests() {
     std::fs::remove_dir_all(&dir).ok();
 }
 #[test]
+fn switching_profiles_keeps_identical_gateway_session_ids_separate() {
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!("studio-profile-switch-{}", std::process::id()));
+    let mut service = Service::open(&dir).unwrap();
+    let mut requests = Vec::new();
+    let profiles = ["/profiles/one", "/profiles/two"];
+    for profile in profiles {
+        let reservation = service.dispatch(&cmd(
+            &format!("reserve-{profile}"),
+            "conversation.reserve",
+            None,
+            json!({"gateway_profile":profile}),
+        ));
+        let request = reservation["conversation"]["request_id"].clone();
+        assert!(request.is_string());
+        for action in ["conversation.bind", "conversation.title"] {
+            let result = service.dispatch(&cmd(
+                &format!("{action}-{profile}"), action, None,
+                json!({"gateway_profile":profile,"request_id":request,"session_id":"local-1","title":profile}),
+            ));
+            assert_eq!(result["ok"], true, "{result}");
+        }
+        requests.push(request);
+    }
+    assert_ne!(requests[0], requests[1]);
+    drop(service);
+    let mut service = Service::open(&dir).unwrap();
+    for i in [0, 1, 0] {
+        let current = service.dispatch(&cmd(
+            "latest",
+            "conversation.current",
+            None,
+            json!({"gateway_profile":profiles[i]}),
+        ));
+        assert_eq!(current["conversation"]["request_id"], requests[i]);
+        for action in [
+            "conversation.current",
+            "conversation.title",
+            "conversation.bind",
+        ] {
+            let wrong = service.dispatch(&cmd(&format!("wrong-{action}-{i}"), action, None,
+                json!({"gateway_profile":profiles[i],"request_id":requests[1-i],"session_id":"local-1","title":"wrong"})));
+            assert_eq!(wrong["code"], "not_found", "{wrong}");
+        }
+    }
+    let history = service.dispatch(&cmd("list", "conversation.list", None, json!({})));
+    let rows = history["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(row["title"], row["profile"]);
+    }
+    drop(service);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn conversations_reserve_bind_and_resume() {
     let dir = std::env::temp_dir().join(format!("studio-dispatch-conv-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
@@ -387,11 +443,32 @@ fn conversations_reserve_bind_and_resume() {
         "not_found"
     );
     assert_eq!(service.dispatch(&list)["sessions"][0]["title"], "Van check");
-    let remote = serde_json::json!({"gateway_profile":"ssh://studio-approved//home/u/.hermes"});
+    let remote = serde_json::json!({"gateway_profile":"ssh://studio-approved//home/u/.hermes", "remote_cwd":"/srv/load check"});
+    for (key, profile, path) in [
+        ("local-path", &gw, "/srv/load"),
+        ("relative", &remote, "../load"),
+    ] {
+        let mut args = profile.clone();
+        args["remote_cwd"] = path.into();
+        assert_eq!(
+            service.dispatch(&cmd(key, "conversation.reserve", None, args))["code"],
+            "invalid_argument"
+        );
+    }
     let mut reservation =
         service.dispatch(&cmd("remote", "conversation.reserve", None, remote.clone()));
     let mut selected = remote;
     selected["request_id"] = reservation["conversation"]["request_id"].take();
+    selected.as_object_mut().unwrap().remove("remote_cwd");
+    drop(service);
+    let mut service = Service::open(&dir).unwrap();
+    let resumed = service.dispatch(&cmd(
+        "pending",
+        "conversation.current",
+        None,
+        selected.clone(),
+    ));
+    assert_eq!(resumed["conversation"]["remote_cwd"], "/srv/load check");
     selected["session_id"] = serde_json::json!("remote-1");
     assert_eq!(
         service.dispatch(&cmd(

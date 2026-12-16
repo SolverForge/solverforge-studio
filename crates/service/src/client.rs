@@ -126,6 +126,8 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
 /// The socket of a service of this exact build, started if needed; a
 /// service from another build is asked to stop first.
 pub fn ensure_service(data: &Path) -> io::Result<PathBuf> {
+    let absolute = std::path::absolute(data)?;
+    let data = absolute.as_path();
     // Folder load, catalog discovery and MCP can all arrive at startup.
     // Only one caller may retire a stale service and claim its replacement.
     std::fs::create_dir_all(data)?;
@@ -139,6 +141,9 @@ pub fn ensure_service(data: &Path) -> io::Result<PathBuf> {
     let socket = crate::ipc::endpoint(data);
     let build = server::BUILD;
     let running = server::probe(&socket);
+    if running.as_deref() != Some(build) {
+        crate::store::check_compatible(&data.join("service.db")).map_err(io::Error::other)?;
+    }
     if running.as_deref().is_some_and(|b| b != build) {
         // A service from another build owns the socket: replace it.
         call(
@@ -161,6 +166,8 @@ pub fn ensure_service(data: &Path) -> io::Result<PathBuf> {
             exe.set_extension("exe");
         }
         let mut command = std::process::Command::new(&exe);
+        // A service outlives the launching window and its working directory.
+        command.current_dir(data);
         command.env_clear();
         command.envs(service_env(std::env::vars_os()));
         let mut child = command

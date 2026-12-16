@@ -83,8 +83,7 @@ pub struct Service {
 impl Service {
     /// Open a service rooted at `data_dir` (service.db + artifacts/ inside).
     pub fn open(data_dir: &std::path::Path) -> Result<Self> {
-        let conn = store::open(&data_dir.join("service.db"))
-            .map_err(|e| ServiceError::new("storage", e.to_string()))?;
+        let conn = store::open(&data_dir.join("service.db"))?;
         let artifacts = ArtifactStore::open(data_dir.join("artifacts"))
             .map_err(|e| ServiceError::new("storage", e.to_string()))?;
         crate::workbench::interrupt_orphans(&conn)?;
@@ -408,11 +407,11 @@ impl Service {
         let (project, gateway) = self.project_and_gateway(cmd)?;
         let request = cmd.args["request_id"].as_str();
         let row=self.conn.query_row(
-            "SELECT request_id, session_id FROM conversations
+            "SELECT request_id, session_id, remote_cwd FROM conversations
              WHERE project_id IS ?1 AND gateway_profile=?2 AND (?3 IS NULL OR request_id=?3)
              ORDER BY CAST(created_at AS INTEGER) DESC,rowid DESC LIMIT 1",
             rusqlite::params![project,gateway,request],
-            |r|Ok(serde_json::json!({"request_id":r.get::<_,String>(0)?,"session_id":r.get::<_,Option<String>>(1)?})),
+            |r|Ok(serde_json::json!({"request_id":r.get::<_,String>(0)?,"session_id":r.get::<_,Option<String>>(1)?,"remote_cwd":r.get::<_,Option<String>>(2)?})),
         ).optional()?;
         if request.is_some() && row.is_none() {
             return Err(ServiceError::new(
@@ -427,14 +426,30 @@ impl Service {
     /// the command key: a retried reserve returns the same id.
     fn conversation_reserve(&mut self, cmd: &Command) -> Result<Value> {
         let (project, gateway) = self.project_and_gateway(cmd)?;
+        let remote_cwd = match &cmd.args["remote_cwd"] {
+            Value::Null => None,
+            Value::String(path)
+                if gateway.starts_with("ssh://")
+                    && path.starts_with('/')
+                    && !path.contains(char::is_control) =>
+            {
+                Some(path)
+            }
+            _ => {
+                return Err(ServiceError::new(
+                    "invalid_argument",
+                    "Use an absolute folder on the SSH host, starting with /",
+                ));
+            }
+        };
         let request_id = format!("studio-{}", studio_project::RequestId::generate());
         self.conn.execute(
-            "INSERT INTO conversations (request_id, project_id, gateway_profile, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?4)",
-            rusqlite::params![request_id, project, gateway, now()],
+            "INSERT INTO conversations (request_id, project_id, gateway_profile, created_at, updated_at, remote_cwd)
+             VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
+            rusqlite::params![request_id, project, gateway, now(), remote_cwd],
         )?;
         Ok(
-            serde_json::json!({"ok": true, "conversation": {"request_id": request_id, "session_id": null}}),
+            serde_json::json!({"ok": true, "conversation": {"request_id": request_id, "session_id": null, "remote_cwd": remote_cwd}}),
         )
     }
 

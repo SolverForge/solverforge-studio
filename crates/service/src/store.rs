@@ -1,10 +1,11 @@
 //! SQLite store with schema versions, foreign keys and WAL.
 
-use rusqlite::Connection;
+use crate::dispatch::ServiceError;
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 18;
+pub const SCHEMA_VERSION: u32 = 22;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -299,56 +300,144 @@ pub fn migrations() -> &'static [&'static str] {
          ALTER TABLE agent_grants RENAME TO legacy_agent_grants;",
         // Historical scores are not evidence that a plan was saved at that time.
         "ALTER TABLE wb_run_points ADD COLUMN plan_digest TEXT REFERENCES artifacts(sha256);",
+        // A retry after a lost session.create reply must use the same remote folder.
+        "ALTER TABLE conversations ADD COLUMN remote_cwd TEXT;",
+        // Runs are shared. Record where they started, never infer it from the viewer.
+        "ALTER TABLE wb_runs ADD COLUMN submitted_project TEXT;
+         ALTER TABLE wb_runs ADD COLUMN submitted_by TEXT;",
+        // A later inspection (including automatic startup) is not a new result.
+        "CREATE TABLE formulation_results (
+             revision TEXT NOT NULL REFERENCES revisions(id),
+             file TEXT NOT NULL,
+             artifact TEXT NOT NULL REFERENCES artifacts(sha256),
+             PRIMARY KEY (revision, file)
+         );
+         INSERT OR REPLACE INTO formulation_results(revision,file,artifact)
+         SELECT r.id, json_extract(c.response,'$.file'), a.sha256
+         FROM receipts c JOIN revisions r ON r.id=json_extract(c.response,'$.revision')
+             AND r.project_id=c.project_id
+         JOIN artifacts a ON a.sha256=json_extract(c.response,'$.artifact')
+         WHERE json_extract(c.response,'$.report.mode') <> 'inspect'
+             AND json_type(c.response,'$.file')='text'
+         ORDER BY c.rowid;",
+        "ALTER TABLE investigations ADD COLUMN imported TEXT REFERENCES artifacts(sha256);",
     ]
 }
 
 /// Open (creating if needed) the service database and apply pending
 /// migrations. Re-opening an up-to-date database is a no-op.
-pub fn open(path: &Path) -> Result<Connection, rusqlite::Error> {
+pub fn open(path: &Path) -> Result<Connection, ServiceError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     }
     let conn = Connection::open(path)?;
-    conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "synchronous", "FULL")?;
     migrate(&conn)?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
     Ok(conn)
 }
 
-fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
-    conn.execute_batch("BEGIN")?;
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
-    )?;
-    let current: u32 = conn
+/// Do not retire a compatible running service on behalf of an older desktop.
+pub(crate) fn check_compatible(path: &Path) -> Result<(), ServiceError> {
+    if path
+        .try_exists()
+        .map_err(|e| ServiceError::new("storage", e.to_string()))?
+    {
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        schema_version(&conn)?;
+    }
+    Ok(())
+}
+
+fn schema_version(conn: &Connection) -> Result<u32, ServiceError> {
+    if !conn.table_exists(None, "meta")? {
+        let occupied: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%')", [], |row| row.get(0))?;
+        if !occupied {
+            return Ok(0);
+        }
+        return Err(ServiceError::new(
+            "invalid_schema",
+            "This database has no Studio version information. Open a verified backup.",
+        ));
+    }
+    let version = conn
         .query_row(
             "SELECT value FROM meta WHERE key = 'schema_version'",
             [],
             |row| row.get::<_, String>(0),
         )
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
+        .optional()?
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|v| *v > 0)
+        .ok_or_else(|| {
+            ServiceError::new(
+                "invalid_schema",
+                "Studio cannot read the database version. Open a verified backup.",
+            )
+        })?;
+    if version > SCHEMA_VERSION {
+        return Err(ServiceError::new(
+            "newer_schema",
+            format!(
+                "This database uses schema {version}. This Studio build supports up to {SCHEMA_VERSION}. Use a newer Studio build or a separate pre-upgrade backup."
+            ),
+        ));
+    }
+    Ok(version)
+}
+
+fn migrate(conn: &Connection) -> Result<(), ServiceError> {
+    let tx = conn.unchecked_transaction()?;
+    let current = schema_version(&tx)?;
+    if current == 0 {
+        tx.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")?;
+    }
     for (i, script) in migrations().iter().enumerate() {
         let version = (i + 1) as u32;
         if version > current {
-            conn.execute_batch(script)?;
-            conn.execute(
+            tx.execute_batch(script)?;
+            tx.execute(
                 "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 [version.to_string()],
             )?;
         }
     }
-    conn.execute_batch("COMMIT")?;
+    tx.commit()?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refused_versions_and_failed_upgrade_leave_the_original_untouched() {
+        let dir = std::env::temp_dir().join(format!("studio-refuse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("service.db");
+        for (version, code) in [
+            ("invalid".to_owned(), "invalid_schema"),
+            ((SCHEMA_VERSION + 1).to_string(), "newer_schema"),
+            ("1".to_owned(), "storage"),
+        ] {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); CREATE TABLE original(name TEXT); INSERT INTO original VALUES ('retained');").unwrap();
+            conn.execute("INSERT INTO meta VALUES('schema_version', ?1)", [version])
+                .unwrap();
+            drop(conn);
+            let before = std::fs::read(&db).unwrap();
+            if code != "storage" {
+                assert_eq!(check_compatible(&db).unwrap_err().code, code);
+            }
+            assert_eq!(open(&db).unwrap_err().code, code);
+            assert_eq!(std::fs::read(&db).unwrap(), before);
+            std::fs::remove_file(&db).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn migrations_apply_once_and_survive_reopen() {
