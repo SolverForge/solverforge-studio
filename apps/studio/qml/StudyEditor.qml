@@ -12,10 +12,11 @@ Popup {
     property string notice
     property string artifact
     property var coverage: null
+    property var holdoutBudget: null
     property var selection: null
     property var report: null
     property bool exposed: false
-    onArtifactChanged: { selection = null; report = null; exposed = false }
+    onArtifactChanged: { selection = null; report = null; exposed = false; holdoutBudget = null }
     onRunningTrialChanged: if (runningTrial) report = null
     property var execution: null
     property string refreshTag
@@ -116,6 +117,7 @@ Popup {
                 if (editor.report && (editor.report.attempted !== update.frozen.coverage?.attempted || editor.coverage?.valid !== update.frozen.coverage?.valid)) editor.report = null
                 editor.exposed = update.frozen.holdout_exposed === true
                 editor.selection = update.frozen.selection ?? null
+                editor.holdoutBudget = update.frozen.holdout_budget ?? null
                 editor.coverage = update.frozen.coverage ?? null
                 editor.execution = update.frozen.execution ?? null
                 return
@@ -137,6 +139,7 @@ Popup {
                 editor.artifact = reply.frozen?.review ?? ""
                 editor.exposed = reply.frozen?.holdout_exposed === true
                 editor.selection = reply.frozen?.selection ?? null
+                editor.holdoutBudget = reply.frozen?.holdout_budget ?? null
                 editor.coverage = reply.frozen?.coverage ?? null
                 editor.execution = reply.frozen?.execution ?? null
                 hypothesis.forceActiveFocus()
@@ -284,7 +287,7 @@ Popup {
                         const capacity = editor.preview.capacity
                         const limit = capacity.limiting_resource
                         const reason = !limit ? "" : limit === "cpu_ms" ? qsTr(" CPU limited.") : limit === "wall_ms" ? qsTr(" Wall time limited.") : qsTr(" CPU and wall time limited.")
-                        return qsTr("Budget covers %1 of %2 full trial reservations before overhead.%3\nSelected inputs: %4 bytes. Disk remaining: %5 bytes.")
+                        return qsTr("Initial budget: %1 of %2 trial reservations before overhead.%3\nSelected inputs: %4 bytes. Initial file allowance: %5 bytes.")
                             .arg(capacity.full_trials).arg(editor.preview.study.trials).arg(reason)
                             .arg(capacity.input_bytes.toLocaleString(Qt.locale(), 'f', 0))
                             .arg(capacity.remaining_disk_bytes.toLocaleString(Qt.locale(), 'f', 0))
@@ -325,8 +328,24 @@ Popup {
                     Accessible.name: text
                     color: editor.exposed ? Theme.coral : Theme.muted
                     text: editor.exposed ? qsTr("A holdout was imported into Studio. Open results are preserved. Use new sealed cases for independent evaluation.")
-                        : editor.selection ? qsTr("Frozen candidate: %1 · %2 sealed trials pending · No promotion\nSelection: %3").arg(editor.selection.candidate).arg(editor.selection.trials).arg(editor.selection.artifact)
+                        : editor.selection ? qsTr("Frozen candidate: %1 · %2 sealed trials planned · No promotion\nSelection: %3").arg(editor.selection.candidate).arg(editor.selection.trials).arg(editor.selection.artifact)
                         : qsTr("Freezing permanently assigns the sealed cases to this candidate. It does not open them.")
+                }
+                Caption {
+                    visible: !editor.exposed && editor.coverage?.remaining_open === 0
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: !editor.holdoutBudget || editor.holdoutBudget.exhausted ? Theme.amber : Theme.muted
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                    text: {
+                        const b = editor.holdoutBudget
+                        if (!b) return qsTr("Holdout evaluation unavailable: no confirmed budget remaining.")
+                        if (b.exhausted === "wall") return qsTr("Study deadline reached. Holdout trials cannot start.")
+                        if (b.exhausted === "cpu") return qsTr("Not enough CPU time for another holdout trial.")
+                        if (b.exhausted) return qsTr("No disk space left in the study budget.")
+                        return qsTr("Holdout budget remaining: %1 s wall · %2 s CPU · %3 MiB for files").arg(Math.floor(b.wall_us / 1000000)).arg(Math.floor(b.cpu_us / 1000000)).arg(Math.floor(b.payload_bytes / 1048576))
+                    }
                 }
                 Caption {
                     visible: !!editor.report

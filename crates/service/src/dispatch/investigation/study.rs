@@ -169,7 +169,9 @@ impl Service {
                 #[cfg(target_os = "linux")]
                 {
                     frozen["execution"] = self.studies.status(&key);
-                    frozen["coverage"] = self.study_coverage(&key, &record)?;
+                    let (coverage, remaining) = self.study_coverage(&key, &record)?;
+                    frozen["coverage"] = coverage;
+                    frozen["holdout_budget"] = remaining;
                     frozen["selection"] = self.selection(&key)?;
                 }
             }

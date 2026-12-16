@@ -238,6 +238,19 @@ fn exercise(interrupt: bool, ipc: bool) {
     assert_eq!(last["valid"], 30);
     assert_eq!(last["remaining_open"], 0);
     assert_eq!(last["sealed"], 15);
+    let remaining = &reopened.dispatch(&source)["frozen"]["holdout_budget"];
+    let spent: u64 = ["measured_cpu_us", "judge_cpu_us", "staging_cpu_us"]
+        .iter()
+        .map(|field| last[*field].as_u64().unwrap())
+        .sum();
+    assert_eq!(remaining["cpu_us"], 45_000_000u64.saturating_sub(spent));
+    assert!(remaining["wall_us"].as_u64().unwrap() < 90_000_000);
+    assert!(
+        remaining["payload_bytes"].as_u64().unwrap()
+            < preview["capacity"]["remaining_disk_bytes"]
+                .as_u64()
+                .unwrap()
+    );
     let report = reopened.dispatch(&compare);
     assert_eq!(report["attempted"], 30);
     let protected = &report["comparisons"][2]["instances"][0];
@@ -297,6 +310,15 @@ fn exercise(interrupt: bool, ipc: bool) {
             .run_route_trial(&trial(31), &worker, &judge, core, &cancel)
             .is_err()
     );
+    // Expiry after selection must not change its evidence or renew the clock.
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute("UPDATE budget SET deadline=0", [])
+        .unwrap();
+    let expired = reopened.dispatch(&source);
+    assert_eq!(expired["frozen"]["holdout_budget"]["wall_us"], 0);
+    assert_eq!(expired["frozen"]["holdout_budget"]["exhausted"], "wall");
+    assert_eq!(expired["frozen"]["selection"], selection);
     let exposed = reopened.dispatch(&request(
         "artifact.put",
         json!({"bytes":"sealed fixture identity"}),

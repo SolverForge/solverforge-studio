@@ -40,7 +40,7 @@ impl TrialBudget {
         Ok(())
     }
 
-    pub(crate) fn coverage(path: &Path, review: &str, study: &Value) -> io::Result<Value> {
+    pub(crate) fn coverage(path: &Path, review: &str, study: &Value) -> io::Result<(Value, Value)> {
         let matrix = study["matrix"].as_array().ok_or_else(mismatch)?;
         let mut rows = Vec::new();
         let mut checked = 0;
@@ -53,6 +53,7 @@ impl TrialBudget {
         let mut missing = 0;
         let mut closed = false;
         let mut exhausted = None;
+        let mut remaining = Value::Null;
         if path.try_exists()? {
             let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .map_err(io::Error::other)?;
@@ -102,7 +103,7 @@ impl TrialBudget {
             closed |= pending_stage || pending_check || failed_check;
             // A successful last receipt can still leave too little for the next
             // watchdog. Reconstruct the same admission decision after restart.
-            if !closed && missing == 0 && rows.len() < matrix.len() {
+            if !closed && missing == 0 {
                 let (limits, used): (String, u64) = db.query_row(
                     "SELECT limits, (SELECT coalesce(sum(json_extract(receipt,'$.output_bytes')),0) FROM attempts) FROM budget WHERE id=1",
                     [], |r| Ok((r.get(0)?, r.get(1)?)),
@@ -111,23 +112,27 @@ impl TrialBudget {
                 let cpu: Duration = serde_json::from_value(limits["cpu"].clone())?;
                 let available = limits["output"].as_u64().ok_or_else(mismatch)?;
                 let disk = super::disk::Disk::for_path(path, available)?;
-                exhausted = Self::exhausted(
-                    super::journal::Journal::remaining_wall(&db)?,
-                    cpu.saturating_sub(Duration::from_micros(
-                        measured
-                            .saturating_add(judge_cpu)
-                            .saturating_add(staging_cpu),
-                    )),
-                    (available - disk.reserve)
-                        .saturating_sub(used)
-                        .min(disk.room(&db)?),
-                    serde_json::from_value(limits["trial"].clone())?,
-                );
-                closed = exhausted.is_some();
+                let wall = super::journal::Journal::remaining_wall(&db)?;
+                let cpu = cpu.saturating_sub(Duration::from_micros(
+                    measured
+                        .saturating_add(judge_cpu)
+                        .saturating_add(staging_cpu),
+                ));
+                let payload = (available - disk.reserve).saturating_sub(used);
+                let trial = serde_json::from_value(limits["trial"].clone())?;
+                if rows.len() == matrix.len() {
+                    // Wall time keeps ticking after selection. Never hash it into evidence.
+                    remaining = json!({"wall_us":wall.as_micros(),"cpu_us":cpu.as_micros(),
+                        "payload_bytes":payload,"exhausted":Self::exhausted(wall,cpu,payload,trial)});
+                } else {
+                    exhausted = Self::exhausted(wall, cpu, payload.min(disk.room(&db)?), trial);
+                    closed = exhausted.is_some();
+                }
             }
         }
-        Ok(
+        Ok((
             json!({"planned":study["trials"],"sealed":study["sealed_trials"],"remaining_open":matrix.len()-rows.len(),"attempted":rows.len(),"valid":checked,"measured_cpu_us":measured,"judge_cpu_us":judge_cpu,"staging_cpu_us":staging_cpu,"pending_stage":pending_stage,"pending_check":pending_check,"failed_check":failed_check,"missing_cpu":missing,"rows":rows,"closed":closed,"exhausted":exhausted}),
-        )
+            remaining,
+        ))
     }
 }

@@ -146,7 +146,7 @@ impl Service {
         Ok(parent.join("investigations").join(format!("{key}.db")))
     }
 
-    pub(super) fn study_coverage(&self, key: &str, record: &Value) -> Result<Value> {
+    pub(super) fn study_coverage(&self, key: &str, record: &Value) -> Result<(Value, Value)> {
         TrialBudget::coverage(&self.trial_path(key)?, key, record).map_err(storage)
     }
 
@@ -463,7 +463,9 @@ impl Service {
                     break;
                 }
             }
-            TrialBudget::coverage(&path, &key, study).map_err(storage)
+            TrialBudget::coverage(&path, &key, study)
+                .map(|(coverage, _)| coverage)
+                .map_err(storage)
         }))
     }
 }
