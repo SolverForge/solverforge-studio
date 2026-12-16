@@ -8,16 +8,20 @@ fn main() {
         QmlModule::new("ai.solverforge.studio")
             // Conversation derives QAbstractListModel, declared by QtQml.Models.
             .depend("QtQml.Models")
+            .depend("QtQuick")
             .qml_file(QmlFile::from("qml/Theme.qml").singleton(true))
             .qml_files([
                 "qml/Main.qml",
                 "qml/ChatSurface.qml",
+                "qml/TranscriptView.qml",
                 "qml/TurnHistory.qml",
                 "qml/RunningBorder.qml",
                 "qml/RecordHistory.qml",
                 "qml/TrendsPane.qml",
                 "qml/ExperimentPane.qml",
+                "qml/StudyEditor.qml",
                 "qml/DispatchView.qml",
+                "qml/LoadCheck.qml",
                 "qml/FormulationView.qml",
                 "qml/CandidateCheck.qml",
                 "qml/SnapshotSource.qml",
@@ -27,6 +31,7 @@ fn main() {
                 "qml/LoadTable.qml",
                 "qml/WorkbenchView.qml",
                 "qml/PlanInspector.qml",
+                "qml/AssignmentChanges.qml",
                 "qml/SearchTrace.qml",
                 "qml/PlanDrawing.qml",
                 "qml/RouteDrawing.qml",
@@ -49,11 +54,15 @@ fn main() {
                 "qml/DatasetPane.qml",
                 "qml/ProfilesPane.qml",
                 "qml/RegisterPopup.qml",
+                "qml/VariantEditor.qml",
                 "qml/ImportPopup.qml",
             ]),
     )
     .files(["src/bridge.rs", "src/conversation.rs", "src/native.rs"])
     .include_dir("cpp")
+    .qt_module("Quick")
+    .cpp_file("cpp/loadsurface.h")
+    .cpp_file("cpp/loadsurface.cpp")
     .cpp_file("cpp/native.cpp")
     .qrc_resources([
         "fonts/MonaSans.ttf",

@@ -20,6 +20,7 @@ ColumnLayout {
     signal changed
 
     property string selected: card?.default_profile ?? ""
+    property bool confirming: false
     readonly property var profile: (card?.profiles ?? []).find(p => p.id === selected) ?? null
     property var weights: ({})
     property var params: ({})
@@ -63,7 +64,7 @@ ColumnLayout {
     }
 
 
-    onProfileChanged: reset()
+    onProfileChanged: { confirming = false; reset() }
     onDatasetIdChanged: trace()
 
     Connections {
@@ -186,9 +187,16 @@ ColumnLayout {
         StudioButton {
             visible: !pane.profile?.read_only
             kind: "quiet"
-            text: qsTr("Delete")
-            onClicked: pane.call("deleted", "workbench.profile_delete", {model: pane.card.id, profile: pane.selected})
+            text: qsTr("Delete…")
+            onClicked: pane.confirming = true
         }
+    }
+    RowLayout {
+        visible: pane.confirming && !!pane.profile
+        Layout.fillWidth: true
+        Caption { Layout.fillWidth: true; color: Theme.coral; textFormat: Text.PlainText; text: qsTr("Delete the profile “%1”?").arg(pane.profile?.name ?? "") }
+        StudioButton { text: qsTr("Delete profile"); onClicked: pane.call("deleted", "workbench.profile_delete", {model: pane.card.id, profile: pane.selected, confirmed: true}) }
+        StudioButton { kind: "quiet"; text: qsTr("Keep it"); onClicked: pane.confirming = false }
     }
     Caption { id: done; visible: text !== ""; color: Theme.mint }
     Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.coral; visible: pane.notice !== ""; text: pane.notice }

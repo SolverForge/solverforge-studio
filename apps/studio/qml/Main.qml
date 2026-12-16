@@ -12,7 +12,63 @@ import ai.solverforge.studio
 ApplicationWindow {
     id: root
 
+    // Attached tooltips share one label. Treat project and solver text as data.
+    Item {
+        id: tooltipOwner
+        readonly property var shared: ToolTip.toolTip
+        // Measure the unwrapped label independently of the popup's width.
+        TextMetrics {
+            id: tipSize
+            font: tooltipOwner.shared.font
+            text: tooltipOwner.shared.text
+        }
+        Component.onCompleted: {
+            shared.contentWidth = Qt.binding(() => Math.min(Math.ceil(tipSize.advanceWidth) + 2, root.width * 0.6))
+            shared.contentItem.textFormat = Text.PlainText
+        }
+    }
+
     property string section: "home"
+    readonly property var currentSpace: workspaces.find(w => w === focused)
+    readonly property Item currentAnalysis: section === "dispatch" ? currentSpace?.analysis ?? null
+                                            : section === "formulation" ? currentSpace?.mathView ?? null : null
+    property Item detachedAnalysis: null
+    onClosing: detachedAnalysis = null
+    ApplicationWindow {
+        id: analysisWindow
+        transientParent: null
+        visible: root.detachedAnalysis !== null
+        width: 1200
+        height: 800
+        minimumWidth: 720
+        minimumHeight: 480
+        color: Theme.canvas
+        font: root.font
+        onClosing: root.detachedAnalysis = null
+        header: RowLayout {
+            Caption {
+                Layout.leftMargin: Theme.space(4)
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: analysisWindow.title
+            }
+            StudioButton {
+                Layout.margins: Theme.space(2)
+                text: qsTr("Dock analysis")
+                onClicked: {
+                    const item = root.detachedAnalysis
+                    const space = root.workspaces.find(w => w.analysis === item || w.mathView === item)
+                    root.detachedAnalysis = null
+                    if (space) {
+                        root.focused = space
+                        root.navigate(space.analysis === item ? "dispatch" : "formulation")
+                        root.raise()
+                        root.requestActivate()
+                    }
+                }
+            }
+        }
+    }
     property string sessionFilter: ""
     readonly property var waitingChats: chats.filter(c => c.pendingApproval || c.question)
     readonly property var workingChats: chats.filter(c => c.busy)
@@ -29,7 +85,7 @@ ApplicationWindow {
         if (!state.proposal && !state.child) space.investigate("dispatch.current", "{}")
     }
     function navigate(place: string) {
-        if (chatMode === "full") chatMode = "pill"
+        if (chatMode === "full" || chatMode === "beside") chatMode = "pill"
         const current = workbench.item as WorkbenchView
         if (section === place && records.visible) records.arrive()
         section = place
@@ -80,6 +136,8 @@ ApplicationWindow {
         else (workspaceFactory.createObject(root) as AppController).selectFolder(project.data_dir)
     }
     function closeProject(space: var) {
+        if (detachedAnalysis && (detachedAnalysis === space.analysis || detachedAnalysis === space.mathView))
+            detachedAnalysis = null
         if (focused === space) {
             focused = workspaces.find(w => w !== space) ?? controller
             if (hasProject) focusProject(focused)
@@ -89,11 +147,15 @@ ApplicationWindow {
         if (space.analysis) { space.analysis.destroy(); space.analysis = null }
         space.destroy()
     }
-    function resumeChat(projectId: string, path: string, binding: string, fresh: bool, show: bool, originalHost = null) {
+    function resumeChat(projectId: string, path: string, binding: string, fresh: bool, show: bool, originalHost = null, remoteFolder = null) {
         const host = originalHost ?? controller.gatewayHost
+        if (fresh && host && remoteFolder === null) {
+            remoteSession.begin(projectId, path, host)
+            return
+        }
         let chat = fresh ? null : chats.find(c => c.host === host && c.owner === projectId && (!binding || c.bindingId === binding || c.request === binding))
         if (!chat) {
-            chat = chatFactory.createObject(root, {owner: projectId, folderPath: path, request: binding, fresh: fresh, host: host})
+            chat = chatFactory.createObject(root, {owner: projectId, folderPath: path, remoteFolder: remoteFolder ?? "", request: binding, fresh: fresh, host: host})
             chats = [chat].concat(chats)
         }
         chat.start()
@@ -103,10 +165,12 @@ ApplicationWindow {
                 if (chatMode !== "hud") chatMode = "full"
                 return
             }
-            if (activeChat !== idleChat) activeChat.draft = composer.text
+            if (activeChat !== idleChat) {
+                activeChat.draft = composer.text
+                transcript.remember()
+            }
             activeChat = chat
             composer.text = chat.draft
-            transcript.following = true
             renaming.visible = false
             if (chatMode !== "hud") chatMode = "full"
         }
@@ -149,7 +213,13 @@ ApplicationWindow {
     visible: true
     width: 1440
 
+    readonly property bool localCommand: /^\/solverforge-workbench(?:\s|$)/.test(composer.text.trim())
     function sendDraft() {
+        if (localCommand) {
+            const verb = composer.text.trim().slice("/solverforge-workbench".length).trim().toLowerCase()
+            if (engineInfo.run(verb || "status")) composer.clear()
+            return
+        }
         if (root.activeChat.backendState !== "ready")
             return
         // Rust owns the rule (the Hermes desktop composer's): empty input
@@ -176,7 +246,7 @@ ApplicationWindow {
         transcript.following = true
     }
 
-    Conversation { id: idleChat; property string request: ""; property string draft: ""; property string owner: ""; property string folderPath: ""; property var files: []; property var recovery: [] }
+    Conversation { id: idleChat; property string request: ""; property string draft: ""; property string owner: ""; property string folderPath: ""; property var files: []; property var recovery: []; property var readingPosition: null }
     Component {
         id: chatFactory
         Conversation {
@@ -184,9 +254,11 @@ ApplicationWindow {
             property string owner
             property string host
             property string folderPath
+            property string remoteFolder
             property string request
             property bool fresh
             property string draft: ""
+            property var readingPosition: null
             property var files: []
             property bool loaded: false
             property var recovery: []
@@ -223,7 +295,7 @@ ApplicationWindow {
             onFilesChanged: persist()
             onDraftChanged: persist()
             function start() {
-                connectBackend(controller.dataDir, owner, folderPath, bindingId || request, host, fresh)
+                connectBackend(controller.dataDir, owner, host ? remoteFolder : folderPath, bindingId || request, host, fresh)
             }
             onTitleChanged: root.refreshSessions()
             onBranched: binding => {
@@ -270,8 +342,11 @@ ApplicationWindow {
                 if (space.modelBrief) {
                     root.navigate("models")
                     root.resumeChat(space.projectId, space.projectPath, "", true, true)
-                    composer.text = space.modelBrief
-                    composer.cursorPosition = composer.length
+                    if (remoteSession.visible) remoteSession.brief = space.modelBrief
+                    else {
+                        composer.text = space.modelBrief
+                        composer.cursorPosition = composer.length
+                    }
                     space.modelBrief = ""
                     root.chatMode = "hud"
                 }
@@ -279,10 +354,31 @@ ApplicationWindow {
             }
         }
     }
+    Timer {
+        id: jobWatch
+        property var cursor: ({})
+        interval: 2000
+        onTriggered: controller.workbench("jobs:watch", "workbench.watch", JSON.stringify({cursor: cursor}))
+    }
     AppController {
         id: controller
+        workbenchProject: root.hasProject ? root.focused.projectId : ""
         onUserSettingsChanged: root.syncConnections()
         onWorkbenchReply: (tag, text) => {
+            if (tag === "local:engine") {
+                engineInfo.finish(JSON.parse(text))
+                return
+            }
+            if (tag === "jobs:watch") {
+                const update = JSON.parse(text)
+                jobWatch.interval = update.busy ? 500 : 2000
+                jobWatch.restart()
+                if (!update.ok) return
+                jobWatch.cursor = update.cursor
+                const catalog = workbench.item as WorkbenchView
+                if (catalog) catalog.jobsChanged(update.events, update.cursor)
+                return
+            }
             if (tag === "rename") {
                 const renamed = JSON.parse(text)
                 if (!renamed.ok) { root.listError = renamed.error; root.navigate("home"); return }
@@ -305,6 +401,8 @@ ApplicationWindow {
         }
         Component.onCompleted: {
             const launchPath = controller.initialize()
+            jobWatch.interval = 1
+            jobWatch.start()
             if (!launchPath) root.restore = JSON.parse(controller.lastWorkspace() || "null")
             root.refreshProjects()
             root.refreshSessions()
@@ -381,6 +479,65 @@ ApplicationWindow {
             for (const path of chosen)
                 if (path && !root.pendingFiles.includes(path))
                     root.activeChat.files = root.pendingFiles.concat(path)
+        }
+    }
+    Popup {
+        id: remoteSession
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: 540
+        padding: 18
+        modal: true
+        focus: true
+        property string owner
+        property string folder
+        property string host
+        property string brief
+        background: Rectangle { color: Theme.surface; radius: Theme.radius; border.color: Theme.separator }
+        function begin(project: string, path: string, aliasName: string) {
+            owner = project
+            remoteSession.folder = path
+            host = aliasName
+            remoteSession.brief = ""
+            remotePath.clear()
+            open()
+        }
+        onOpened: remotePath.forceActiveFocus()
+        function start() {
+            if (!startRemote.enabled) return
+            close()
+            root.resumeChat(owner, remoteSession.folder, "", true, true, host, remotePath.text)
+            if (remoteSession.brief) {
+                composer.text = remoteSession.brief
+                composer.cursorPosition = composer.length
+            }
+        }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Heading { text: qsTr("New session on %1").arg(remoteSession.host); Layout.fillWidth: true; elide: Text.ElideRight }
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: Theme.text
+                text: qsTr("Choose an existing folder on the SSH host. Leave blank for the gateway default. Studio won’t copy local project files.")
+            }
+            TextField {
+                id: remotePath
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Remote working folder")
+                placeholderText: qsTr("/srv/projects/dispatch")
+                onAccepted: remoteSession.start()
+            }
+            RowLayout {
+                Text { Layout.fillWidth: true; color: Theme.coral; text: startRemote.enabled ? "" : qsTr("Start the path with /") }
+                StudioButton { text: qsTr("Cancel"); kind: "secondary"; onClicked: remoteSession.close() }
+                StudioButton {
+                    id: startRemote
+                    text: qsTr("Start session")
+                    enabled: !remotePath.text || remotePath.text.startsWith("/")
+                    onClicked: remoteSession.start()
+                }
+            }
         }
     }
     Popup {
@@ -482,8 +639,76 @@ ApplicationWindow {
         view.openModel(model)
         if (run !== "") view.openRun(run)
     }
+    Popup {
+        id: engineInfo
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(620, root.width - 48)
+        padding: 20
+        modal: true
+        focus: true
+        background: Rectangle { color: Theme.surface; radius: Theme.radius; border.color: Theme.separator }
+        property string pending: ""
+        property string message: ""
+        property bool failed: false
+        function run(verb: string): bool {
+            if (verb === "models" || verb === "runs") {
+                root.navigate(verb)
+                return true
+            }
+            open()
+            if (pending) return false
+            failed = verb !== "status" && verb !== "install"
+            if (failed) {
+                message = qsTr("Use /solverforge-workbench followed by status, install, models or runs.")
+                return false
+            }
+            pending = verb
+            message = verb === "install" ? qsTr("Downloading and verifying the stock engine…") : qsTr("Checking the engine…")
+            controller.workbench("local:engine", "workbench." + verb, "{}")
+            return true
+        }
+        function finish(reply: var) {
+            const installing = pending === "install"
+            pending = ""
+            failed = !reply.ok
+            if (failed) {
+                message = reply.code + ": " + reply.error
+            } else if (installing) {
+                message = (reply.reused ? qsTr("Verified existing engine %1") : qsTr("Installed and verified engine %1")).arg(reply.version)
+                    + "\n" + reply.path + "\n\nSHA-256\n" + reply.sha256
+                const catalog = workbench.item as WorkbenchView
+                if (catalog) {
+                    catalog.call("status", "workbench.status", {})
+                    catalog.refreshCatalog()
+                }
+            } else {
+                const s = reply.status
+                message = qsTr("Engine %1 · %2 solving · %3 queued · %4 slots").arg(s.engine.version).arg(s.solving).arg(s.queued).arg(s.parallel_solves)
+                    + "\n" + s.engine.path + "\n\n" + s.engine.models.join("\n")
+            }
+        }
+        contentItem: ColumnLayout {
+            spacing: 14
+            Heading { text: qsTr("SolverForge Workbench") }
+            TextEdit {
+                Layout.fillWidth: true
+                readOnly: true
+                selectByMouse: true
+                wrapMode: TextEdit.Wrap
+                textFormat: TextEdit.PlainText
+                font.pixelSize: Theme.sizeBody
+                color: engineInfo.failed ? Theme.coral : Theme.text
+                text: engineInfo.message
+            }
+            StudioButton { Layout.alignment: Qt.AlignRight; text: qsTr("Close"); onClicked: engineInfo.close() }
+        }
+    }
+
     function go(action: var) {
         switch (action.kind) {
+        case "engineStatus": engineInfo.run("status"); break
+        case "engineInstall": engineInfo.run("install"); break
         case "beside": root.openBeside("", ""); break
         case "section": if (action.section === "sessions") root.showSessions(); else if (action.section === "projects") root.findProjects(); else root.navigate(action.section); break
         case "new": naming.begin(null); break
@@ -753,6 +978,8 @@ ApplicationWindow {
                 command("open", qsTr("Open folder…"), "folder", root.keyLabel("project.open")),
                 command("new", qsTr("New project"), "folder"),
                 command("newModel", qsTr("New model with Hermes"), "shapes"),
+                command("engineStatus", qsTr("Workbench engine status"), "activity"),
+                command("engineInstall", qsTr("Install Workbench engine"), "hard-drive", qsTr("Download from GitHub and verify SHA-256")),
                 command("newChat", qsTr("Start chat"), "messages-square"),
                 command("dispatch", qsTr("Try the van loading example"), "box"),
                 command("beside", qsTr("Open models beside the chat"), "panel-left-open"),
@@ -1039,6 +1266,7 @@ ApplicationWindow {
                 clip: true
                 ColumnLayout {
                     anchors.fill: parent
+                    anchors.rightMargin: chatSurface.beside ? chatSurface.width : 0
                     visible: root.chatMode !== "full"
                     spacing: 0
                     Rectangle {
@@ -1086,6 +1314,28 @@ ApplicationWindow {
                             Item {
                                 Layout.fillWidth: true
                             }
+                            StudioButton {
+                                visible: !!root.currentAnalysis
+                                text: root.detachedAnalysis === root.currentAnalysis ? qsTr("Dock analysis") : qsTr("Detach analysis")
+                                onClicked: {
+                                    if (root.detachedAnalysis === root.currentAnalysis) {
+                                        root.detachedAnalysis = null
+                                    } else {
+                                        analysisWindow.title = (root.section === "dispatch" ? qsTr("Load analysis") : qsTr("Formulation")) + " — " + root.workspaceName
+                                        root.detachedAnalysis = root.currentAnalysis
+                                        analysisWindow.raise()
+                                        analysisWindow.requestActivate()
+                                    }
+                                }
+                            }
+                            StudioButton {
+                                visible: root.section === "dispatch" && !chatSurface.beside
+                                text: qsTr("Discuss load")
+                                onClicked: {
+                                    root.resumeChat(root.focused.projectId, root.focused.projectPath, "", false, true)
+                                    root.chatMode = "full"
+                                }
+                            }
 
                         }
 
@@ -1100,8 +1350,19 @@ ApplicationWindow {
                         id: contentArea
                         Layout.fillHeight: true
                         Layout.fillWidth: true
+                        StudioButton {
+                            anchors.centerIn: parent
+                            visible: !!root.detachedAnalysis && root.detachedAnalysis === root.currentAnalysis
+                            text: qsTr("Show analysis window")
+                            onClicked: {
+                                if (analysisWindow.visibility === Window.Minimized) analysisWindow.showNormal()
+                                analysisWindow.raise()
+                                analysisWindow.requestActivate()
+                            }
+                        }
                         RecordHistory {
                             id: records
+                            workspace: root.focused
                             property int generation: 0
                             anchors.fill: parent
                             anchors.margins: Theme.space(6)
@@ -1175,7 +1436,17 @@ ApplicationWindow {
                                     }
                                 }
                             }
-                            Caption { visible: text !== ""; text: root.listError; color: Theme.coral; Layout.fillWidth: true }
+                            Caption {
+                                visible: text !== ""
+                                text: root.listError
+                                color: Theme.coral
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                wrapMode: Text.Wrap
+                                elide: Text.ElideNone
+                                Accessible.role: Accessible.AlertMessage
+                                Accessible.name: text
+                            }
                         }
 
                         Loader {
@@ -1198,15 +1469,20 @@ ApplicationWindow {
                         Component {
                             id: mathFactory
                             FormulationView {
+                                id: mathPanel
+                                parent: root.detachedAnalysis === mathPanel ? analysisWindow.contentItem : contentArea
                                 anchors.fill: parent
-                                visible: root.section === "formulation" && app === root.focused
+                                visible: root.detachedAnalysis === mathPanel || root.currentAnalysis === mathPanel
+                                onOpenCandidate: (modelId, datasetId) => root.go({kind: "dataset", model: modelId, dataset: datasetId})
                             }
                         }
                         Component {
                             id: analysisFactory
                             DispatchView {
+                                id: loadPanel
+                                parent: root.detachedAnalysis === loadPanel ? analysisWindow.contentItem : contentArea
                                 anchors.fill: parent
-                                visible: root.section === "dispatch" && app === root.focused
+                                visible: root.detachedAnalysis === loadPanel || root.currentAnalysis === loadPanel
                             }
                         }
                         Loader {
@@ -1239,14 +1515,15 @@ ApplicationWindow {
                 }
                 ChatSurface {
                     id: chatSurface
-                    mode: root.chatMode
+                    mode: root.chatMode === "beside" && stage.width < 1440 ? "hud" : root.chatMode
                     centerX: root.width / 2 - stage.x
                     title: root.chatTitle
                     running: root.activeChat.busy
                     reduced: controller.reduceMotion
-                    compact: !transcript.count && !root.activeChat.pendingApproval && !root.activeChat.question && !skillHints.visible && composer.contentHeight < 54
+                    compact: !loadCheck.visible && !transcript.count && !root.activeChat.pendingApproval && !root.activeChat.question && !skillHints.visible && composer.contentHeight < 54
                     readonly property string contextName: root.projects.find(p => p.id === root.activeChat.owner)?.name || root.activeChat.folderPath.split(/[\\/]/).pop() || qsTr("No project")
-                    status: [contextName, root.activeChat.model, root.activeChat.backendState === "unavailable" ? qsTr("Offline") : root.chatStatus].filter(Boolean).join("  ·  ")
+                    readonly property string workspace: root.activeChat.host ? root.activeChat.host + " · " + (root.activeChat.workingFolder || qsTr("Remote workspace")) : root.activeChat.folderPath || qsTr("No project")
+                    status: [root.activeChat.host, contextName, root.activeChat.model, root.activeChat.backendState === "unavailable" ? qsTr("Offline") : root.chatStatus].filter(Boolean).join("  ·  ")
                     onChangeMode: next => root.chatMode = next
                     Rectangle {
                         Layout.fillWidth: true
@@ -1285,7 +1562,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 elide: Text.ElideMiddle
                                 visible: !renaming.visible
-                                text: root.activeChat.folderPath || qsTr("No project")
+                                text: chatSurface.workspace
                             }
                             StudioButton {
                                 kind: "quiet"
@@ -1405,11 +1682,26 @@ ApplicationWindow {
                             onClicked: root.activeChat.answerModelWarning(true)
                         }
                     }
+                    LoadCheck {
+                        id: loadCheck
+                        readonly property var space: root.workspaces.find(w => w.projectId === root.activeChat.owner)
+                        analysis: space?.analysis ?? null
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 640
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.margins: 12
+                        onOpen: originalPlan => {
+                            root.focused = space
+                            root.navigate("dispatch")
+                            analysis.showPlan(originalPlan)
+                            root.chatMode = "beside"
+                        }
+                    }
                     Item {
                         clip: true
                         Layout.fillHeight: true
                         Layout.fillWidth: true
-                        ListView {
+                        TranscriptView {
                             id: transcript
 
                             anchors.bottom: parent.bottom
@@ -1424,12 +1716,6 @@ ApplicationWindow {
                             model: root.activeChat
                             spacing: Theme.space(4)
                             visible: count > 0
-
-                            // Follow new text only while the reader is at the end.
-                            property bool following: true
-                            onMovementEnded: following = atYEnd
-                            onCountChanged: if (following) Qt.callLater(positionViewAtEnd)
-                            onContentHeightChanged: if (following) Qt.callLater(positionViewAtEnd)
 
                             delegate: Item {
                                 id: entry
@@ -1511,6 +1797,10 @@ ApplicationWindow {
 
                                         anchors.left: parent.left
                                         anchors.leftMargin: bubble.mine ? Theme.space(4) : 0
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: anchors.leftMargin
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
                                         anchors.top: parent.top
                                         anchors.topMargin: bubble.mine ? Theme.space(2) : 0
                                         color: Theme.faint
@@ -1743,7 +2033,7 @@ ApplicationWindow {
                         readonly property string typed: composer.text.startsWith("/") && !composer.text.includes(" ")
                                                         ? composer.text.slice(1).toLowerCase() : ""
                         readonly property var matches: !composer.text.startsWith("/") || composer.text.includes(" ") ? []
-                            : JSON.parse(root.activeChat.skills || "[]").filter(n => n.includes(typed)).slice(0, 8)
+                            : ["solverforge-workbench", "reload mcp"].concat(JSON.parse(root.activeChat.skills || "[]")).filter(n => n.includes(typed)).slice(0, 8)
                         Layout.alignment: Qt.AlignHCenter
                         Layout.fillWidth: true
                         Layout.leftMargin: Theme.space(6)
@@ -2009,7 +2299,8 @@ ApplicationWindow {
                             font.pixelSize: Theme.sizeMeta
                             color: Theme.muted
                             elide: Text.ElideRight
-                            text: send.intent === "stop" ? qsTr("Hermes is working · Enter or Esc stops")
+                            text: root.localCommand ? qsTr("Local command · status, install, models or runs · Enter to run")
+                                  : send.intent === "stop" ? qsTr("Hermes is working · Enter or Esc stops")
                                   : send.intent === "redirect" ? qsTr("Enter redirects this turn · Esc stops")
                                   : send.intent === "steer" ? qsTr("Enter steers this turn · Esc stops")
                                   : send.intent === "queue" ? qsTr("Enter queues it for the next turn")
@@ -2031,7 +2322,7 @@ ApplicationWindow {
                                 return root.pendingFiles.length && root.activeChat.busy && !root.activeChat.question
                                     ? "queue" : inputs && root.activeChat.sendAction(composer.text)
                             }
-                            enabled: root.activeChat.backendState === "ready" && (intent === "stop" || composer.text.trim() !== "" || root.pendingFiles.length > 0)
+                            enabled: root.localCommand || (root.activeChat.backendState === "ready" && (intent === "stop" || composer.text.trim() !== "" || root.pendingFiles.length > 0))
                             width: 34
                             height: 34
                             hoverEnabled: true
@@ -2047,7 +2338,7 @@ ApplicationWindow {
                                     color: send.enabled ? Theme.mintInk : Theme.muted
                                 }
                             }
-                            text: ({answer: qsTr("Answer"), stop: qsTr("Stop"), redirect: qsTr("Redirect"),
+                            text: root.localCommand ? qsTr("Run locally") : ({answer: qsTr("Answer"), stop: qsTr("Stop"), redirect: qsTr("Redirect"),
                                     steer: qsTr("Steer"), queue: qsTr("Queue")})[intent] ?? qsTr("Send")
                             onClicked: root.sendDraft()
                         }
@@ -2163,7 +2454,7 @@ ApplicationWindow {
                     elide: Text.ElideMiddle
                     font.family: controller.monoFamily
                     font.pixelSize: Theme.sizeMeta
-                    text: root.chatMode === "full" ? (root.activeChat.folderPath || qsTr("No project"))
+                    text: root.chatMode === "full" ? chatSurface.workspace
                           : root.hasProject ? root.focused.projectPath : ""
                 }
             }

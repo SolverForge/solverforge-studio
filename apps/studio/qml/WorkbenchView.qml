@@ -32,7 +32,7 @@ Item {
     /// The right-hand pane when no run is open: the dataset, or "profiles".
     property string pane: ""
     property bool removing
-    readonly property bool live: (everyRun ? allRuns : runs).some(r => r.status === "queued" || r.status === "solving")
+
     /// The list searches: models, a model's datasets and its runs.
     property string modelQuery: ""
     property string datasetQuery: ""
@@ -41,17 +41,37 @@ Item {
     property var records: []
     readonly property bool profiles: place === "profiles"
     readonly property bool listing: profiles || place === "datasets"
-    readonly property var shownRecords: found(records, recordSearch.text, item => [item.name, item.model_name, item.detail])
+    readonly property var datasetTags: tagsFor(records)
+    function tagsFor(items: var): var {
+        const tags = new Set()
+        for (const item of items)
+            for (const tag of item.tags ?? []) tags.add(tag)
+        return Array.from(tags).sort()
+    }
+    readonly property var shownRecords: found(records.filter(item => profiles || !selectedTag || (item.tags ?? []).includes(selectedTag)),
+                                              recordSearch.text, item => [item.name, item.model_name, [item.detail, item.id, ...(item.tags ?? [])].join(" ")])
+    property string selectedTag: ""
     property var allRuns: []
     property string allRunQuery: ""
     readonly property bool everyRun: place === "runs" && modelId === ""
     readonly property var shownAllRuns: found(allRuns, allRunQuery, r => [
         (r.dataset_name ?? "") + " " + (r.label || r.kind),
-        (models.find(m => m.id === r.model)?.name ?? r.model) + " " + r.status, r.score ?? ""])
+        (models.find(m => m.id === r.model)?.name ?? r.model) + " " + r.status, runDetail(r)])
     readonly property var shownModels: found(models, modelQuery, m => [m.name, m.summary ?? "", m.source ?? ""])
     readonly property var shownDatasets: found(card?.datasets ?? [], datasetQuery,
-                                              d => [d.name, (d.tags ?? []).join(" "), d.origin ?? ""])
-    readonly property var shownRuns: found(runs, runQuery, r => [r.label || r.kind, r.status, r.score ?? ""])
+                                              d => [d.name, (d.tags ?? []).join(" "), d.id + " " + (d.origin ?? "")])
+    readonly property var shownRuns: found(runs, runQuery, r => [r.label || r.kind, r.status, runDetail(r)])
+    function runOrigin(run: var): string {
+        if (!run.submitted_by) return ""
+        return (run.project_name || run.submitted_project || qsTr("No project")) + "  ·  "
+            + (run.submitted_by === "ui" ? qsTr("Desktop") : qsTr("Hermes"))
+    }
+    function runDetail(run: var): string {
+        const parts = run.submitted_by ? [runOrigin(run)] : []
+        if (run.score) parts.push(run.score)
+        if (run.elapsed_ms) parts.push(seconds(run.elapsed_ms))
+        return parts.join("  ·  ")
+    }
     signal networkSettings()
     signal createModel()
 
@@ -76,9 +96,23 @@ Item {
         field.grab()
     }
 
-    function call(tag: string, op: string, args: var) { app.workbench(tag, op, JSON.stringify(args)) }
+    property int readSequence: 0
+    property var latestRead: ({})
+    function call(tag: string, op: string, args: var) {
+        if (["models", "model", "run", "runs", "allRuns", "explained"].includes(tag)) {
+            latestRead[tag] = ++readSequence
+            tag = tag + "#" + readSequence
+        }
+        app.workbench(tag, op, JSON.stringify(args))
+    }
+    function jobsChanged(events: var, cursor: var) {
+        if (events.some(e => e.kind === "build" && e.finished && e.id !== registerPopup.build?.id)) refreshCatalog()
+        // A short solve can finish between two polls, before it enters the cursor.
+        const missed = runId && (run?.status === "queued" || run?.status === "solving") && !cursor["run:" + runId]
+        if (missed || events.some(e => e.kind === "run" && (everyRun || e.model === modelId)))
+            refresh()
+    }
     function refresh() {
-        call("status", "workbench.status", {})
         if (everyRun)
             call("allRuns", "workbench.runs", {})
         if (modelId !== "")
@@ -106,7 +140,7 @@ Item {
         call("runs", "workbench.runs", {model: id})
     }
     function openDataset(id: string) {
-        if (datasetId !== id) { freeze.clear(); resetLimits() }
+        if (datasetId !== id) resetLimits()
         datasetId = id
         roads = null
         if (id !== "")
@@ -133,10 +167,7 @@ Item {
     // A destination always opens its index, including a second click from a detail.
     function arrive() {
         if (inspector.visible) inspector.close()
-        if (modelId) {
-            freeze.clear()
-            resetLimits()
-        }
+        if (modelId) resetLimits()
         modelId = ""
         card = null
         runs = []
@@ -145,6 +176,7 @@ Item {
         trends = null
         notice = ""
         records = []
+        selectedTag = ""
         recordSearch.text = ""
         modelSearch.text = ""
         allRunSearch.text = ""
@@ -152,10 +184,15 @@ Item {
     }
     PlanInspector {
         id: inspector
+        searchKeys: view.keymap["page.search"] ?? []
         app: view.app
         card: view.card
         record: view.run
-        onCreated: id => { view.showDataset(id); view.reloadModel() }
+        onCreated: (id, cutoff) => {
+            view.showDataset(id)
+            freeze.text = cutoff
+            view.reloadModel()
+        }
     }
     function inspect(op: string) {
         if (runId && run?.id === runId)
@@ -167,7 +204,11 @@ Item {
     // PAGE_KEYS), as Settings → Keyboard binds them: search, import, solve,
     // replan, and the go-to chords.
     readonly property var keymap: JSON.parse(app.keymap || "{}")
-    Shortcut { sequences: view.keymap["page.search"] ?? []; enabled: view.visible && !view.typing && !inspector.visible; onActivated: view.focusSearch() }
+    Shortcut {
+        sequences: view.keymap["page.search"] ?? []
+        enabled: view.visible && !view.typing && !inspector.visible
+        onActivated: view.focusSearch()
+    }
     Shortcut { sequences: view.keymap["page.import"] ?? []; enabled: view.visible && !view.typing && !inspector.visible && view.modelId !== ""; onActivated: uploadDialog.open() }
     Shortcut {
         sequences: view.keymap["page.solve"] ?? []
@@ -178,6 +219,7 @@ Item {
     Shortcut { sequences: view.keymap["go.dataset"] ?? []; enabled: view.visible && !view.typing && view.modelId !== ""; onActivated: view.showDataset(view.datasetId) }
 
     function resetLimits() {
+        freeze.clear()
         limit.clear()
         idleLimit.clear()
         priority.value = 5
@@ -215,6 +257,7 @@ Item {
         runId = id
         call("run", "workbench.run", {run: id, max_matches: 3})
     }
+    onRunIdChanged: label.resetName()
     function pick(id: string) {
         picked = picked.includes(id) ? picked.filter(p => p !== id) : picked.concat([id])
     }
@@ -222,7 +265,7 @@ Item {
         call("compared", "workbench.compare", {runs: picked})
     }
     function explain(args: var) {
-        call("explained", "workbench.explain", Object.assign({run: runId, limit: 20}, args))
+        call("explained", "workbench.explain", Object.assign({run: runId, limit: 200}, args))
     }
     function fail(reply: var) { notice = reply.error ?? qsTr("The service did not answer") }
 
@@ -234,9 +277,24 @@ Item {
     Connections {
         target: view.app
         function onWorkbenchReply(tag: string, text: string) {
+            if (tag === label.pending && tag !== "") {
+                label.pending = ""
+                const result = JSON.parse(text)
+                if (result.ok) {
+                    label.resetName()
+                    view.notice = ""
+                } else view.fail(result)
+                view.refresh()
+                return
+            }
             // Panes and popups answer their own tagged replies.
             if (tag.includes(":"))
                 return
+            const parts = tag.split("#")
+            if (parts.length === 2) {
+                tag = parts[0]
+                if (view.latestRead[tag] !== Number(parts[1])) return
+            }
             const reply = JSON.parse(text)
             if (reply.ok !== true) {
                 view.fail(reply)
@@ -245,7 +303,10 @@ Item {
             switch (tag) {
             case "models":
                 view.models = reply.models
-                if (reply.list === view.place) view.records = reply.records
+                if (reply.list === view.place) {
+                    view.records = reply.records
+                    if (!view.datasetTags.includes(view.selectedTag)) view.selectedTag = ""
+                }
                 break
             case "trends": if (reply.model_id === view.modelId) view.trends = reply; break
             case "status": view.status = reply.status; break
@@ -279,45 +340,335 @@ Item {
             case "changed": view.refresh(); break
             case "exported": view.notice = qsTr("Exported to %1").arg(reply.path); break
             case "compared": view.comparison = reply; break
-            case "explained": view.explained = reply; break
-            case "uploaded": view.reloadModel(); view.showDataset(reply.dataset.id); break
-            case "removed": view.modelId = ""; view.call("models", "workbench.models", {}); break
+            case "explained": if (reply.run_id === view.runId) view.explained = reply; break
+            case "removed": view.arrive(); break
             }
         }
     }
 
     Timer {
-        // An external client can enqueue work while this list is idle.
-        readonly property bool activeRun: view.live || view.run?.status === "solving" || view.run?.status === "queued"
-        interval: activeRun ? 1000 : 5000
+        // Catch renames and short external jobs that started and ended between polls.
+        interval: 5000
         repeat: true
-        running: view.visible && (activeRun || view.everyRun)
-        onTriggered: view.refresh()
+        running: view.visible && view.everyRun
+        onTriggered: view.call("allRuns", "workbench.runs", {})
     }
 
-    FileDialog {
+    Popup {
         id: uploadDialog
+        readonly property var demos: view.card?.demo_info ?? []
+        readonly property bool pasting: sourcePicker.currentIndex === 1
+        readonly property var demo: demos[sourcePicker.currentIndex - 2] ?? null
+        property var report: null
+        property string problem: ""
+        property string pending: ""
+        property int serial: 0
+        readonly property bool busy: pending !== ""
+        function submit(save: bool) {
+            if (busy) return
+            const args = {model: view.modelId}
+            if (demo) {
+                if (!save) return
+                args.demo = demo.id
+            } else {
+                if (pasting) args.plan_text = pastedPlan.text
+                else args.path = filePath.text.trim()
+                if (save) args.check_digest = report.check_digest
+            }
+            if (save) {
+                args.name = datasetName.text.trim()
+            }
+            problem = ""
+            pending = "upload:" + (++serial)
+            view.app.workbench(pending, save ? "workbench.dataset_create" : "workbench.dataset_check", JSON.stringify(args))
+        }
+        Connections {
+            target: view.app
+            function onWorkbenchReply(tag: string, text: string) {
+                if (!uploadDialog.busy || tag !== uploadDialog.pending) return
+                uploadDialog.pending = ""
+                const reply = JSON.parse(text)
+                if (!reply.ok) {
+                    uploadDialog.report = null
+                    uploadDialog.problem = reply.error
+                } else if (reply.dataset) {
+                    uploadDialog.close()
+                    if (reply.dataset.model_id !== view.modelId) return
+                    view.reloadModel()
+                    view.showDataset(reply.dataset.id)
+                } else {
+                    uploadDialog.report = reply
+                }
+            }
+        }
+        modal: true
+        focus: true
+        closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(680, view.width)
+        padding: Theme.space(5)
+        background: Rectangle { color: Theme.surface; border.color: Theme.separator }
+        onOpened: {
+            sourcePicker.currentIndex = 0
+            filePath.clear()
+            pastedPlan.clear()
+            datasetName.clear()
+            report = null
+            problem = ""
+            filePath.forceActiveFocus()
+        }
+        contentItem: ColumnLayout {
+            spacing: Theme.space(3)
+            Heading { text: qsTr("New dataset · %1").arg(view.card?.name ?? view.modelId) }
+            ComboBox {
+                id: sourcePicker
+                Layout.fillWidth: true
+                enabled: !uploadDialog.busy
+                Accessible.name: qsTr("Dataset source")
+                model: [qsTr("JSON file"), qsTr("Paste JSON")].concat(uploadDialog.demos.map(d => qsTr("Demo · %1").arg(d.name)))
+                onActivated: {
+                    uploadDialog.report = null
+                    uploadDialog.problem = ""
+                    datasetName.clear()
+                    if (uploadDialog.demo) datasetName.forceActiveFocus()
+                    else if (uploadDialog.pasting) pastedPlan.forceActiveFocus()
+                    else filePath.forceActiveFocus()
+                }
+            }
+            Caption {
+                visible: !!uploadDialog.demo
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                elide: Text.ElideNone
+                text: [uploadDialog.demo?.id, uploadDialog.demo?.summary].filter(Boolean).join(" · ")
+            }
+            ScrollView {
+                visible: uploadDialog.pasting
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(160, view.height * 0.18)
+                clip: true
+                TextArea {
+                    id: pastedPlan
+                    enabled: !uploadDialog.busy
+                    placeholderText: qsTr("Paste the planning problem as a JSON object")
+                    Accessible.name: placeholderText
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.WrapAnywhere
+                    font.family: view.app.monoFamily
+                    font.pixelSize: Theme.sizeMeta
+                    onTextChanged: { uploadDialog.report = null; uploadDialog.problem = "" }
+                }
+            }
+            RowLayout {
+                visible: sourcePicker.currentIndex === 0
+                TextField {
+                    id: filePath
+                    Layout.fillWidth: true
+                    enabled: !uploadDialog.busy
+                    placeholderText: qsTr("Path to a JSON file")
+                    Accessible.name: placeholderText
+                    onTextChanged: { uploadDialog.report = null; uploadDialog.problem = "" }
+                    onAccepted: if (text.trim()) uploadDialog.submit(false)
+                }
+                StudioButton { text: qsTr("Choose…"); enabled: !uploadDialog.busy; onClicked: jsonChooser.open() }
+            }
+            Caption {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                elide: Text.ElideNone
+                color: uploadDialog.problem || uploadDialog.report?.valid === false ? Theme.coral : Theme.muted
+                text: uploadDialog.busy ? (uploadDialog.demo ? qsTr("Creating dataset…") : qsTr("Checking with SolverForge…")) : uploadDialog.problem ||
+                      (uploadDialog.demo ? qsTr("Create a fresh dataset from the model’s demo. Existing datasets stay unchanged.") :
+                      !uploadDialog.report ? qsTr("Check the dataset before saving. Nothing has been imported.") :
+                       !uploadDialog.report.valid ? qsTr("Fix the errors below and check again.") :
+                       uploadDialog.report.score ? qsTr("%1 · %2 · %3").arg(uploadDialog.report.profile).arg(uploadDialog.report.feasible ? qsTr("Feasible") : qsTr("Infeasible")).arg(uploadDialog.report.score) : qsTr("Readable dataset · not scored"))
+            }
+            ListView {
+                id: findings
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(contentHeight, view.height * (uploadDialog.pasting ? 0.22 : 0.4))
+                clip: true
+                ScrollBar.vertical: ScrollBar {}
+                model: uploadDialog.report ? [
+                    ...uploadDialog.report.size.map(s => s.count + " " + (s.count === 1 ? s.one : s.label)),
+                    ...uploadDialog.report.issues.map(i => i.severity + " · " + (i.message ?? i.code)),
+                    ...(uploadDialog.report.costing ?? []).map(c => c.name + " · " + c.score + " (" + c.match_count + ")")
+                ] : []
+                delegate: Caption {
+                    required property string modelData
+                    width: findings.width - Theme.space(4)
+                    text: modelData
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                }
+            }
+            TextField {
+                id: datasetName
+                Layout.fillWidth: true
+                visible: !!uploadDialog.demo || uploadDialog.report?.valid === true
+                enabled: !uploadDialog.busy
+                placeholderText: qsTr("Dataset name (optional)")
+                Accessible.name: placeholderText
+            }
+            RowLayout {
+                StudioButton { kind: "quiet"; text: qsTr("Cancel"); enabled: !uploadDialog.busy; onClicked: uploadDialog.close() }
+                Item { Layout.fillWidth: true }
+                StudioButton {
+                    text: uploadDialog.pasting ? qsTr("Check JSON") : qsTr("Check file")
+                    visible: !uploadDialog.demo
+                    enabled: !uploadDialog.busy && (uploadDialog.pasting ? pastedPlan.length > 0 : filePath.text.trim() !== "")
+                    onClicked: uploadDialog.submit(false)
+                }
+                StudioButton { text: qsTr("Save dataset"); enabled: !uploadDialog.busy && (!!uploadDialog.demo || !!uploadDialog.report?.check_digest); onClicked: uploadDialog.submit(true) }
+            }
+        }
+    }
+    FileDialog {
+        id: jsonChooser
         fileMode: FileDialog.OpenFile
         nameFilters: [qsTr("JSON (*.json)")]
         title: qsTr("Import a dataset")
-        onAccepted: view.call("uploaded", "workbench.dataset_create",
-                              {model: view.modelId, path: view.app.localPath(selectedFile)})
+        onAccepted: {
+            filePath.text = view.app.localPath(selectedFile)
+            uploadDialog.submit(false)
+        }
+    }
+    VariantEditor {
+        id: variantEditor
+        app: view.app
+        onCreated: (folder, modelId) => {
+            registerPopup.path = folder
+            registerPopup.modelId = modelId
+            registerPopup.suggestedName = qsTr("%1 · Variant").arg(view.card.name)
+            registerPopup.open()
+        }
     }
     RegisterPopup {
         id: registerPopup
         app: view.app
-        onRegistered: model => {
-            view.call("models", "workbench.models", {})
-            if (view.modelId === model)
-                view.reloadModel()
-        }
+        onRegistered: view.refreshCatalog()
     }
     ImportPopup {
         id: importPopup
         app: view.app
-        onImported: view.call("models", "workbench.models", {})
+        onImported: view.refreshCatalog()
     }
 
+    Popup {
+        id: handoff
+        property var saved: null
+        property bool customModel: false
+        property var review: null
+        property bool busy: false
+        property string problem: ""
+        property string result: ""
+        modal: true
+        focus: true
+        closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(620, view.width - 24)
+        padding: 20
+        background: Rectangle { color: Theme.surface; border.color: Theme.separator; radius: Theme.radius }
+        onOpened: kitPath.forceActiveFocus()
+        Connections {
+            target: view.app
+            function onWorkbenchReply(tag: string, text: string) {
+                if (!handoff.busy || (tag !== "kit:export" && tag !== "kit:preview")) return
+                handoff.busy = false
+                const reply = JSON.parse(text)
+                if (!reply.ok) handoff.problem = reply.error
+                else if (tag === "kit:preview") handoff.review = reply.review
+                else handoff.result = reply.path
+            }
+        }
+        FolderDialog {
+            id: kitParent
+            title: qsTr("Choose a parent folder")
+            onAccepted: kitPath.text = view.app.localPath(selectedFolder).replace(/[\\/]$/, "") + "/" + handoff.saved.model + "-kit"
+        }
+        contentItem: ColumnLayout {
+            spacing: 14
+            Heading { text: qsTr("Export optimizer") }
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                color: Theme.text
+                text: handoff.saved ? handoff.saved.model + " · " + handoff.saved.dataset_name + " · " + handoff.saved.score : ""
+            }
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: Theme.muted
+                text: handoff.customModel ? qsTr("Check the files below for private data, including examples embedded in the code. The SolverForge host, adapter, lockfile and replay scripts are included.") : qsTr("Includes the four built-in models, SolverForge host, locked dependencies and replay instructions. Project files and chats stay here.")
+            }
+            ListView {
+                visible: !!handoff.review && !handoff.result
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(160, view.height * 0.18)
+                clip: true
+                activeFocusOnTab: true
+                model: handoff.review?.files ?? []
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Text {
+                    required property string modelData
+                    width: ListView.view.width - 18
+                    text: modelData
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WrapAnywhere
+                    color: ListView.isCurrentItem ? Theme.mint : Theme.text
+                }
+            }
+            CheckBox {
+                id: shareSource
+                visible: !!handoff.review && !handoff.result
+                enabled: !handoff.busy
+                text: qsTr("Include the listed project files")
+            }
+            CheckBox {
+                id: sharePlan
+                enabled: !handoff.busy && !handoff.result
+                text: qsTr("Include private dataset, saved plan and effective settings")
+            }
+            RowLayout {
+                visible: !handoff.result
+                enabled: !handoff.busy
+                TextField {
+                    id: kitPath
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Full path to a new folder")
+                    Accessible.name: placeholderText
+                    onTextChanged: if (!handoff.customModel || handoff.review) handoff.problem = ""
+                    onAccepted: if (writeKit.enabled) writeKit.click()
+                }
+                StudioButton { text: qsTr("Browse…"); onClicked: kitParent.open() }
+            }
+            Text {
+                visible: !!handoff.problem || !!handoff.result
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                color: handoff.problem ? Theme.coral : Theme.mint
+                text: handoff.problem || qsTr("Exported to %1. See MODEL.md for build and replay instructions.").arg(handoff.result)
+            }
+            RowLayout {
+                Item { Layout.fillWidth: true }
+                StudioButton { text: handoff.result ? qsTr("Done") : qsTr("Cancel"); enabled: !handoff.busy; onClicked: handoff.close() }
+                StudioButton {
+                    id: writeKit
+                    text: sharePlan.checked ? qsTr("Export with data") : qsTr("Export source only")
+                    kind: "primary"
+                    visible: !handoff.result
+                    enabled: !handoff.busy && !!kitPath.text.trim() && !handoff.result && (!handoff.customModel || (!!handoff.review && shareSource.checked))
+                    onClicked: {
+                        handoff.problem = ""
+                        handoff.busy = true
+                        view.call("kit:export", "workbench.export_optimizer", {run: handoff.saved.id, review: handoff.review, expected_plan: handoff.saved.plan_digest, include_data: sharePlan.checked, path: kitPath.text.trim()})
+                    }
+                }
+            }
+        }
+    }
     FileDialog {
         id: exportDialog
         fileMode: FileDialog.SaveFile
@@ -412,6 +763,7 @@ Item {
         property alias text: searchField.text
         property int shown
         property int total
+        property bool filtered: false
         property string noun
         property string nouns
         function grab() { searchField.forceActiveFocus() }
@@ -420,7 +772,7 @@ Item {
         TextField {
             id: searchField
             Layout.fillWidth: true
-            placeholderText: qsTr("Search %1  ( / )").arg(search.nouns)
+            placeholderText: Theme.searchHint(Accessible.name, view.keymap["page.search"])
             Accessible.name: qsTr("Search %1").arg(search.nouns)
             Keys.onEscapePressed: event => {
                 if (text === "") { event.accepted = false; return }
@@ -428,7 +780,7 @@ Item {
             }
         }
         Meta {
-            text: searchField.text.trim() ? qsTr("%1 of %2").arg(search.shown).arg(search.total)
+            text: search.filtered || searchField.text.trim() ? qsTr("%1 of %2").arg(search.shown).arg(search.total)
                                          : view.count(search.total, search.noun, search.nouns)
         }
     }
@@ -498,8 +850,8 @@ Item {
             Meta {
                 Layout.maximumWidth: Math.max(0, view.width - 550)
                 text: view.status ? qsTr("Engine %1  ·  %2 solving  ·  %3 queued  ·  %4")
-                                    .arg(view.status.engine.version).arg(view.status.solving)
-                                    .arg(view.status.queued).arg(view.count(view.status.parallel_solves, qsTr("slot"), qsTr("slots"))) : ""
+                                    .arg(view.status.engine.version).arg(view.app.activeJobs)
+                                    .arg(view.app.queuedJobs).arg(view.count(view.status.parallel_solves, qsTr("slot"), qsTr("slots"))) : ""
             }
         }
         Rule {}
@@ -512,19 +864,31 @@ Item {
             Layout.rightMargin: Theme.space(6)
             visible: view.modelId === ""
             spacing: 0
-            ListSearch {
-                id: recordSearch
+            RowLayout {
                 Layout.topMargin: Theme.space(3)
                 visible: view.listing
-                noun: view.profiles ? qsTr("profile") : qsTr("dataset")
-                nouns: view.profiles ? qsTr("profiles") : qsTr("datasets")
-                shown: view.shownRecords.length
-                total: view.records.length
+                ListSearch {
+                    id: recordSearch
+                    noun: view.profiles ? qsTr("profile") : qsTr("dataset")
+                    nouns: view.profiles ? qsTr("profiles") : qsTr("datasets")
+                    shown: view.shownRecords.length
+                    total: view.records.length
+                    filtered: view.selectedTag !== ""
+                }
+                ComboBox {
+                    visible: !view.profiles && view.datasetTags.length > 0
+                    Layout.preferredWidth: 200
+                    Accessible.name: qsTr("Filter by exact dataset tag")
+                    model: [qsTr("All tags")].concat(view.datasetTags)
+                    currentIndex: view.datasetTags.indexOf(view.selectedTag) + 1
+                    onActivated: index => view.selectedTag = index ? view.datasetTags[index - 1] : ""
+                }
             }
             Caption {
                 Layout.topMargin: Theme.space(3)
                 visible: view.listing && !view.shownRecords.length
-                text: view.records.length ? qsTr("No matches. Try a model name or clear the search.")
+                text: view.selectedTag ? qsTr("No matches. Clear the search or choose All tags.")
+                    : view.records.length ? qsTr("No matches. Try a model name or clear the search.")
                     : view.profiles ? qsTr("Register a model to start with its standard settings.")
                                     : qsTr("Open a model to import a dataset or create an example.")
             }
@@ -539,7 +903,7 @@ Item {
                     required property var modelData
                     width: ListView.view.width
                     title: modelData.name + (modelData.is_default ? qsTr("  ·  Default") : "")
-                    detail: modelData.model_name + "  ·  " + Theme.when(modelData.time) + (modelData.detail ? "  ·  " + modelData.detail : "")
+                    detail: [modelData.model_name, Theme.when(modelData.time), modelData.detail, ...(modelData.tags ?? [])].filter(Boolean).join("  ·  ")
                     onClicked: {
                         view.openModel(modelData.model_id)
                         if (view.profiles) profileEditor.selected = modelData.id
@@ -568,28 +932,23 @@ Item {
                 visible: view.everyRun && view.allRuns.length > 0 && view.shownAllRuns.length === 0
                 text: qsTr("No run matches “%1”.").arg(view.allRunQuery.trim())
             }
-            ScrollView {
+            ListView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 visible: view.everyRun
-                contentWidth: availableWidth
                 clip: true
-                ColumnLayout {
-                    width: parent.width
-                    spacing: 0
-                    Repeater {
-                        model: view.everyRun ? view.shownAllRuns : []
-                        delegate: Row2 {
-                            required property var modelData
-                            tone: view.tone(modelData.status)
-                            title: (modelData.dataset_name ?? qsTr("Dataset")) + "  ·  " + (modelData.label || modelData.kind) + "  ·  " + modelData.status
-                            detail: (view.models.find(m => m.id === modelData.model)?.name ?? modelData.model) + "  ·  "
-                                    + (modelData.score ?? "") + (modelData.elapsed_ms ? "  ·  " + view.seconds(modelData.elapsed_ms) : "")
-                            onClicked: {
-                                view.openModel(modelData.model)
-                                view.openRun(modelData.id)
-                            }
-                        }
+                model: view.everyRun ? view.shownAllRuns : []
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Row2 {
+                    required property var modelData
+                    width: ListView.view.width
+                    tone: view.tone(modelData.status)
+                    title: (modelData.dataset_name ?? qsTr("Dataset")) + "  ·  " + (modelData.label || modelData.kind) + "  ·  " + modelData.status
+                    detail: (view.models.find(m => m.id === modelData.model)?.name ?? modelData.model) + "  ·  "
+                            + view.runDetail(modelData)
+                    onClicked: {
+                        view.openModel(modelData.model)
+                        view.openRun(modelData.id)
                     }
                 }
             }
@@ -716,6 +1075,10 @@ Item {
                                 spacing: Theme.space(2)
                                 visible: !view.removing
                                 StudioButton {
+                                    text: qsTr("Edit variant…")
+                                    onClicked: variantEditor.begin(view.modelId, view.card.source)
+                                }
+                                StudioButton {
                                     text: qsTr("Build again")
                                     onClicked: { registerPopup.path = view.card.source; registerPopup.modelId = view.modelId; registerPopup.open() }
                                 }
@@ -725,7 +1088,7 @@ Item {
                                 spacing: Theme.space(2)
                                 visible: view.removing
                                 Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.coral; text: qsTr("Remove the model with its datasets, runs and profiles? The project stays.") }
-                                StudioButton { text: qsTr("Remove"); onClicked: view.call("removed", "workbench.model_remove", {model: view.modelId}) }
+                                StudioButton { text: qsTr("Remove"); onClicked: view.call("removed", "workbench.model_remove", {model: view.modelId, confirmed: true}) }
                                 StudioButton { kind: "quiet"; text: qsTr("Keep"); onClicked: view.removing = false }
                             }
                         }
@@ -734,7 +1097,7 @@ Item {
                             spacing: Theme.space(2)
                             Meta { Layout.fillWidth: true; text: qsTr("Datasets") }
                             StudioButton { kind: "quiet"; text: qsTr("Profiles"); onClicked: { view.runId = ""; view.run = null; view.comparison = null; view.pane = "profiles" } }
-                            StudioButton { kind: "quiet"; text: qsTr("Import…"); onClicked: uploadDialog.open() }
+                            StudioButton { kind: "quiet"; text: qsTr("New dataset…"); onClicked: uploadDialog.open() }
                         }
                         ListSearch {
                             id: datasetSearch
@@ -902,7 +1265,7 @@ Item {
                                 onPickToggled: view.pick(modelData.id)
                                 tone: view.tone(modelData.status)
                                 title: (modelData.label || modelData.kind) + "  ·  " + modelData.status
-                                detail: (modelData.score ?? "") + (modelData.elapsed_ms ? "  ·  " + view.seconds(modelData.elapsed_ms) : "")
+                                detail: view.runDetail(modelData)
                                 onClicked: view.openRun(modelData.id)
                             }
                         }
@@ -914,12 +1277,13 @@ Item {
 
             // The selected run.
             ScrollView {
+                id: runScroll
                 Layout.fillHeight: true
                 Layout.fillWidth: true
-                contentWidth: availableWidth
+                contentWidth: view.comparison ? Math.max(availableWidth, 300 + comparing.column * comparing.runs.length + Theme.space(12)) : availableWidth
                 clip: true
                 ColumnLayout {
-                    width: parent.width
+                    width: runScroll.contentWidth
                     spacing: Theme.space(3)
                     Item { Layout.preferredHeight: Theme.space(1) }
                     Caption {
@@ -935,7 +1299,13 @@ Item {
                         app: view.app
                         datasetId: visible ? view.datasetId : ""
                         onOpened: id => {
-                            view.reloadModel()
+                            if (!id) {
+                                const deleted = new Set((dataset?.runs ?? []).map(r => r.id))
+                                view.picked = view.picked.filter(r => !deleted.has(r))
+                                view.refreshCatalog()
+                            } else {
+                                view.reloadModel()
+                            }
                             view.showDataset(id)
                         }
                     }
@@ -975,6 +1345,26 @@ Item {
                                 onClicked: view.call("changed", "workbench.cancel", {run: view.runId})
                             }
                             StudioButton {
+                                visible: !!view.run?.plan_digest && view.run?.status === "completed"
+                                enabled: view.run?.id === view.runId
+                                text: qsTr("Export optimizer…")
+                                onClicked: {
+                                    handoff.saved = view.run
+                                    handoff.customModel = view.card?.kind === "custom"
+                                    handoff.review = null
+                                    shareSource.checked = false
+                                    handoff.result = ""
+                                    handoff.problem = ""
+                                    sharePlan.checked = false
+                                    kitPath.clear()
+                                    handoff.open()
+                                    if (handoff.customModel) {
+                                        handoff.busy = true
+                                        view.call("kit:preview", "workbench.optimizer_preview", {run: handoff.saved.id})
+                                    }
+                                }
+                            }
+                            StudioButton {
                                 visible: !!view.run?.plan_digest && view.run?.status !== "solving"
                                 text: qsTr("Export plan…")
                                 onClicked: exportDialog.open()
@@ -984,13 +1374,49 @@ Item {
                             spacing: Theme.space(2)
                             TextField {
                                 id: label
+                                property string pending: ""
+                                property string original: ""
+                                property bool editing: false
+                                readonly property string saved: view.run?.label ?? ""
+                                readonly property bool conflict: editing && original !== saved
+                                function resetName() {
+                                    pending = ""
+                                    editing = false
+                                    text = saved
+                                }
+                                enabled: !pending
+                                onSavedChanged: if (!editing) text = saved
+                                onTextEdited: {
+                                    if (!editing) original = saved
+                                    editing = true
+                                }
                                 Layout.preferredWidth: 280
                                 placeholderText: qsTr("Name this run")
-                                text: view.run?.label ?? ""
                                 Accessible.name: qsTr("Run name")
-                                onAccepted: view.call("changed", "workbench.run_update", {run: view.runId, label: text})
+                                onAccepted: if (renameRun.enabled) renameRun.clicked()
                             }
-                            StudioButton { text: qsTr("Rename"); onClicked: view.call("changed", "workbench.run_update", {run: view.runId, label: label.text}) }
+                            StudioButton {
+                                id: renameRun
+                                text: qsTr("Rename")
+                                enabled: label.editing && !label.pending && !label.conflict
+                                onClicked: {
+                                    label.pending = "rename:" + (++view.readSequence)
+                                    view.call(label.pending, "workbench.run_update", {run: view.runId, label: label.text, expected_label: label.original})
+                                }
+                            }
+                        }
+                        RowLayout {
+                            visible: label.conflict && !label.pending
+                            Layout.fillWidth: true
+                            Caption {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                elide: Text.ElideNone
+                                text: qsTr("Saved name: %1").arg(label.saved || qsTr("unnamed"))
+                            }
+                            StudioButton { text: qsTr("Use saved name"); onClicked: { label.resetName(); view.notice = "" } }
+                            StudioButton { text: qsTr("Keep my draft"); onClicked: { label.original = label.saved; view.notice = "" } }
                         }
                         GridLayout {
                             columns: 2
@@ -1014,6 +1440,11 @@ Item {
                             visible: points.length > 0
                             points: view.run?.points ?? []
                             monoFamily: view.app.monoFamily
+                            interactive: planButton.enabled && planButton.visible && !inspector.visible
+                            onInspect: point => {
+                                view.inspect("view")
+                                inspector.replay(point)
+                            }
                         }
                         Rule {}
                         RowLayout {
@@ -1028,21 +1459,19 @@ Item {
                             }
                         }
                         Repeater {
-                            model: (view.run?.analysis ?? []).filter(c => c.score && !/^(-?0(\.0)?[a-z]*\/?)+$/.test(c.score))
+                            model: view.explained ? [] : (view.run?.analysis ?? []).filter(c => c.score && !/^(-?0(\.0)?[a-z]*\/?)+$/.test(c.score))
                             delegate: Rectangle {
                                 id: cost
                                 required property var modelData
-                                readonly property bool open: view.explained?.constraints?.length === 1
-                                                             && !view.explained.entity
-                                                             && view.explained.constraints[0].name === modelData.name
+
                                 Layout.fillWidth: true
                                 implicitHeight: 30
-                                color: open ? Theme.raised : costHover.hovered ? Theme.hover : "transparent"
+                                color: costHover.hovered ? Theme.hover : "transparent"
                                 Accessible.role: Accessible.Button
                                 Accessible.name: qsTr("Explain %1").arg(modelData.name)
                                 HoverHandler { id: costHover; cursorShape: Qt.PointingHandCursor }
                                 TapHandler { onTapped: view.explain({constraint: cost.modelData.name}) }
-                                Rectangle { width: 2; height: parent.height; color: Theme.mint; visible: cost.open }
+
                                 RowLayout {
                                     anchors.fill: parent
                                     anchors.leftMargin: Theme.space(2)
@@ -1063,12 +1492,20 @@ Item {
                                 Layout.fillWidth: true
                                 Meta {
                                     Layout.fillWidth: true
-                                    text: view.explained?.entity ? qsTr("Everything involving “%1”").arg(view.explained.entity)
+                                    text: view.explained?.entity ? qsTr("Recorded matches for “%1”").arg(view.explained.entity)
                                                                  : qsTr("Why it costs")
                                 }
-                                StudioButton { text: qsTr("Close"); onClicked: view.explained = null }
+                                StudioButton {
+                                    text: qsTr("All costs")
+                                    onClicked: {
+                                        view.latestRead.explained = ++view.readSequence
+                                        view.explained = null
+                                        entity.clear()
+                                    }
+                                }
                             }
-                            Caption { visible: (view.explained?.constraints?.length ?? 0) === 0; text: qsTr("No constraint names it.") }
+                            Caption { visible: !!view.explained?.partial; text: qsTr("Some rules saved only a sample. Other matches may exist.") }
+                            Caption { visible: (view.explained?.constraints?.length ?? 0) === 0; text: qsTr("No recorded match found.") }
                             Repeater {
                                 model: view.explained?.constraints ?? []
                                 delegate: ColumnLayout {
@@ -1080,7 +1517,13 @@ Item {
                                         Layout.fillWidth: true
                                         Layout.topMargin: Theme.space(2)
                                         Text { Layout.fillWidth: true; color: Theme.text; font.pixelSize: Theme.sizeUi; font.weight: Font.DemiBold; elide: Text.ElideRight; textFormat: Text.PlainText; text: why.modelData.name }
-                                        Text { color: Theme.muted; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeMeta; text: why.modelData.score ?? "" }
+                                        Text { color: Theme.muted; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeMeta; text: qsTr("Rule total · %1").arg(why.modelData.score ?? "") }
+                                    }
+                                    Meta {
+                                        readonly property int shown: why.modelData.matches?.length ?? 0
+                                        text: view.explained?.entity
+                                            ? qsTr("Showing %1 of %2 recorded matches for this search").arg(shown).arg(why.modelData.matching_count)
+                                            : qsTr("Showing %1 · %2 recorded · %3 total").arg(shown).arg(why.modelData.recorded_count).arg(why.modelData.match_count ?? qsTr("unknown"))
                                     }
                                     Repeater {
                                         model: why.modelData.matches ?? []
@@ -1093,17 +1536,12 @@ Item {
                                             Caption {
                                                 Layout.fillWidth: true
                                                 leftPadding: Theme.space(2)
-                                                text: (hit.modelData.entities ?? []).map(e => e.label ?? e.id).join("  ·  ")
+                                                text: (hit.modelData.entities ?? []).map(e => e.label && e.id != null && e.label !== String(e.id) ? e.label + " (" + e.id + ")" : e.label ?? e.id).join("  ·  ")
                                             }
                                             Text { color: Theme.faint; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeMeta; text: hit.modelData.score ?? "" }
                                         }
                                     }
-                                    Meta {
-                                        // A constraint's count covers every match; an entity's are a subset.
-                                        visible: !view.explained?.entity && (why.modelData.match_count ?? 0) > (why.modelData.matches?.length ?? 0)
-                                        leftPadding: Theme.space(2)
-                                        text: qsTr("%1 more").arg((why.modelData.match_count ?? 0) - (why.modelData.matches?.length ?? 0))
-                                    }
+
                                 }
                             }
                         }
@@ -1115,7 +1553,7 @@ Item {
                     ColumnLayout {
                         id: comparing
                         readonly property var runs: view.comparison?.runs ?? []
-                        readonly property int column: Math.max(150, Math.min(240, (width - 300) / Math.max(1, runs.length)))
+                        readonly property int column: 240
                         Layout.fillWidth: true
                         Layout.leftMargin: Theme.space(6)
                         Layout.rightMargin: Theme.space(6)
@@ -1131,15 +1569,16 @@ Item {
                             wrapMode: Text.WordWrap
                             elide: Text.ElideNone
                             visible: !!view.comparison?.judged_by
-                            text: qsTr("Every plan judged with the settings of the first run, so the scores compare.")
+                            text: qsTr("Scores and feasibility use the first run’s rule weights. Each column shows its original profile.")
                         }
                         component CompareRow: RowLayout {
                             id: line
                             property string name
                             property var values: []
+                            property var deltas: []
                             property bool strong
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 28
+                            Layout.preferredHeight: deltas.length ? 48 : 28
                             spacing: 0
                             Text { Layout.preferredWidth: 300; color: line.strong ? Theme.text : Theme.muted; font.pixelSize: Theme.sizeUi; elide: Text.ElideRight; textFormat: Text.PlainText; text: line.name }
                             Repeater {
@@ -1148,11 +1587,23 @@ Item {
                                     required property var modelData
                                     required property int index
                                     Layout.preferredWidth: comparing.column
+                                    rightPadding: Theme.space(3)
                                     color: line.strong ? Theme.text : index > 0 && modelData !== line.values[0] ? Theme.amber : Theme.muted
                                     font.family: view.app.monoFamily
                                     font.pixelSize: Theme.sizeMeta
                                     elide: Text.ElideRight
-                                    text: modelData === null || modelData === undefined ? "—" : modelData
+                                    textFormat: Text.PlainText
+                                    HoverHandler { id: cellHover }
+                                    ToolTip.visible: truncated && cellHover.hovered
+                                    ToolTip.text: text
+                                    readonly property var change: line.deltas[index]
+                                    text: {
+                                        const value = modelData ?? "—"
+                                        if (!line.deltas.length) return String(value)
+                                        if (index === 0) return value + "\n" + qsTr("Baseline")
+                                        const sign = typeof change === "number" && change > 0 ? "+" : ""
+                                        return value + "\nΔ " + sign + (change ?? "—")
+                                    }
                                 }
                             }
                         }
@@ -1161,9 +1612,14 @@ Item {
                             name: qsTr("Run")
                             values: comparing.runs.map(r => r.label ?? ((r.kind === "solve" ? qsTr("Solve") : qsTr("Evaluate")) + " " + Theme.when(r.created_at)))
                         }
+                        CompareRow { name: qsTr("Run ID"); values: comparing.runs.map(r => r.id) }
+                        CompareRow { name: qsTr("Dataset"); values: comparing.runs.map(r => r.dataset_name ?? r.dataset) }
+                        CompareRow { name: qsTr("Submitted from"); values: comparing.runs.map(r => view.runOrigin(r) || qsTr("Unknown")) }
                         CompareRow { name: qsTr("Profile"); values: comparing.runs.map(r => r.profile_name ?? r.profile) }
-                        CompareRow { name: qsTr("Solve time"); values: comparing.runs.map(r => view.seconds(r.elapsed_ms)) }
-                        CompareRow { strong: true; name: qsTr("Score"); values: comparing.runs.map(r => r.score) }
+                        CompareRow { name: qsTr("Status"); values: comparing.runs.map(r => r.status) }
+                        CompareRow { strong: true; name: qsTr("Feasibility"); values: comparing.runs.map(r => r.feasible === true ? qsTr("Feasible") : r.feasible === false ? qsTr("Infeasible") : qsTr("Unknown")) }
+                        CompareRow { name: qsTr("Solve time"); values: comparing.runs.map(r => view.seconds(r.elapsed_ms) || null) }
+                        CompareRow { strong: true; name: qsTr("Score"); values: comparing.runs.map(r => r.score); deltas: view.comparison?.score_deltas ?? [] }
                         Rule {}
                         Meta { text: qsTr("Indicators") }
                         Repeater {
@@ -1172,6 +1628,7 @@ Item {
                                 required property var modelData
                                 name: modelData.label + (modelData.unit ? "  (" + modelData.unit + ")" : "")
                                 values: modelData.values
+                                deltas: modelData.deltas
                             }
                         }
                         Rule {}
@@ -1182,6 +1639,7 @@ Item {
                                 required property var modelData
                                 name: modelData.name
                                 values: modelData.scores
+                                deltas: modelData.deltas
                             }
                         }
                         Item { Layout.preferredHeight: Theme.space(4) }

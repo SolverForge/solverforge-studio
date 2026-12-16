@@ -16,6 +16,12 @@ ColumnLayout {
     property var profiles: []
     property string error: ""
     property bool removing: false
+    property bool frontierOnly: false
+    readonly property var visibleCells: {
+        const cells = report?.cells ?? []
+        return frontierOnly ? cells.filter(cell => (cell.samples ?? []).some(sample => sample.frontier === true)) : cells
+    }
+    onFrontierOnlyChanged: results.positionViewAtBeginning()
     readonly property int total: datasets.length * profiles.length * repeats.value
     readonly property bool active: !!report && !!(report.statuses.queued || report.statuses.solving || report.awaiting_judge)
     signal closed()
@@ -28,6 +34,7 @@ ColumnLayout {
         app.workbench(pending, "workbench." + op, JSON.stringify(args))
     }
     function begin(id: string) {
+        frontierOnly = false
         report = null
         card = null
         removing = false
@@ -151,18 +158,41 @@ ColumnLayout {
         color: Theme.coral
         text: pane.report?.judge_errors?.[0]?.error?.error ?? ""
     }
+    RowLayout {
+        visible: !!pane.report
+        Layout.fillWidth: true
+        CheckBox {
+            text: qsTr("Observed frontier only")
+            checked: pane.frontierOnly
+            onToggled: pane.frontierOnly = checked
+        }
+        Caption {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: qsTr("Per dataset, a feasible run is on the frontier if no other run improves its score or time without losing on the other measure.")
+        }
+    }
     ListView {
         id: results
         visible: !!pane.report
         Layout.fillWidth: true
         Layout.fillHeight: true
-        model: pane.report?.cells ?? []
+        model: pane.visibleCells
         clip: true
         spacing: Theme.space(3)
         ScrollBar.vertical: ScrollBar {}
         header: Column {
+            width: results.width
+            Caption {
+                width: parent.width
+                visible: pane.frontierOnly && !pane.visibleCells.length
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
+                text: pane.active ? qsTr("No timed feasible run yet. Results update as each run finishes.")
+                                  : qsTr("No timed feasible runs. Clear the frontier filter to inspect all results.")
+            }
             Repeater {
-                model: pane.report?.ranking ?? []
+                model: pane.frontierOnly ? [] : pane.report?.ranking ?? []
                 delegate: Heading {
                     required property var modelData
                     text: qsTr("%1.  %2   ·   %3/%4 feasible   ·   mean place %5").arg(modelData.place).arg(modelData.profile).arg(modelData.feasible).arg(modelData.finished).arg(modelData.average_place ?? "—")
@@ -176,11 +206,42 @@ ColumnLayout {
             Rule {}
             RowLayout {
                 Caption { Layout.fillWidth: true; text: (pane.report?.dataset_names[ cell.modelData.dataset_id ] ?? cell.modelData.dataset_id) + "  ·  " + (pane.report?.profile_names[cell.modelData.profile_id] ?? cell.modelData.profile_id) }
-                Meta { text: qsTr("%1/%2 evaluated").arg(cell.modelData.finished).arg(cell.modelData.runs) }
-                StudioButton { text: qsTr("Open best"); enabled: !!cell.modelData.best; onClicked: pane.inspect(pane.report.model_id,cell.modelData.best.run_id) }
+                Meta { visible: !pane.frontierOnly; text: qsTr("%1/%2 evaluated").arg(cell.modelData.finished).arg(cell.modelData.runs) }
+                StudioButton { visible: !pane.frontierOnly; text: qsTr("Open best"); enabled: !!cell.modelData.best; onClicked: pane.inspect(pane.report.model_id,cell.modelData.best.run_id) }
             }
-            Meta { visible: !!cell.modelData.best; text: qsTr("Best %1   ·   Median %2   ·   Worst %3   ·   %4 ms").arg(cell.modelData.best?.score ?? "—").arg(cell.modelData.median ?? "—").arg(cell.modelData.worst ?? "—").arg(cell.modelData.mean_elapsed_ms ?? "—") }
-            Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; text: (pane.report?.kpis ?? []).filter(k => cell.modelData.kpis[k.id] !== undefined).map(k => k.label + "  " + cell.modelData.kpis[k.id] + " " + k.unit).join("   ·   ") }
+            Meta { visible: !pane.frontierOnly && !!cell.modelData.best; text: qsTr("Best %1   ·   Median %2   ·   Worst %3   ·   %4 ms").arg(cell.modelData.best?.score ?? "—").arg(cell.modelData.median ?? "—").arg(cell.modelData.worst ?? "—").arg(cell.modelData.mean_elapsed_ms ?? "—") }
+            Caption { visible: !pane.frontierOnly; Layout.fillWidth: true; wrapMode: Text.Wrap; text: (pane.report?.kpis ?? []).filter(k => cell.modelData.kpis[k.id] !== undefined).map(k => k.label + "  " + cell.modelData.kpis[k.id] + " " + k.unit).join("   ·   ") }
+            Repeater {
+                model: cell.modelData.samples ?? []
+                delegate: RowLayout {
+                    id: sample
+                    required property var modelData
+                    readonly property var record: modelData
+                    visible: !pane.frontierOnly || record.frontier === true
+                    Layout.fillWidth: true
+                    StudioButton {
+                        text: sample.record.repeat ? qsTr("Run %1").arg(sample.record.repeat) : qsTr("Open run")
+                        Accessible.name: text + " · " + sample.record.run_id
+                        onClicked: pane.inspect(pane.report.model_id, sample.record.run_id)
+                    }
+                    Caption {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WrapAnywhere
+                        color: sample.record.feasible === false ? Theme.coral : Theme.text
+                        text: [sample.record.score ?? qsTr("No comparison score"), sample.record.status,
+                            sample.record.elapsed_ms != null ? sample.record.elapsed_ms + " ms" : qsTr("Time unavailable"),
+                            sample.record.feasible === false ? qsTr("Infeasible") : ""].filter(Boolean).join("  ·  ")
+                    }
+                    Meta { visible: sample.record.frontier === true; color: Theme.mint; text: qsTr("Observed frontier") }
+                    StudioButton {
+                        visible: !!sample.record.baseline_run
+                        kind: "quiet"
+                        text: qsTr("Δ %1 vs %2").arg(sample.record.delta ?? "—").arg(pane.report?.profile_names?.[pane.report.profiles[0]] ?? "")
+                        Accessible.name: qsTr("Open paired baseline: %1").arg(text)
+                        onClicked: pane.inspect(pane.report.model_id, sample.record.baseline_run)
+                    }
+                }
+            }
         }
     }
 }

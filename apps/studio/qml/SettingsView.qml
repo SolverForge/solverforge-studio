@@ -148,6 +148,10 @@ Item {
     Component.onCompleted: reload()
     onVisibleChanged: if (visible) reload()
 
+    // Hermes can change the registration while Studio is in the background.
+    readonly property bool windowActive: Window.active
+    onWindowActiveChanged: if (windowActive && toolsRow.visible && project && app) updateBinding("hermes.tools")
+
     Connections {
         target: settings.app
         function onWorkbenchReply(tag: string, text: string) { settings.handleReply(tag, text) }
@@ -710,6 +714,7 @@ Item {
                         onLocalChanged: if (visible && local) settings.updateBinding("hermes.tools")
                         detail: !local ? qsTr("Manage tools on the remote Hermes host: %1.").arg(settings.app.gatewayHost)
                               : !settings.project.projectId ? qsTr("Open a project to connect its tools.")
+                              : configured ? qsTr("%1 · Run /reload mcp in each open chat to apply changes and check available tools.").arg(settings.bindingState.server)
                               : qsTr("Use all models, datasets and runs in local Hermes chats. Relative paths start in %1.").arg(settings.project.projectName)
                         problem: local ? settings.bindingError : ""
                         RowLayout {
@@ -722,10 +727,17 @@ Item {
                                       : settings.bindingState?.enabled ? qsTr("Enabled in Hermes") : qsTr("Disabled in Hermes")
                             }
                             StudioButton {
-                                visible: !settings.bindingBusy && !toolsRow.configured
+                                visible: !settings.bindingBusy && !toolsRow.configured && !!settings.bindingState
                                 kind: "primary"
-                                text: settings.bindingState ? qsTr("Connect to Hermes") : qsTr("Refresh")
-                                onClicked: settings.updateBinding(settings.bindingState ? "hermes.connect" : "hermes.tools")
+                                text: qsTr("Connect to Hermes")
+                                onClicked: settings.updateBinding("hermes.connect")
+                            }
+                            StudioButton {
+                                enabled: !settings.bindingBusy
+                                kind: "secondary"
+                                text: qsTr("Refresh")
+                                Accessible.name: qsTr("Refresh SolverForge tools in Hermes")
+                                onClicked: settings.updateBinding("hermes.tools")
                             }
                             Toggle {
                                 visible: toolsRow.configured

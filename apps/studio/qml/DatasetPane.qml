@@ -18,10 +18,24 @@ ColumnLayout {
 
     property var dataset: null
     property bool renaming
+    property string editingToken: ""
+    property bool conflict: false
+    property int generation: 0
+    readonly property string prefix: "dataset:" + generation + ":"
     property bool confirming
+    readonly property int runCount: dataset?.runs?.length ?? 0
+    onDatasetChanged: confirming = false
     property string notice: ""
 
-    function call(tag: string, op: string, args: var) { app.workbench("dataset:" + tag, op, JSON.stringify(args)) }
+    function call(tag: string, op: string, args: var) { app.workbench(prefix + tag, op, JSON.stringify(args)) }
+    function beginRename() {
+        editingToken = dataset.edit_token
+        nameField.text = dataset.name
+        tagsField.text = (dataset.tags ?? []).join(", ")
+        notice = ""
+        conflict = false
+        renaming = true
+    }
     function load() { if (datasetId) call("loaded:" + datasetId, "workbench.dataset", {dataset: datasetId}) }
     function sizeText(size: var): string {
         return (size ?? []).map(s => s.count + " " + (s.count === 1 && s.one ? s.one : s.label)).join("  ·  ")
@@ -40,25 +54,27 @@ ColumnLayout {
         return d.origin
     }
 
-    onDatasetIdChanged: { dataset = null; renaming = false; confirming = false; notice = ""; load() }
+    onDatasetIdChanged: { ++generation; dataset = null; renaming = false; conflict = false; confirming = false; notice = ""; load() }
     Component.onCompleted: load()
 
     Connections {
         target: pane.app
         function onWorkbenchReply(tag: string, text: string) {
-            if (!tag.startsWith("dataset:") || (tag.startsWith("dataset:loaded:") && tag !== "dataset:loaded:" + pane.datasetId))
-                return
+            if (!tag.startsWith(pane.prefix)) return
+            tag = tag.slice(pane.prefix.length)
             const reply = JSON.parse(text)
             if (reply.ok !== true) {
+                if (tag === "deleted") { pane.confirming = false; pane.load() }
+                if (tag === "renamed" && reply.code === "stale") { pane.conflict = true; pane.load() }
                 pane.notice = reply.error ?? qsTr("The service did not answer")
                 return
             }
             switch (tag) {
-            case "dataset:loaded:" + pane.datasetId: pane.dataset = reply.dataset; break
-            case "dataset:renamed": pane.renaming = false; pane.dataset = reply.dataset; pane.opened(pane.datasetId); break
-            case "dataset:copied": pane.opened(reply.dataset.id); break
-            case "dataset:deleted": pane.opened(""); break
-            case "dataset:exported": pane.notice = ""; exported.text = qsTr("Exported to %1").arg(reply.path); break
+            case "loaded:" + pane.datasetId: pane.dataset = reply.dataset; break
+            case "renamed": pane.renaming = false; pane.notice = ""; pane.load(); pane.opened(pane.datasetId); break
+            case "copied": pane.opened(reply.dataset.id); break
+            case "deleted": pane.opened(""); break
+            case "exported": pane.notice = ""; exported.text = qsTr("Exported to %1").arg(reply.path); break
             }
         }
     }
@@ -79,28 +95,41 @@ ColumnLayout {
     // Name and actions, or the rename form.
     RowLayout {
         Layout.fillWidth: true
-        visible: !!pane.dataset && !pane.renaming
+        visible: !!pane.dataset && !pane.renaming && !pane.confirming
         spacing: Theme.space(2)
         Heading { Layout.fillWidth: true; text: pane.dataset?.name ?? "" }
-        StudioButton { kind: "quiet"; text: qsTr("Rename"); onClicked: { nameField.text = pane.dataset.name; tagsField.text = (pane.dataset.tags ?? []).join(", "); pane.renaming = true } }
+        StudioButton { kind: "quiet"; text: qsTr("Rename"); onClicked: pane.beginRename() }
         StudioButton { kind: "quiet"; text: qsTr("Duplicate"); onClicked: pane.call("copied", "workbench.dataset_patch", {dataset: pane.datasetId, operations: []}) }
         StudioButton { kind: "quiet"; text: qsTr("Export…"); onClicked: exportDialog.open() }
-        StudioButton { kind: "quiet"; text: qsTr("Delete"); onClicked: pane.confirming = true }
+        StudioButton { kind: "quiet"; text: qsTr("Delete…"); onClicked: { pane.notice = ""; pane.confirming = true } }
     }
     RowLayout {
         visible: pane.renaming
         spacing: Theme.space(2)
-        TextField { id: nameField; Layout.preferredWidth: 260; Accessible.name: qsTr("Dataset name"); onAccepted: saveName.clicked() }
+        TextField { id: nameField; Layout.preferredWidth: 260; Accessible.name: qsTr("Dataset name"); onAccepted: if (saveName.enabled) saveName.clicked() }
         TextField { id: tagsField; Layout.preferredWidth: 220; Accessible.name: qsTr("Tags"); placeholderText: qsTr("tags, comma separated") }
         StudioButton {
             id: saveName
+            enabled: !pane.conflict
             kind: "primary"
             text: qsTr("Save")
             onClicked: pane.call("renamed", "workbench.dataset_update", {
-                dataset: pane.datasetId, name: nameField.text.trim() || pane.dataset.name,
+                dataset: pane.datasetId, expected_edit: pane.editingToken, name: nameField.text.trim() || pane.dataset.name,
                 tags: tagsField.text.split(",").map(t => t.trim()).filter(t => t !== "")})
         }
-        StudioButton { kind: "quiet"; text: qsTr("Cancel"); onClicked: pane.renaming = false }
+        StudioButton { kind: "quiet"; text: qsTr("Cancel"); onClicked: { pane.renaming = false; pane.conflict = false; pane.notice = "" } }
+    }
+    RowLayout {
+        visible: pane.conflict && pane.dataset?.edit_token !== pane.editingToken
+        Caption {
+            Layout.fillWidth: true
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            elide: Text.ElideNone
+            text: qsTr("Currently saved: %1 · Tags: %2").arg(pane.dataset?.name ?? "").arg((pane.dataset?.tags ?? []).join(", ") || qsTr("none"))
+        }
+        StudioButton { text: qsTr("Use saved values"); onClicked: pane.beginRename() }
+        StudioButton { text: qsTr("Keep my draft"); onClicked: { pane.editingToken = pane.dataset.edit_token; pane.conflict = false; pane.notice = "" } }
     }
     // Deleting takes the dataset's runs with it: asked once more.
     Rectangle {
@@ -113,8 +142,18 @@ ColumnLayout {
             id: confirm
             anchors.fill: parent
             anchors.margins: Theme.space(2)
-            Caption { Layout.fillWidth: true; color: Theme.coral; text: qsTr("Delete this dataset and every run of it?") }
-            StudioButton { text: qsTr("Delete"); onClicked: pane.call("deleted", "workbench.dataset_delete", {dataset: pane.datasetId}) }
+            Caption {
+                Layout.fillWidth: true
+                color: Theme.coral
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                elide: Text.ElideNone
+                text: (pane.runCount === 0 ? qsTr("Delete the dataset “%1”?")
+                     : pane.runCount === 1 ? qsTr("Delete the dataset “%1” and its 1 run?")
+                     : qsTr("Delete the dataset “%2” and its %1 runs?").arg(pane.runCount)).arg(pane.dataset?.name ?? "")
+                     + (pane.dataset?.children?.length ? " " + qsTr("Child datasets will lose their parent link: %1.").arg(pane.dataset.lineage.children.map(c => c.name).join(", ")) : "")
+            }
+            StudioButton { text: qsTr("Delete"); onClicked: pane.call("deleted", "workbench.dataset_delete", {dataset: pane.datasetId, confirmed: true, expected_runs: pane.runCount, expected_deletion: pane.dataset.deletion_token}) }
             StudioButton { kind: "quiet"; text: qsTr("Keep it"); onClicked: pane.confirming = false }
         }
     }

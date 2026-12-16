@@ -1,0 +1,326 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import ai.solverforge.studio
+
+Popup {
+    id: editor
+    required property AppController app
+    property string pending
+    property int serial
+    property string notice
+    property string artifact
+    property var coverage: null
+    property var execution: null
+    property string refreshTag
+    readonly property bool runningTrial: execution?.state === "running"
+    property var preview: null
+    property var files: []
+    property string revision
+    readonly property bool busy: pending.length > 0
+    anchors.centerIn: Overlay.overlay
+    width: Math.min(1280, Overlay.overlay.width - 48)
+    height: Overlay.overlay.height - 64
+    padding: Theme.space(5)
+    modal: true
+    focus: true
+    closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
+    background: Rectangle { color: Theme.surface; border.color: Theme.separator }
+    function begin() {
+        revision = app.projectRevision
+        refreshTag = ""
+        coverage = null
+        execution = null
+        artifact = ""
+        files = []
+        preview = null
+        hypothesis.clear()
+        contract.clear()
+        open()
+        send("sources", {})
+    }
+    function send(operation: string, args: var) {
+        refreshTag = ""
+        notice = ""
+        pending = "study:" + (++serial) + ":" + operation
+        app.workbench(pending, "study." + operation, JSON.stringify(args))
+    }
+    function refresh() {
+        if (!visible || !artifact || busy || refreshTag) return
+        refreshTag = "study:" + (++serial) + ":progress"
+        app.workbench(refreshTag, "study.sources", "{}")
+    }
+    Timer {
+        running: editor.visible && !!editor.artifact
+        interval: editor.runningTrial ? 350 : 4000
+        repeat: true
+        onTriggered: editor.refresh()
+    }
+    function review(freeze: bool) {
+        try {
+            const draft = JSON.parse(contract.text)
+            if (!draft || typeof draft !== "object" || Array.isArray(draft) || "hypothesis" in draft)
+                throw new Error(qsTr("Use an object and enter the hypothesis above it."))
+            draft.hypothesis = hypothesis.text
+            send(freeze ? "freeze" : "preview", {contract: draft, review: preview?.review ?? ""})
+        } catch (e) { notice = String(e) }
+    }
+    function invalidate() {
+        preview = null
+        notice = ""
+    }
+    readonly property var roles: ["training", "protected", "files"]
+    readonly property var sourceRoles: {
+        const result = new Map()
+        try {
+            const draft = JSON.parse(contract.text)
+            for (const role of roles) {
+                if (!Array.isArray(draft[role])) return null
+                for (const file of draft[role]) result.set(file, role)
+            }
+        } catch (e) { return null }
+        return result
+    }
+    function assignSource(file: string, role: string) {
+        if (busy || preview || !sourceRoles || artifact) return
+        const draft = JSON.parse(contract.text)
+        for (const group of roles) {
+            draft[group] = draft[group].filter(name => name !== file)
+            if (group === role) draft[group].push(file)
+        }
+        contract.text = JSON.stringify(draft, null, 2)
+    }
+    onAppChanged: if (visible) close()
+    Connections {
+        target: editor.app
+        function onProjectRevisionChanged() {
+            if (editor.visible && editor.revision !== editor.app.projectRevision) editor.close()
+        }
+        function onWorkbenchReply(tag: string, text: string) {
+            if (editor.visible && editor.refreshTag && tag === editor.refreshTag) {
+                editor.refreshTag = ""
+                const update = JSON.parse(text)
+                if (!update.ok || update.frozen?.review !== editor.artifact) {
+                    editor.notice = update.error || qsTr("Frozen study changed. Reopen this investigation.")
+                    editor.coverage = null
+                    editor.execution = null
+                    return
+                }
+                editor.coverage = update.frozen.coverage ?? null
+                editor.execution = update.frozen.execution ?? null
+                return
+            }
+            if (!editor.visible || tag !== editor.pending) return
+            editor.pending = ""
+            const reply = JSON.parse(text)
+            if (!reply.ok) {
+                if (!editor.artifact) editor.preview = null
+                editor.notice = reply.error
+            } else if (tag.endsWith(":sources")) {
+                editor.files = reply.files.filter(name => name !== "experiment.study.json")
+                const draft = Object.assign({}, reply.frozen?.study.contract ?? reply.draft ?? {family: "", baseline: "", competitor: "", variants: [], judge: "", versions: {}, training: [], protected: [], holdout: [], custodian: "", seeds: [17,29,43,61,83], files: [], budget: {trial_ms: 5000, wall_ms: 600000, cpu_ms: 600000, threads: 1, memory_mib: 2048, disk_mib: 512, model_calls: 0, tool_calls: 0}})
+                hypothesis.text = draft.hypothesis ?? ""
+                delete draft.hypothesis
+                contract.text = JSON.stringify(draft, null, 2)
+                contract.cursorPosition = 0
+                editor.preview = reply.frozen
+                editor.artifact = reply.frozen?.review ?? ""
+                editor.coverage = reply.frozen?.coverage ?? null
+                editor.execution = reply.frozen?.execution ?? null
+                hypothesis.forceActiveFocus()
+            } else if (reply.state === "frozen") {
+                editor.artifact = reply.artifact
+                editor.refresh()
+            } else if (tag.endsWith(":trial") || tag.endsWith(":run") || tag.endsWith(":cancel")) {
+                editor.execution = {state: "running", ordinal: reply.ordinal, batch: tag.endsWith(":run") || (tag.endsWith(":cancel") && editor.execution?.batch)}
+                editor.refresh()
+            } else editor.preview = reply
+        }
+    }
+    contentItem: ColumnLayout {
+        spacing: Theme.space(3)
+        RowLayout {
+            Heading { Layout.fillWidth: true; Layout.minimumWidth: 0; text: qsTr("Investigation · %1").arg(editor.app.projectName) }
+            StudioButton { text: qsTr("Preview matrix"); visible: !editor.artifact; enabled: !editor.busy; onClicked: editor.review(false) }
+            StudioButton { text: qsTr("Freeze plan"); visible: !editor.artifact; enabled: !editor.busy && !!editor.preview; onClicked: editor.review(true) }
+            StudioButton {
+                id: singleTrial
+                visible: !!editor.coverage && !editor.runningTrial
+                text: qsTr("Run next trial")
+                enabled: !editor.busy && !!editor.coverage && !editor.coverage.closed && editor.coverage.remaining_open > 0
+                onClicked: editor.send("trial", {review: editor.artifact, ordinal: editor.coverage.attempted + 1})
+            }
+            StudioButton {
+                visible: singleTrial.visible
+                enabled: singleTrial.enabled
+                kind: "primary"
+                text: qsTr("Run open trials")
+                onClicked: editor.send("run", {review: editor.artifact, ordinal: editor.coverage.attempted + 1})
+            }
+            StudioButton {
+                visible: editor.runningTrial
+                text: qsTr("Cancel study")
+                enabled: !editor.busy
+                onClicked: editor.send("cancel", {review: editor.artifact, ordinal: editor.execution.ordinal})
+            }
+            StudioButton {
+                text: qsTr("Edit a copy"); visible: !!editor.artifact; enabled: !editor.busy && !editor.runningTrial
+                onClicked: {
+                    editor.refreshTag = ""
+                    editor.artifact = ""
+                    editor.coverage = null
+                    editor.execution = null
+                    editor.invalidate()
+                    hypothesis.forceActiveFocus()
+                }
+            }
+            StudioButton { text: qsTr("Close"); kind: "secondary"; enabled: !editor.busy; onClicked: editor.close() }
+        }
+        TextField {
+            id: hypothesis
+            Layout.fillWidth: true
+            Accessible.name: qsTr("Hypothesis")
+            placeholderText: qsTr("What change should improve which cases, and by what measure?")
+            readOnly: editor.busy || !!editor.artifact
+            onTextChanged: editor.invalidate()
+        }
+        Caption {
+            visible: !!editor.notice || !!editor.artifact
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            wrapMode: Text.WrapAnywhere
+            color: editor.notice || editor.execution?.error ? Theme.coral : Theme.mint
+            text: editor.notice || editor.execution?.error || qsTr("Frozen · %1").arg(editor.artifact)
+        }
+        Caption {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            visible: !!editor.coverage
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+            wrapMode: Text.Wrap
+            text: {
+                const c = editor.coverage
+                if (!c) return ""
+                const active = editor.execution?.batch ? qsTr("Running open trials") : qsTr("Running trial %1").arg(editor.execution?.ordinal ?? "")
+                const state = c.closed ? qsTr("Closed") : editor.runningTrial ? active : c.remaining_open ? qsTr("Idle") : qsTr("Open trials complete")
+                return qsTr("%1 · %2 attempted · %3 valid · %4 remaining · %5 sealed · Worker CPU: %6 s").arg(state).arg(c.attempted).arg(c.valid).arg(c.remaining_open).arg(c.sealed).arg((c.measured_cpu_us / 1000000).toFixed(3))
+                    + (c.missing_cpu ? qsTr(" · %1 awaiting CPU accounting").arg(c.missing_cpu) : "")
+            }
+        }
+        RowLayout {
+            Layout.fillHeight: true
+            spacing: Theme.space(5)
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 560
+                Layout.minimumWidth: 0
+                Heading { text: qsTr("Trial contract") }
+                Caption {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    wrapMode: Text.Wrap
+                    text: qsTr("Map each build and judge name to its SHA-256 in versions. Use snapshot paths for training and protected cases, only sealed digests for holdout.")
+                }
+                ScrollView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumWidth: 0
+                    TextArea {
+                        id: contract
+                        Accessible.name: qsTr("Trial contract JSON")
+                        readOnly: editor.busy || !!editor.artifact
+                        font.family: editor.app.monoFamily
+                        color: Theme.text
+                        wrapMode: TextEdit.WrapAnywhere
+                        onTextChanged: editor.invalidate()
+                        background: Rectangle { color: Theme.canvas }
+                    }
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: 520
+                Heading {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: editor.preview ? qsTr("%1 trials · %2 sealed").arg(editor.preview.study.trials).arg(editor.preview.study.sealed_trials) : qsTr("Project snapshot")
+                }
+                Caption {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    wrapMode: Text.Wrap
+                    color: editor.preview && !editor.preview.study.fits_before_overhead ? Theme.amber : Theme.muted
+                    text: {
+                        if (!editor.preview) return qsTr("Preview to check the run order and budget before freezing.")
+                        const capacity = editor.preview.capacity
+                        const limit = capacity.limiting_resource
+                        const reason = !limit ? "" : limit === "cpu_ms" ? qsTr(" CPU limited.") : limit === "wall_ms" ? qsTr(" Wall time limited.") : qsTr(" CPU and wall time limited.")
+                        return qsTr("%1 of %2 full trials fit before overhead.%3\nSelected inputs: %4 bytes. Disk remaining: %5 bytes.")
+                            .arg(capacity.full_trials).arg(editor.preview.study.trials).arg(reason)
+                            .arg(capacity.input_bytes.toLocaleString(Qt.locale(), 'f', 0))
+                            .arg(capacity.remaining_disk_bytes.toLocaleString(Qt.locale(), 'f', 0))
+                    }
+                }
+                ListView {
+                    id: rows
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    activeFocusOnTab: true
+                    model: editor.preview?.study.matrix ?? editor.files
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: RowLayout {
+                        required property var modelData
+                        required property int index
+                        id: entry
+                        readonly property bool source: typeof modelData === "string"
+                        readonly property var result: editor.coverage?.rows[index] ?? null
+                        width: rows.width - Theme.space(4)
+                        Caption {
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: text + (entry.result ? " · " + outcome.text : "")
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            topPadding: Theme.space(2)
+                            bottomPadding: Theme.space(2)
+                            wrapMode: Text.WrapAnywhere
+                            color: entry.ListView.isCurrentItem ? Theme.mint : Theme.text
+                            text: entry.source ? entry.modelData : qsTr("%1 · %2 · %3 · seed %4 · %5").arg(entry.index+1).arg(entry.modelData.split).arg(entry.modelData.case).arg(entry.modelData.seed).arg(entry.modelData.arm)
+                        }
+                        Caption {
+                            id: outcome
+                            visible: !!entry.result
+                            color: entry.result?.state === "valid" ? Theme.mint : Theme.amber
+                            text: {
+                                const r = entry.result
+                                if (!r) return ""
+                                const state = r.state === "reserved" && editor.runningTrial ? qsTr("Running") : r.state
+                                return state + (r.cost != null ? qsTr(" · cost %1").arg(r.cost) : "")
+                                    + (r.elapsed_us != null ? qsTr(" · %1 s").arg((r.elapsed_us / 1000000).toFixed(2)) : "")
+                            }
+                        }
+                        ComboBox {
+                            visible: entry.source
+                            enabled: !editor.busy && !!editor.sourceRoles && !editor.preview
+                            Accessible.name: entry.source ? qsTr("Role for %1").arg(entry.modelData) : ""
+                            model: [qsTr("Excluded"), qsTr("Training"), qsTr("Protected"), qsTr("Allowed file")]
+                            currentIndex: editor.sourceRoles ? editor.roles.indexOf(editor.sourceRoles.get(entry.modelData)) + 1 : -1
+                            onActivated: i => editor.assignSource(entry.modelData, editor.roles[i-1] ?? "")
+                        }
+                    }
+                }
+                Caption {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    wrapMode: Text.Wrap
+                    text: qsTr("Promotion requires no lost feasibility, no worse protected median and a better family median. The 95% interval across held-out instances must exclude zero in favor of the candidate.")
+                }
+            }
+        }
+    }
+}

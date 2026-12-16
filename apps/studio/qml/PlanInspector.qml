@@ -9,12 +9,23 @@ Popup {
     required property AppController app
     required property var card
     required property var record
+    required property var searchKeys
+
     readonly property var observed: run && record?.id === run ? record : null
     readonly property string latest: observed?.plan_digest ?? ""
     property string requested: ""
     property bool following: true
     property int snapshotMs: -1
+    property var displayedPoint: null
+    property int pinnedMs: -1
+    property string revealKey: ""
+    property string selectionNotice: ""
+    function locate(key: string) {
+        selectionNotice = plan.revealAssignment(key) ? "" : qsTr("%1 is not on this drawing.").arg(key)
+    }
     property int seeking: -1
+    property int failedSnapshot: -1
+    property string failedKey: ""
     property var queuedPoint: null
     function replay(point: var) {
         if (!run || !point.saved || mode !== "view") return
@@ -24,6 +35,7 @@ Popup {
         }
         following = false
         seeking = point.elapsed_ms
+        selectionNotice = ""
         request("view", {run: run, snapshot_ms: seeking})
     }
     // Keep at most one view request in flight. If the worker publishes again
@@ -41,11 +53,22 @@ Popup {
     onLatestChanged: Qt.callLater(followLatest)
     onPendingChanged: if (!pending) Qt.callLater(followLatest)
     onFollowingChanged: if (following) Qt.callLater(followLatest)
-    signal created(string dataset)
+    signal created(string dataset, string freezeBefore)
     property string dataset: ""
     property string run: ""
     property string title: ""
     property var drawing: null
+    readonly property var flaggedShifts: {
+        const rows = []
+        for (const lane of drawing?.view?.model?.lanes ?? []) {
+            for (const group of lane.broken ?? []) {
+                for (const id of group.shifts ?? []) {
+                    rows.push({key: id, title: group.level + " · " + group.constraint + " · " + lane.label + " · " + id})
+                }
+            }
+        }
+        return rows
+    }
     property var answer: null
     property string mode: "view"
     property string pending: ""
@@ -55,24 +78,46 @@ Popup {
     readonly property string revision: mode === "view" ? drawing?.revision ?? "" : answer?.revision ?? ""
     property var values: ({})
     property string profile: ""
+    property string rankedItem: ""
     readonly property var source: run ? {run: run} : {dataset: dataset}
     readonly property var edit: answer?.edits?.[operation.currentIndex] ?? null
-    readonly property bool saving: pending.endsWith(":fill_apply") || pending.endsWith(":dataset_patch")
+    readonly property string disruptionDay: mode === "edits" && ["timeline", "routes"].includes(card?.view)
+        && /^\d{4}-\d{2}-\d{2}$/.test(values.day ?? "") ? values.day : ""
+    onDisruptionDayChanged: keepEarlier.checked = false
+    property var proposal: null
+    property var reviewed: null
+    function discardMove() {
+        if (saving || !proposal) return
+        if (pending.endsWith(":move_preview")) pending = ""
+        proposal = null
+        reviewed = null
+        error = ""
+        stale = false
+    }
+    readonly property bool saving: pending.endsWith(":fill_apply") || pending.endsWith(":dataset_patch") || pending.endsWith(":move_apply")
     // The last complete drawing stays on screen, labelled with its own
     // revision, until the next one arrives; edits wait for the swap.
     readonly property bool redrawing: pending.endsWith(":view")
     function request(op: string, args: var) {
         if (saving) return
+        if (!op.startsWith("move_")) discardMove()
+        failedSnapshot = -1
+        failedKey = ""
         error = ""
         pending = "plan:" + (++serial) + ":" + op
         app.workbench(pending, "workbench." + op, JSON.stringify(args))
     }
     function show(op: string, item: string) {
+        revealKey = ""
+        selectionNotice = ""
+        rankedItem = op === "fill" ? item : ""
+        if (mode !== op || item) fillFilter.clear()
         queuedPoint = null
         stale = false
         scroll.contentY = 0
         mode = op
         if (op === "view") {
+            pinnedMs = -1
             requested = latest
             seeking = -1
         }
@@ -82,11 +127,14 @@ Popup {
         } else request(op, source)
     }
     function inspect(id: string, runId: string, label: string, op: string) {
+        fillFilter.clear()
         if (dataset !== id || run !== runId) drawing = null
         dataset = id
         run = runId
+        pinnedMs = -1
         following = true
         snapshotMs = -1
+        displayedPoint = null
         title = label
         profile = card.default_profile
         open()
@@ -99,18 +147,32 @@ Popup {
             inspector.pending = ""
             const reply = JSON.parse(text)
             if (!reply.ok) {
+                if (inspector.mode === "view" && inspector.seeking >= 0) {
+                    inspector.failedSnapshot = inspector.seeking
+                    inspector.failedKey = inspector.revealKey
+                }
+                inspector.revealKey = ""
                 inspector.stale = reply.code === "stale"
                 inspector.error = reply.error ?? qsTr("No response")
                 return
             }
-            if (reply.dataset?.id) {
+            if (reply.move) {
+                inspector.reviewed = reply
+            } else if (reply.dataset?.id) {
+                const cutoff = inspector.disruptionDay && keepEarlier.checked ? inspector.disruptionDay + "T00:00" : ""
                 inspector.close()
-                inspector.created(reply.dataset.id)
+                inspector.created(reply.dataset.id, cutoff)
             } else if (reply.view) {
+                if (inspector.revealKey) inspector.pinnedMs = inspector.snapshotMs
                 inspector.snapshotMs = inspector.seeking
+                inspector.displayedPoint = reply.displayed_point ?? null
                 // Replacing an identical snapshot resets the route, day and board filter.
                 if (reply.revision !== inspector.drawing?.revision)
                     inspector.drawing = reply
+                if (inspector.revealKey) {
+                    inspector.locate(inspector.revealKey)
+                    inspector.revealKey = ""
+                }
             } else {
                 inspector.answer = reply
                 inspector.values = {}
@@ -120,8 +182,13 @@ Popup {
     }
     modal: saving
     focus: true
-    closePolicy: saving ? Popup.NoAutoClose : Popup.CloseOnEscape
-    onClosed: { queuedPoint = null; pending = "" }
+    closePolicy: saving || proposal ? Popup.NoAutoClose : Popup.CloseOnEscape
+    onClosed: { queuedPoint = null; pending = ""; discardMove() }
+    Shortcut {
+        sequence: "Escape"
+        enabled: inspector.opened && !!inspector.proposal && !inspector.saving
+        onActivated: inspector.discardMove()
+    }
     // Fill the workspace but keep navigation accessible while inspecting a plan.
     x: 0
     y: 0
@@ -131,6 +198,38 @@ Popup {
     padding: 24
     background: Rectangle { color: Theme.surface; border.color: Theme.separator }
     Overlay.modal: Rectangle { color: "#ae000000" }
+    Popup {
+        id: runSettings
+        anchors.centerIn: parent
+        width: Math.min(700, inspector.width - 80)
+        height: Math.min(520, inspector.height - 80)
+        modal: true
+        focus: true
+        padding: 18
+        background: Rectangle { color: Theme.surface; border.color: Theme.separator }
+        contentItem: ColumnLayout {
+            RowLayout {
+                Heading { Layout.fillWidth: true; text: qsTr("Settings used for this run") }
+                StudioButton { text: qsTr("Close"); onClicked: runSettings.close() }
+            }
+            Caption { Layout.fillWidth: true; text: [inspector.observed?.profile, inspector.run].filter(x => !!x).join(" · "); wrapMode: Text.Wrap; elide: Text.ElideNone }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                TextArea {
+                    id: recordedSettings
+                    readOnly: true
+                    selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.Wrap
+                    font.family: inspector.app.monoFamily
+                    Accessible.name: qsTr("Effective settings and run overrides")
+                    text: runSettings.visible ? JSON.stringify({effective: inspector.observed?.config, overrides: inspector.observed?.overrides}, null, 2) : ""
+                }
+            }
+        }
+        onOpened: recordedSettings.forceActiveFocus()
+    }
     contentItem: ColumnLayout {
         spacing: 12
         RowLayout {
@@ -143,12 +242,46 @@ Popup {
                       : qsTr("Search · %1").arg(inspector.observed?.status ?? "")
             }
             StudioButton {
-                visible: inspector.mode === "view" && !!inspector.observed && (inspector.observed.status === "solving" || !inspector.following)
-                text: inspector.following ? qsTr("Hold view") : qsTr("Follow latest")
+                visible: inspector.mode === "view" && inspector.snapshotMs >= 0
+                enabled: !inspector.pending && !inspector.error
+                text: inspector.pinnedMs < 0 ? qsTr("Pin snapshot") : qsTr("Unpin %1 ms").arg(inspector.pinnedMs)
+                onClicked: inspector.pinnedMs = inspector.pinnedMs < 0 ? inspector.snapshotMs : -1
+            }
+            StudioButton {
+                visible: inspector.mode === "view" && inspector.pinnedMs >= 0
+                enabled: !inspector.pending && !inspector.error && inspector.snapshotMs !== inspector.pinnedMs
+                text: qsTr("Compare snapshots")
+                onClicked: {
+                    inspector.mode = "snapshots"
+                    inspector.answer = null
+                    scroll.contentY = 0
+                    inspector.request("changes", {run: inspector.run, from_ms: inspector.pinnedMs, to_ms: inspector.snapshotMs})
+                }
+            }
+            StudioButton {
+                visible: inspector.mode === "snapshots"
+                text: qsTr("Back to replay")
                 enabled: !inspector.pending
                 onClicked: {
-                    inspector.following = !inspector.following
-                    if (inspector.following) inspector.show("view", "")
+                    inspector.error = ""
+                    inspector.answer = null
+                    inspector.mode = "view"
+                }
+            }
+            StudioButton {
+                visible: inspector.mode === "view" && !!inspector.observed && (inspector.observed.status === "solving" || !inspector.following)
+                text: inspector.following ? qsTr("Hold view") : qsTr("Follow latest")
+                enabled: !!inspector.drawing && (!inspector.pending || (inspector.following && inspector.redrawing))
+                onClicked: {
+                    if (inspector.following) {
+                        // Hold the drawing on screen, not an incoming refresh.
+                        inspector.following = false
+                        inspector.queuedPoint = null
+                        inspector.pending = ""
+                    } else {
+                        inspector.following = true
+                        inspector.show("view", "")
+                    }
                 }
             }
             Meta { text: inspector.revision ? inspector.revision.slice(0, 10) + (inspector.redrawing ? qsTr("  ·  redrawing…") : "") : "" }
@@ -173,16 +306,80 @@ Popup {
                 textRole: "name"
                 valueRole: "id"
                 currentIndex: model.findIndex(p => p.id === inspector.profile)
-                onActivated: { inspector.profile = currentValue; inspector.show("fill", "") }
+                onActivated: {
+                    if (inspector.profile === currentValue) return
+                    inspector.profile = currentValue
+                    inspector.show("fill", inspector.rankedItem)
+                }
+            }
+            StudioButton {
+                visible: !!inspector.rankedItem
+                text: qsTr("All open items")
+                onClicked: { fillFilter.clear(); inspector.show("fill", "") }
             }
             Caption { visible: !!inspector.pending; text: inspector.saving ? qsTr("Saving…") : qsTr("Loading…") }
+            Item { Layout.fillWidth: true }
+            ComboBox {
+                id: conflicts
+                visible: inspector.mode === "view" && count > 0
+                enabled: !inspector.pending && !inspector.error
+                Layout.preferredWidth: Math.min(490, inspector.width * 0.35)
+                model: inspector.flaggedShifts
+                textRole: "title"
+                currentIndex: -1
+                displayText: qsTr("Find a flagged shift (%1)").arg(count)
+                Accessible.name: displayText
+                onActivated: index => {
+                    inspector.locate(inspector.flaggedShifts[index].key)
+                    currentIndex = -1
+                }
+                delegate: ItemDelegate {
+                    id: conflictRow
+                    required property var modelData
+                    width: conflicts.width
+                    Accessible.name: modelData.title
+                    highlighted: conflicts.highlightedIndex === index
+                    required property int index
+                    rightPadding: 26
+                    background: Rectangle {
+                        color: conflictRow.highlighted ? Theme.raised : Theme.surface
+                        Rectangle { width: 3; height: parent.height; visible: conflictRow.highlighted; color: Theme.mint }
+                    }
+                    contentItem: Caption { text: conflictRow.modelData.title; wrapMode: Text.Wrap; elide: Text.ElideNone; color: conflictRow.highlighted ? Theme.mint : Theme.text }
+                }
+            }
+            StudioButton {
+                visible: inspector.mode === "view" && !!inspector.observed?.config
+                text: qsTr("Run settings")
+                onClicked: runSettings.open()
+            }
         }
         Rule {}
-        Caption { Layout.fillWidth: true; visible: !!text; text: inspector.error; color: Theme.coral; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone }
+        RowLayout {
+            visible: !!inspector.error
+            Caption {
+                Layout.fillWidth: true
+                text: inspector.failedSnapshot < 0 ? inspector.error
+                      : qsTr("Couldn’t load the plan at %1 ms: %2. The displayed plan hasn’t changed.").arg(inspector.failedSnapshot).arg(inspector.error)
+                color: Theme.coral
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
+            }
+            StudioButton {
+                visible: inspector.failedSnapshot >= 0
+                text: qsTr("Retry snapshot")
+                onClicked: {
+                    inspector.revealKey = inspector.failedKey
+                    inspector.replay({saved: true, elapsed_ms: inspector.failedSnapshot})
+                }
+            }
+        }
         StudioButton {
             visible: inspector.stale
             text: qsTr("Reload choices")
-            onClicked: inspector.show(inspector.mode, "")
+            onClicked: inspector.show(inspector.mode, inspector.rankedItem)
         }
         SearchTrace {
             Layout.fillWidth: true
@@ -190,27 +387,99 @@ Popup {
             points: inspector.observed?.points ?? []
             monoFamily: inspector.app.monoFamily
             interactive: !!inspector.drawing
-            selectedMs: inspector.snapshotMs
+            displayedPoint: inspector.displayedPoint
+            selectedMs: inspector.displayedPoint?.elapsed_ms ?? -1
             onInspect: point => inspector.replay(point)
         }
+        Caption { visible: inspector.mode === "view" && !!text; text: inspector.selectionNotice }
+        RowLayout {
+            visible: !!inspector.proposal
+            Layout.fillWidth: true
+            ColumnLayout {
+                Layout.fillWidth: true
+                readonly property var result: inspector.reviewed?.move
+                id: review
+                Caption {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WrapAnywhere
+                    elide: Text.ElideNone
+                    text: !review.result ? "" : compare.pressed ? qsTr("Original · %1").arg(review.result.baseline)
+                        : qsTr("%1 → %2 · %3").arg(review.result.baseline).arg(review.result.score).arg(review.result.feasible ? qsTr("Feasible") : qsTr("Infeasible"))
+                    color: compare.pressed || review.result?.feasible ? Theme.mint : Theme.amber
+                }
+                ListView {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(74, contentHeight)
+                    clip: true
+                    model: review.result?.changes ?? []
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: Caption {
+                        required property var modelData
+                        width: ListView.view.width - 14
+                        wrapMode: Text.WordWrap
+                        elide: Text.ElideNone
+                        text: modelData.rule + " · " + modelData.before + (compare.pressed ? "" : " → " + modelData.after)
+                    }
+                }
+            }
+            StudioButton { id: compare; text: qsTr("Hold for original"); enabled: !!inspector.reviewed }
+            StudioButton { text: qsTr("Discard"); enabled: !inspector.saving; onClicked: inspector.discardMove() }
+            StudioButton {
+                text: qsTr("Apply as child")
+                kind: "primary"
+                enabled: !!inspector.reviewed && !inspector.pending && !inspector.error
+                onClicked: inspector.request("move_apply", Object.assign({}, inspector.proposal, {review: inspector.reviewed.review}))
+            }
+        }
         PlanDrawing {
+            id: plan
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: inspector.mode === "view" && !!inspector.drawing
-            enabled: !inspector.pending && !inspector.error
+            enabled: !inspector.pending && (!inspector.error || !!inspector.proposal)
+            editableRoster: inspector.drawing?.model === "employee-scheduling" && inspector.following && (!inspector.run || inspector.observed?.status === "completed")
+            proposedLane: inspector.proposal?.lane ?? ""
+            showOriginal: compare.pressed
+            onPickedChanged: if (inspector.proposal && String(picked?.id) !== inspector.proposal.item) inspector.discardMove()
+            onPropose: (item, lane) => {
+                inspector.reviewed = null
+                inspector.proposal = Object.assign({}, inspector.source, {item, lane, expected_revision: inspector.revision})
+                inspector.request("move_preview", inspector.proposal)
+            }
             planData: inspector.drawing?.view ?? ({})
+            searchKeys: inspector.searchKeys
             app: inspector.app
-            onRank: item => { if (inspector.following) inspector.show("fill", item) }
+            canRank: inspector.following
+            onRank: item => inspector.show("fill", item)
         }
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: inspector.mode === "fill"
             enabled: !inspector.pending && !inspector.stale
-            Caption {
+            RowLayout {
                 visible: !!inspector.answer?.items
-                text: rankings.count === 0 ? qsTr("No open items.")
-                      : rankings.count === 1 ? qsTr("1 open item") : qsTr("%1 open items").arg(rankings.count)
+                TextField {
+                    id: fillFilter
+                    Shortcut {
+                        sequences: inspector.searchKeys
+                        enabled: inspector.opened && fillFilter.visible && fillFilter.enabled && !fillFilter.activeFocus
+                        onActivated: fillFilter.forceActiveFocus()
+                    }
+                    Layout.fillWidth: true
+                    placeholderText: Theme.searchHint(Accessible.name, inspector.searchKeys)
+                    Accessible.name: qsTr("Find an open item by name or ID")
+                    Keys.onEscapePressed: event => {
+                        if (!text) { event.accepted = false; return }
+                        clear()
+                    }
+                    onTextChanged: rankings.positionViewAtBeginning()
+                }
+                Caption {
+                    text: fillFilter.text.trim() ? qsTr("%1 of %2 open items").arg(rankings.count).arg(inspector.answer?.items?.length ?? 0)
+                          : rankings.count === 0 ? qsTr("No open items.")
+                          : rankings.count === 1 ? qsTr("1 open item") : qsTr("%1 open items").arg(rankings.count)
+                }
             }
             ListView {
                 id: rankings
@@ -221,7 +490,12 @@ Popup {
                 ScrollBar.vertical: ScrollBar {}
                 spacing: 10
                 reuseItems: true
-                model: inspector.answer?.items ?? []
+                model: {
+                    const items = inspector.answer?.items ?? []
+                    if (!fillFilter.text.trim()) return items
+                    const keys = items.map((item, i) => ({title: item.label ?? item.id, group: "", detail: item.id, i: i}))
+                    return JSON.parse(inspector.app.search(fillFilter.text, JSON.stringify(keys))).map(hit => items[hit.item.i])
+                }
                 delegate: ColumnLayout {
                     id: entry
                     required property var modelData
@@ -268,11 +542,29 @@ Popup {
                 }
             }
         }
+        AssignmentChanges {
+            id: changes
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: (inspector.mode === "changes" || inspector.mode === "snapshots") && !!report
+            report: inspector.answer
+            replay: inspector.mode === "snapshots"
+            app: inspector.app
+            searchKeys: inspector.searchKeys
+            onLocate: (key, before) => {
+                inspector.mode = "view"
+                inspector.answer = null
+                if (before) {
+                    inspector.revealKey = key
+                    inspector.replay({saved: true, elapsed_ms: inspector.pinnedMs})
+                } else inspector.locate(key)
+            }
+        }
         Flickable {
             id: scroll
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: inspector.mode !== "fill" && (inspector.mode !== "view" || !inspector.drawing)
+            visible: !changes.visible && inspector.mode !== "fill" && (inspector.mode !== "view" || !inspector.drawing)
             enabled: !inspector.pending && !inspector.stale
             clip: true
             contentWidth: width
@@ -306,31 +598,20 @@ Popup {
                         }
                     }
                 }
+                CheckBox {
+                    id: keepEarlier
+                    visible: !!inspector.disruptionDay
+                    enabled: !inspector.saving
+                    text: qsTr("Freeze assignments before %1 at midnight for the next solve").arg(inspector.disruptionDay)
+                }
                 StudioButton {
                     visible: !!inspector.edit
-                    enabled: !!inspector.revision && !!inspector.edit && inspector.edit.fields.every(f => f.optional || inspector.values[f.name] !== undefined)
+                    enabled: !inspector.saving && !!inspector.revision && !!inspector.edit && inspector.edit.fields.every(f => f.optional || inspector.values[f.name] !== undefined)
                     text: qsTr("Create replan")
                     onClicked: inspector.request("dataset_patch", {dataset: inspector.dataset, from_run: inspector.run || undefined,
                         expected_revision: inspector.revision, edits:[{edit: inspector.edit.id, args: inspector.values}]})
                 }
-                Caption {
-                    visible: inspector.mode === "changes" && !!inspector.answer
-                    text: inspector.answer?.against ? qsTr("Compared with %1 · %2 unchanged").arg(inspector.answer.against.label || inspector.answer.against.id).arg(inspector.answer.stayed) : qsTr("No earlier plan to compare.")
-                }
-                Repeater {
-                    model: inspector.answer?.against ? ["moved", "opened", "added", "removed"] : []
-                    delegate: ColumnLayout {
-                        id: category
-                        required property string modelData
-                        readonly property var records: inspector.answer?.[modelData] ?? []
-                        visible: records.length > 0
-                        Heading { text: category.modelData + "  " + category.records.length }
-                        Repeater {
-                            model: category.records
-                            delegate: Caption { required property var modelData; text: [modelData.label,modelData.from,modelData.to].filter(x => !!x).join("  →  ") }
-                        }
-                    }
-                }
+
             }
         }
     }

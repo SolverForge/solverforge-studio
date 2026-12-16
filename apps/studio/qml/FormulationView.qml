@@ -15,11 +15,13 @@ Rectangle {
     onCheckedLoadsChanged: if (!checkedLoads) volume = false
     readonly property int inset: Theme.space(6)
     required property AppController app
+    signal openCandidate(string modelId, string datasetId)
     property var record: null
     property var pins: ({})
     property var choices: []
     readonly property var mapping: record?.mapping
     readonly property bool invalidPins: Object.values(pins).some(v => !Number.isFinite(Number(v)))
+    readonly property bool completeAssignment: !invalidPins && columns.length > 0 && Object.keys(pins).length === columns.length
     property string failure: ""
     readonly property var report: record?.report
     readonly property var columns: report?.columns ?? []
@@ -27,13 +29,15 @@ Rectangle {
     readonly property var prior: record?.prior_checks ?? []
     readonly property bool captured: saved.some(r => r.artifact === record?.artifact)
     readonly property bool hasIntegers: columns.some(c => c.integer)
-    readonly property bool ready: !!report && report.supported && !app.inspecting && (!timeCap.text || timeCap.acceptableInput)
+    readonly property bool ready: !!report && report.supported && !record?.index_error && !app.inspecting && (!timeCap.text || timeCap.acceptableInput)
     readonly property bool originalReady: ready && (!workCap.text || workCap.acceptableInput)
-    function readSource(line: int, part: int) {
+    function readSource(line: int, part: int, input = null) {
         if (app.inspecting || !source.currentText) return
-        app.investigate("formulation.source", JSON.stringify({file: source.currentText, digest: record?.digest, line, part}))
+        failure = ""
+        app.investigate("formulation.source", JSON.stringify({file: source.currentText, digest: record?.digest, line, part, input: input ?? undefined}))
     }
     function selectRow(i: int) {
+        inspector.visible = true
         matrix.column = report.rows[i]?.terms?.[0]?.[0] ?? 0
         matrix.reveal(i)
         tab.currentIndex = 1
@@ -59,10 +63,11 @@ Rectangle {
     readonly property var forbidden: countResult?.separation?.issues[0]
     readonly property bool canSave: !!report?.reduced || report?.domain_verdict === "fail" || !!record?.feasibility_mismatch
     onGeometryChanged: if (geometry) { volume = true; showFlow = true }
-    function run(mode, recount = false) {
+    function run(mode, recount = false, useStart = false) {
         if (!source.currentText || app.inspecting) return
         failure = ""
         const args = {file: source.currentText, mode: mode}
+        if (useStart) args.start = columns.map((col,i) => Number(pins[i]))
         if (mode !== "check" && mode !== "inspect") args.limits = limits(mode === "relaxation")
         if (mode === "check") {
             args.values = columns.map((col,i) => Number(pins[i]))
@@ -84,7 +89,8 @@ Rectangle {
         app.investigate("formulation." + action, JSON.stringify(args))
     }
     function initial() {
-        if (visible && !record && !failure && !app.inspecting) run("inspect")
+        if (visible && source.currentText && !record && !failure && !app.inspecting)
+            app.investigate("formulation.current", JSON.stringify({file: source.currentText}))
     }
     function variable(i: int): string { return columns[i]?.name ?? ("x[" + i + "]") }
     function probe(without: var) {
@@ -115,7 +121,11 @@ Rectangle {
                 if (result.source_page) {
                     if (view.record && view.record.digest !== result.digest) return
                     snapshot.show(result)
+                    inspector.visible = true
                     tab.currentIndex = 3
+                } else if (result.child_dataset) {
+                    if (result.artifact === view.record?.artifact)
+                        view.record = Object.assign({}, view.record, {child_dataset: result.child_dataset})
                 } else if (result.captured) {
                     if (result.captured === view.record?.artifact)
                         view.record = Object.assign({}, view.record, {regressions: result.regressions})
@@ -148,7 +158,7 @@ Rectangle {
             enabled: !view.app.inspecting
             Accessible.name: qsTr("Snapshot file")
             model: JSON.parse(view.app.formulations || "[]")
-            onActivated: { view.record = null; matrix.column = 0; view.pins = {}; view.choices = []; tab.currentIndex = 0; claim.clear(); timeCap.clear(); workCap.clear(); relaxationCap.clear(); disablePresolve.checked = false; view.run("inspect") }
+            onActivated: { view.record = null; matrix.column = 0; view.pins = {}; view.choices = []; tab.currentIndex = 0; claim.clear(); timeCap.clear(); workCap.clear(); relaxationCap.clear(); disablePresolve.checked = false; view.failure = ""; view.initial() }
         }
         StudioButton { text: qsTr("Solve original"); kind: "primary"; enabled: view.originalReady; onClicked: view.run("original") }
         StudioButton { text: qsTr("Relax integers"); kind: "quiet"; enabled: view.ready && view.hasIntegers && (!relaxationCap.text || relaxationCap.acceptableInput); onClicked: view.run("relaxation") }
@@ -204,8 +214,8 @@ Rectangle {
         anchors.bottomMargin: Theme.space(3)
         spacing: 3
     RowLayout {
-        visible: !!view.failure
-        Caption { Layout.fillWidth: true; color: Theme.coral; text: view.failure; wrapMode: Text.Wrap }
+        visible: !!view.failure || !!view.record?.index_error
+        Caption { Layout.fillWidth: true; color: Theme.coral; text: view.failure || view.record?.index_error || ""; wrapMode: Text.Wrap }
         StudioButton { text: qsTr("Inspect again"); enabled: !view.app.inspecting; onClicked: view.run("inspect") }
     }
     Rule {}
@@ -253,10 +263,14 @@ Rectangle {
                                 if (r.mode === "completion") return qsTr("Optimal completion")
                                 return qsTr("Optimal assignment")
                             }
-                            if (r?.status === "infeasible") return r.mode === "check" ? qsTr("Infeasible assignment") : qsTr("No feasible solution")
+                            if (r?.status === "infeasible") {
+                                if (r.mode === "completion") return qsTr("No completion for these fixed values")
+                                return r.mode === "check" ? qsTr("Infeasible assignment") : qsTr("No feasible solution")
+                            }
                             return view.mapped ? qsTr("Resource allocation") : source.currentText
                         }
                     }
+                    Caption { visible: !!view.record?.restored; text: qsTr("Restored result") }
                     Caption { text: view.overload ? view.overload.contributors.join("   +   ") : (view.report?.objective != null ? qsTr("Objective  %1").arg(String(view.report.objective)) : ""); color: view.overload ? Theme.coral : Theme.text; textFormat: Text.PlainText; Layout.maximumWidth: parent.width * 0.4; elide: Text.ElideRight }
                 }
                 RowLayout {
@@ -330,6 +344,7 @@ Rectangle {
                 Component {
                     id: flowPanel
                     Flickable {
+                        id: flow
                         clip: true
                         contentWidth: width
                         contentHeight: Math.max(height, 64 * Math.max(view.mapping?.decisions.length ?? 0, view.mapping?.capacity?.resources?.length ?? 0) + 52)
@@ -338,7 +353,17 @@ Rectangle {
                             width: parent.width; height: parent.height
                             mapping: view.mapping
                             counts: view.countResult
-                            onInspectColumn: i => { matrix.column = i; matrix.editColumn(i) }
+                            selectedRow: matrix.rowIndex
+                            reducedMotion: view.app.reduceMotion
+                            onRevealNode: (top, bottom) => {
+                                if (top < flow.contentY) flow.contentY = top
+                                else if (bottom > flow.contentY + flow.height) flow.contentY = bottom - flow.height
+                            }
+                            onInspectColumn: (row, column) => {
+                                matrix.highlight(row)
+                                matrix.column = column
+                                matrix.editColumn(column)
+                            }
                         }
                     }
                 }
@@ -397,14 +422,28 @@ Rectangle {
                 Item { id: outputTab; property int currentIndex: 0; Layout.fillWidth: true }
             }
     CandidateCheck {
+        id: candidateCheck
+        completionReady: view.originalReady
         Layout.fillWidth: true
         visible: outputTab.currentIndex === 5
         enabled: !view.app.inspecting
         record: view.record
+        onEditDecisions: {
+            view.choices = view.mapping.decisions.map(d => ({id:d.id, value:d.decoded}))
+            view.pins = {}
+            claim.clear()
+            inspector.visible = true
+            tab.currentIndex = -1
+        }
         onCheck: (target, run) => {
             const args = {file: source.currentText, mode: "check", candidate: target}
-            if (run) args.candidate_run = run
-            else args.values = view.report.values
+            if (run) {
+                args.candidate_run = run
+                if (candidateCheck.needsCompletion) {
+                    args.mode = "completion"
+                    args.limits = view.limits(false)
+                }
+            } else args.values = view.report.values
             view.failure = ""
             view.app.investigate("formulation.review", JSON.stringify(args))
         }
@@ -436,6 +475,22 @@ Rectangle {
             onClicked: { outputTab.currentIndex = 5; consolePane.contentY = 0 }
         }
     }
+    RowLayout {
+        id: inputPicker
+        readonly property var captured: (view.record?.["export"]?.inputs ?? []).filter(i => i.snapshot_sha256)
+        visible: outputTab.currentIndex === 4 && captured.length > 0
+        ComboBox {
+            id: inputChoice
+            Layout.fillWidth: true
+            Accessible.name: qsTr("Captured export input")
+            model: inputPicker.captured.map(i => i.name + (i.status === "differs" ? qsTr(" · Digest mismatch") : ""))
+        }
+        StudioButton {
+            text: qsTr("Inspect input")
+            enabled: !view.app.inspecting && inputChoice.currentIndex >= 0
+            onClicked: view.readSource(1, 0, inputPicker.captured[inputChoice.currentIndex])
+        }
+    }
     TextArea {
         Layout.fillWidth: true
         visible: outputTab.currentIndex === 4 && !!view.report
@@ -452,6 +507,8 @@ Rectangle {
             const lines = [qsTr("Snapshot   %1   ·   SHA-256  %2").arg(r.file).arg(r.digest),
                            qsTr("Revision   %1   ·   HiGHS %2   ·   %3   ·   tolerance %4").arg(r.revision).arg(r.report.highs).arg(r.report.sense).arg(String(r.report.settings.tolerance))]
             if (r.mapping_digest) lines.push(qsTr("Mapping   %1").arg(r.mapping_digest))
+            if (r.solution_digest) lines.push(qsTr("%1.sol   ·   SHA-256  %2").arg(r.file).arg(r.solution_digest))
+            if (r.index_digest) lines.push(qsTr("GLPK column index   %1.glp   ·   SHA-256  %2").arg(r.file).arg(r.index_digest))
             if (r.export_digest) lines.push(qsTr("Export declaration   %1").arg(r.export_digest))
             const e = r["export"]
             if (!e) lines.push(r.export_error ? qsTr("Declaration rejected: %1").arg(r.export_error) : qsTr("No export declaration supplied."))
@@ -535,7 +592,10 @@ Rectangle {
             if (r.mode === "inspect") return r.supported ? qsTr("Source model") : qsTr("Cannot certify quadratic curvature")
             const status = r.status === "objective_mismatch" ? qsTr("Feasible assignment, incorrect objective") : r.status === "feasible" ? qsTr("Mathematically feasible") : r.status.replace(/_/g, " ")
             const incumbent = r.native_status != null ? (r.values ? qsTr("   ·   incumbent %1").arg(String(r.objective)) : qsTr("   ·   no incumbent")) : (r.objective !== undefined ? qsTr("   ·   objective %1").arg(String(r.objective)) : "")
-            return qsTr("%1  ·  %2").arg(r.mode).arg(status) + incumbent + (r.bound != null ? qsTr("   ·   bound %1").arg(String(r.bound)) : "")
+            const start = r.start ? qsTr("   ·   start %1").arg(String(r.start.objective)) : ""
+            const origin = view.record?.checked_solution ? view.record.file + ".sol" : r.mode
+            const bound = r.mode === "completion" ? qsTr("   ·   restricted bound %1") : qsTr("   ·   bound %1")
+            return qsTr("%1  ·  %2").arg(origin).arg(status) + start + incumbent + (r.bound != null ? bound.arg(String(r.bound)) : "")
         }
     }
     Caption {
@@ -598,6 +658,15 @@ Rectangle {
     RowLayout {
         visible: !!view.report && outputTab.currentIndex === 1
         StudioButton {
+            visible: !!view.record?.solution_digest
+            enabled: !view.app.inspecting && !view.record?.index_error
+            text: qsTr("Check .sol file")
+            onClicked: {
+                view.failure = ""
+                view.app.investigate("formulation.review", JSON.stringify({file: source.currentText, mode: "solution", solution_digest: view.record.solution_digest, index_digest: view.record.index_digest}))
+            }
+        }
+        StudioButton {
             text: qsTr("Use result values")
             enabled: !!view.report?.values && !view.app.inspecting
             onClicked: {
@@ -620,12 +689,18 @@ Rectangle {
         StudioButton {
             id: checkAssignment
             text: qsTr("Check assignment")
-            enabled: !view.app.inspecting && !view.invalidPins && view.columns.length > 0 && Object.keys(view.pins).length === view.columns.length && (!claim.text.trim() || (claim.acceptableInput && Number.isFinite(Number(claim.text))))
+            enabled: !view.app.inspecting && view.completeAssignment && (!claim.text.trim() || (claim.acceptableInput && Number.isFinite(Number(claim.text))))
             onClicked: view.run("check")
+        }
+        StudioButton {
+            visible: view.hasIntegers
+            text: qsTr("Solve from values")
+            enabled: view.originalReady && view.completeAssignment
+            onClicked: view.run("original", false, true)
         }
         Caption {
             Layout.fillWidth: true
-            text: qsTr("Enter every variable to check without solving.")
+            text: view.hasIntegers && view.completeAssignment ? qsTr("Starting values can change during the solve.") : qsTr("Enter every variable to check without solving.")
         }
     }
     RowLayout {
@@ -825,6 +900,45 @@ Rectangle {
         }
     }
     Rule {}
+    RowLayout {
+        visible: tab.currentIndex === -1 && !!view.record?.candidate && outputTab.currentIndex === 5
+        Caption {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: qsTr("Check all choices together. Keep auxiliary values unchanged.")
+        }
+        StudioButton {
+            text: qsTr("Check edits")
+            enabled: !view.app.inspecting && !candidateCheck.partial && !!view.report?.values
+                && candidateCheck.selected?.dataset === view.record?.candidate?.dataset
+                && view.choices.length > 0 && view.choices.length === view.mapping?.decisions.length
+            onClicked: {
+                view.failure = ""
+                view.app.investigate("formulation.review", JSON.stringify({file: source.currentText,
+                    mode: "check", candidate: candidateCheck.targetModel, base_values: view.report.values,
+                    decisions: view.choices}))
+            }
+        }
+    }
+    StudioButton {
+        Layout.fillWidth: true
+        visible: tab.currentIndex === -1 && outputTab.currentIndex === 5 && !!view.record?.review
+            && view.report?.status === "feasible" && view.report?.domain_verdict !== "fail"
+            && view.record?.candidate?.evaluation?.feasible === true
+        enabled: !view.app.inspecting && candidateCheck.selected?.dataset === view.record?.candidate?.dataset
+            && view.choices.length === view.mapping?.decisions.length
+            && view.mapping.decisions.every(d => view.choices.some(c => c.id === d.id && c.value === d.decoded))
+        text: view.record?.child_dataset ? qsTr("Open corrected dataset") : qsTr("Save checked edits as new dataset")
+        onClicked: {
+            const child = view.record.child_dataset
+            if (child) view.openCandidate(child.model, child.id)
+            else {
+                view.failure = ""
+                view.app.investigate("formulation.save_candidate", JSON.stringify({file: source.currentText,
+                    artifact: view.record.artifact, review: view.record.review}))
+            }
+        }
+    }
     Caption {
         visible: tab.currentIndex === -1
         Layout.fillWidth: true
@@ -885,13 +999,63 @@ Rectangle {
         Layout.fillWidth: true
         Layout.fillHeight: true
         busy: view.app.inspecting
-        decisions: view.mapping?.decisions ?? []
-        onRequest: (line, part) => view.readSource(line, part)
+        decisions: snapshot.page?.input ? [] : view.mapping?.decisions ?? []
+        onRequest: (line, part) => view.readSource(line, part, snapshot.page?.input)
         onLocate: row => view.selectRow(row)
         Connections {
             target: source
             function onCurrentTextChanged() { snapshot.page = null; snapshot.digest = "" }
         }
+    }
+    RowLayout {
+        id: lookup
+        visible: tab.currentIndex === 0 || tab.currentIndex === 1
+        readonly property var matches: {
+            const query = findName.text.trim().toLowerCase()
+            if (!visible || !query) return []
+            const hits = []
+            const terms = query.split(/\s+/)
+            const vars = tab.currentIndex === 0
+            const entries = vars ? view.columns : view.report?.rows ?? []
+            for (let i = 0; i < entries.length; ++i) {
+                const label = (vars ? view.variable(i) : entries[i].name ?? ("r[" + i + "]")).toLowerCase()
+                if (terms.every(term => label.includes(term))) hits.push(i)
+            }
+            return hits
+        }
+        readonly property int position: matches.indexOf(items.currentIndex)
+        function navigate(step: int) {
+            if (!matches.length) return
+            const pos = position < 0 ? (step < 0 ? matches.length - 1 : 0) : (position + step + matches.length) % matches.length
+            const index = matches[pos]
+            items.currentIndex = index
+            items.positionViewAtIndex(index, ListView.Center)
+            if (tab.currentIndex === 0) matrix.column = index
+            else matrix.highlight(index)
+        }
+        TextField {
+            id: findName
+            Layout.fillWidth: true
+            Layout.minimumWidth: 80
+            placeholderText: tab.currentIndex === 0 ? qsTr("Find variable") : qsTr("Find constraint")
+            Accessible.name: placeholderText
+            onAccepted: lookup.navigate(1)
+            Keys.onEscapePressed: clear()
+            Connections {
+                target: source
+                function onCurrentTextChanged() { findName.clear() }
+            }
+            Connections {
+                target: tab
+                function onCurrentIndexChanged() { findName.clear() }
+            }
+        }
+        Caption {
+            visible: !!findName.text.trim()
+            text: lookup.position < 0 ? qsTr("%1 matches").arg(lookup.matches.length) : qsTr("%1 of %2").arg(lookup.position + 1).arg(lookup.matches.length)
+        }
+        StudioButton { text: qsTr("Previous"); enabled: lookup.matches.length > 0; onClicked: lookup.navigate(-1) }
+        StudioButton { text: qsTr("Next"); enabled: lookup.matches.length > 0; onClicked: lookup.navigate(1) }
     }
     ListView {
         id: items
@@ -911,15 +1075,26 @@ Rectangle {
         spacing: Theme.space(2)
         ScrollBar.vertical: ScrollBar {}
         model: tab.currentIndex === 0 ? view.columns : tab.currentIndex === 1 ? view.report?.rows ?? [] : view.report?.hessian ?? []
-        delegate: RowLayout {
+        delegate: GridLayout {
             id: row
+            columns: variableRow ? 4 : 2
+            rowSpacing: 0
             required property var modelData
             required property int index
             readonly property bool variableRow: tab.currentIndex === 0
             TapHandler { onTapped: { items.currentIndex = row.index; if (row.variableRow) matrix.column = row.index; else if (tab.currentIndex === 1) matrix.reveal(row.index) } }
             width: items.width - Theme.space(5)
-            Caption { Layout.preferredWidth: 90; elide: Text.ElideRight; color: Theme.text; text: row.variableRow ? view.variable(row.index) : tab.currentIndex === 1 ? row.modelData.name ?? ("r[" + row.index + "]") : "Q[" + row.modelData[0] + ", " + row.modelData[1] + "]" }
-            Caption { Layout.preferredWidth: 76; elide: Text.ElideRight; text: tab.currentIndex === 2 ? String(row.modelData[2]) : view.bounds(row.modelData) }
+            Caption {
+                Layout.columnSpan: row.columns
+                Layout.leftMargin: Theme.space(2)
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0
+                wrapMode: Text.WrapAnywhere
+                elide: Text.ElideNone
+                color: row.ListView.isCurrentItem ? Theme.mint : Theme.text
+                text: row.variableRow ? view.variable(row.index) : tab.currentIndex === 1 ? row.modelData.name ?? ("r[" + row.index + "]") : "Q[" + row.modelData[0] + ", " + row.modelData[1] + "]"
+            }
+            Caption { Layout.leftMargin: Theme.space(2); Layout.preferredWidth: 76; elide: Text.ElideRight; text: tab.currentIndex === 2 ? String(row.modelData[2]) : view.bounds(row.modelData) }
             Caption {
                 Layout.fillWidth: true
                 wrapMode: Text.WrapAnywhere
@@ -930,7 +1105,14 @@ Rectangle {
                 visible: row.variableRow
                 enabled: !view.app.inspecting && !view.choices.length
                 Layout.preferredWidth: 86
-                onActiveFocusChanged: if (activeFocus) { matrix.column = row.index; items.currentIndex = row.index }
+                onActiveFocusChanged: if (activeFocus) {
+                    matrix.column = row.index
+                    if (items.currentIndex !== row.index) {
+                        // ListView moves focus to the delegate when selection changes.
+                        items.currentIndex = row.index
+                        forceActiveFocus()
+                    }
+                }
                 Accessible.name: qsTr("Fix %1").arg(view.variable(row.index))
                 placeholderText: qsTr("Free")
                 text: String(view.pins[row.index] ?? "")

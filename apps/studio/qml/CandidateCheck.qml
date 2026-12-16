@@ -7,7 +7,11 @@ import ai.solverforge.studio
 ColumnLayout {
     id: pane
     required property var record
+    required property bool completionReady
+    readonly property bool needsCompletion: (record?.mapping?.auxiliaries.length ?? 0) > 0
+    readonly property bool partial: (record?.mapping?.unmapped.length ?? 0) > 0
     signal check(var target, var solve)
+    signal editDecisions()
     signal locate(int row, int column)
     signal inspectSource(int row, int column, int line)
     readonly property var links: record?.candidate_links
@@ -20,15 +24,31 @@ ColumnLayout {
         return map && Object.prototype.hasOwnProperty.call(map, id) ? map[id] : null
     }
     readonly property var datasets: record?.candidate_targets ?? []
+    property string chosenDataset: ""
+    property string chosenRun: ""
+    onRecordChanged: {
+        if (record?.candidate) {
+            chosenDataset = record.candidate.dataset
+            chosenRun = record.candidate_run?.id ?? ""
+        }
+    }
     readonly property var selected: datasets[dataset.currentIndex]
+    readonly property var targetModel: selected ? ({model:selected.model, dataset:selected.dataset,
+        version:selected.version, plan_digest:selected.plan_digest, mapping_digest:record?.mapping_digest}) : null
     readonly property var runs: selected?.runs ?? []
     readonly property var result: record?.candidate
     readonly property var evaluation: result?.evaluation
     readonly property bool complete: !!record?.report?.values && !!record?.mapping?.decisions.every(d => d.round_trip)
-    function submit(solve: var) {
-        const d = selected
-        check({model:d.model, dataset:d.dataset, version:d.version, plan_digest:d.plan_digest,
-               mapping_digest:record.mapping_digest}, solve)
+    function submit(solve: var) { check(targetModel, solve) }
+    Caption {
+        Layout.fillWidth: true
+        visible: !!pane.record?.mapping?.decisions.some(d => d.continuous)
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
+        color: pane.record?.report?.values && !pane.complete ? Theme.amber : Theme.muted
+        text: pane.record?.report?.values && !pane.complete
+            ? qsTr("Cannot evaluate these decisions without rounding: %1. Choose exactly one value for each.").arg(pane.record?.mapping?.decisions.filter(d => !d.round_trip).map(d => d.id).join(", ") ?? "")
+            : qsTr("The source allows continuous values. Only exact zeroes and ones map to assignments.")
     }
     Caption {
         visible: !pane.datasets.length
@@ -44,7 +64,11 @@ ColumnLayout {
             Layout.maximumWidth: 420
             Accessible.name: qsTr("SolverForge model and dataset")
             model: pane.datasets.map(d => d.model + "   ·   " + d.name + "   ·   " + d.dataset.slice(-8))
-            onModelChanged: currentIndex = Math.max(0, pane.datasets.findIndex(d => d.dataset === pane.record?.candidate?.dataset))
+            currentIndex: Math.max(0, pane.datasets.findIndex(d => d.dataset === pane.chosenDataset))
+            onActivated: index => {
+                pane.chosenDataset = pane.datasets[index].dataset
+                pane.chosenRun = ""
+            }
         }
         ComboBox {
             id: runPicker
@@ -54,18 +78,28 @@ ColumnLayout {
             model: pane.runs.map(r => r.score + "   ·   " + r.id.slice(-8))
             displayText: count ? currentText : qsTr("No finished solves")
             enabled: count > 0
-            onModelChanged: currentIndex = Math.max(0, pane.runs.findIndex(r => r.id === pane.record?.candidate_run?.id))
+            currentIndex: Math.max(0, pane.runs.findIndex(r => r.id === pane.chosenRun))
+            onActivated: index => pane.chosenRun = pane.runs[index].id
         }
         StudioButton {
-            text: qsTr("Check solve against source")
-            enabled: !!pane.runs[runPicker.currentIndex]
+            text: pane.needsCompletion ? qsTr("Complete auxiliaries") : qsTr("Check solve against source")
+            enabled: !!pane.runs[runPicker.currentIndex] && !pane.partial && !pane.record?.index_error && (!pane.needsCompletion || pane.completionReady)
             onClicked: pane.submit(pane.runs[runPicker.currentIndex])
         }
         StudioButton {
             text: qsTr("Evaluate displayed assignment")
-            enabled: pane.complete && !!pane.selected
+            enabled: pane.complete && !!pane.selected && !pane.partial && !pane.record?.index_error
             onClicked: pane.submit(null)
         }
+    }
+    Caption {
+        Layout.fillWidth: true
+        visible: pane.partial || pane.needsCompletion
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        color: pane.partial ? Theme.amber : Theme.muted
+        text: pane.partial ? qsTr("Cannot check the solve. Unmapped columns: %1").arg(pane.record.mapping.unmapped.map(i => pane.record.report.columns[i].name ?? ("x[" + i + "]")).join(", "))
+            : pane.needsCompletion ? qsTr("Keep SolverForge decisions fixed. HiGHS may change only: %1.").arg(pane.record.mapping.auxiliaries.join(", ")) : ""
     }
     Caption {
         Layout.fillWidth: true
@@ -84,6 +118,11 @@ ColumnLayout {
     }
     RowLayout {
         visible: !!pane.evaluation
+        StudioButton {
+            text: qsTr("Edit decisions")
+            enabled: pane.complete && !pane.partial && pane.selected?.dataset === pane.result?.dataset
+            onClicked: pane.editDecisions()
+        }
         ComboBox {
             id: rulePicker
             Layout.preferredWidth: 320

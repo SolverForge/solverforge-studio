@@ -45,6 +45,10 @@ QtObject {
         return sequence.replace(/Ctrl\+/g, "⌘").replace(/Meta\+/g, "⌃").replace(/Alt\+/g, "⌥").replace(/Shift\+/g, "⇧")
     }
 
+    function searchHint(label: string, sequences: var): string {
+        return sequences?.length ? label + "  ( " + keyText(sequences[0]) + " )" : label
+    }
+
     /// A service timestamp (Unix seconds) as people read it: "13 Dec 06:45".
     function when(seconds: var): string {
         return seconds ? Qt.formatDateTime(new Date(seconds * 1000), "d MMM hh:mm") : ""

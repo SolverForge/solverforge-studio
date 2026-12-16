@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import ai.solverforge.studio
 
@@ -10,19 +11,25 @@ Rectangle {
     required property string monoFamily
     property bool interactive: false
     property int selectedMs: -1
+    property var displayedPoint: null
     signal inspect(var point)
     readonly property var saved: points.filter(p => p.saved)
     readonly property real duration: points[points.length - 1]?.elapsed_ms ?? 0
     readonly property var levels: series(points)
-    readonly property var cursor: selectedMs < 0 ? points[points.length - 1] : saved.find(p => p.elapsed_ms === selectedMs)
+    readonly property var cursor: selectedMs < 0 ? points[points.length - 1]
+        : saved.find(p => p.elapsed_ms === selectedMs && (!displayedPoint || p.score === displayedPoint.score)) ?? displayedPoint
     readonly property bool canSeek: interactive && saved.length > 0
-    implicitHeight: Math.max(88, levels.length * 28 + 22)
+    readonly property int scoresOnly: points.length - saved.length
+    readonly property string coverage: !saved.length ? qsTr("Scores only")
+        : scoresOnly ? qsTr("%1 saved · %2 scores only").arg(saved.length).arg(scoresOnly) : qsTr("%1 saved").arg(saved.length)
+    implicitHeight: Math.max(110, levels.length * 28 + 22)
     color: Theme.canvas
     radius: Theme.radius
     border.color: activeFocus ? Theme.mint : Theme.separator
     activeFocusOnTab: canSeek
     Accessible.role: canSeek ? Accessible.Slider : Accessible.Chart
-    Accessible.name: qsTr("Convergence · %1 saved plans · %2").arg(saved.length).arg(cursor?.score ?? "")
+    readonly property string reached: cursor?.target_ms == null ? "" : qsTr("Reached by %1").arg(seconds(cursor.target_ms))
+    Accessible.name: qsTr("Convergence · %1 · %2 · %3").arg(coverage).arg(cursor?.score ?? "").arg(reached)
     Accessible.onIncreaseAction: move(1)
     Accessible.onDecreaseAction: move(-1)
     Keys.onLeftPressed: move(-1)
@@ -38,6 +45,35 @@ Rectangle {
         if (!canSeek) return
         const i = selectedMs < 0 ? saved.length : saved.findIndex(p => p.elapsed_ms === selectedMs)
         inspect(saved[Math.max(0, Math.min(saved.length - 1, i + step))])
+    }
+    function reportAt(samples: var, ms: real): int {
+        let lo = 0, hi = samples.length
+        while (lo < hi) {
+            const mid = Math.floor((lo + hi) / 2)
+            if (samples[mid].elapsed_ms <= ms) lo = mid + 1
+            else hi = mid
+        }
+        return lo - 1
+    }
+    // Keep each pixel's entry, extrema and exit in time order.
+    function vertices(ys: var, pixels: int): var {
+        if (pixels <= 0 || ys.length <= pixels * 4) return null
+        const result = []
+        const scale = pixels / Math.max(1, duration)
+        for (let first = 0; first < ys.length;) {
+            const bucket = Math.floor(points[first].elapsed_ms * scale)
+            let low = first, high = first, next = first + 1
+            while (next < ys.length && Math.floor(points[next].elapsed_ms * scale) === bucket) {
+                if (ys[next] < ys[low]) low = next
+                if (ys[next] > ys[high]) high = next
+                ++next
+            }
+            result.push(first)
+            for (const index of [Math.min(low, high), Math.max(low, high), next - 1])
+                if (result[result.length - 1] !== index) result.push(index)
+            first = next
+        }
+        return result
     }
     function series(samples: var): var {
         if (!samples.length) return []
@@ -60,7 +96,8 @@ Rectangle {
             spacing: 3
             Meta { color: Theme.muted; text: trace.selectedMs >= 0 ? qsTr("Saved plan") : qsTr("Search history") }
             Caption { font.family: trace.monoFamily; text: trace.seconds(trace.cursor?.elapsed_ms ?? 0) }
-            Meta { color: Theme.muted; text: trace.saved.length ? qsTr("%1 saved").arg(trace.saved.length) : qsTr("Scores only") }
+            Meta { visible: !!text; text: trace.reached; color: Theme.mint }
+            Meta { color: Theme.muted; text: trace.coverage }
         }
         ColumnLayout {
             Layout.fillHeight: true
@@ -81,11 +118,13 @@ Rectangle {
         }
         Canvas {
             id: plot
+            objectName: "convergencePlot"
             Layout.fillWidth: true
             Layout.fillHeight: true
             readonly property var dataRows: trace.levels
             readonly property int selection: trace.selectedMs
-            onDataRowsChanged: requestPaint()
+            readonly property var samples: dataRows.map(row => trace.vertices(row.ys, Math.floor(width - 8)))
+            onSamplesChanged: requestPaint()
             onSelectionChanged: requestPaint()
             onVisibleChanged: if (visible) requestPaint()
             function at(ms: real): real { return 4 + (width - 8) * ms / Math.max(1, trace.duration) }
@@ -108,13 +147,17 @@ Rectangle {
                     ctx.lineWidth = 1.6
                     ctx.beginPath()
                     let prev = 0
-                    trace.points.forEach((p, j) => {
+                    const indices = samples[i]
+                    const count = indices ? indices.length : row.ys.length
+                    for (let k = 0; k < count; ++k) {
+                        const j = indices ? indices[k] : k
+                        const p = trace.points[j]
                         const x = at(p.elapsed_ms)
                         const y = i * h + 4 + (h - 8) * (row.high === row.low ? 0.5 : (row.high - row.ys[j]) / (row.high - row.low))
                         if (j === 0) ctx.moveTo(x, y)
                         else { ctx.lineTo(x, prev); ctx.lineTo(x, y) }
                         prev = y
-                    })
+                    }
                     ctx.stroke()
                 })
                 ctx.fillStyle = Theme.text
@@ -124,16 +167,21 @@ Rectangle {
             MouseArea {
                 id: scrub
                 anchors.fill: parent
-                enabled: trace.canSeek
-                cursorShape: Qt.PointingHandCursor
+                enabled: trace.interactive
+                cursorShape: trace.canSeek ? Qt.PointingHandCursor : Qt.ArrowCursor
+                hoverEnabled: true
                 preventStealing: true
+                readonly property real timeMs: Math.max(0, Math.min(1, (mouseX - 4) / Math.max(1, width - 8))) * trace.duration
+                readonly property var report: containsMouse ? trace.points[trace.reportAt(trace.points, timeMs)] : null
+                readonly property var candidate: containsMouse ? trace.saved[trace.reportAt(trace.saved, timeMs)] : null
+                ToolTip.visible: containsMouse && !pressed && !!report && !report.saved
+                ToolTip.delay: 300
+                ToolTip.text: !report || report.saved ? "" : qsTr("%1 · %2 · score only").arg(trace.seconds(report.elapsed_ms)).arg(report.score)
+                    + (candidate ? qsTr("\nReplay shows the plan saved at %1.").arg(trace.seconds(candidate.elapsed_ms)) : qsTr("\nNo plan saved yet."))
                 function seek(x: real) {
+                    if (!trace.canSeek) return
                     const ms = (x - 4) / Math.max(1, width - 8) * trace.duration
-                    let target = null
-                    for (const p of trace.saved) {
-                        if (p.elapsed_ms > ms + 0.001) break
-                        target = p
-                    }
+                    const target = trace.saved[Math.max(0, trace.reportAt(trace.saved, ms))]
                     if (target && lastTarget !== target.elapsed_ms) {
                         lastTarget = target.elapsed_ms
                         trace.inspect(target)

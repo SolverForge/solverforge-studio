@@ -21,15 +21,16 @@ Rectangle {
     property real requestedHeight: -1
     readonly property bool floating: mode === "hud"
     readonly property real gap: floating ? 12 : 0
-    visible: mode === "full" || floating
+    readonly property bool beside: mode === "beside"
+    visible: mode === "full" || floating || beside
     clip: true
-    width: floating ? Math.min(parent.width - 24, requestedWidth) : parent.width
+    width: beside ? 520 : floating ? Math.min(parent.width - 24, requestedWidth) : parent.width
     height: floating ? Math.min(parent.height - 24, requestedHeight > 0 ? Math.max(compact ? 184 : 340, requestedHeight) : compact ? 184 : 410) : parent.height
     readonly property real bottomLimit: parent.height - height - gap
-    x: floating ? Math.min(parent.width - width - gap, panelLeft < 0 ? Math.max(gap, Math.round(centerX - width / 2)) : panelLeft) : 0
+    x: beside ? parent.width - width : floating ? Math.min(parent.width - width - gap, panelLeft < 0 ? Math.max(gap, Math.round(centerX - width / 2)) : panelLeft) : 0
     y: floating ? (panelTop < 0 ? bottomLimit : Math.min(bottomLimit, panelTop)) : 0
     color: floating ? "#fa171c23" : Theme.canvas
-    border.color: floating ? Qt.rgba(Theme.mint.r, Theme.mint.g, Theme.mint.b, 0.36) : "transparent"
+    border.color: beside ? Theme.separator : floating ? Qt.rgba(Theme.mint.r, Theme.mint.g, Theme.mint.b, 0.36) : "transparent"
     radius: floating ? Theme.radius : 0
 
     RunningBorder { running: hud.floating && hud.running; reduced: hud.reduced }

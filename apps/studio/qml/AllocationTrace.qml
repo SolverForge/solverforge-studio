@@ -8,7 +8,10 @@ Rectangle {
     id: trace
     required property var mapping
     required property var counts
-    signal inspectColumn(int index)
+    required property bool reducedMotion
+    required property int selectedRow
+    signal inspectColumn(int row, int column)
+    signal revealNode(real top, real bottom)
     readonly property var decisions: mapping?.decisions ?? []
     readonly property var resources: mapping?.capacity?.resources ?? []
     readonly property real rightX: width * 0.70
@@ -41,6 +44,7 @@ Rectangle {
             function onMappingChanged() { loom.requestPaint() }
             function onCountsChanged() { loom.requestPaint() }
             function onHoveredIdChanged() { loom.requestPaint() }
+            function onSelectedRowChanged() { loom.requestPaint() }
         }
         onPaint: {
             const ctx = getContext("2d")
@@ -52,7 +56,7 @@ Rectangle {
                 trace.resources.forEach((r,j) => {
                     const picked = d.decoded === r.id
                     if (!d.choices.some(c => c.value === r.id)) return
-                    const lit = trace.hoveredId === d.id || trace.hoveredId === r.id
+                    const lit = trace.hoveredId ? trace.hoveredId === d.id || trace.hoveredId === r.id : trace.selectedRow === d.row
                     const end = trace.position(j, trace.resources.length)
                     if (d.decoded && !picked && !lit) return
                     ctx.beginPath()
@@ -76,11 +80,12 @@ Rectangle {
             x: trace.leftX - 160; width: 166; height: 42
             y: trace.position(index, trace.decisions.length) - height / 2
             hoverEnabled: true
+            onActiveFocusChanged: if (activeFocus) trace.revealNode(y, y + height)
             onHoveredChanged: trace.hoveredId = hovered ? modelData.id : ""
             Accessible.name: modelData.id + " · " + (modelData.decoded ?? qsTr("Unassigned"))
             onClicked: {
                 const choice = modelData.choices.find(c => c.value === modelData.decoded) ?? modelData.choices[0]
-                trace.inspectColumn(choice.index)
+                trace.inspectColumn(modelData.row, choice.index)
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
@@ -88,7 +93,7 @@ Rectangle {
                 text: node.modelData.id
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
-                color: node.hovered || node.visualFocus ? Theme.mint : Theme.text
+                color: node.hovered || node.visualFocus || trace.selectedRow === node.modelData.row ? Theme.mint : Theme.text
                 font.pixelSize: 21; font.weight: Font.DemiBold
             }
             Rectangle { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; width: 12; height: 12; radius: 6; color: Theme.canvas; border.width: 2; border.color: node.modelData.decoded ? trace.tint(node.modelData.decoded) : Theme.muted }
@@ -115,7 +120,7 @@ Rectangle {
                 Rectangle {
                     height: parent.height; color: resource.ink
                     width: parent.width * Math.min(1, resource.amount / Math.max(1, resource.modelData.capacity))
-                    Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                    Behavior on width { enabled: !trace.reducedMotion; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
                 }
 
             }

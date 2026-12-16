@@ -15,7 +15,18 @@ ColumnLayout {
     signal editColumn(int index)
     readonly property int n: report?.columns.length ?? 0
     readonly property int gutter: Math.min(196, Math.max(100, width * 0.21))
-    readonly property int page: Math.max(1, Math.floor((width - gutter - 168) / 104))
+    property int zoom: 100
+    readonly property int page: Math.max(1, Math.floor((width - gutter - 168) / (104 * zoom / 100)))
+    readonly property var selectedRow: report?.rows?.[rowIndex]
+    readonly property var activity: report?.residuals?.activity_and_violation?.[rowIndex]
+    readonly property string inspection: {
+        if (!selectedRow || column < 0 || column >= n) return qsTr("Select a matrix cell")
+        const row = selectedRow.name ?? ("r[" + rowIndex + "]")
+        const variable = report.columns[column].name ?? ("x[" + column + "]")
+        const value = selectedRow.terms.find(t => t[0] === column)?.[1] ?? 0
+        const cell = qsTr("%1 · %2 · coefficient %3").arg(row).arg(variable).arg(String(value))
+        return activity ? cell + qsTr(" · activity %1 · violation %2").arg(String(activity[0])).arg(String(activity[1])) : cell
+    }
     readonly property int shown: Math.min(page, n)
     property int first: 0
     function keepVisible() {
@@ -23,7 +34,7 @@ ColumnLayout {
     }
     onColumnChanged: keepVisible()
     onShownChanged: keepVisible()
-    onNChanged: keepVisible()
+    onNChanged: { column = Math.max(0, Math.min(column, n - 1)); keepVisible() }
     readonly property int pitch: Math.max(78, Math.floor((width - gutter - 168) / Math.max(1, shown)))
     readonly property var failures: {
         const result = {}
@@ -45,17 +56,19 @@ ColumnLayout {
         property color ink: Theme.text
         property bool flushLeft: false
         implicitWidth: grid.pitch
-        implicitHeight: 34
+        property bool compact: false
+        implicitHeight: compact ? 26 : Math.round(34 * grid.zoom / 100)
         color: Theme.canvas
         clip: true
         Text {
             anchors.fill: parent
-            anchors.margins: 6
+            anchors.leftMargin: 6
+            anchors.rightMargin: 6
             text: cell.label
             textFormat: Text.PlainText
             color: cell.ink
             font.family: "JetBrains Mono"
-            font.pixelSize: 13
+            font.pixelSize: cell.compact ? 13 : Math.round(13 * grid.zoom / 100)
             horizontalAlignment: cell.flushLeft ? Text.AlignLeft : Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
@@ -65,6 +78,20 @@ ColumnLayout {
         }
         Accessible.name: label
         Accessible.role: Accessible.Cell
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        Caption {
+            Layout.fillWidth: true
+            text: grid.inspection
+            color: grid.failures[grid.rowIndex] ? Theme.coral : rows.activeFocus ? Theme.mint : Theme.text
+            ToolTip.visible: truncated && inspectionHover.hovered
+            ToolTip.text: text
+            HoverHandler { id: inspectionHover }
+        }
+        StudioButton { text: "−"; Accessible.name: qsTr("Zoom matrix out"); enabled: grid.zoom > 85; onClicked: grid.zoom -= 15 }
+        StudioButton { text: grid.zoom + "%"; Accessible.name: qsTr("Reset matrix zoom"); onClicked: grid.zoom = 100 }
+        StudioButton { text: "+"; Accessible.name: qsTr("Zoom matrix in"); enabled: grid.zoom < 145; onClicked: grid.zoom += 15 }
     }
     Row {
         Layout.fillWidth: true
@@ -85,6 +112,8 @@ ColumnLayout {
     }
     ListView {
         id: rows
+        Accessible.name: qsTr("Coefficient matrix")
+        Accessible.description: grid.inspection
         Layout.fillHeight: true
         Layout.fillWidth: true
         clip: true
@@ -94,8 +123,9 @@ ColumnLayout {
         model: grid.report?.rows ?? []
         ScrollBar.vertical: ScrollBar {}
         Keys.onLeftPressed: grid.column = Math.max(0, grid.column - 1)
-        Keys.onRightPressed: grid.column = Math.min(grid.n - 1, grid.column + 1)
-        Keys.onReturnPressed: grid.editColumn(grid.column)
+        Keys.onRightPressed: if (grid.n) grid.column = Math.min(grid.n - 1, grid.column + 1)
+        Keys.onReturnPressed: if (grid.n) grid.editColumn(grid.column)
+        Keys.onEnterPressed: if (grid.n) grid.editColumn(grid.column)
         delegate: Row {
             id: line
             required property int index
@@ -138,21 +168,28 @@ ColumnLayout {
     }
     Rule {}
     Repeater {
-        model: [qsTr("Objective"), qsTr("Result"), qsTr("Fixed")]
+        model: grid.report?.mode === "completion"
+            ? [qsTr("Objective"), qsTr("Result"), qsTr("Draft pins"), qsTr("Fixed in solve")]
+            : [qsTr("Objective"), qsTr("Result"), qsTr("Draft pins")]
         Row {
             id: footer
             required property int index
             required property string modelData
             Layout.fillWidth: true
-            Cell { width: grid.gutter; label: footer.modelData; flushLeft: true; ink: Theme.muted }
+            Cell { compact: true; width: grid.gutter; label: footer.modelData; flushLeft: true; ink: Theme.muted }
             Repeater {
                 model: grid.shown
                 Cell {
+                    compact: true
                     required property int index
                     readonly property int j: grid.first + index
                     color: Theme.canvas
                     ink: j === grid.column ? Theme.mint : Theme.muted
-                    label: String((footer.index === 0 ? grid.report?.columns?.[j]?.cost : footer.index === 1 ? grid.report?.values?.[j] : grid.pins[j]) ?? "—")
+                    label: {
+                        if (footer.index === 0) return String(grid.report?.columns?.[j]?.cost ?? "—")
+                        if (footer.index === 1) return String(grid.report?.values?.[j] ?? "—")
+                        return String((footer.index === 2 ? grid.pins[j] : grid.report?.pins?.[j]) ?? "—")
+                    }
                     TapHandler { onTapped: { grid.column = parent.j; grid.editColumn(parent.j) } }
                 }
             }

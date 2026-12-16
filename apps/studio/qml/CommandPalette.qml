@@ -23,6 +23,8 @@ Popup {
     property var runs: []
     readonly property var catalog: localOnly ? commands : commands.concat(models, datasets, constraints, runs)
     property var results: []
+    property int generation: 0
+    readonly property string requestPrefix: "palette:" + generation + ":"
 
     /// Asks the window to carry out an entry's action.
     signal activated(var action)
@@ -34,8 +36,13 @@ Popup {
         rank()
     }
     function reload() {
-        controller.workbench("palette:models", "workbench.models", "{}")
-        controller.workbench("palette:runs", "workbench.runs", "{}")
+        ++generation
+        models = []
+        runs = []
+        datasets = []
+        constraints = []
+        controller.workbench(requestPrefix + "models", "workbench.models", "{}")
+        controller.workbench(requestPrefix + "runs", "workbench.runs", "{}")
     }
     function rank() {
         results = JSON.parse(controller.search(field.text, JSON.stringify(catalog)))
@@ -87,31 +94,31 @@ Popup {
     Connections {
         target: palette.controller
         function onWorkbenchReply(tag: string, text: string) {
-            if (!tag.startsWith("palette:"))
+            // The project switcher shares the controller but never loads models.
+            if (palette.localOnly || !tag.startsWith(palette.requestPrefix))
                 return
+            const operation = tag.slice(palette.requestPrefix.length)
             const reply = JSON.parse(text)
             if (reply.ok !== true)
                 return
-            if (tag === "palette:models") {
+            if (operation === "models") {
                 palette.models = reply.models.map(m => ({
                     title: m.name, group: qsTr("Model"), detail: m.summary ?? "",
                     icon: "shapes", action: {kind: "model", model: m.id}
                 }))
-                palette.datasets = []
-                palette.constraints = []
-                reply.models.forEach(m => palette.controller.workbench("palette:model", "workbench.model",
+                reply.models.forEach(m => palette.controller.workbench(palette.requestPrefix + "model", "workbench.model",
                                                                      JSON.stringify({model: m.id})))
-            } else if (tag === "palette:model") {
+            } else if (operation === "model") {
                 const m = reply.model
                 palette.datasets = palette.datasets.concat(m.datasets.map(d => ({
-                    title: d.name, group: qsTr("Dataset"), detail: m.name,
+                    title: d.name, group: qsTr("Dataset"), detail: [m.name, ...(d.tags ?? []), d.id].join(" · "),
                     icon: "database", action: {kind: "dataset", model: m.id, dataset: d.id}
                 })))
                 palette.constraints = palette.constraints.concat(m.constraints.map(c => ({
                     title: c.name, group: qsTr("Constraint"), detail: m.name + " · " + c.level + " · " + c.group,
                     icon: "sliders-horizontal", action: {kind: "model", model: m.id}
                 })))
-            } else if (tag === "palette:runs") {
+            } else if (operation === "runs") {
                 palette.runs = reply.runs.map(r => ({
                     title: r.label ?? qsTr("%1 of %2").arg(r.kind === "solve" ? qsTr("Solve") : qsTr("Evaluate"))
                                                        .arg(r.dataset_name ?? r.dataset),

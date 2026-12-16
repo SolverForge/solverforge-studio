@@ -8,8 +8,16 @@ import ai.solverforge.studio
 ColumnLayout {
     id: map
     required property var routes
+    required property bool canRank
     signal rank(string item)
-    property int focusRoute: -1
+    property string routeId: ""
+    readonly property int focusRoute: routeId ? vehicles.findIndex(v => v.id === routeId) : -1
+    function selectRoute(index: int) {
+        stopId = ""
+        routeId = vehicles[index]?.id ?? ""
+        needsFit = true
+        Qt.callLater(refit)
+    }
     property int firstMinute: -1
     readonly property var dayItems: {
         const items = new Map()
@@ -66,11 +74,12 @@ ColumnLayout {
     required property AppController app
     property int styleIndex: 1
     property bool online: false
-    property int activeStop: -1
+    property string stopId: ""
+    readonly property int activeStop: stopId ? stops.model.findIndex(p => p.id === stopId) : -1
     function locate(index: int) {
         const p = stops.model[index]
         if (!p) return
-        activeStop = index
+        stopId = p.id
         cx = mx(p.lon); cy = my(p.lat)
         surface.requestPaint()
     }
@@ -88,8 +97,8 @@ ColumnLayout {
             }
         }
         if (index < 0) return
-        focusRoute = route
-        activeStop = index
+        if (focusRoute !== route) selectRoute(route)
+        stopId = stops.model[index]?.id ?? ""
         stops.positionViewAtIndex(index, ListView.Contain)
         surface.requestPaint()
     }
@@ -149,10 +158,28 @@ ColumnLayout {
         world = Math.min(33554432, (viewport.width - 64) / Math.max(1e-8, east - west), (viewport.height - 64) / Math.max(1e-8, south - north))
         surface.requestPaint()
     }
-    function refit() { fit(true) }
-    onFirstMinuteChanged: { activeStop = -1; focusRoute = -1; Qt.callLater(refit) }
-    onRoutesChanged: { activeStop = -1; focusRoute = -1; online = false; Qt.callLater(refit) }
-    onFocusRouteChanged: { activeStop = -1; Qt.callLater(refit) }
+    property bool needsFit: true
+    function refit() {
+        if (!needsFit || !routes || !visible || viewport.width < 80 || viewport.height < 80) return
+        needsFit = false
+        fit(true)
+    }
+    onFirstMinuteChanged: selectRoute(-1)
+    onRoutesChanged: {
+        if (!routes) {
+            online = false
+            selectRoute(-1)
+        } else Qt.callLater(syncDrawing)
+    }
+    function syncDrawing() {
+        if (!routes) return
+        if (routeId && !selected) selectRoute(-1)
+        if (activeStop < 0) stopId = ""
+        else stops.positionViewAtIndex(activeStop, ListView.Contain)
+        refit()
+        surface.requestPaint()
+    }
+    onVisibleChanged: if (visible) Qt.callLater(syncDrawing)
     onWorldChanged: surface.requestPaint()
     onCxChanged: surface.requestPaint()
     onCyChanged: surface.requestPaint()
@@ -163,8 +190,9 @@ ColumnLayout {
             Layout.preferredWidth: 250
             Accessible.name: qsTr("Focus route")
             model: [qsTr("All routes")].concat(map.vehicles.map(v => v.label))
-            currentIndex: map.focusRoute + 1
-            onActivated: index => map.focusRoute = index - 1
+            // Qt resets the index when a new snapshot replaces the model.
+            currentIndex: model.length ? map.focusRoute + 1 : -1
+            onActivated: index => map.selectRoute(index - 1)
         }
         Caption { Layout.fillWidth: true; text: map.selected ? map.selected.stats.join("   ·   ") : qsTr("%1 routes").arg(map.vehicles.length) }
         ComboBox {
@@ -208,8 +236,7 @@ ColumnLayout {
             ToolTip.visible: hovered || visualFocus
             ToolTip.text: text
             onClicked: {
-                map.focusRoute = modelData.route
-                map.fit(false)
+                map.selectRoute(modelData.route)
             }
         }
     }
@@ -219,8 +246,8 @@ ColumnLayout {
         Layout.fillHeight: true
         clip: true
         color: map.synth ? "#120e24" : map.mono ? "#071310" : Theme.canvas
-        onWidthChanged: surface.requestPaint()
-        onHeightChanged: surface.requestPaint()
+        onWidthChanged: { if (map.needsFit) Qt.callLater(map.refit); surface.requestPaint() }
+        onHeightChanged: { if (map.needsFit) Qt.callLater(map.refit); surface.requestPaint() }
         Image {
             id: streetLayer
             source: map.streets?.image ?? ""
@@ -384,7 +411,7 @@ ColumnLayout {
                 color: Theme.amber
             }
             Meta { text: row.modelData.arrival ?? "" }
-            StudioButton { visible: !map.selected; text: qsTr("Find a place"); onClicked: map.rank(String(row.modelData.id)) }
+            StudioButton { visible: !map.selected && map.canRank; text: qsTr("Find a place"); onClicked: map.rank(String(row.modelData.id)) }
         }
     }
 }

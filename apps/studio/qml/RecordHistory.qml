@@ -8,6 +8,8 @@ import ai.solverforge.studio
 ColumnLayout {
     id: view
     required property AppController app
+    required property AppController workspace
+    StudyEditor { id: study; app: view.workspace }
     required property bool artifacts
     property var records: []
     property bool more: false
@@ -30,8 +32,9 @@ ColumnLayout {
         trial.begin(id)
     }
     spacing: Theme.space(3)
+    readonly property var searchKeys: JSON.parse(view.app.keymap || "{}")["page.search"] ?? []
     Shortcut {
-        sequences: JSON.parse(view.app.keymap || "{}")["page.search"] ?? []
+        sequences: view.searchKeys
         enabled: filter.visible && !(view.Window.activeFocusItem instanceof TextInput) && !(view.Window.activeFocusItem instanceof TextEdit)
         onActivated: filter.forceActiveFocus()
     }
@@ -84,11 +87,19 @@ ColumnLayout {
         TextField {
             id: filter
             Layout.fillWidth: true
-            placeholderText: view.artifacts ? qsTr("Filter by SHA-256") : qsTr("Filter by name, model or ID")
-            Accessible.name: placeholderText
+            placeholderText: Theme.searchHint(Accessible.name, view.searchKeys)
+            Accessible.name: view.artifacts ? qsTr("Filter by SHA-256") : qsTr("Filter by name, model or ID")
             onTextEdited: if (view.artifacts && view.visible) view.load(0)
         }
         StudioButton { visible: !view.artifacts; text: qsTr("New experiment"); onClicked: view.openTrial("") }
+        StudioButton {
+            visible: !view.artifacts
+            enabled: !!view.workspace.projectRevision
+            text: qsTr("Plan investigation")
+            ToolTip.visible: hovered && !enabled
+            ToolTip.text: qsTr("Open a project with source files first")
+            onClicked: study.begin()
+        }
         StudioButton {
             kind: "secondary"
             text: qsTr("Refresh")

@@ -15,9 +15,14 @@ Popup {
     /// A project to build again, when the popup opens for one.
     property string path: ""
     property string modelId: ""
+    property string suggestedName: ""
     signal registered(string model)
 
     property var build: null
+    property bool reading: false
+    property bool submitting: false
+    property var review: null
+    readonly property bool locked: submitting || running
     property var warnings: []
     property string notice: ""
     readonly property bool running: build?.status === "queued" || build?.status === "building"
@@ -31,13 +36,20 @@ Popup {
             args.model = idField.text.trim()
         if (nameField.text.trim() !== "")
             args.name = nameField.text.trim()
-        call("started", "workbench.model_register", args)
+        submitting = true
+        if (review) {
+            call("started", "workbench.model_register", Object.assign(args, {review: review}))
+        } else {
+            call("preview", "workbench.model_preview", args)
+        }
     }
 
     onOpened: {
+        review = null
         pathField.text = path
         idField.text = modelId
-        nameField.text = ""
+        nameField.text = suggestedName
+        suggestedName = ""
         build = null
         warnings = []
         notice = ""
@@ -46,14 +58,34 @@ Popup {
     Connections {
         target: popup.app
         function onWorkbenchReply(tag: string, text: string) {
+            if (tag === "jobs:watch" && popup.visible && popup.running && !popup.reading) {
+                const update = JSON.parse(text)
+                const id = popup.build.id
+                if (!update.ok) return
+                const current = update.cursor["build:" + id]
+                if (!current || current.status !== popup.build.status || current.phase !== popup.build.phase
+                    || current.compiled !== popup.build.compiled || current.total !== popup.build.total) {
+                    popup.reading = true
+                    popup.call("progress", "workbench.model_build", {build: id})
+                }
+                return
+            }
             if (!tag.startsWith("register:"))
                 return
+            if (tag === "register:progress") popup.reading = false
+            if (tag === "register:preview" || tag === "register:started") {
+                popup.submitting = false
+                popup.review = null
+            }
             const reply = JSON.parse(text)
             if (reply.ok !== true) {
                 popup.notice = reply.error ?? qsTr("The service did not answer")
                 return
             }
-            if (tag === "register:started") {
+            if (tag === "register:preview") {
+                popup.review = reply.review
+                popup.warnings = reply.warnings ?? []
+            } else if (tag === "register:started") {
                 popup.warnings = reply.warnings ?? []
                 if (!reply.built) {
                     popup.registered(reply.model.id)
@@ -63,18 +95,12 @@ Popup {
                 }
                 popup.build = reply.build
             } else if (tag === "register:progress") {
+                if (reply.build.id !== popup.build?.id) return
                 popup.build = reply.build
                 if (reply.build.status === "done")
                     popup.registered(reply.build.model_id)
             }
         }
-    }
-
-    Timer {
-        interval: 500
-        repeat: true
-        running: popup.visible && popup.running
-        onTriggered: popup.call("progress", "workbench.model_build", {build: popup.build.id})
     }
 
     FolderDialog {
@@ -85,7 +111,7 @@ Popup {
 
     focus: true
     modal: true
-    closePolicy: popup.running ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    closePolicy: popup.locked ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
     padding: Theme.space(5)
     width: 640
     anchors.centerIn: Overlay.overlay
@@ -102,14 +128,25 @@ Popup {
             text: qsTr("A project made with solverforge new. Studio builds an engine from it with cargo; the first build takes a few minutes.")
         }
         RowLayout {
+            enabled: !popup.locked && !popup.review
             Layout.fillWidth: true
             TextField { id: pathField; Layout.fillWidth: true; Accessible.name: qsTr("Project folder"); placeholderText: qsTr("Project folder") }
             StudioButton { text: qsTr("Choose…"); onClicked: folder.open() }
         }
         RowLayout {
+            enabled: !popup.locked && !popup.review
             Layout.fillWidth: true
             TextField { id: idField; Layout.preferredWidth: 220; Accessible.name: qsTr("Model id"); placeholderText: qsTr("id (from the crate name)") }
             TextField { id: nameField; Layout.fillWidth: true; Accessible.name: qsTr("Model name"); placeholderText: qsTr("name (from the crate name)") }
+        }
+
+        Caption {
+            visible: !!popup.review
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            elide: Text.ElideNone
+            text: popup.review ? qsTr("%1 · %2\n%3\n\nStudio runs this project’s code locally with cargo build --release. Cargo may contact registries and Git hosts for dependencies.")
+                .arg(popup.review.name).arg(popup.review.version.slice(0, 12)).arg(popup.review.path) : ""
         }
 
         // The build as it runs.
@@ -166,11 +203,12 @@ Popup {
 
         RowLayout {
             Layout.alignment: Qt.AlignRight
-            StudioButton { kind: "quiet"; text: popup.build?.status === "done" ? qsTr("Done") : qsTr("Close"); enabled: !popup.running; onClicked: popup.close() }
+            StudioButton { kind: "quiet"; text: popup.build?.status === "done" ? qsTr("Done") : qsTr("Close"); enabled: !popup.locked; onClicked: popup.close() }
+            StudioButton { kind: "quiet"; text: qsTr("Edit"); visible: !!popup.review; enabled: !popup.locked; onClicked: { popup.review = null; popup.warnings = [] } }
             StudioButton {
                 kind: "primary"
-                text: popup.build?.status === "failed" ? qsTr("Build again") : qsTr("Register")
-                enabled: !popup.running && pathField.text.trim() !== ""
+                text: popup.review ? qsTr("Build and register") : qsTr("Review project")
+                enabled: !popup.locked && pathField.text.trim() !== ""
                 visible: popup.build?.status !== "done"
                 onClicked: popup.start()
             }

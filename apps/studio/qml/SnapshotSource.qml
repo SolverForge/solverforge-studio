@@ -18,11 +18,17 @@ ColumnLayout {
         return map
     }
     function show(result: var) {
-        digest = result.digest
+        digest = result.source_page.digest
         page = result.source_page
         jump.text = String(page.target)
         lines.currentIndex = page.target - page.first
-        lines.positionViewAtIndex(lines.currentIndex, ListView.Center)
+        Qt.callLater(pane.revealLine)
+    }
+    function revealLine() {
+        if (!page) return
+        lines.forceLayout()
+        if (lines.currentIndex === 0) lines.positionViewAtBeginning()
+        else lines.positionViewAtIndex(lines.currentIndex, ListView.Center)
     }
     RowLayout {
         enabled: !pane.busy && !!pane.page
@@ -48,7 +54,8 @@ ColumnLayout {
             onClicked: pane.request(pane.page.first + pane.page.lines.length, 0)
         }
     }
-    Meta { Layout.fillWidth: true; text: "SHA-256  " + pane.digest }
+    Caption { Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; text: pane.page?.name ?? "" }
+    Meta { Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; text: "SHA-256  " + pane.digest }
     ListView {
         id: lines
         Layout.fillWidth: true

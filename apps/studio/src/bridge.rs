@@ -1,6 +1,46 @@
 //! View models exposed to QML. QML owns no SQL, no solver logic, no provider
 //! secrets (PLAN §3). The controller only surfaces service state.
 
+// Keep pasted JSON out of JavaScript's number conversion, including integer IDs.
+fn workbench_args(op: &str, text: &str) -> Result<serde_json::Value, String> {
+    use serde_json::Value;
+    let mut args: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if matches!(op, "workbench.dataset_check" | "workbench.dataset_create")
+        && let Some(raw) = args.as_object_mut().and_then(|obj| obj.remove("plan_text"))
+    {
+        if ["plan", "path", "demo"]
+            .iter()
+            .any(|key| args.get(key).is_some())
+        {
+            return Err("Choose one dataset source".into());
+        }
+        let plan: Value = serde_json::from_str(raw.as_str().ok_or("Expected JSON text")?)
+            .map_err(|e| format!("Invalid JSON: {e}"))?;
+        if !plan.is_object() {
+            return Err("A dataset must be a JSON object".into());
+        }
+        args["plan"] = plan;
+    }
+    Ok(args)
+}
+
+#[test]
+fn pasted_plan_preserves_integer_ids_and_cannot_replace_another_source() {
+    let text = r#"{"plan_text":"{\"id\":9007199254740993}"}"#;
+    for op in ["workbench.dataset_check", "workbench.dataset_create"] {
+        let args = workbench_args(op, text).unwrap();
+        assert_eq!(args["plan"]["id"].as_u64(), Some(9007199254740993));
+        assert!(args.get("plan_text").is_none());
+        assert!(workbench_args(op, r#"{"plan_text":"{}","path":"x"}"#).is_err());
+        assert!(workbench_args(op, r#"{"plan_text":"[]"}"#).is_err());
+        assert!(
+            workbench_args(op, r#"{"plan_text":"{"}"#)
+                .unwrap_err()
+                .contains("line 1")
+        );
+    }
+}
+
 #[cxx_qt::bridge]
 pub mod qobject {
     unsafe extern "C++" {
@@ -28,6 +68,7 @@ pub mod qobject {
         #[qproperty(QString, project_name, cxx_name = "projectName")]
         #[qproperty(QString, project_revision, cxx_name = "projectRevision")]
         #[qproperty(QString, project_id, cxx_name = "projectId")]
+        #[qproperty(QString, workbench_project, cxx_name = "workbenchProject")]
         #[qproperty(QString, data_dir, cxx_name = "dataDir")]
         #[qproperty(i32, project_files, cxx_name = "projectFiles")]
         #[qproperty(QString, font_choice, cxx_name = "fontChoice")]
@@ -202,6 +243,7 @@ pub struct AppControllerRust {
     user_settings: QStringList,
     gateway_host: QString,
     project_id: QString,
+    workbench_project: QString,
     data_dir: QString,
     data_path: Option<PathBuf>,
 }
@@ -521,11 +563,14 @@ impl qobject::AppController {
         if !matches!(
             op.as_str(),
             "formulation.review"
+                | "formulation.current"
+                | "formulation.save_candidate"
                 | "formulation.source"
                 | "formulation.capture"
                 | "formulation.replay"
                 | "formulation.compare"
                 | "dispatch.inspect"
+                | "dispatch.import"
                 | "dispatch.current"
                 | "preview_move"
                 | "apply"
@@ -558,6 +603,17 @@ impl qobject::AppController {
                     )
                 };
                 let reply = request(&op, &args)?;
+                if op == "dispatch.import" && reply["ok"] != true {
+                    let mut now = request("dispatch.current", &json!({}))?;
+                    now["import_error"] = reply["error"].clone();
+                    return Ok(now);
+                }
+                if op == "formulation.current" && reply["restored"] == false {
+                    return request(
+                        "formulation.review",
+                        &json!({"file":args["file"],"mode":"inspect"}),
+                    );
+                }
                 if review
                     || reply["ok"] != true
                     || matches!(op.as_str(), "dispatch.inspect" | "dispatch.current")
@@ -595,8 +651,27 @@ impl qobject::AppController {
             op.as_str(),
             "hermes.tools" | "hermes.connect" | "hermes.enable" | "hermes.disable"
         );
-        let project = scoped.then(|| self.project_id.to_string());
+        // The shared catalog outlives each workspace. Attribute the command at
+        // submission, even if the user switches projects before the reply.
+        let study = matches!(
+            op.as_str(),
+            "study.sources"
+                | "study.preview"
+                | "study.freeze"
+                | "study.trial"
+                | "study.run"
+                | "study.cancel"
+        );
+        let revision = self.project_revision.to_string();
+        let project = if scoped || study {
+            Some(self.project_id.to_string())
+        } else if op.starts_with("workbench.") {
+            Some(self.workbench_project.to_string()).filter(|id| !id.is_empty())
+        } else {
+            None
+        };
         if !(scoped
+            || study
             || matches!(
                 op.as_str(),
                 "project.list"
@@ -613,18 +688,32 @@ impl qobject::AppController {
         let Some(data) = self.data_path.as_deref().map(std::path::Path::to_path_buf) else {
             return;
         };
-        let args = serde_json::from_str::<Value>(&args.to_string()).unwrap_or_else(|_| json!({}));
+        let args = args.to_string();
         let tag = tag.to_string();
         let thread = self.qt_thread();
         std::thread::spawn(move || {
-            let reply = if scoped {
-                crate::registration::tools(&data, project.as_deref().unwrap_or_default(), &op)
-            } else {
-                client::request(&data, &op, project.as_deref(), args)
+            let reply = match workbench_args(&op, &args) {
+                Err(message) => Ok(json!({"ok":false,"code":"invalid_argument","error":message})),
+                Ok(Value::Object(_)) if op == "workbench.install" => {
+                    Ok(client::workbench_command(&data, "install"))
+                }
+                Ok(body @ Value::Object(_)) if study => {
+                    client::ensure_service(&data).and_then(|socket| client::call(&socket,
+                        &json!({"v":1,"actor":"ui","op":op,"project":project,"expected_revision":revision,"id":studio_project::RequestId::generate(),"args":body})))
+                }
+                Ok(Value::Object(_)) if scoped => {
+                    crate::registration::tools(&data, project.as_deref().unwrap_or_default(), &op)
+                }
+                Ok(body @ Value::Object(_)) => {
+                    client::request(&data, &op, project.as_deref(), body)
+                }
+                _ => Ok(
+                    json!({"ok":false,"code":"invalid_argument","error":"Expected a JSON object"}),
+                ),
             }
             .unwrap_or_else(|e| json!({"ok":false,"code":"service","error":e.to_string()}));
             // The status bar's job count follows the Workbench queue.
-            let jobs = (op == "workbench.status")
+            let jobs = (op == "workbench.watch")
                 .then(|| {
                     let status = &reply["status"];
                     Some((status["solving"].as_i64()?, status["queued"].as_i64()?))
@@ -632,7 +721,7 @@ impl qobject::AppController {
                 .flatten();
             let reply = reply.to_string();
             let _ = thread.queue(move |mut app| {
-                if project.is_some_and(|id| app.project_id.to_string() != id) {
+                if (scoped || study) && project.is_some_and(|id| app.project_id.to_string() != id) {
                     return;
                 }
                 if let Some((solving, queued)) = jobs {

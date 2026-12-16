@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import ai.solverforge.studio
 
@@ -11,19 +12,29 @@ ScrollView {
     readonly property var state: app.investigation ? JSON.parse(app.investigation) : ({})
     readonly property var data: state.dossier
     readonly property var preview: state.proposal
-    readonly property var applied: state.child
+    readonly property var imported: state.imported
+    property bool importing: false
+    property bool originalPlan: false
+    readonly property var applied: originalPlan ? null : state.child
+    function showPlan(original: bool) {
+        originalPlan = original && !!state.child
+        reviewing = false
+        selection = original ? "Van 3 capacity" : state.child?.entity ?? "Van 3 capacity"
+        contentItem.contentY = 0
+    }
     readonly property var transfer: preview?.diff ?? applied
     property bool reviewing: false
     readonly property bool comparing: reviewing && !!transfer?.changes
     onTransferChanged: if (!transfer) reviewing = false
     readonly property var plan: applied ? applied.plan : data?.parent
     property string selection: "Van 3 capacity"
+    readonly property var contributors: selection === "Van 3 capacity" ? plan?.report.violations[0]?.implicated ?? [] : []
     property bool locked: true
     readonly property bool ready: !!data && !app.inspecting
     readonly property var mapping: data?.mapping.find(entry => entry.business_id === selection)
     clip: true
     contentWidth: availableWidth
-    onDataChanged: if (!data) { selection = "Van 3 capacity"; locked = true }
+    onDataChanged: if (!data) { selection = "Van 3 capacity"; locked = true; originalPlan = false }
     function act(op: string, args: var) { app.investigate(op, JSON.stringify(args)) }
     function move(id: string) {
         selection = id
@@ -40,6 +51,81 @@ ScrollView {
     component Caption: Text { color: Theme.muted; font.pixelSize: 13; textFormat: Text.PlainText }
     component Heading: Text { color: Theme.text; font.pixelSize: 19; font.weight: Font.DemiBold }
     component Rule: Rectangle { Layout.fillWidth: true; height: 1; color: Theme.separator }
+    Popup {
+        id: kit
+        property bool busy: false
+        property string result: ""
+        property string failure: ""
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(620, view.width - 24)
+        modal: true
+        focus: true
+        padding: 20
+        closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
+        background: Rectangle { color: Theme.surface; border.color: Theme.separator; radius: Theme.radius }
+        onOpened: if (!result) destination.forceActiveFocus()
+        Connections {
+            target: view.app
+            function onWorkbenchReply(tag: string, text: string) {
+                if (tag !== "dispatch:export" || !kit.busy) return
+                const reply = JSON.parse(text)
+                kit.busy = false
+                if (reply.ok) kit.result = reply.path
+                else kit.failure = reply.error
+            }
+        }
+        FolderDialog {
+            id: parentFolder
+            title: qsTr("Choose where to create dispatch-kit")
+            onAccepted: destination.text = view.app.localPath(selectedFolder).replace(/[\\/]$/, "") + "/dispatch-kit"
+        }
+        contentItem: ColumnLayout {
+            spacing: 14
+            Heading { text: qsTr("Export dispatch optimizer") }
+            Caption {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("The two-crate example includes SolverForge source, locked dependencies, an independent checker and test plans. It excludes your edits, project files and chats.")
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: !kit.result
+                enabled: !kit.busy
+                TextField {
+                    id: destination
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Full path to a new folder")
+                    Accessible.name: placeholderText
+                    onTextChanged: kit.failure = ""
+                    onAccepted: if (exportButton.enabled) exportButton.click()
+                }
+                StudioButton { text: qsTr("Browse…"); onClicked: parentFolder.open() }
+            }
+            Caption {
+                Layout.fillWidth: true
+                visible: !!kit.failure || !!kit.result
+                wrapMode: Text.Wrap
+                color: kit.failure ? Theme.amber : Theme.mint
+                text: kit.failure || qsTr("Source exported to %1. Follow MODEL.md there to build and verify it.").arg(kit.result)
+            }
+            RowLayout {
+                Item { Layout.fillWidth: true }
+                StudioButton { text: kit.result ? qsTr("Done") : qsTr("Cancel"); enabled: !kit.busy; onClicked: kit.close() }
+                StudioButton {
+                    id: exportButton
+                    visible: !kit.result
+                    enabled: !kit.busy && !!destination.text.trim()
+                    text: kit.busy ? qsTr("Exporting…") : qsTr("Export source")
+                    kind: "primary"
+                    onClicked: {
+                        kit.failure = ""
+                        kit.busy = true
+                        view.app.workbench("dispatch:export", "workbench.export_dispatch", JSON.stringify({path: destination.text.trim()}))
+                    }
+                }
+            }
+        }
+    }
     ColumnLayout {
         width: view.availableWidth
         spacing: 16
@@ -51,7 +137,20 @@ ScrollView {
                 Layout.fillWidth: true
                 Heading { text: qsTr("Van loading  /  Capacity check"); font.pixelSize: 23 }
                 Item { Layout.fillWidth: true }
-                Caption { text: view.data ? "HiGHS " + view.data.highs + "   ·   SolverForge   ·   Independent count" : "" }
+                Caption { visible: view.width > 1100; text: view.data ? "HiGHS " + view.data.highs + "   ·   SolverForge   ·   Independent count" : "" }
+                StudioButton {
+                    text: view.importing ? qsTr("Close import") : qsTr("Import plan…")
+                    enabled: view.ready && !view.preview
+                    onClicked: {
+                        view.importing = !view.importing
+                        if (view.importing) planFile.forceActiveFocus()
+                    }
+                }
+                StudioButton {
+                    text: qsTr("Export optimizer…")
+                    enabled: view.ready && !kit.busy
+                    onClicked: { kit.result = ""; kit.failure = ""; destination.clear(); kit.open() }
+                }
             }
             RowLayout {
                 visible: !view.data
@@ -62,12 +161,69 @@ ScrollView {
                 Layout.fillWidth: true
                 visible: !!view.data
                 spacing: 14
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: view.importing && !view.preview
+                    enabled: view.ready
+                    Caption { text: qsTr("Check the exported optimizer’s JSON against load.lp. The active plan stays unchanged.") }
+                    FileDialog {
+                        id: planPicker
+                        title: qsTr("Select a dispatch solution")
+                        nameFilters: [qsTr("Dispatch plan (*.json)")]
+                        onAccepted: planFile.text = view.app.localPath(selectedFile)
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        TextField {
+                            id: planFile
+                            Layout.fillWidth: true
+                            placeholderText: qsTr("Full path to fresh.json")
+                            Accessible.name: placeholderText
+                            onAccepted: if (checkPlan.enabled) checkPlan.click()
+                        }
+                        StudioButton { text: qsTr("Browse…"); onClicked: planPicker.open() }
+                        CheckBox { id: pinnedRun; text: qsTr("C-101 pinned to Van 2") }
+                        StudioButton {
+                            id: checkPlan
+                            text: qsTr("Check and import")
+                            kind: "primary"
+                            enabled: !!planFile.text.trim()
+                            onClicked: view.act("dispatch.import", {path: planFile.text.trim(), pinned: pinnedRun.checked})
+                        }
+                    }
+                    Caption {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        visible: !!view.state.import_error
+                        color: Theme.coral
+                        text: qsTr("Not imported: %1").arg(view.state.import_error ?? "")
+                    }
+                }
+                Caption {
+                    Layout.fillWidth: true
+                    visible: !!view.imported
+                    color: Theme.mint
+                    wrapMode: Text.Wrap
+                    text: {
+                        const plan = view.imported
+                        if (!plan) return ""
+                        const decisions = plan.candidate.assignments
+                        return qsTr("Last verified import · %1 min · C-100: %2 · C-101: %3 · loads: %4 / %5")
+                            .arg(plan.minutes).arg(decisions["C-100"].normalized).arg(decisions["C-101"].normalized)
+                            .arg(plan.loads[0]).arg(plan.loads[1]) + (plan.candidate.pins["C-101"] ? qsTr(" · C-101 pinned") : "")
+                    }
+                }
                 RowLayout {
                     Layout.fillWidth: true
                     Heading { color: view.applied ? Theme.mint : Theme.coral; text: view.applied ? qsTr("Validated child plan") : qsTr("Over capacity  ·  Van 3") }
                     StudioButton { visible: !view.applied; text: "101 > 100"; onClicked: view.selection = "Van 3 capacity" }
                     Caption { text: view.applied ? view.plan.minutes + qsTr(" additional minutes") : "99 + 1 + 1   ·   C-100, C-101" }
                     Item { Layout.fillWidth: true }
+                    StudioButton {
+                        visible: !!view.state.child
+                        text: view.originalPlan ? qsTr("View child") : qsTr("View parent")
+                        onClicked: view.showPlan(!view.originalPlan)
+                    }
                     StudioButton {
                         visible: !!view.transfer?.changes
                         text: view.comparing ? qsTr("Show load") : qsTr("Changed rows")
@@ -82,6 +238,7 @@ ScrollView {
                     Layout.preferredHeight: Math.min(380, view.height * 0.4)
                     unit: qsTr("crates")
                     selection: view.selection
+                    contributors: view.contributors
                     bins: {
                         const plan = view.preview && scrub.value >= 0.5 ? view.preview.diff.plan : view.plan
                         if (!plan) return []
@@ -188,7 +345,7 @@ ScrollView {
                                         background: Rectangle {
                                             radius: Theme.radius
                                             color: !block.original ? "transparent" : view.selection === block.modelData ? "#254B48" : Theme.raised
-                                            border.color: block.moving || view.selection === block.modelData ? Theme.mint : lane.index && !view.applied ? Theme.coral : Theme.separator
+                                            border.color: block.moving || view.selection === block.modelData ? Theme.mint : view.contributors.includes(block.modelData) ? Theme.coral : Theme.separator
                                         }
                                         onClicked: view.selection = modelData
                                     }
@@ -204,7 +361,7 @@ ScrollView {
                     }
                 }
                 RowLayout {
-                    visible: !view.applied && !view.preview
+                    visible: !view.state.child && !view.preview
                     StudioButton { text: view.locked ? qsTr("Unlock C-100") : qsTr("Lock C-100"); onClicked: view.locked = !view.locked }
                     Item { Layout.fillWidth: true }
                     Repeater {
@@ -262,7 +419,7 @@ ScrollView {
                         Caption { text: view.mapping?.domain_assignment ?? ""; font.family: view.app.monoFamily }
                         Caption { text: view.mapping?.evaluator_rule ?? ""; Layout.fillWidth: true; wrapMode: Text.Wrap }
                         Rule {}
-                        Caption { text: qsTr("Plan   %1").arg(view.state.active?.slice(0, 16) ?? ""); font.family: view.app.monoFamily }
+                        Caption { text: qsTr("Plan   %1").arg(view.plan?.digest.slice(0, 16) ?? ""); font.family: view.app.monoFamily }
                         Caption { visible: !!view.preview; text: qsTr("Preview   %1").arg(view.preview?.diff.plan.digest.slice(0, 16) ?? ""); font.family: view.app.monoFamily }
                         Caption { text: qsTr("Original formulation   ·   %1").arg(view.verdict("original_feasibility")) }
                         Caption { text: qsTr("Business rules   ·   %1").arg(view.verdict("domain_feasibility")) }

@@ -25,6 +25,7 @@ pub mod qobject {
         #[base = QAbstractListModel]
         #[qproperty(QString, backend_state, cxx_name = "backendState")]
         #[qproperty(QString, backend_detail, cxx_name = "backendDetail")]
+        #[qproperty(QString, working_folder, cxx_name = "workingFolder")]
         #[qproperty(QString, approval_mode, cxx_name = "approvalMode")]
         #[qproperty(QString, binding_id, cxx_name = "bindingId")]
         #[qproperty(bool, busy)]
@@ -140,7 +141,7 @@ pub mod qobject {
             self: Pin<&mut Conversation>,
             data_dir: &QString,
             project_id: &QString,
-            project_path: &QString,
+            session_folder: &QString,
             binding: &QString,
             host: &QString,
             fresh: bool,
@@ -262,6 +263,7 @@ pub struct ConversationRust {
     rows: Vec<Row>,
     backend_state: QString,
     backend_detail: QString,
+    working_folder: QString,
     approval_mode: QString,
     binding_id: QString,
     busy: bool,
@@ -491,7 +493,7 @@ impl qobject::Conversation {
         mut self: Pin<&mut Self>,
         data_dir: &QString,
         project_id: &QString,
-        project_path: &QString,
+        session_folder: &QString,
         binding: &QString,
         host: &QString,
         fresh: bool,
@@ -502,7 +504,13 @@ impl qobject::Conversation {
         let (tx, rx) = mpsc::channel();
         self.as_mut().rust_mut().drafts = PathBuf::from(data_dir.to_string()).join("drafts");
         self.as_mut().rust_mut().commands = Some(tx);
+        // A selected Studio request owns its local draft even when the gateway
+        // is offline. project_session still checks the profile before resume.
+        if !binding.is_empty() {
+            self.as_mut().set_binding_id(binding.clone());
+        }
         self.as_mut().set_backend_state(QString::from("connecting"));
+        self.as_mut().set_working_folder(QString::default());
         self.as_mut().set_backend_detail(QString::default());
         let thread = Thread {
             handle: self.qt_thread(),
@@ -511,7 +519,7 @@ impl qobject::Conversation {
         let link = Link {
             data: PathBuf::from(data_dir.to_string()),
             project: project_id.to_string(),
-            cwd: PathBuf::from(project_path.to_string()),
+            cwd: PathBuf::from(session_folder.to_string()),
             binding: binding.to_string(),
             host: host.to_string(),
             fresh,
@@ -927,6 +935,46 @@ fn history_entries(snapshot: &Value) -> Vec<Value> {
         .collect()
 }
 
+fn attachment_label(path: &str) -> String {
+    path.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .replace(char::is_control, " ")
+}
+
+fn snapshot_row(message: &Value) -> Row {
+    let mut row = Row::new(
+        message["role"].as_str().unwrap_or_default(),
+        message_text(message),
+    );
+    if row.kind == "user" {
+        // A remote gateway's paths are display metadata, never local file inputs.
+        row.files = message["attachments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|file| file["path"].as_str())
+            .map(attachment_label)
+            .filter(|name| !name.is_empty())
+            .collect();
+        let images = message["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|part| {
+                matches!(
+                    part["type"].as_str(),
+                    Some("image_url" | "input_image" | "image")
+                )
+            })
+            .count();
+        for i in row.files.len()..images {
+            row.files.push(format!("Image {}", i + 1));
+        }
+    }
+    row
+}
+
 fn snapshot_rows(snapshot: &Value) -> Vec<Row> {
     snapshot["messages"]
         .as_array()
@@ -934,10 +982,11 @@ fn snapshot_rows(snapshot: &Value) -> Vec<Row> {
         .flatten()
         .filter(|m| {
             matches!(m["role"].as_str(), Some("user" | "assistant"))
+                && m["archived"] != true
                 && m["display_metadata"]["model_only"] != true
         })
-        .map(|m| Row::new(m["role"].as_str().unwrap_or_default(), message_text(m)))
-        .filter(|r| !r.text.is_empty())
+        .map(snapshot_row)
+        .filter(|r| !r.text.is_empty() || !r.files.is_empty())
         .collect()
 }
 
@@ -974,10 +1023,12 @@ fn project_session(
         conversation = service(link, "conversation.current", args)?["conversation"].take();
     }
     if conversation.is_null() {
+        let remote_cwd =
+            (!link.host.is_empty() && !link.cwd.as_os_str().is_empty()).then_some(&link.cwd);
         conversation = service(
             link,
             "conversation.reserve",
-            json!({"gateway_profile":profile}),
+            json!({"gateway_profile":profile,"remote_cwd":remote_cwd}),
         )?["conversation"]
             .take();
     }
@@ -992,8 +1043,13 @@ fn project_session(
     if let Some(sid) = conversation["session_id"].as_str() {
         return Ok((sid.to_owned(), request_id.to_owned()));
     }
-    let cwd =
-        (link.host.is_empty() && !link.cwd.as_os_str().is_empty()).then_some(link.cwd.as_path());
+    let cwd = if link.host.is_empty() {
+        (!link.cwd.as_os_str().is_empty()).then_some(link.cwd.as_path())
+    } else {
+        conversation["remote_cwd"]
+            .as_str()
+            .map(std::path::Path::new)
+    };
     let created = gateway.create_session(request_id, cwd)?;
     let sid = created["session_id"]
         .as_str()
@@ -1029,7 +1085,7 @@ fn run(
 
     let mut attempts = 0u32;
     loop {
-        let outcome = run_attached(thread, commands, &mut link);
+        let outcome = run_attached(thread, commands, &mut link, &mut attempts);
         match outcome {
             Ok(()) => return Ok(()),
             Err(err)
@@ -1052,12 +1108,26 @@ fn run(
                 });
                 for _ in 0..30 {
                     while let Ok(command) = commands.try_recv() {
-                        if matches!(command, Command::Disconnect) {
-                            return Ok(());
+                        match command {
+                            Command::Disconnect => return Ok(()),
+                            Command::Send {
+                                text,
+                                submission_id,
+                                attachments,
+                            } => {
+                                unsent(thread, &submission_id, &text, &attachments);
+                            }
+                            Command::Correct {
+                                text,
+                                submission_id,
+                                ..
+                            } => {
+                                unsent(thread, &submission_id, &text, &[]);
+                            }
+                            _ => post(thread, |conv| {
+                                conv.notice("Disconnected. Action not sent.".into())
+                            }),
                         }
-                        post(thread, |conv| {
-                            conv.notice("Disconnected. Action not sent.".into())
-                        });
                     }
                     std::thread::sleep(Duration::from_millis(500));
                 }
@@ -1065,6 +1135,11 @@ fn run(
             Err(err) => return Err(err),
         }
     }
+}
+
+fn unsent(thread: &Thread, id: &str, text: &str, files: &[String]) {
+    let err = AgentError::Protocol("Disconnected before sending.".into());
+    failed_delivery(thread, &err, id, text, files);
 }
 
 fn failed_delivery(thread: &Thread, err: &AgentError, id: &str, text: &str, files: &[String]) {
@@ -1080,6 +1155,7 @@ fn run_attached(
     thread: &Thread,
     commands: &mpsc::Receiver<Command>,
     link: &mut Link,
+    attempts: &mut u32,
 ) -> Result<(), AgentError> {
     let mut gateway = if link.host.is_empty() {
         let hermes = studio_agent::attach::locate_hermes(None).ok_or_else(|| {
@@ -1131,7 +1207,8 @@ fn run_attached(
         .to_owned();
 
     let model = info["model"].as_str().unwrap_or_default().to_owned();
-    let skills = skill_names(&info["skills"]).to_string();
+    let catalog = skill_names(&info["skills"]);
+    let skills = catalog.to_string();
     let title = info["title"].as_str().unwrap_or_default().to_owned();
     // The backend's policy for text typed during a turn; an owner without
     // the getter behaves as `interrupt`.
@@ -1147,7 +1224,12 @@ fn run_attached(
     } else {
         profile.to_owned()
     };
+    let folder = info["cwd"].as_str().unwrap_or_default().to_owned();
+    // Limit consecutive failures, not the lifetime of a long-running chat.
+    *attempts = 0;
     post(thread, move |mut conv| {
+        conv.as_mut()
+            .set_working_folder(QString::from(folder.as_str()));
         conv.as_mut().replace_rows(rows);
         conv.as_mut().set_history(QString::default());
         conv.as_mut().set_busy(running);
@@ -1174,33 +1256,27 @@ fn run_attached(
                     submission_id,
                     attachments,
                 } => {
-                    let is_command = text.starts_with('/') && attachments.is_empty();
-                    let sent = if is_command {
-                        slash(
-                            &mut gateway,
-                            &sid,
-                            &submission_id,
-                            &text,
-                            thread,
-                            &mut fences,
-                        )
-                    } else {
-                        stage_images(&mut gateway, &sid, &attachments)
-                            .map_err(|err| {
-                                AgentError::Protocol(format!("Image upload failed: {err}"))
-                            })
-                            .and_then(|staged| gateway.submit(&sid, &submission_id, &text, &staged))
-                            .inspect(|receipt| fences.adopt_receipt(receipt))
-                            .map(|receipt| receipt["voice_stopped"] != true)
-                    };
+                    let sent = prepare_input(&mut gateway, &sid, &text, &attachments, &catalog)
+                        .and_then(|input| match input {
+                            Input::Prompt { message, images } => gateway
+                                .submit(&sid, &submission_id, &message, &images)
+                                .inspect(|receipt| fences.adopt_receipt(receipt))
+                                .map(|receipt| receipt["voice_stopped"] != true),
+                            Input::Output(output) => {
+                                let command = text.clone();
+                                post(thread, move |mut conv| {
+                                    conv.as_mut().push(Row::new("user", command));
+                                    conv.push(Row::new("assistant", output));
+                                });
+                                Ok(false)
+                            }
+                        });
                     match sent {
                         Ok(true) => {
                             let mut row = Row::new("user", text);
                             row.files = attachments
                                 .iter()
-                                .map(|name| {
-                                    name.rsplit(['/', '\\']).next().unwrap_or(name).to_owned()
-                                })
+                                .map(|name| attachment_label(name))
                                 .collect();
                             post(thread, move |conv| conv.push(row));
                         }
@@ -1645,26 +1721,86 @@ fn skill_names(catalog: &Value) -> Value {
     json!(names)
 }
 
-/// A `/command`: the backend resolves skills to a message Studio submits,
-/// runs the read commands it allows and refuses the rest.
-fn slash(
+enum Input {
+    Prompt {
+        message: String,
+        images: Vec<(String, String)>,
+    },
+    Output(String),
+}
+
+/// Resolve the command before staging anything. Only an advertised skill can
+/// take images: a slash command may execute immediately without a prompt.
+fn prepare_input(
     gateway: &mut Gateway,
     sid: &str,
-    submission_id: &str,
     text: &str,
-    thread: &Thread,
-    fences: &mut Fences,
-) -> Result<bool, AgentError> {
+    files: &[String],
+    catalog: &Value,
+) -> Result<Input, AgentError> {
+    let message = if let Some(command) = text.strip_prefix('/') {
+        let name = command.split_whitespace().next().unwrap_or_default();
+        if !files.is_empty()
+            && !catalog
+                .as_array()
+                .is_some_and(|skills| skills.iter().any(|skill| skill == name))
+        {
+            return Err(AgentError::Protocol(
+                "Attach images to a message or an available skill, not a command.".into(),
+            ));
+        }
+        let reply = resolve_command(gateway, sid, text)?;
+        match reply["type"].as_str() {
+            Some("skill" | "send") => reply["message"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| AgentError::Protocol("Hermes returned an empty prompt".into()))?
+                .to_owned(),
+            Some("exec") if files.is_empty() => {
+                return Ok(Input::Output(
+                    reply["output"].as_str().unwrap_or_default().to_owned(),
+                ));
+            }
+            _ => {
+                return Err(AgentError::Protocol(format!(
+                    "Hermes does not run /{name} from Studio"
+                )));
+            }
+        }
+    } else {
+        text.to_owned()
+    };
+    let images = stage_images(gateway, sid, files)
+        .map_err(|err| AgentError::Protocol(format!("Image upload failed: {err}")))?;
+    Ok(Input::Prompt { message, images })
+}
+
+fn resolve_command(gateway: &mut Gateway, sid: &str, text: &str) -> Result<Value, AgentError> {
+    let mut words = text.split_whitespace();
+    if words.next() == Some("/reload") && words.next() == Some("mcp") {
+        let mut params = json!({"session_id":sid});
+        if let Some(answer) = words.next() {
+            if words.next().is_some() {
+                return Err(AgentError::Protocol(
+                    "Use /reload mcp followed by one answer.".into(),
+                ));
+            }
+            params["answer"] = json!(answer);
+        }
+        let reply = gateway.call("reload.mcp", params)?;
+        return Ok(json!({"type":"exec", "output": reload_result(&reply)?}));
+    }
     let reply = match gateway.call("slash.exec", json!({"session_id": sid, "command": text})) {
         Ok(reply) => reply,
-        // A backend without slash commands takes the text as a prompt.
         Err(AgentError::Rpc { code: -32601, .. }) => {
-            return gateway
-                .submit(sid, submission_id, text, &[])
-                .inspect(|r| fences.adopt_receipt(r))
-                .map(|r| r["voice_stopped"] != true);
+            return Err(AgentError::Protocol(
+                "This Hermes gateway does not support slash commands.".into(),
+            ));
         }
-        Err(AgentError::Rpc { message, .. }) if message.contains("unsupported_command") => {
+        Err(AgentError::Rpc { message, data, .. })
+            if message.contains("unsupported_command")
+                || data["reason"] == "unsupported_command" =>
+        {
             return Err(AgentError::Protocol(format!(
                 "Hermes has no command {} it runs from Studio",
                 text.split_whitespace().next().unwrap_or(text)
@@ -1672,28 +1808,39 @@ fn slash(
         }
         Err(err) => return Err(err),
     };
-    match reply["type"].as_str() {
-        Some("skill") => {
-            let message = reply["message"].as_str().unwrap_or_default();
-            gateway
-                .submit(sid, submission_id, message, &[])
-                .inspect(|r| fences.adopt_receipt(r))
-                .map(|r| r["voice_stopped"] != true)
+    Ok(reply)
+}
+
+fn reload_result(reply: &Value) -> Result<String, AgentError> {
+    let message = reply["message"].as_str().unwrap_or_default();
+    match reply["status"].as_str() {
+        Some("confirm_required" | "cancelled") if !message.is_empty() => Ok(message.to_owned()),
+        Some("reloaded") => {
+            let status = match reply["session"].as_str() {
+                Some("busy") => {
+                    "This chat is busy. Run /reload mcp again when the turn ends.".to_owned()
+                }
+                Some("applied" | "unchanged") => {
+                    let servers =
+                        serde_json::from_value::<Vec<String>>(reply["session_servers"].clone())
+                            .map_err(|_| {
+                                AgentError::Protocol(
+                                    "Hermes did not report this chat’s tool servers.".into(),
+                                )
+                            })?;
+                    if servers.is_empty() {
+                        "No MCP servers are available in this chat.".to_owned()
+                    } else {
+                        format!("MCP servers in this chat: {}", servers.join(", "))
+                    }
+                }
+                _ => "Hermes did not confirm this chat’s tool settings.".to_owned(),
+            };
+            Ok(format!("{status}\n{message}"))
         }
-        Some("exec") => {
-            let output = reply["output"].as_str().unwrap_or_default().to_owned();
-            let command = text.to_owned();
-            post(thread, move |mut conv| {
-                conv.as_mut().set_busy(false);
-                conv.as_mut().push(Row::new("user", command));
-                conv.push(Row::new("assistant", output));
-            });
-            Ok(false)
-        }
-        _ => Err(AgentError::Protocol(format!(
-            "Hermes does not run {} from Studio",
-            text.split_whitespace().next().unwrap_or(text)
-        ))),
+        _ => Err(AgentError::Protocol(
+            "Hermes did not confirm the tool reload.".into(),
+        )),
     }
 }
 
@@ -1916,6 +2063,11 @@ fn apply(thread: &Thread, event: SessionEvent) {
             });
         }
         "session.info" => {
+            if let Some(path) = payload["cwd"].as_str().map(str::to_owned) {
+                post(thread, move |conv| {
+                    conv.set_working_folder(QString::from(path.as_str()))
+                });
+            }
             if let Some(mode) = payload["approval_mode"].as_str().map(str::to_owned) {
                 post(thread, move |conv| {
                     conv.set_approval_mode(QString::from(mode.as_str()))
@@ -1941,6 +2093,54 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "needs a local Hermes gateway and STUDIO_TEST_SKILL; no model turn"]
+    fn live_skill_with_image() {
+        let skill = std::env::var("STUDIO_TEST_SKILL").unwrap();
+        let hermes = studio_agent::attach::locate_hermes(None).unwrap();
+        let mut gateway = Gateway::connect(&hermes).unwrap();
+        let id = format!("studio-skill-{}", studio_project::RequestId::generate());
+        let created = gateway
+            .create_session(&id, Some(&std::env::temp_dir()))
+            .unwrap();
+        let sid = created["session_id"].as_str().unwrap();
+        gateway.resume(sid).unwrap();
+        let info = gateway
+            .call("session.info", json!({"session_id":sid}))
+            .unwrap();
+        let catalog = skill_names(&info["skills"]);
+        let files = [concat!(env!("CARGO_MANIFEST_DIR"), "/assets/brand/icon-16.png").to_owned()];
+        let command = format!("/{skill} describe studio-icon");
+        let Input::Prompt { message, images } =
+            prepare_input(&mut gateway, sid, &command, &files, &catalog).unwrap()
+        else {
+            panic!("expected a skill prompt")
+        };
+        assert!(message.contains("studio-icon") && message != command);
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].1, "image/png");
+        assert_ne!(images[0].0, files[0]);
+        let staged = PathBuf::from(&images[0].0).canonicalize().unwrap();
+        assert!(staged.starts_with(&gateway.endpoint.profile_id));
+        assert_eq!(
+            std::fs::read(staged).unwrap(),
+            std::fs::read(&files[0]).unwrap()
+        );
+        assert!(prepare_input(&mut gateway, sid, "/status", &files, &catalog).is_err());
+        assert!(matches!(
+            prepare_input(
+                &mut gateway,
+                sid,
+                "/studio-nonexistent-command",
+                &[],
+                &catalog
+            ),
+            Err(AgentError::Protocol(_))
+        ));
+        assert_eq!(gateway.resume(sid).unwrap()["messages"], json!([]));
+        gateway.close();
+    }
+
+    #[test]
     fn history_only_targets_live_rows_and_keeps_large_ids_exact() {
         let entries = history_entries(&json!({"messages":[
             {"role":"user","row_id":1,"archived":true,"content":"same"},
@@ -1953,6 +2153,21 @@ mod tests {
         assert_eq!(entries[0]["id"], "9007199254740993");
         assert_eq!(entries[0]["editable"], true);
         assert_eq!(entries[1]["editable"], false);
+    }
+
+    #[test]
+    fn resumed_images_keep_their_turn_without_exposing_payloads() {
+        let rows = snapshot_rows(&json!({"messages":[
+            {"role":"user","content":"","attachments":[{"path":"/remote/plan.png","mime":"image/png"}]},
+            {"role":"user","content":[{"type":"text","text":"Check this"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]},
+            {"role":"user","content":"hidden","archived":true},
+            {"role":"user","content":"hidden","display_metadata":{"model_only":true},"attachments":[{"path":"/hidden.jpg"}]}
+        ]}));
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].files, ["plan.png"]);
+        assert!(rows[0].text.is_empty());
+        assert_eq!(rows[1].text, "Check this");
+        assert_eq!(rows[1].files, ["Image 1"]);
     }
 
     #[test]

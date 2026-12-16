@@ -65,7 +65,7 @@ pub const ACTIONS: [Action; 18] = [
     },
     Action {
         id: "page.import",
-        title: "Import a dataset",
+        title: "New dataset",
         group: "Models, datasets and runs",
         defaults: &["N"],
     },
