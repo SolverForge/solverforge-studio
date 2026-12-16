@@ -141,8 +141,7 @@ impl Gateway {
 
     /// Attach this connection to a session and read its snapshot.
     pub fn resume(&mut self, session_id: &str) -> Result<Value, AgentError> {
-        self.connection
-            .call("session.resume", json!({"session_id": session_id}), CALL)
+        self.call("session.resume", json!({"session_id": session_id}))
     }
 
     /// Upload only selected bytes. The authority chooses the path and sniffs the type.
@@ -288,7 +287,24 @@ impl Gateway {
     /// Any other read or call the owner advertises. Controls, answers and
     /// edits take their params from [`crate::Fences`].
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value, AgentError> {
-        self.connection.call(method, params, CALL)
+        if !matches!(method, "session.resume" | "session.info") {
+            return self.connection.call(method, params, CALL);
+        }
+        let expected = params["session_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| AgentError::Protocol("Select a session first".into()))?
+            .to_owned();
+        let result = self.connection.call(method, params, CALL)?;
+        // Hermes includes the identity on snapshots but may omit it on info.
+        if (method == "session.resume" || result.get("session_id").is_some())
+            && result["session_id"] != expected
+        {
+            return Err(AgentError::Protocol(format!(
+                "{method} did not confirm the selected session"
+            )));
+        }
+        Ok(result)
     }
 
     /// The next session event. Server requests are declined: Studio does not

@@ -31,6 +31,21 @@ fn setup(script: Arc<Script>) -> (Gateway, String) {
 }
 
 #[test]
+fn a_gateway_returning_its_default_session_cannot_replace_the_selected_one() {
+    let (mut gateway, sid) = setup(Arc::new(Script::new()));
+    // Unknown sessions on the scripted owner fall back to its root snapshot.
+    for method in ["session.resume", "session.info"] {
+        let reply = gateway.call(method, serde_json::json!({"session_id":"missing"}));
+        assert!(
+            matches!(reply, Err(studio_agent::AgentError::Protocol(_))),
+            "{method}"
+        );
+    }
+    assert!(gateway.resume("missing").is_err());
+    assert_eq!(gateway.resume(&sid).unwrap()["session_id"], sid);
+}
+
+#[test]
 fn controls_name_the_running_turn_across_receipt_and_frames() {
     let script = Arc::new(Script::new());
     let (mut gateway, sid) = setup(script.clone());
