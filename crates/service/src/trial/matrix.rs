@@ -3,7 +3,7 @@
 use super::TrialBudget;
 use rusqlite::{Connection, OpenFlags, params};
 use serde_json::{Value, json};
-use std::{io, path::Path};
+use std::{io, path::Path, time::Duration};
 
 fn mismatch() -> io::Error {
     io::Error::other("Trial journal does not match the frozen study")
@@ -47,6 +47,7 @@ impl TrialBudget {
         let mut measured = 0u64;
         let mut missing = 0;
         let mut closed = false;
+        let mut exhausted = None;
         if path.try_exists()? {
             let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .map_err(io::Error::other)?;
@@ -91,9 +92,29 @@ impl TrialBudget {
                 }
                 rows.push(json!({"ordinal":ordinal,"state":status,"elapsed_us":elapsed,"cpu_us":cpu,"cost":cost}));
             }
+            // A successful last receipt can still leave too little for the next
+            // watchdog. Reconstruct the same admission decision after restart.
+            if !closed && missing == 0 && rows.len() < matrix.len() {
+                let (limits, used): (String, u64) = db.query_row(
+                    "SELECT limits, (SELECT coalesce(sum(json_extract(receipt,'$.output_bytes')),0) FROM attempts) FROM budget WHERE id=1",
+                    [], |r| Ok((r.get(0)?, r.get(1)?)),
+                ).map_err(io::Error::other)?;
+                let limits: Value = serde_json::from_str(&limits)?;
+                let cpu: Duration = serde_json::from_value(limits["cpu"].clone())?;
+                exhausted = Self::exhausted(
+                    super::journal::Journal::remaining_wall(&db)?,
+                    cpu.saturating_sub(Duration::from_micros(measured)),
+                    limits["output"]
+                        .as_u64()
+                        .ok_or_else(mismatch)?
+                        .saturating_sub(used),
+                    serde_json::from_value(limits["trial"].clone())?,
+                );
+                closed = exhausted.is_some();
+            }
         }
         Ok(
-            json!({"planned":study["trials"],"sealed":study["sealed_trials"],"remaining_open":matrix.len()-rows.len(),"attempted":rows.len(),"valid":checked,"measured_cpu_us":measured,"missing_cpu":missing,"rows":rows,"closed":closed}),
+            json!({"planned":study["trials"],"sealed":study["sealed_trials"],"remaining_open":matrix.len()-rows.len(),"attempted":rows.len(),"valid":checked,"measured_cpu_us":measured,"missing_cpu":missing,"rows":rows,"closed":closed,"exhausted":exhausted}),
         )
     }
 }

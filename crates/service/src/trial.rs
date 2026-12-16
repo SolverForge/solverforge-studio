@@ -194,8 +194,35 @@ impl TrialBudget {
         )
     }
 
+    fn exhausted(
+        wall: Duration,
+        cpu: Duration,
+        output: u64,
+        trial: Duration,
+    ) -> Option<&'static str> {
+        if cpu < trial {
+            Some("cpu")
+        } else if wall < trial {
+            Some("wall")
+        } else if output == 0 {
+            Some("output")
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn can_admit(&self) -> io::Result<bool> {
+        Ok(Self::exhausted(
+            self.journal.wall_left()?,
+            self.cpu,
+            self.output_left,
+            self.trial,
+        )
+        .is_none())
+    }
+
     pub(crate) fn check_admission(&self) -> io::Result<()> {
-        if self.journal.wall_left()?.min(self.cpu) < self.trial || self.output_left == 0 {
+        if !self.can_admit()? {
             return Err(io::Error::other("Investigation closed to new trials"));
         }
         Ok(())

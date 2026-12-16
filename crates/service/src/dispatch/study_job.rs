@@ -145,16 +145,17 @@ impl Service {
                 let mut view = status.lock().unwrap_or_else(|e| e.into_inner());
                 match outcome {
                     Ok(Ok(coverage)) => {
-                        view["state"] =
-                            if coverage["remaining_open"] == 0 && coverage["closed"] != true {
-                                json!("complete")
-                            } else {
-                                coverage["rows"]
-                                    .as_array()
-                                    .and_then(|r| r.last())
-                                    .map(|r| r["state"].clone())
-                                    .unwrap_or(json!("unknown"))
-                            }
+                        view["state"] = if coverage["exhausted"].is_string() {
+                            json!("budget_exhausted")
+                        } else if coverage["remaining_open"] == 0 && coverage["closed"] != true {
+                            json!("complete")
+                        } else {
+                            coverage["rows"]
+                                .as_array()
+                                .and_then(|r| r.last())
+                                .map(|r| r["state"].clone())
+                                .unwrap_or(json!("unknown"))
+                        }
                     }
                     Ok(Err(error)) => {
                         view["state"] = json!("failed");

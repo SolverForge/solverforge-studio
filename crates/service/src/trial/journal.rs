@@ -157,8 +157,11 @@ impl Journal {
     }
 
     pub(super) fn wall_left(&self) -> io::Result<Duration> {
-        let (boot, deadline): (String, u64) = self
-            .db
+        Self::remaining_wall(&self.db)
+    }
+
+    pub(super) fn remaining_wall(db: &Connection) -> io::Result<Duration> {
+        let (boot, deadline): (String, u64) = db
             .query_row("SELECT boot,deadline FROM budget WHERE id=1", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })

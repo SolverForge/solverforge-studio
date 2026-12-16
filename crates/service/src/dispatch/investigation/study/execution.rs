@@ -258,7 +258,9 @@ impl Service {
                     .ok_or_else(stale)
             };
             for ordinal in ordinal..=end {
-                budget.check_admission().map_err(storage)?;
+                if !budget.can_admit().map_err(storage)? {
+                    break;
+                }
                 let row = &study["matrix"][ordinal - 1];
                 let arm = row["arm"].as_str().ok_or_else(stale)?;
                 let hgs = arm == c.competitor;
@@ -281,6 +283,9 @@ impl Service {
                     .map_err(storage)?;
                 if !prepared.success() {
                     return Err(bad("Judge could not decode the frozen case"));
+                }
+                if !budget.can_admit().map_err(storage)? {
+                    break;
                 }
                 let attempt = if hgs {
                     let data: Value = serde_json::from_reader(File::open(&input).map_err(storage)?)

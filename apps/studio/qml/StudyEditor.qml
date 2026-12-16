@@ -206,7 +206,10 @@ Popup {
                 const c = editor.coverage
                 if (!c) return ""
                 const active = editor.execution?.batch ? qsTr("Running open trials") : qsTr("Running trial %1").arg(editor.execution?.ordinal ?? "")
-                const state = c.closed ? qsTr("Closed") : editor.runningTrial ? active : c.remaining_open ? qsTr("Idle") : qsTr("Open trials complete")
+                const reason = c.exhausted === "cpu" ? qsTr("Insufficient CPU for another trial")
+                    : c.exhausted === "wall" ? qsTr("Insufficient time for another trial")
+                    : c.exhausted === "output" ? qsTr("Output limit reached") : qsTr("Closed")
+                const state = c.closed ? reason : editor.runningTrial ? active : c.remaining_open ? qsTr("Idle") : qsTr("Open trials complete")
                 return qsTr("%1 · %2 attempted · %3 valid · %4 remaining · %5 sealed · Worker CPU: %6 s").arg(state).arg(c.attempted).arg(c.valid).arg(c.remaining_open).arg(c.sealed).arg((c.measured_cpu_us / 1000000).toFixed(3))
                     + (c.missing_cpu ? qsTr(" · %1 awaiting CPU accounting").arg(c.missing_cpu) : "")
             }
