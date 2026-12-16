@@ -48,6 +48,7 @@ fn bounded_generated_worker() {
     let probe = input.with_extension("affinity");
     assert!(
         std::process::Command::new("rustc")
+            .env("UNSELECTED_CASE", case.canonicalize().unwrap())
             .args(["--edition=2024", "tests/fixtures/affinity.rs", "-o"])
             .arg(&probe)
             .status()
@@ -68,7 +69,9 @@ fn bounded_generated_worker() {
     std::fs::remove_file(input.with_extension("1500-8192.db")).unwrap();
     assert_eq!(
         affinity.output,
-        Some(serde_json::json!({"denied":true,"parallelism":1,"bounded":true,"single":true}))
+        Some(
+            serde_json::json!({"denied":true,"parallelism":1,"bounded":true,"single":true,"runtime":4,"scoped":true})
+        )
     );
     let mut pending = budget(1500, 4096);
     let path = input.with_extension("1500-4096.db");
