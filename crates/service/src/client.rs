@@ -36,9 +36,25 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
     }
     .canonicalize()?;
     let mut files = std::collections::BTreeMap::new();
+    let mut study_files = std::collections::BTreeMap::new();
     for entry in std::fs::read_dir(&folder)? {
         let entry = entry?;
         let file = entry.path();
+        // Never follow paths supplied by a study or collect an adjacent holdout.
+        if let Some(name) = file.file_name().and_then(|s| s.to_str())
+            && (name == "experiment.study.json"
+                || name.ends_with(".study.vrp")
+                || name.ends_with(".study.toml")
+                || name.ends_with(".study.csv"))
+        {
+            if !entry.file_type()?.is_file() || entry.metadata()?.len() > 1024 * 1024 {
+                return Err(io::Error::other(
+                    "Expected a regular study input up to 1 MiB",
+                ));
+            }
+            study_files.insert(name.to_owned(), std::fs::read_to_string(&file)?);
+            continue;
+        }
         if !matches!(
             file.extension()
                 .and_then(|e| e.to_str())
@@ -63,6 +79,7 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
         );
     }
     let formulations = files.keys().cloned().collect::<Vec<_>>();
+    files.append(&mut study_files);
     for name in &formulations {
         for kind in ["mapping", "export"] {
             let sidecar = format!("{name}.{kind}.json");

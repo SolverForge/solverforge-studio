@@ -1,0 +1,253 @@
+//! Freeze the reviewed trial matrix before any solver can start.
+use super::*;
+#[cfg(target_os = "linux")]
+mod execution;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Contract {
+    hypothesis: String,
+    family: String,
+    baseline: String,
+    competitor: String,
+    variants: Vec<String>,
+    judge: String,
+    versions: BTreeMap<String, String>,
+    training: Vec<String>,
+    protected: Vec<String>,
+    holdout: Vec<String>,
+    custodian: String,
+    seeds: Vec<u32>,
+    files: Vec<String>,
+    budget: Budget,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Budget {
+    trial_ms: u64,
+    watchdog_ms: Option<u64>,
+    wall_ms: u64,
+    cpu_ms: u64,
+    threads: u32,
+    memory_mib: u64,
+    disk_mib: u64,
+    model_calls: u32,
+    tool_calls: u32,
+}
+
+fn bad(message: impl Into<String>) -> ServiceError {
+    ServiceError::new("invalid_study", message)
+}
+fn sha(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+impl Service {
+    // Derived from verified bytes, outside the review hash so existing frozen
+    // plans retain their identity. Sealed data is never opened for estimation.
+    fn study_capacity(&self, record: &Value) -> Result<Value> {
+        let b: Budget = serde_json::from_value(record["contract"]["budget"].clone())
+            .map_err(|e| bad(e.to_string()))?;
+        let bytes = |mib: u64| {
+            mib.checked_mul(1 << 20)
+                .filter(|&n| n <= i64::MAX as u64)
+                .ok_or_else(|| bad("Resource limit exceeds the supported byte range"))
+        };
+        let disk = bytes(b.disk_mib)?;
+        let memory = bytes(b.memory_mib)?;
+        let mut input_bytes = 0u64;
+        for digest in record["inputs"].as_object().ok_or_else(stale)?.values() {
+            let size = self
+                .verified_bytes(digest.as_str().ok_or_else(stale)?)?
+                .len();
+            input_bytes = input_bytes.checked_add(size as u64).ok_or_else(stale)?;
+        }
+        let remaining = disk.checked_sub(input_bytes).filter(|&n| n > 0)
+            .ok_or_else(|| bad(format!("Selected inputs use {input_bytes} bytes. Raise the disk limit above this or exclude files.")))?;
+        let total = record["trials"].as_u64().ok_or_else(stale)?;
+        let count = b
+            .wall_ms
+            .min(b.cpu_ms)
+            .checked_div(b.trial_ms)
+            .ok_or_else(stale)?
+            .min(total);
+        let limiting = if count == total {
+            None
+        } else {
+            Some(match b.wall_ms.cmp(&b.cpu_ms) {
+                std::cmp::Ordering::Less => "wall_ms",
+                std::cmp::Ordering::Equal => "both",
+                std::cmp::Ordering::Greater => "cpu_ms",
+            })
+        };
+        Ok(
+            json!({"input_bytes":input_bytes,"remaining_disk_bytes":remaining,
+            "memory_bytes":memory,"full_trials":count,"limiting_resource":limiting}),
+        )
+    }
+
+    pub(super) fn study(&self, cmd: &Command, manifest: &Value) -> Result<Value> {
+        if cmd.op == "study.sources" {
+            let files = manifest.as_object().ok_or_else(stale)?;
+            let mut draft = Value::Null;
+            if let Some(key) = files.get("experiment.study.json").and_then(Value::as_str) {
+                let bytes = self.verified_bytes(key)?;
+                if bytes.len() > 262144 {
+                    return Err(bad("Investigation draft exceeds 256 KiB"));
+                }
+                draft = serde_json::from_slice(&bytes)
+                    .map_err(|e| bad(format!("experiment.study.json: {e}")))?;
+                serde_json::from_value::<Contract>(draft.clone())
+                    .map_err(|e| bad(format!("experiment.study.json: {e}")))?;
+            }
+            let latest = self
+                .conn
+                .query_row(
+                    "SELECT json_extract(response,'$.artifact') FROM receipts
+                 WHERE project_id=?1 AND json_extract(response,'$.state')='frozen'
+                 AND json_extract(response,'$.revision')=?2 ORDER BY rowid DESC LIMIT 1",
+                    params![
+                        cmd.project.as_ref().ok_or_else(stale)?.as_str(),
+                        cmd.expected_revision.as_ref().ok_or_else(stale)?.as_str()
+                    ],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            let mut frozen = Value::Null;
+            if let Some(key) = latest {
+                let record = self.record(&key)?;
+                if record["schema"] != "studio-study/1"
+                    || record["project"] != json!(cmd.project)
+                    || record["revision"] != json!(cmd.expected_revision)
+                {
+                    return Err(stale());
+                }
+                frozen =
+                    json!({"review":key,"study":record,"capacity":self.study_capacity(&record)?});
+                #[cfg(target_os = "linux")]
+                {
+                    frozen["execution"] = self.studies.status(&key);
+                    frozen["coverage"] = self.study_coverage(&key, &record)?;
+                }
+            }
+            return Ok(
+                json!({"ok":true,"files":files.keys().collect::<Vec<_>>(),"draft":draft,"frozen":frozen}),
+            );
+        }
+        let input = &cmd.args["contract"];
+        let c: Contract = serde_json::from_value(input.clone()).map_err(|e| bad(e.to_string()))?;
+        if [&c.hypothesis, &c.family, &c.custodian]
+            .iter()
+            .any(|s| s.trim().is_empty())
+            || c.training.is_empty()
+            || c.protected.is_empty()
+            || c.holdout.is_empty()
+            || c.variants.is_empty()
+        {
+            return Err(bad(
+                "Name the hypothesis, family and custodian; include training, protected and sealed cases and at least one variant",
+            ));
+        }
+        if c.seeds.iter().collect::<BTreeSet<_>>().len() != 5 || c.seeds.len() != 5 {
+            return Err(bad("Use five distinct paired seeds"));
+        }
+        let b = &c.budget;
+        if b.threads != 1
+            || b.watchdog_ms
+                .is_some_and(|ms| ms < b.trial_ms || ms > b.wall_ms.min(b.cpu_ms))
+            || [b.trial_ms, b.wall_ms, b.cpu_ms, b.memory_mib, b.disk_mib].contains(&0)
+            || b.trial_ms > b.wall_ms.min(b.cpu_ms)
+            || b.wall_ms > 604800000
+            || b.cpu_ms > 604800000
+        {
+            return Err(bad(
+                "Specify positive limits, one worker and at most seven days per investigation",
+            ));
+        }
+        let mut arms = vec![&c.baseline, &c.competitor];
+        arms.extend(&c.variants);
+        let mut identities = BTreeSet::new();
+        for name in arms.iter().copied().chain([&c.judge]) {
+            let version = c
+                .versions
+                .get(name)
+                .ok_or_else(|| bad(format!("Missing build digest for {name}")))?;
+            if name.trim().is_empty() || !sha(version) || !identities.insert(version) {
+                return Err(bad(
+                    "Use distinct SHA-256 identities for the judge and each build",
+                ));
+            }
+        }
+        if identities.len() != c.versions.len() {
+            return Err(bad("Unexpected build identity"));
+        }
+        let rows = (c.training.len() + c.protected.len()) * arms.len() * 5 + c.holdout.len() * 15;
+        if rows > 10000 {
+            return Err(bad("The investigation exceeds 10,000 trials"));
+        }
+        let mut inputs = BTreeMap::new();
+        let mut cases = BTreeSet::new();
+        for name in c.training.iter().chain(&c.protected).chain(&c.files) {
+            let digest = manifest[name]
+                .as_str()
+                .ok_or_else(|| bad(format!("No snapshot for {name}")))?;
+            if inputs.insert(name, digest).is_some() {
+                return Err(bad("Repeated file or dataset"));
+            }
+            if !c.files.contains(name) && !cases.insert(digest) {
+                return Err(bad("Duplicate case content across splits"));
+            }
+        }
+        let exposed: BTreeSet<_> = manifest
+            .as_object()
+            .ok_or_else(stale)?
+            .values()
+            .filter_map(Value::as_str)
+            .collect();
+        for id in &c.holdout {
+            if !sha(id)
+                || identities.contains(id)
+                || exposed.contains(id.as_str())
+                || !cases.insert(id)
+            {
+                return Err(bad(
+                    "Holdouts require unique sealed digests outside this project",
+                ));
+            }
+        }
+        let mut matrix = Vec::with_capacity(rows);
+        for (split, group) in [("training", &c.training), ("protected", &c.protected)] {
+            for (case_index, case) in group.iter().enumerate() {
+                for (i, seed) in c.seeds.iter().enumerate() {
+                    for j in 0..arms.len() {
+                        let arm = arms[(i + j + case_index) % arms.len()];
+                        matrix.push(json!({"split":split,"case":case,"seed":seed,"arm":arm}));
+                    }
+                }
+            }
+        }
+        let nominal_ms = rows as u64 * b.trial_ms;
+        let record = json!({"schema":"studio-study/1","project":cmd.project,"revision":cmd.expected_revision,"contract":input,"inputs":inputs,"matrix":matrix,"sealed_trials":c.holdout.len()*15,"trials":rows,"nominal_ms":nominal_ms,"fits_before_overhead":nominal_ms<=b.wall_ms.min(b.cpu_ms),"agent_limits":{"model_calls":b.model_calls,"tool_calls":b.tool_calls},"promotion":{"paired_seeds":5,"no_feasibility_loss":true,"no_protected_median_loss":true,"positive_family_median":true,"held_out_instance_bootstrap":0.95}});
+        let capacity = self.study_capacity(&record)?;
+        let review = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&record).map_err(storage)?)
+        );
+        if cmd.op == "study.preview" {
+            return Ok(json!({"ok":true,"review":review,"study":record,"capacity":capacity}));
+        }
+        if cmd.args["review"] != review {
+            return Err(stale());
+        }
+        let artifact = self.save_record(&record)?;
+        Ok(
+            json!({"ok":true,"artifact":artifact,"revision":cmd.expected_revision,"trials":rows,"state":"frozen"}),
+        )
+    }
+}

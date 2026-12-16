@@ -10,4 +10,6 @@ pub mod mcp;
 pub mod preferences;
 pub mod server;
 pub mod store;
+#[cfg(target_os = "linux")]
+pub mod trial;
 pub mod workbench;

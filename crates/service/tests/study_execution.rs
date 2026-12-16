@@ -1,0 +1,408 @@
+#![cfg(target_os = "linux")]
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{fs, path::PathBuf, sync::atomic::AtomicBool};
+use studio_project::{ProjectId, RequestId, RevisionId};
+use studio_service::dispatch::{Command, Service};
+
+#[test]
+#[ignore = "requires ci/prepare-routing.sh, STUDIO_TEST_CPU, systemd user manager and bwrap"]
+fn frozen_open_matrix_is_checked_once() {
+    exercise(false, false);
+}
+
+#[test]
+#[ignore = "requires ci/prepare-routing.sh, STUDIO_TEST_CPU, systemd user manager and bwrap"]
+fn daemon_recovers_frozen_trial_before_first_read() {
+    exercise(true, false);
+}
+
+#[test]
+#[ignore = "requires ci/prepare-routing.sh, STUDIO_TEST_CPU, systemd user manager and bwrap"]
+fn daemon_runs_and_cancels_frozen_trials() {
+    exercise(false, true);
+}
+
+fn exercise(interrupt: bool, ipc: bool) {
+    let work = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/studio-bc");
+    let child_root = std::env::var_os("STUDIO_TEST_STUDY_ROOT");
+    let root = child_root
+        .clone()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| work.join(RequestId::generate().as_str()));
+    let mut service = Service::open(&root).unwrap();
+    let core = std::env::var("STUDIO_TEST_CPU").unwrap().parse().unwrap();
+    let worker = work.join("model/target/release/route-trial");
+    let judge = root.join("dispatch");
+    if child_root.is_some() {
+        let cmd: Command =
+            serde_json::from_slice(&fs::read(root.join("request.json")).unwrap()).unwrap();
+        let result = service.run_route_trial(&cmd, &worker, &judge, core, &AtomicBool::new(false));
+        panic!("expected interruption: {result:?}");
+    }
+    assert!(
+        std::process::Command::new("strip")
+            .arg("-o")
+            .arg(&judge)
+            .arg(work.join("../debug/studio-dispatch"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let hash = |data: &[u8]| format!("{:x}", Sha256::digest(data));
+    let binary = hash(&fs::read(&worker).unwrap());
+    let config = fs::read_to_string(work.join("baseline.toml")).unwrap();
+    let pin = hash(format!("{binary}:{}", hash(config.as_bytes())).as_bytes());
+    let x = work.join("../../../solverforge-bench/list-variable/cvrp/data/X");
+    let hgs = work.join("hgs/hgs");
+    let lean = fs::read_to_string(work.join("lean.toml")).unwrap();
+    let variant = hash(format!("{binary}:{}", hash(lean.as_bytes())).as_bytes());
+    let draft = json!({"hypothesis":"Measure removing ruin","family":"X","baseline":"stock","competitor":"HGS","judge":"check","variants":["lean"],
+        "versions":{"stock":pin,"HGS":hash(&fs::read(&hgs).unwrap()),"check":hash(&fs::read(&judge).unwrap()),"lean":variant},
+        "seeds":[17,29,43,61,83],"training":["train.study.vrp"],"protected":["guard.study.vrp"],"files":["stock.study.toml","lean.study.toml"],
+        "holdout":[hash(b"sealed fixture identity")],"custodian":"separate operator",
+        "budget":{"wall_ms":90000,"cpu_ms":45000,"trial_ms":1000,"watchdog_ms":2000,"threads":1,"memory_mib":512,"disk_mib":100,"model_calls":0,"tool_calls":0}});
+    let opened=service.dispatch(&Command{v:1,id:"open".into(),actor:"ui".into(),op:"project.open".into(),project:None,expected_revision:None,args:json!({"path":root.join("routing"),"files":{"stock.study.toml":config,"lean.study.toml":lean,"train.study.vrp":fs::read_to_string(x.join("X-n101-k25.vrp")).unwrap(),"guard.study.vrp":fs::read_to_string(x.join("X-n167-k10.vrp")).unwrap()}})});
+    let request = |op: &str, args: Value| Command {
+        v: 1,
+        id: RequestId::generate().0,
+        actor: "ui".into(),
+        op: op.into(),
+        project: Some(ProjectId(opened["project"]["id"].as_str().unwrap().into())),
+        expected_revision: Some(RevisionId(
+            opened["revision"]["id"].as_str().unwrap().into(),
+        )),
+        args,
+    };
+    let mut draft = draft;
+    if interrupt {
+        draft["budget"]["trial_ms"] = json!(7_000);
+        draft["budget"]["watchdog_ms"] = json!(8_000);
+    }
+    let preview = service.dispatch(&request("study.preview", json!({"contract":draft})));
+    assert_eq!(preview["ok"], true, "{preview}");
+    let trial = |ordinal| {
+        request(
+            "study.trial",
+            json!({"review":preview["review"],"ordinal":ordinal}),
+        )
+    };
+    let cancel = AtomicBool::new(false);
+    assert!(
+        service
+            .run_route_trial(&trial(1), &worker, &judge, core, &cancel)
+            .is_err()
+    );
+    let saved = service.dispatch(&request(
+        "study.freeze",
+        json!({"contract":draft,"review":preview["review"]}),
+    ));
+    assert_eq!(saved["artifact"], preview["review"], "{saved}");
+    for ordinal in [0, 2, 4, 31] {
+        assert!(
+            service
+                .run_route_trial(&trial(ordinal), &worker, &judge, core, &cancel)
+                .is_err()
+        );
+    }
+    assert!(
+        service
+            .run_route_trial(&trial(1), &judge, &judge, core, &cancel)
+            .is_err()
+    );
+    assert!(
+        service
+            .run_route_trial(&trial(1), &worker, &worker, core, &cancel)
+            .is_err()
+    );
+    let source = request("study.sources", json!({}));
+    if ipc {
+        drop(service);
+        run_ipc(&root, &work, &source, &trial(1));
+        fs::remove_dir_all(root).unwrap();
+        return;
+    }
+    if interrupt {
+        drop(service);
+        recover(&root, &trial(1), &source);
+        fs::remove_dir_all(root).unwrap();
+        return;
+    }
+    assert_eq!(
+        service.dispatch(&source)["frozen"]["coverage"]["attempted"],
+        0
+    );
+    let coverage = service
+        .run_route_trial(&trial(1), &worker, &judge, core, &cancel)
+        .unwrap();
+    println!("{coverage}");
+    assert_eq!(coverage["planned"], 45);
+    assert_eq!(coverage["sealed"], 15);
+    assert_eq!(coverage["remaining_open"], 29);
+    assert_eq!(coverage["valid"], 1);
+    assert!(coverage["rows"][0]["cost"].as_i64().unwrap() > 0);
+    drop(service);
+    let mut reopened = Service::open(&root).unwrap();
+    assert!(
+        reopened
+            .run_route_trial(&trial(1), &worker, &judge, core, &cancel)
+            .is_err()
+    );
+    assert_eq!(reopened.dispatch(&source)["frozen"]["coverage"], coverage);
+    assert!(
+        reopened
+            .run_route_trial(&trial(2), &worker, &judge, core, &cancel)
+            .is_err()
+    );
+    let mut last = coverage;
+    let mut seen = std::collections::BTreeSet::new();
+    for (index, row) in preview["study"]["matrix"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        let arm = row["arm"].as_str().unwrap();
+        let seed = row["seed"].as_u64().unwrap();
+        let split = row["split"].as_str().unwrap();
+        assert!(seen.insert((split, seed, arm)));
+        assert_eq!(
+            arm,
+            ["stock", "HGS", "lean"][(index + (index % 15) / 3) % 3]
+        );
+        if index > 0 {
+            let exe = if arm == "HGS" { &hgs } else { &worker };
+            last = reopened
+                .run_route_trial(&trial(index + 1), exe, &judge, core, &cancel)
+                .unwrap();
+        }
+        let result = &last["rows"][index];
+        println!("{split} {seed} {arm} {result}");
+        assert_eq!(result["state"], "valid");
+        assert!(result["cost"].as_i64().unwrap() > 0);
+        assert!(result["cpu_us"].as_u64().unwrap() > 0);
+    }
+    assert_eq!(seen.len(), 30);
+    assert_eq!(last["valid"], 30);
+    assert_eq!(last["remaining_open"], 0);
+    assert_eq!(last["sealed"], 15);
+    assert!(
+        reopened
+            .run_route_trial(&trial(31), &worker, &judge, core, &cancel)
+            .is_err()
+    );
+    drop(reopened);
+    assert_eq!(
+        Service::open(&root).unwrap().dispatch(&source)["frozen"]["coverage"],
+        last
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn recover(root: &std::path::Path, trial: &Command, source: &Command) {
+    use std::{
+        process::Command as Process,
+        time::{Duration, Instant},
+    };
+    use studio_service::{client, ipc, server};
+    fs::write(
+        root.join("request.json"),
+        serde_json::to_vec(trial).unwrap(),
+    )
+    .unwrap();
+    let path = root
+        .join("investigations")
+        .join(format!("{}.db", trial.args["review"].as_str().unwrap()));
+    let mut child = Process::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "daemon_recovers_frozen_trial_before_first_read",
+        ])
+        .env("STUDIO_TEST_STUDY_ROOT", root)
+        .spawn()
+        .unwrap();
+    let active = |unit: &str| {
+        Process::new("/usr/bin/systemctl")
+            .args(["--user", "is-active", "--quiet", unit])
+            .status()
+            .unwrap()
+            .success()
+    };
+    let start = Instant::now();
+    let unit = loop {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(25));
+        if let Ok(db) =
+            rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            && let Ok(unit) =
+                db.query_row("SELECT unit FROM attempts WHERE receipt IS NULL", [], |r| {
+                    r.get::<_, String>(0)
+                })
+            && active(&unit)
+        {
+            break unit;
+        }
+    };
+    std::thread::sleep(Duration::from_millis(220));
+    let live = Service::open(root).unwrap().dispatch(source);
+    assert_eq!(live["frozen"]["coverage"]["rows"][0]["state"], "reserved");
+    assert!(active(&unit));
+    assert!(path.with_extension("work").join("worker").is_file());
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+    assert!(active(&unit));
+    assert!(path.with_extension("work").join("worker").is_file());
+    let socket = ipc::endpoint(root);
+    let read = || {
+        let mut daemon = Process::new(env!("CARGO_BIN_EXE_studio-service"))
+            .env_clear()
+            .env("HOME", std::env::var_os("HOME").unwrap())
+            .env("PATH", "/usr/bin:/bin")
+            .arg("--data-dir")
+            .arg(root)
+            .arg("--socket")
+            .arg(&socket)
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        while server::probe(&socket).is_none() {
+            assert!(daemon.try_wait().unwrap().is_none());
+            assert!(started.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let reply = client::call(&socket, &json!(source)).unwrap();
+        client::call(
+            &socket,
+            &json!({"v":1,"actor":"ui","op":"service.shutdown","id":"stop","args":{}}),
+        )
+        .unwrap();
+        assert!(daemon.wait().unwrap().success());
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply["frozen"]["coverage"].clone()
+    };
+    let coverage = read();
+    println!("{coverage}");
+    if active(&unit) {
+        Process::new("/usr/bin/systemctl")
+            .args(["--user", "stop", &unit])
+            .status()
+            .unwrap();
+        panic!("orphan still running after daemon restart");
+    }
+    assert_eq!(coverage["attempted"], 1);
+    assert_eq!(coverage["rows"][0]["state"], "interrupted");
+    assert!(coverage["measured_cpu_us"].as_u64().unwrap() > 0);
+    assert_eq!(coverage["valid"], 0);
+    assert!(!path.with_extension("work").exists());
+    assert_eq!(read(), coverage);
+}
+
+fn run_ipc(root: &std::path::Path, work: &std::path::Path, source: &Command, trial: &Command) {
+    use std::time::{Duration, Instant};
+    use studio_service::{client, ipc, server};
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    fs::copy(
+        env!("CARGO_BIN_EXE_studio-service"),
+        bin.join("studio-service"),
+    )
+    .unwrap();
+    fs::copy(root.join("dispatch"), bin.join("studio-dispatch")).unwrap();
+    for (from, to) in [
+        ("model/target/release/route-trial", "route-trial"),
+        ("hgs/hgs", "hgs"),
+        ("../highs/lib/libhighs.so.1", "libhighs.so.1"),
+    ] {
+        fs::copy(work.join(from), bin.join(to)).unwrap();
+    }
+    let socket = ipc::endpoint(root);
+    let mut daemon = std::process::Command::new(bin.join("studio-service"))
+        .env_clear()
+        .env("HOME", root)
+        .env("PATH", "/usr/bin:/bin")
+        .arg("--data-dir")
+        .arg(root)
+        .arg("--socket")
+        .arg(&socket)
+        .spawn()
+        .unwrap();
+    let call = |v: &Value| client::call(&socket, v).unwrap();
+    let result = std::panic::catch_unwind(|| {
+        let started = Instant::now();
+        while server::probe(&socket).is_none() {
+            assert!(started.elapsed() < Duration::from_secs(4));
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let mut start = json!(trial);
+        start["args"]["worker"] = json!("/bin/true");
+        assert_eq!(call(&start)["code"], "invalid_study");
+        start = json!(trial);
+        for n in [1, 2] {
+            if n == 2 {
+                start["op"] = json!("study.run");
+            }
+            start["id"] = json!(RequestId::generate().0);
+            start["args"]["ordinal"] = json!(n);
+            let ack = call(&start);
+            assert_eq!(ack["state"], "accepted", "{ack}");
+            assert_eq!(call(&start), ack);
+            let mut other = start.clone();
+            other["id"] = json!(RequestId::generate().0);
+            assert_eq!(call(&other)["code"], "busy");
+            let now = Instant::now();
+            let mut stopped = false;
+            loop {
+                std::thread::sleep(Duration::from_millis(45));
+                let reply = call(&json!(source));
+                assert_eq!(reply["ok"], true, "{reply}");
+                let frozen = &reply["frozen"];
+                let rows = &frozen["coverage"]["rows"];
+                let row = &rows[if n == 1 { 0 } else { 2 }];
+                if frozen["execution"]["state"] != "running" {
+                    println!("IPC {row} {}", frozen["execution"]);
+                    assert_eq!(row["state"], if n == 2 { "cancelled" } else { "valid" });
+                    assert!(row["cpu_us"].as_u64().unwrap() > 0);
+                    break;
+                }
+                if n == 2 && !stopped && row["state"] == "reserved" {
+                    assert_eq!(frozen["execution"]["batch"], true);
+                    assert_eq!(rows[1]["state"], "valid");
+                    println!("IPC HGS {}", rows[1]);
+                    std::thread::sleep(Duration::from_millis(220));
+                    other["op"] = json!("study.cancel");
+                    other["args"]["ordinal"] = json!(1);
+                    assert_eq!(call(&other)["ok"], false);
+                    other["args"]["ordinal"] = json!(2);
+                    let ack = call(&other);
+                    assert_eq!(ack["state"], "cancellation_requested");
+                    assert_eq!(call(&other), ack);
+                    stopped = true;
+                }
+                assert!(now.elapsed() < Duration::from_secs(5));
+            }
+            assert_eq!(call(&start), ack);
+        }
+        start["id"] = json!(RequestId::generate().0);
+        start["args"]["ordinal"] = json!(4);
+        assert_eq!(call(&start)["ok"], false);
+        let coverage = call(&json!(source))["frozen"]["coverage"].clone();
+        assert_eq!(coverage["attempted"], 3);
+        assert_eq!(coverage["closed"], true);
+        assert_eq!(coverage["valid"], 2);
+        assert_eq!(coverage["sealed"], 15);
+        coverage
+    });
+    if result.is_err() {
+        let _ = daemon.kill();
+    } else {
+        call(&json!({"v":1,"actor":"ui","op":"service.shutdown","id":"stop","args":{}}));
+    }
+    let status = daemon.wait().unwrap();
+    let coverage = result.unwrap();
+    assert!(status.success());
+    assert_eq!(
+        Service::open(root).unwrap().dispatch(source)["frozen"]["coverage"],
+        coverage
+    );
+}

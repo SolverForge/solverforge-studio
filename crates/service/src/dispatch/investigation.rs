@@ -3,6 +3,7 @@ mod capacity;
 mod impact;
 mod mapping;
 mod provenance;
+mod study;
 mod transfer;
 use super::{Command, Result, Service, ServiceError, now};
 use rusqlite::{OptionalExtension, params};
@@ -158,7 +159,7 @@ impl Service {
         let _ = std::fs::remove_file(snapshot);
         result
     }
-    pub(super) fn investigate(&self, cmd: &Command) -> Result<Value> {
+    pub(super) fn investigate(&mut self, cmd: &Command) -> Result<Value> {
         let project = cmd.project.as_ref().ok_or_else(invalid)?.as_str();
         let rev = cmd.expected_revision.as_ref().ok_or_else(invalid)?.as_str();
         let (head, digest): (String, String) = self
@@ -174,6 +175,12 @@ impl Service {
             return Err(stale());
         }
         let manifest = self.record(&digest)?;
+        if matches!(
+            cmd.op.as_str(),
+            "study.sources" | "study.preview" | "study.freeze"
+        ) {
+            return self.study(cmd, &manifest);
+        }
         if cmd.op.starts_with("formulation.") {
             let name = cmd.args["file"].as_str().ok_or_else(invalid)?;
             let extension = match name

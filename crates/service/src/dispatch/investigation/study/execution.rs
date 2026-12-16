@@ -1,0 +1,346 @@
+//! Local cold-start execution. Executable paths come from the trusted host,
+//! never from a project file, model response or investigation command.
+use super::*;
+use crate::trial::TrialBudget;
+use std::{
+    fs::File,
+    path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
+};
+
+type PreparedTrial = Box<dyn FnOnce(&AtomicBool) -> Result<Value> + Send>;
+struct Scratch(PathBuf);
+impl Scratch {
+    // Cover staging and judging too: neither phase necessarily owns a trial
+    // journal yet. A second opener must leave a live owner's files alone.
+    fn lock(path: &Path) -> std::io::Result<File> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path.with_extension("lock"))?;
+        file.try_lock().map_err(std::io::Error::from)?;
+        Ok(file)
+    }
+
+    fn clean(path: &Path) -> std::io::Result<()> {
+        if path.is_symlink() {
+            return Err(std::io::Error::other("Unexpected scratch symlink"));
+        }
+        for name in [
+            "worker",
+            "competitor",
+            "judge",
+            "trial.toml",
+            "case.vrp",
+            "input",
+            "plan",
+        ] {
+            match std::fs::remove_file(path.join(name)) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                result => result?,
+            }
+        }
+        std::fs::remove_dir(path)
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = Self::clean(&self.0);
+    }
+}
+
+fn digest(path: &Path) -> Result<String> {
+    let mut hash = Sha256::new();
+    std::io::copy(&mut File::open(path).map_err(storage)?, &mut hash).map_err(storage)?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+impl Service {
+    pub(crate) fn recover_studies(&self) -> Result<()> {
+        // Only a recorded freeze grants authority to reconcile a unit. Never
+        // discover workers by scanning arbitrary files in a project folder.
+        let mut query=self.conn.prepare("SELECT DISTINCT json_extract(response,'$.artifact') FROM receipts WHERE json_extract(response,'$.state')='frozen' AND json_type(response,'$.artifact')='text'")?;
+        for key in query.query_map([], |row| row.get::<_, String>(0))? {
+            let key = key?;
+            if !sha(&key) {
+                continue;
+            }
+            let path = self.trial_path(&key)?;
+            let scratch = path.with_extension("work");
+            if !path.exists() && !scratch.exists() {
+                continue;
+            }
+            let _guard = match Scratch::lock(&path) {
+                Ok(guard) => guard,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(e) => {
+                    eprintln!("studio-service: cannot lock study {key}: {e}");
+                    continue;
+                }
+            };
+            if let Err(error) = TrialBudget::recover_study(&path, &key) {
+                // A failed reconciliation must not lock users out of unrelated projects.
+                eprintln!("studio-service: cannot reconcile study {key}: {error}");
+            } else if scratch.exists()
+                && let Err(error) = Scratch::clean(&scratch)
+            {
+                eprintln!("studio-service: cannot clear study scratch {key}: {error}");
+            }
+        }
+        Ok(())
+    }
+
+    fn trial_path(&self, key: &str) -> Result<PathBuf> {
+        if !sha(key) {
+            return Err(stale());
+        }
+        let parent = Path::new(self.conn.path().ok_or_else(stale)?)
+            .parent()
+            .ok_or_else(stale)?;
+        Ok(parent.join("investigations").join(format!("{key}.db")))
+    }
+
+    pub(super) fn study_coverage(&self, key: &str, record: &Value) -> Result<Value> {
+        TrialBudget::coverage(&self.trial_path(key)?, key, record).map_err(storage)
+    }
+
+    /// Run one exact ordinal from a frozen project. The arm pin covers both
+    /// executable and configuration, in that order, as lowercase SHA-256 text.
+    pub fn run_route_trial(
+        &mut self,
+        request: &Command,
+        worker: &Path,
+        judge: &Path,
+        core: u32,
+        cancel: &AtomicBool,
+    ) -> Result<Value> {
+        if request.op != "study.trial" {
+            return Err(bad("Expected a study.trial command"));
+        }
+        self.prepare_route_trial(request, core, |_| Ok((worker.to_owned(), judge.to_owned())))?(
+            cancel,
+        )
+    }
+
+    pub(crate) fn prepare_route_trial(
+        &mut self,
+        request: &Command,
+        core: u32,
+        resolve: impl Fn(bool) -> Result<(PathBuf, PathBuf)>,
+    ) -> Result<PreparedTrial> {
+        if request.v != 1 || !matches!(request.op.as_str(), "study.trial" | "study.run") {
+            return Err(bad("Expected a study execution command"));
+        }
+        let key = request.args["review"]
+            .as_str()
+            .filter(|v| sha(v))
+            .ok_or_else(stale)?;
+        let ordinal = request.args["ordinal"]
+            .as_u64()
+            .filter(|n| (1..=10000).contains(n))
+            .ok_or_else(stale)? as usize;
+        let mut sources = request.clone();
+        sources.op = "study.sources".into();
+        let source = self.investigate(&sources)?;
+        let frozen = &source["frozen"];
+        if frozen["review"] != key || frozen["coverage"]["attempted"] != ordinal - 1 {
+            return Err(stale());
+        }
+        let study = &frozen["study"];
+        let matrix = study["matrix"].as_array().ok_or_else(stale)?;
+        let end = if request.op == "study.run" {
+            matrix.len()
+        } else {
+            ordinal
+        };
+        let selected = matrix
+            .get(ordinal - 1..end)
+            .filter(|r| !r.is_empty())
+            .ok_or_else(|| bad("No open trial at that ordinal"))?;
+        let c: Contract = serde_json::from_value(study["contract"].clone()).map_err(storage)?;
+        let b = &c.budget;
+        if !b.trial_ms.is_multiple_of(1000) {
+            return Err(bad("Route trials require whole seconds"));
+        }
+        let path = self.trial_path(key)?;
+        let parent = path.parent().ok_or_else(stale)?;
+        std::fs::create_dir_all(parent).map_err(storage)?;
+        let _guard = Scratch::lock(&path).map_err(storage)?;
+        let scratch = path.with_extension("work");
+        std::fs::create_dir(&scratch).map_err(storage)?;
+        let dir = Scratch(scratch);
+        let solver = dir.0.join("worker");
+        let competitor = dir.0.join("competitor");
+        let mut configs = BTreeMap::new();
+        let mut binaries = BTreeMap::new();
+        let mut judge_path = None;
+        let toml = dir.0.join("trial.toml");
+        // Verify every participating build before spending the first seed.
+        for row in selected {
+            let arm = row["arm"].as_str().ok_or_else(stale)?;
+            let hgs = arm == c.competitor;
+            if let std::collections::btree_map::Entry::Vacant(slot) = binaries.entry(hgs) {
+                let (worker, judge) = resolve(hgs)?;
+                judge_path = Some(judge);
+                let exe = if hgs { &competitor } else { &solver };
+                std::fs::copy(worker, exe).map_err(storage)?;
+                slot.insert(digest(exe)?);
+            }
+            let binary = &binaries[&hgs];
+            let pin = c.versions.get(arm).ok_or_else(stale)?;
+            if hgs {
+                if binary != pin {
+                    return Err(bad("Competitor build changed"));
+                }
+            } else if !configs.contains_key(arm) {
+                let config = c
+                    .files
+                    .iter()
+                    .filter(|name| name.ends_with(".study.toml"))
+                    .find_map(|name| {
+                        let id = study["inputs"][name].as_str()?;
+                        let combined = format!("{:x}", Sha256::digest(format!("{binary}:{id}")));
+                        (combined == *pin).then_some(id)
+                    })
+                    .ok_or_else(|| {
+                        bad("Worker and allowed configuration do not match the frozen arm")
+                    })?;
+                configs.insert(arm.to_owned(), config.to_owned());
+            }
+        }
+        let judge = judge_path.ok_or_else(stale)?;
+        let pinned = dir.0.join("judge");
+        std::fs::copy(&judge, &pinned).map_err(storage)?;
+        if c.versions.get(&c.judge) != Some(&digest(&pinned)?) {
+            return Err(bad("Independent judge build changed"));
+        }
+        let instance = dir.0.join("case.vrp");
+        let input = dir.0.join("input");
+        let plan = dir.0.join("plan");
+        let artifacts = self.artifacts.clone();
+        let key = key.to_owned();
+        let capacity = &source["frozen"]["capacity"];
+        let mut budget = TrialBudget::open(
+            &path,
+            Duration::from_millis(b.wall_ms),
+            Duration::from_millis(b.cpu_ms),
+            Duration::from_millis(b.watchdog_ms.unwrap_or(b.trial_ms)),
+            capacity["memory_bytes"].as_u64().ok_or_else(stale)?,
+            capacity["remaining_disk_bytes"]
+                .as_u64()
+                .ok_or_else(stale)?,
+            core,
+        )
+        .map_err(storage)?;
+        budget.bind(&key, ordinal).map_err(storage)?;
+        budget.check_admission().map_err(storage)?;
+        Ok(Box::new(move |cancel| {
+            let (_owner, _scratch) = (_guard, dir);
+            let study = &source["frozen"]["study"];
+            let b = &c.budget;
+            let checker = || {
+                let mut command = std::process::Command::new(&pinned);
+                // Staging changes $ORIGIN. Resolve HiGHS from the installed judge's directory.
+                if let Some(bin) = judge.parent()
+                    && bin.join("libhighs.so.1").is_file()
+                {
+                    command.env("LD_LIBRARY_PATH", bin);
+                }
+                command
+            };
+            let load = |id: &str| {
+                artifacts
+                    .get_verified(id)
+                    .map_err(storage)?
+                    .ok_or_else(stale)
+            };
+            for ordinal in ordinal..=end {
+                budget.check_admission().map_err(storage)?;
+                let row = &study["matrix"][ordinal - 1];
+                let arm = row["arm"].as_str().ok_or_else(stale)?;
+                let hgs = arm == c.competitor;
+                let seed = serde_json::from_value(row["seed"].clone()).map_err(storage)?;
+                let case = row["case"].as_str().ok_or_else(stale)?;
+                std::fs::write(
+                    &instance,
+                    load(study["inputs"][case].as_str().ok_or_else(stale)?)?,
+                )
+                .map_err(storage)?;
+                if !hgs {
+                    std::fs::write(&toml, load(configs.get(arm).ok_or_else(stale)?)?)
+                        .map_err(storage)?;
+                }
+                let prepared = checker()
+                    .arg(&instance)
+                    .args(["routes", "input"])
+                    .stdout(File::create(&input).map_err(storage)?)
+                    .status()
+                    .map_err(storage)?;
+                if !prepared.success() {
+                    return Err(bad("Judge could not decode the frozen case"));
+                }
+                let attempt = if hgs {
+                    let data: Value = serde_json::from_reader(File::open(&input).map_err(storage)?)
+                        .map_err(storage)?;
+                    let fleet = data["nodes"]
+                        .as_array()
+                        .and_then(|nodes| nodes.len().checked_sub(1))
+                        .ok_or_else(stale)?;
+                    budget.run_hgs(
+                        &competitor,
+                        &instance,
+                        fleet,
+                        seed,
+                        b.trial_ms / 1000,
+                        cancel,
+                    )
+                } else {
+                    budget.run(
+                        &solver,
+                        &toml,
+                        File::open(&input).map_err(storage)?,
+                        seed,
+                        b.trial_ms / 1000,
+                        cancel,
+                    )
+                }
+                .map_err(storage)?;
+                if let Some(output) = attempt.output {
+                    let op = if hgs {
+                        std::fs::write(&plan, output.as_str().ok_or_else(stale)?)
+                            .map_err(storage)?;
+                        "decode"
+                    } else {
+                        std::fs::write(&plan, serde_json::to_vec(&output).map_err(storage)?)
+                            .map_err(storage)?;
+                        "check"
+                    };
+                    let checked = checker()
+                        .arg(&instance)
+                        .args(["routes", op])
+                        .arg(&plan)
+                        .output()
+                        .map_err(storage)?;
+                    if checked.status.success() {
+                        let result: Value =
+                            serde_json::from_slice(&checked.stdout).map_err(storage)?;
+                        let cost = result["cost"].as_i64().ok_or_else(stale)?;
+                        budget.judged(ordinal, Some(cost)).map_err(storage)?;
+                    } else {
+                        return Err(ServiceError::new(
+                            "judge_unknown",
+                            "Independent check failed; the trial remains unjudged",
+                        ));
+                    }
+                }
+                if matches!(attempt.state, "cancelled" | "output_limit" | "unaccounted") {
+                    break;
+                }
+            }
+            TrialBudget::coverage(&path, &key, study).map_err(storage)
+        }))
+    }
+}

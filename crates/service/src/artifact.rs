@@ -4,6 +4,7 @@
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
+#[derive(Clone)]
 pub struct ArtifactStore {
     root: PathBuf,
 }

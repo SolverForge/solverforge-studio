@@ -2,6 +2,8 @@
 //! serves a button and an agent; effects persist identically (PLAN §4).
 
 mod investigation;
+#[cfg(target_os = "linux")]
+mod study_job;
 use crate::{artifact::ArtifactStore, store};
 use rusqlite::{Connection, OptionalExtension};
 impl From<rusqlite::Error> for ServiceError {
@@ -62,6 +64,8 @@ fn default_actor() -> String {
 
 /// The service: owns the database, artifacts and in-memory revision graphs.
 pub struct Service {
+    #[cfg(target_os = "linux")]
+    studies: study_job::Jobs,
     pub(crate) conn: Connection,
     pub(crate) artifacts: ArtifactStore,
     graphs: std::collections::HashMap<ProjectId, RevisionGraph>,
@@ -85,7 +89,9 @@ impl Service {
             .map_err(|e| ServiceError::new("storage", e.to_string()))?;
         crate::workbench::interrupt_orphans(&conn)?;
         crate::workbench::interrupt_builds(&conn)?;
-        Ok(Self {
+        let service = Self {
+            #[cfg(target_os = "linux")]
+            studies: Default::default(),
             conn,
             artifacts,
             graphs: std::collections::HashMap::new(),
@@ -93,7 +99,10 @@ impl Service {
             queue: crate::workbench::Queue::new(0),
             wb_kick: None,
             wb_builds: Vec::new(),
-        })
+        };
+        #[cfg(target_os = "linux")]
+        service.recover_studies()?;
+        Ok(service)
     }
 
     /// How many Workbench solves run at once; 0 is upstream's automatic
@@ -140,6 +149,8 @@ impl Service {
         }
         self.workbench_committed(result.is_ok());
         self.builds_committed(result.is_ok());
+        #[cfg(target_os = "linux")]
+        self.studies.committed(result.is_ok());
         result
     }
 
@@ -186,7 +197,9 @@ impl Service {
                     .optional()?
                     .ok_or_else(|| ServiceError::new("not_found", "Unknown Studio project"));
             }
-            "dispatch.current" | "formulation.source" => return self.investigate(cmd),
+            "study.sources" | "study.preview" | "dispatch.current" | "formulation.source" => {
+                return self.investigate(cmd);
+            }
             "settings.get" => return self.preferences_op(&cmd.op, &cmd.args),
             "events.replay" => return self.replay(cmd),
             // Workbench reads answer current state: a retried run listing
@@ -268,6 +281,13 @@ impl Service {
                 "build": crate::server::BUILD,
             })),
             "project.create" => self.project_create(cmd),
+            #[cfg(target_os = "linux")]
+            "study.trial" | "study.run" | "study.cancel" => self.study_control(cmd),
+            #[cfg(target_os = "linux")]
+            "study.freeze" if self.studies.running_for(cmd) => Err(ServiceError::new(
+                "busy",
+                "Finish or cancel the current investigation before replacing it",
+            )),
             "project.open" => self.open_folder(cmd),
             "project.list" => self.project_list(),
             "project.rename" if cmd.actor == "ui" => {
@@ -292,7 +312,8 @@ impl Service {
             }
             op if op.starts_with("workbench.") => self.workbench(cmd),
             op if op.starts_with("settings.") => self.preferences_op(op, &cmd.args),
-            "formulation.review"
+            "study.freeze"
+            | "formulation.review"
             | "formulation.capture"
             | "formulation.replay"
             | "formulation.compare"
