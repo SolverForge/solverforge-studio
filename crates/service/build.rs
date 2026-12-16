@@ -55,8 +55,8 @@ fn main() {
         let source = PathBuf::from(format!("../../workers/workbench/{tree}/{name}"));
         println!("cargo::rerun-if-changed={}", source.display());
         stock.push_str(&format!(
-            "({name:?}, include_bytes!({:?})),\n",
-            source.canonicalize().unwrap()
+            "({name:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/\", {:?}))),\n",
+            source
         ));
         files.push(source);
     }
