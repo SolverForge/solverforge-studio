@@ -16,7 +16,7 @@ inventory, not a determination of what a particular installer redistributes.
 
 | What | Identity | License | Notes |
 |---|---|---|---|
-| Workbench parity source | `blackopsrepl/hermes-solverforge-workbench` @ `e8510a26b783d872fb4356065cf25a6ee8b716cb` | Apache-2.0 | Only `engine/` is vendored. Its baseline lockfile pins SolverForge 0.31.1. Studio stages those sources with `workers/workbench/runtime/Cargo.toml` and `Cargo.lock` for SolverForge 0.32.2. Re-inspect the upstream delta before release. |
+| Workbench parity source | `blackopsrepl/hermes-solverforge-workbench` @ `e8510a26b783d872fb4356065cf25a6ee8b716cb` | Apache-2.0 | Only `engine/` is vendored. Its baseline lockfile pins SolverForge 0.31.1. Studio stages those sources with `workers/workbench/runtime/Cargo.toml` and `Cargo.lock` for SolverForge 0.32.1. Re-inspect the upstream delta before release. |
 | HiGHS shared library | `libhighs.so.1.12.0` (32-bit `HighsInt`, verified at probe start), built from source by `ci/highs.sh` into `target/highs` | MIT | Local source of `libhighs` only; no OR-Tools runtime requirement. Production pins its own per-target build and generated bindings (`workers/highs/`, S02). |
 
 ## Current workspace crates
@@ -25,7 +25,7 @@ inventory, not a determination of what a particular installer redistributes.
 |---|---|---|
 | `studio-capacity-check` (`docs/studio/case`) | none — raw FFI declarations | Standalone probe; its hardcoded ABI and status handling must not enter production (PLAN §2). |
 | `studio`, `studio-agent`, `studio-project`, `studio-service` | see `dependencies.tsv` | CXX-Qt 0.10.0 (MIT OR Apache-2.0), rusqlite 0.37.0 (MIT), bundled SQLite (public domain) |
-| `worker-highs`, `studio-validation`, `dispatch` | see `dependencies.tsv` | highs-sys 1.12.1 (MIT), SolverForge 0.32.2 (Apache-2.0) |
+| `worker-highs`, `studio-validation`, `dispatch` | see `dependencies.tsv` | highs-sys 1.12.1 (MIT), SolverForge 0.32.1 (Apache-2.0) |
 
 ## Bundled web assets provenance (plugin, reference for native parity)
 
