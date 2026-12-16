@@ -391,7 +391,46 @@ fn run_ipc(root: &std::path::Path, work: &std::path::Path, source: &Command, tri
         assert_eq!(coverage["closed"], true);
         assert_eq!(coverage["valid"], 2);
         assert_eq!(coverage["sealed"], 15);
-        coverage
+
+        // Leave enough CPU for one full watchdog, but not a second.
+        let mut contract = call(&json!(source))["frozen"]["study"]["contract"].clone();
+        contract["budget"]["cpu_ms"] = json!(2100);
+        let mut next = json!(source);
+        next["op"] = json!("study.preview");
+        next["args"] = json!({"contract":contract});
+        let preview = call(&next);
+        assert_eq!(preview["ok"], true, "{preview}");
+        next["op"] = json!("study.freeze");
+        next["id"] = json!(RequestId::generate().0);
+        next["args"]["review"] = preview["review"].clone();
+        assert_eq!(call(&next)["ok"], true);
+        start["id"] = json!(RequestId::generate().0);
+        start["args"] = json!({"review":preview["review"],"ordinal":1});
+        assert_eq!(call(&start)["state"], "accepted");
+        let now = Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(45));
+            let reply = call(&json!(source));
+            let frozen = &reply["frozen"];
+            if frozen["execution"]["state"] != "running" {
+                let partial = &frozen["coverage"];
+                assert_eq!(partial["valid"], 1, "{partial}");
+                assert_eq!(partial["remaining_open"], 29);
+                assert_eq!(partial["sealed"], 15);
+                assert_eq!(
+                    frozen["execution"]["state"], "budget_exhausted",
+                    "{}",
+                    frozen["execution"]
+                );
+                assert_eq!(partial["closed"], true);
+                assert_eq!(partial["exhausted"], "cpu");
+                start["id"] = json!(RequestId::generate().0);
+                start["args"]["ordinal"] = json!(2);
+                assert_eq!(call(&start)["ok"], false);
+                break partial.clone();
+            }
+            assert!(now.elapsed() < Duration::from_secs(5));
+        }
     });
     if result.is_err() {
         let _ = daemon.kill();
