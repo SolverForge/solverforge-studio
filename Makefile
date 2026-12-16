@@ -10,6 +10,7 @@ export HIGHS_LIB_DIR := $(HIGHS_LIB)
 export PKG_CONFIG_PATH := $(HIGHS_LIB)/pkgconfig:$(PKG_CONFIG_PATH)
 export LD_LIBRARY_PATH := $(HIGHS_LIB):$(LD_LIBRARY_PATH)
 QMLLINT ?= $(shell command -v qmllint6 || command -v qmllint || echo qmllint6)
+QMLTESTRUNNER ?= $(shell command -v qmltestrunner6 || command -v qmltestrunner || echo qmltestrunner6)
 QML_STAGE := target/qmllint
 VERSION := $(shell awk '/^version *=/ {gsub(/"/, "", $$3); print $$3; exit}' Cargo.toml)
 BUNDLE := solverforge-studio-$(VERSION)-linux-$(shell uname -m)
@@ -64,13 +65,14 @@ help: banner
 	printf '  %s%-14s%s %s\n' "$$mint" 'acceptance' "$$reset" 'Exercise live Hermes, IPC, models and import'
 	printf '\n'
 	printf '%s%sDistribution%s\n' "$$bold" "$$cyan" "$$reset"
+	printf '  %s%-14s%s %s\n' "$$mint" 'stage' "$$reset" 'Build the runnable Linux application in dist/'
 	printf '  %s%-14s%s %s\n' "$$mint" 'package' "$$reset" 'Build the Linux archive and checksum'
 	printf '  %s%-14s%s %s\n' "$$mint" 'windows' "$$reset" 'Cross-build for Windows with LLVM-MinGW'
 	printf '  %s%-14s%s %s\n' "$$mint" 'win-test' "$$reset" 'Run Windows IPC tests under Wine'
 	printf '  %s%-14s%s %s\n' "$$mint" 'msi' "$$reset" 'Create the Windows installer and ZIP  WIN_STAGE=<dir>'
 	printf '\n'
 
-.PHONY: check fmt clippy test qmllint case acceptance windows win-test package
+.PHONY: check fmt clippy test qmllint case acceptance windows win-test stage package
 
 check: banner fmt clippy test qmllint case
 	@$(palette)
@@ -113,7 +115,11 @@ workbench: banner $(WORKBENCH_EXE)
 	@$(call step,Stage the pinned engine and test model)
 	install -D -m 755 $(WORKBENCH_EXE) target/debug/solverforge-workbench
 
-test: banner $(HIGHS_LIB)/pkgconfig/highs.pc workbench
+.PHONY: qmltest
+qmltest:
+	QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software "$(QMLTESTRUNNER)" -input apps/studio/tests
+
+test: banner $(HIGHS_LIB)/pkgconfig/highs.pc workbench qmltest
 	@$(call step,Run workspace and seeded-fault tests)
 	cargo test --locked --workspace
 	cargo test --locked -p studio-validation --features seed-capacity-fault --test scenario_a
@@ -124,9 +130,10 @@ test: banner $(HIGHS_LIB)/pkgconfig/highs.pc workbench
 
 # Lint the QML against the module the build generated: its qmldir and
 # qmltypes, with the sources it names.
+# Keep the desktop's embedded service digest aligned with its sibling binaries.
 qmllint: banner
 	@$(call step,Lint QML against the generated Qt module)
-	cargo build --locked -p studio
+	cargo build --locked -p studio -p studio-service -p studio-validation --bins
 	qmldir=$$( { ls -t target/qml_modules/ai/solverforge/studio/qmldir 2>/dev/null || true; } ; find target/debug/build -name qmldir -path '*ai/solverforge/studio*' 2>/dev/null | while read -r f; do printf '%s %s\n' "$$(stat -c %Y "$$f")" "$$f"; done | sort -rn | cut -d' ' -f2- | awk 'NR == 1'); \
 	if [ -z "$$qmldir" ]; then \
 	  echo "qmldir not produced by the studio build (cxx-qt export missing)" >&2; \
@@ -206,8 +213,10 @@ msi: banner
 
 # The service spawns studio-dispatch (HiGHS loads beside it via $$ORIGIN)
 # and the vendored Workbench engine from its own directory.
-package: banner $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
-	@$(call step,Build the Linux archive and checksum)
+stage: banner $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
+	@$(call step,Build the runnable Linux application)
+	# Regenerate the Qt metaobject and compiled QML together after bridge changes.
+	cargo clean --release -p studio
 	cargo build --locked --release -p studio -p studio-service
 	cargo build --locked --release -p studio-validation --bin studio-dispatch
 	rm -rf dist/$(BUNDLE) && mkdir -p dist/$(BUNDLE)/bin dist/$(BUNDLE)/licenses/fonts
@@ -218,6 +227,11 @@ package: banner $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
 	install -m 0644 apps/studio/assets/brand/icon-256.png dist/$(BUNDLE)/share/ai.solverforge.studio.png
 	install -m 0644 apps/studio/fonts/licenses/*.txt dist/$(BUNDLE)/licenses/fonts/
 	install -m 0644 LICENSE NOTICE dist/$(BUNDLE)/licenses/
+	env -u LD_LIBRARY_PATH -u STUDIO_WORKBENCH_ENGINE bash ci/launch.sh "$(CURDIR)/dist/$(BUNDLE)/bin/studio"
+	@echo "dist/$(BUNDLE)/bin/studio"
+
+package: stage
+	@$(call step,Build the Linux archive and checksum)
 	cd dist && tar --owner=0 --group=0 --sort=name -czf $(BUNDLE).tar.gz $(BUNDLE) \
 	  && sha256sum $(BUNDLE).tar.gz > $(BUNDLE).tar.gz.sha256
 	@echo "dist/$(BUNDLE).tar.gz"
