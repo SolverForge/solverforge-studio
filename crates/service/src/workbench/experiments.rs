@@ -27,7 +27,8 @@ fn too_many() -> ServiceError {
 }
 
 impl Service {
-    pub(super) fn create_experiment(&mut self, args: &Value) -> Result<Value, ServiceError> {
+    pub(super) fn create_experiment(&mut self, cmd: &Command) -> Result<Value, ServiceError> {
+        let args = &cmd.args;
         let datasets = selection(&args["datasets"], "invalid_datasets")?;
         let references = selection(&args["profiles"], "invalid_profiles")?;
         let repeats = args
@@ -91,7 +92,7 @@ impl Service {
                 let (frozen, _) = self.layered(dataset, &judge.settings, &json!({}), &own)?;
                 for profile in &profiles {
                     let receipt =
-                        self.start_run(dataset, true, Some(&overrides), profile, priority)?;
+                        self.start_run(cmd, dataset, true, Some(&overrides), profile, priority)?;
                     self.conn.execute(
                         "UPDATE wb_runs SET experiment=?1,judge_config=?2 WHERE id=?3",
                         params![id, frozen.to_string(), receipt["run"]["id"].as_str()],

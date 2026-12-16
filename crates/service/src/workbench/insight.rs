@@ -12,11 +12,13 @@
 use super::datasets::{Dataset, tags};
 use super::*;
 
+mod moves;
+
 /// How long a view or fill may take; a big plan is analyzed with every
 /// match read, and fill scores each candidate through the director.
 const VIEW_TIMEOUT: Duration = Duration::from_secs(120);
 
-type Holders = std::collections::BTreeMap<String, (String, Option<String>)>;
+type Holders = std::collections::BTreeMap<String, (String, Option<String>, Option<String>)>;
 
 /// Locate intervals intersecting a reported concurrency peak. Local timestamps
 /// in the roster wire format sort chronologically; ends are exclusive.
@@ -157,6 +159,72 @@ fn roster_rows(view: &mut Value, plan: &Value) {
     {
         view["subtitle"] = json!(format!("{counts} · Select a shift to inspect its rules"));
     }
+    view["pressure"] = roster_pressure(&view["model"]);
+}
+
+/// Three-hour windows count open shifts and employee lanes with an overlap.
+/// Overlap describes the drawing, not whether the model permits concurrency.
+fn roster_pressure(model: &Value) -> Value {
+    let start = model["axis"]["startMinute"].as_i64().unwrap_or_default();
+    let days = model["axis"]["days"].as_array().map_or(1, Vec::len);
+    let mut windows = vec![[0usize; 2]; days * 8];
+    let bucket = |minute: i64| (minute.saturating_sub(start).max(0) / 180) as usize;
+    for lane in model["lanes"].as_array().into_iter().flatten() {
+        let open = lane["id"] == "open";
+        let mut spans = lane["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| {
+                let a = item["startMinute"].as_i64()?;
+                let b = item["endMinute"].as_i64()?;
+                (b > a && b > start).then_some((a, b))
+            })
+            .collect::<Vec<_>>();
+        spans.sort_unstable();
+        let mut until = start;
+        let mut next = 0;
+        for (a, b) in spans {
+            let end = if open { b } else { b.min(until) };
+            until = until.max(b);
+            if end <= a.max(start) {
+                continue;
+            }
+            let first = bucket(a).max(next);
+            let last = (bucket(end - 1) + 1).min(windows.len());
+            if first >= last {
+                continue;
+            }
+            for counts in &mut windows[first..last] {
+                counts[usize::from(!open)] += 1;
+            }
+            if !open {
+                next = last;
+            }
+        }
+    }
+    Value::Array(
+        windows
+            .into_iter()
+            .map(|[open, overlapping]| json!({"open":open,"overlapping":overlapping}))
+            .collect(),
+    )
+}
+
+#[test]
+fn pressure_counts_each_employee_once_per_window_and_keeps_adjacent_shifts_separate() {
+    let span = |a, b| json!({"startMinute":a,"endMinute":b});
+    let model = json!({"axis":{"days":[{},{}]},"lanes":[
+        {"id":"open","items":[span(1430,1450),span(1440,1460)]},
+        {"id":"a","items":[span(175,190),span(0,200),span(30,40),span(200,201)]},
+        {"id":"b","items":[span(0,180),span(180,360)]}
+    ]});
+    let result = roster_pressure(&model);
+    assert_eq!(result[0]["overlapping"], 1);
+    assert_eq!(result[1]["overlapping"], 1);
+    assert_eq!(result[2]["overlapping"], 0);
+    assert_eq!(result[7]["open"], 1);
+    assert_eq!(result[8]["open"], 2);
 }
 
 struct Source {
@@ -237,6 +305,33 @@ impl Service {
             what,
             mut digest,
         } = self.source_plan(args)?;
+        let move_action = match command {
+            "workbench.move_preview" => Some(false),
+            "workbench.move_apply" => Some(true),
+            _ => None,
+        };
+        let command = if move_action.is_some() {
+            if dataset.model != "employee-scheduling" {
+                return Err(invalid_argument("an employee schedule"));
+            }
+            "view"
+        } else {
+            command
+        };
+        // A live run can publish another score before its drawing reaches the client.
+        // Match the exact input artifact before route geometry changes its digest.
+        let displayed_point = if command == "view"
+            && let Some(run) = args["run"].as_str()
+        {
+            self.conn.query_row(
+                "SELECT elapsed_ms, score FROM wb_run_points WHERE run=?1 AND plan_digest=?2
+                 AND (?3 IS NULL OR elapsed_ms=?3) ORDER BY elapsed_ms DESC LIMIT 1",
+                params![run, digest, args["snapshot_ms"].as_i64()],
+                |r| Ok(json!({"elapsed_ms": r.get::<_, i64>(0)?, "score": r.get::<_, String>(1)?})),
+            ).optional()?
+        } else {
+            None
+        };
         let model = &dataset.model;
         let desc = described(self, model)?;
         if command == "view" && desc["view"].is_null() {
@@ -326,6 +421,10 @@ impl Service {
             }
             request["fill"] = fill;
         }
+        if let Some(apply) = move_action {
+            let result = self.review_move(&dataset, args, &revision, request, apply)?;
+            return Ok((dataset, what, revision, result));
+        }
         let mut answer = engine_answer(&exe, &request, VIEW_TIMEOUT)?;
         if command == "view" && answer["view"]["kind"] == "routes" {
             let places = tables::plan_places(&desc, &request["plan"]);
@@ -349,6 +448,9 @@ impl Service {
         {
             roster_rows(&mut answer["view"], &request["plan"]);
         }
+        if command == "view" {
+            answer["displayed_point"] = json!(displayed_point);
+        }
         Ok((dataset, what, revision, answer))
     }
 
@@ -364,11 +466,17 @@ impl Service {
                 "No supported drawing returned",
             ));
         }
-        Ok(json!({"ok":true,"view":view,"source":what,"revision":revision,"model":dataset.model}))
+        Ok(
+            json!({"ok":true,"view":view,"source":what,"revision":revision,"model":dataset.model,
+            "displayed_point":answer["displayed_point"]}),
+        )
     }
     pub(super) fn insight_op(&mut self, op: &str, args: &Value) -> Result<Value, ServiceError> {
         match op {
             "workbench.view" => self.plan_view(args),
+            "workbench.move_preview" | "workbench.move_apply" => {
+                Ok(self.inspect_plan(op, args, Value::Null)?.3)
+            }
             "workbench.changes" => self.changes(args),
             "workbench.fill" => self.fill(args),
             "workbench.edits" => {
@@ -386,6 +494,20 @@ impl Service {
         let run = args["run"]
             .as_str()
             .ok_or_else(|| invalid_argument("a run id"))?;
+        if args.get("from_ms").is_some() || args.get("to_ms").is_some() {
+            let (Some(from), Some(to)) = (args["from_ms"].as_u64(), args["to_ms"].as_u64()) else {
+                return Err(invalid_argument("both from_ms and to_ms from saved plans"));
+            };
+            let before = self.plan_view(&json!({"run":run,"snapshot_ms":from}))?;
+            let after = self.plan_view(&json!({"run":run,"snapshot_ms":to}))?;
+            let against = json!({"id":run,"from_ms":from,"to_ms":to,
+                "from_revision":before["revision"],"to_revision":after["revision"]});
+            return Ok(Self::holder_changes(
+                against,
+                holders(&before["view"]),
+                holders(&after["view"]),
+            ));
+        }
         let record = run_record(self, run)?;
         let dataset = self.dataset_record(record["dataset"].as_str().unwrap_or_default())?;
         let replan = dataset
@@ -420,21 +542,27 @@ impl Service {
         }
         let before = self.view_holders(against["id"].as_str().unwrap_or_default())?;
         let after = self.view_holders(run)?;
+        Ok(Self::holder_changes(against, before, after))
+    }
 
+    fn holder_changes(against: Value, before: Holders, after: Holders) -> Value {
         let mut result =
             json!({"ok":true,"against":against,"moved":[],"added":[],"opened":[],"removed":[]});
         let mut stayed = 0;
-        for (id, (label, to)) in &after {
+        for (id, (label, to, to_id)) in &after {
             let (kind, entry) = match before.get(id) {
                 None => ("added", json!({"id":id,"label":label,"to":to})),
-                Some((_, from)) if from == to => {
+                Some((_, _, from_id)) if from_id == to_id => {
                     stayed += 1;
                     continue;
                 }
-                Some((_, from)) if to.is_none() => {
+                Some((_, from, _)) if to_id.is_none() => {
                     ("opened", json!({"id":id,"label":label,"from":from}))
                 }
-                Some((_, from)) => ("moved", json!({"id":id,"label":label,"from":from,"to":to})),
+                Some((_, from, from_id)) => (
+                    "moved",
+                    json!({"id":id,"label":label,"from":from,"to":to,"from_id":from_id,"to_id":to_id}),
+                ),
             };
             result[kind].as_array_mut().unwrap().push(entry);
         }
@@ -443,10 +571,10 @@ impl Service {
             before
                 .iter()
                 .filter(|(id, _)| !after.contains_key(*id))
-                .map(|(id, (label, from))| json!({"id":id,"label":label,"from":from}))
+                .map(|(id, (label, from, _))| json!({"id":id,"label":label,"from":from}))
                 .collect(),
         );
-        Ok(result)
+        result
     }
     /// The best places for the open items of a plan, ranked by the score
     /// each reaches, with the constraints each placement changes.
@@ -507,6 +635,9 @@ impl Service {
                 )
             })?;
 
+        if args["expected_revision"].as_str().is_none_or(str::is_empty) {
+            return Err(invalid_argument("the revision from Fill"));
+        }
         let (dataset, _, _, answer) =
             self.inspect_plan("fill", args, json!({"apply":{"item":item,"value":value}}))?;
         let child = &answer["plan"];
@@ -547,7 +678,7 @@ impl Service {
 }
 fn holders(view: &Value) -> Holders {
     let mut result = Holders::new();
-    let mut insert = |item: &Value, prefix: &str, owner: Option<&str>| {
+    let mut insert = |item: &Value, prefix: &str, owner: Option<&Value>| {
         let id = &item["id"];
         if id.is_null() {
             return;
@@ -557,9 +688,17 @@ fn holders(view: &Value) -> Holders {
             .as_str()
             .filter(|l| !l.is_empty())
             .unwrap_or(&id);
+        let name = owner
+            .and_then(|lane| lane["label"].as_str())
+            .map(str::to_owned);
+        let key = owner
+            .map(|lane| &lane["id"])
+            .filter(|id| !id.is_null())
+            .map(|id| id.as_str().map_or_else(|| id.to_string(), str::to_owned))
+            .or_else(|| name.clone());
         result.insert(
             format!("{prefix}{id}"),
-            (label.to_owned(), owner.map(str::to_owned)),
+            (label.to_owned(), name.or_else(|| key.clone()), key),
         );
     };
     let groups = match view["kind"].as_str() {
@@ -585,7 +724,7 @@ fn holders(view: &Value) -> Holders {
                     Some("open" | "unplanned" | "unscheduled" | "unassigned")
                 );
             for item in lane[items].as_array().into_iter().flatten() {
-                insert(item, &prefix, lane["label"].as_str().filter(|_| !open));
+                insert(item, &prefix, (!open).then_some(lane));
             }
         }
         for item in group["unassigned"].as_array().into_iter().flatten() {
@@ -599,6 +738,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn equal_display_names_do_not_hide_an_assignment_change() {
+        let roster = |id| {
+            holders(
+                &json!({"kind":"timeline","model":{"lanes":[{"id":id,"label":"Sam","items":[{"id":"early"}]}]}}),
+            )
+        };
+        let diff = Service::holder_changes(Value::Null, roster("a"), roster("b"));
+        assert_eq!(diff["stayed"], 0);
+        assert_eq!(diff["moved"][0]["from_id"], "a");
+        assert_eq!(diff["moved"][0]["to_id"], "b");
+    }
+
+    #[test]
     fn holders_read_the_three_kinds_of_view() {
         let timeline = json!({"kind":"timeline","model":{"lanes":[{"id":"open","label":"Open shifts","items":[{"id":"a"}]}]}});
         assert_eq!(holders(&timeline)["a"].1, None);
@@ -609,9 +761,15 @@ mod tests {
         assert_eq!(
             holders(&routes),
             std::collections::BTreeMap::from([
-                ("1".into(), ("a".into(), Some("van 1".into()))),
-                ("2".into(), ("b".into(), Some("van 1".into()))),
-                ("3".into(), ("c".into(), None)),
+                (
+                    "1".into(),
+                    ("a".into(), Some("van 1".into()), Some("van 1".into()))
+                ),
+                (
+                    "2".into(),
+                    ("b".into(), Some("van 1".into()), Some("van 1".into()))
+                ),
+                ("3".into(), ("c".into(), None, None)),
             ])
         );
         let boards = json!({"kind": "assignments", "boards": [
@@ -620,8 +778,11 @@ mod tests {
         assert_eq!(
             holders(&boards),
             std::collections::BTreeMap::from([
-                ("Task:9".into(), ("t9".into(), Some("ada".into()))),
-                ("Task:10".into(), ("t10".into(), None)),
+                (
+                    "Task:9".into(),
+                    ("t9".into(), Some("ada".into()), Some("ada".into()))
+                ),
+                ("Task:10".into(), ("t10".into(), None, None)),
             ])
         );
     }

@@ -28,7 +28,7 @@ pub(super) struct Dataset {
 const DATASET_COLUMNS: &str =
     "id, model, name, tags, settings, plan_digest, parent, demo, origin, size, patch, created_at";
 
-fn parse(text: Option<String>, fallback: Value) -> Value {
+pub(super) fn parse(text: Option<String>, fallback: Value) -> Value {
     text.and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or(fallback)
 }
@@ -194,7 +194,33 @@ fn demo_name(id: &str) -> String {
 /// Engine refusals that mean the model cannot read the plan.
 const UNREADABLE: [&str; 3] = ["invalid_plan", "invalid_dataset", "missing_plan"];
 
+impl Dataset {
+    fn edit_token(&self) -> String {
+        hex_digest(
+            json!([self.id, self.plan_digest, self.name, self.tags])
+                .to_string()
+                .as_bytes(),
+        )
+    }
+}
+
 impl Service {
+    fn deletion_token(&self, dataset: &Dataset) -> Result<String, ServiceError> {
+        // A count cannot distinguish two different sets of affected records.
+        let mut stmt = self.conn.prepare(
+            "SELECT 'run:' || id FROM wb_runs WHERE dataset=?1
+             UNION ALL SELECT 'child:' || id FROM wb_datasets WHERE parent=?1 ORDER BY 1",
+        )?;
+        let affected = stmt
+            .query_map([&dataset.id], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(hex_digest(
+            json!([dataset.edit_token(), affected])
+                .to_string()
+                .as_bytes(),
+        ))
+    }
+
     pub(super) fn dataset_record(&self, id: &str) -> Result<Dataset, ServiceError> {
         self.conn
             .query_row(
@@ -306,6 +332,7 @@ impl Service {
         let mut view = json!({
             "id": dataset.id,
             "revision": dataset.plan_digest,
+            "edit_token": dataset.edit_token(),
             "model_id": dataset.model,
             "name": dataset.name,
             "tags": dataset.tags,
@@ -444,6 +471,18 @@ impl Service {
             &size,
             Some(&id),
         )
+    }
+
+    // Bind the reviewed data and the model's verdict. The file may change
+    // while the user is reading the report, even without a score change.
+    fn preview_plan(&mut self, model: &str, plan: &Value) -> Result<Value, ServiceError> {
+        let mut report = self.check_plan(model, plan)?;
+        if report["valid"] == true {
+            let bytes = serde_json::to_vec(&(model, plan, &report))
+                .map_err(|e| ServiceError::new("invalid_plan", e.to_string()))?;
+            report["check_digest"] = json!(hex_digest(&bytes));
+        }
+        Ok(report)
     }
 
     /// Whether the model reads `plan` and how it scores as it stands,
@@ -724,6 +763,9 @@ impl Service {
                 let tags = tags(&args["tags"])?;
                 let config = settings::check(Some(&args["settings"]).filter(|s| !s.is_null()))?;
                 let id = if given("demo") {
+                    if args.get("check_digest").is_some() {
+                        return Err(invalid_argument("a checked file or inline plan"));
+                    }
                     self.dataset_from_demo(model, args["demo"].as_str(), name, &tags, &config)?
                 } else {
                     let plan = match args["path"].as_str() {
@@ -735,6 +777,15 @@ impl Service {
                             "invalid_plan",
                             "a dataset is a JSON object",
                         ));
+                    }
+                    if let Some(expected) = args.get("check_digest") {
+                        let report = self.preview_plan(model, &plan)?;
+                        if !expected.is_string() || report["check_digest"] != *expected {
+                            return Err(ServiceError::new(
+                                "stale_preview",
+                                "The dataset or check result changed. Check the file again before saving.",
+                            ));
+                        }
                     }
                     let size = size_of(&described(self, model)?, &plan);
                     let name = if name.is_empty() { "Dataset" } else { name };
@@ -761,7 +812,7 @@ impl Service {
                     Some(path) => self.read_json(path)?,
                     None => args["plan"].clone(),
                 };
-                let mut checked = self.check_plan(model, &plan)?;
+                let mut checked = self.preview_plan(model, &plan)?;
                 checked["ok"] = json!(true);
                 Ok(checked)
             }
@@ -831,13 +882,22 @@ impl Service {
                         .collect(),
                 );
                 view["lineage"] = lineage;
+                view["deletion_token"] = json!(self.deletion_token(&dataset)?);
                 Ok(json!({"ok": true, "dataset": view}))
             }
             "workbench.dataset_update" => {
                 let id = args["dataset"]
                     .as_str()
                     .ok_or_else(|| invalid_argument("a dataset id"))?;
-                self.dataset_record(id)?;
+                let dataset = self.dataset_record(id)?;
+                if let Some(expected) = args.get("expected_edit")
+                    && *expected != dataset.edit_token()
+                {
+                    return Err(ServiceError::new(
+                        "stale",
+                        "The dataset changed. Review its current name and tags before saving.",
+                    ));
+                }
                 if let Some(name) = args["name"].as_str() {
                     let name = name.trim();
                     if name.is_empty() || name.chars().count() > 120 {
@@ -868,7 +928,15 @@ impl Service {
                 let id = args["dataset"]
                     .as_str()
                     .ok_or_else(|| invalid_argument("a dataset id"))?;
-                self.dataset_record(id)?;
+                let dataset = self.dataset_record(id)?;
+                if let Some(expected) = args.get("expected_deletion")
+                    && *expected != self.deletion_token(&dataset)?
+                {
+                    return Err(ServiceError::new(
+                        "stale",
+                        "The dataset, its runs or its children changed. Review them before deleting.",
+                    ));
+                }
                 let busy: bool = self.conn.query_row(
                     "SELECT count(*) > 0 FROM wb_runs WHERE dataset=?1 AND status IN ('queued','solving')",
                     params![id],
@@ -911,6 +979,9 @@ mod tests {
         assert_eq!(singular("activities"), "activity");
         assert_eq!(singular("nurses"), "nurse");
         assert_eq!(singular("boxes"), "box");
+        assert_eq!(singular("classes"), "class");
+        assert_eq!(singular("staff"), "staff");
+        assert_eq!(singular("crew members"), "crew member");
         assert_eq!(singular("glass"), "glass");
         assert_eq!(singular("visit groups"), "visit group");
         let plan = json!({"nurses": [1, 2, 3], "shifts": [{"tasks": [1, 2]}, {"tasks": [3]}], "empty": []});

@@ -988,7 +988,7 @@ impl Progress<'_> {
     }
 }
 
-fn host_triple(env: &[(String, std::ffi::OsString)]) -> Option<String> {
+fn host_triple(dir: &Path, env: &[(String, std::ffi::OsString)]) -> Option<String> {
     let rustc = cargo()
         .ok()?
         .with_file_name(format!("rustc{}", std::env::consts::EXE_SUFFIX));
@@ -998,6 +998,7 @@ fn host_triple(env: &[(String, std::ffi::OsString)]) -> Option<String> {
         PathBuf::from("rustc")
     };
     let output = std::process::Command::new(rustc)
+        .current_dir(dir)
         .arg("-vV")
         .env_clear()
         .envs(env.iter().map(|(k, v)| (k, v)))
@@ -1016,12 +1017,16 @@ fn crate_count(
     env: &[(String, std::ffi::OsString)],
 ) -> Result<usize, CustomError> {
     let mut command = std::process::Command::new(cargo);
+    let dir = manifest
+        .parent()
+        .ok_or_else(|| refuse("build_failed", "Missing crate directory"))?;
     command
+        .current_dir(dir)
         .args(["metadata", "--format-version", "1", "--manifest-path"])
         .arg(manifest)
         .env_clear()
         .envs(env.iter().map(|(k, v)| (k, v)));
-    if let Some(triple) = host_triple(env) {
+    if let Some(triple) = host_triple(dir, env) {
         command.args(["--filter-platform", &triple]);
     }
     let output = command
@@ -1062,6 +1067,7 @@ fn build(
 ) -> Result<PathBuf, CustomError> {
     let sources = sources()?;
     let crate_dir = custom_dir.join(model_id).join("engine");
+    let fingerprint = handoff::source::fingerprint(&project.root).ok();
     std::fs::create_dir_all(crate_dir.join("src"))
         .map_err(|e| refuse("build_failed", e.to_string()))?;
     let manifest = crate_dir.join("Cargo.toml");
@@ -1202,12 +1208,27 @@ fn build(
     let built = target_dir
         .join("release")
         .join(format!("{}{suffix}", binary_name(model_id)));
-    let engine = custom_dir
-        .join(model_id)
-        .join(format!("{}{suffix}", binary_name(model_id)));
-    let staged = engine.with_file_name(format!("{}{suffix}.new", binary_name(model_id)));
-    std::fs::copy(&built, &staged)
-        .and_then(|_| std::fs::rename(&staged, &engine))
+    // Runs and experiment judges retain this path. Only publish it through
+    // wb_models after describe succeeds; never replace an earlier build.
+    let revision = custom_dir.join(model_id).join(progress.build);
+    let engine = revision.join(format!("{}{suffix}", binary_name(model_id)));
+    std::fs::create_dir(&revision)
+        .and_then(|_| std::fs::create_dir(revision.join("src")))
+        .and_then(|_| {
+            for file in ["Cargo.toml", "Cargo.lock", "src/main.rs"] {
+                std::fs::copy(crate_dir.join(file), revision.join(file))?;
+            }
+            if let Some(hash) = fingerprint {
+                let mut portable = project.clone();
+                portable.root = PathBuf::from("model");
+                std::fs::write(
+                    revision.join("portable.toml"),
+                    render_cargo(&portable, model_id, Path::new("runtime/host")),
+                )?;
+                std::fs::write(revision.join("source.sha256"), hash)?;
+            }
+            std::fs::copy(&built, &engine)
+        })
         .map_err(|e| {
             refuse(
                 "build_failed",
@@ -1228,7 +1249,7 @@ fn target_dir(custom: &Path) -> PathBuf {
 
 /// One build, start to finish, on its own connection: generate, compile,
 /// describe, and register the model; or fail with the compiler's errors.
-pub(super) fn run_build(db_path: PathBuf, build_id: String) {
+fn run_build(db_path: PathBuf, build_id: String, expected: String) {
     let Ok(conn) = crate::store::open(&db_path) else {
         return;
     };
@@ -1261,6 +1282,12 @@ pub(super) fn run_build(db_path: PathBuf, build_id: String) {
         let solverforge = host_solverforge(&sources()?)?;
         let project = inspect(Path::new(&path), &solverforge)?;
         let version = custom_version(&project.root)?;
+        if project.root != Path::new(&path) || version != expected {
+            return Err(refuse(
+                "project_changed",
+                "Project changed before compilation. Review the project again.",
+            ));
+        }
         let custom = custom_dir(&db_path);
         let engine = build(
             &project,
@@ -1284,6 +1311,12 @@ pub(super) fn run_build(db_path: PathBuf, build_id: String) {
         })?;
         described["model"] = json!(model);
         described["name"] = json!(name);
+        if custom_version(&project.root)? != version {
+            return Err(refuse(
+                "project_changed",
+                "Project changed during compilation. Review the project again.",
+            ));
+        }
         let warnings = json!(project.warnings);
         conn.execute(
             "INSERT INTO wb_models (id, name, source, engine, version, manifest, warnings, registered_at)
@@ -1373,7 +1406,7 @@ impl Service {
             .ok_or_else(|| ServiceError::new("unknown_build", format!("no build has id {id:?}")))
     }
 
-    fn register(&mut self, args: &Value) -> Result<Value, ServiceError> {
+    fn register(&mut self, args: &Value, preview: bool) -> Result<Value, ServiceError> {
         let path = args["path"]
             .as_str()
             .ok_or_else(|| invalid_argument("a project path"))?;
@@ -1423,6 +1456,16 @@ impl Service {
                 .map_or_else(|| title(&project.crate_name), |e| e.0.clone()),
         };
         let version = custom_version(&project.root)?;
+        let review = json!({"path": project.root, "version":version, "model":model, "name":name});
+        if preview {
+            return Ok(json!({"review":review, "warnings":project.warnings}));
+        }
+        if args.get("review").is_some_and(|seen| seen != &review) {
+            return Err(ServiceError::new(
+                "project_changed",
+                "The project changed. Review it again before building.",
+            ));
+        }
         let current = existing.as_ref().is_some_and(|(n, _, v, engine)| {
             *v == version && *n == name && Path::new(engine).is_file()
         });
@@ -1432,17 +1475,23 @@ impl Service {
                              "warnings": project.warnings}),
             );
         }
-        let running: Option<String> = self
+        let running: Option<(String, String)> = self
             .conn
             .query_row(
-                "SELECT id FROM wb_builds WHERE model=?1 AND status IN ('queued','building')
+                "SELECT id, path FROM wb_builds WHERE model=?1 AND status IN ('queued','building')
                  ORDER BY created_at DESC LIMIT 1",
                 params![model],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
         let build = match running {
-            Some(build) => build,
+            Some((build, path)) if Path::new(&path) == project.root => build,
+            Some((_, path)) => {
+                return Err(ServiceError::new(
+                    "id_taken",
+                    format!("{model} is building from {path}. Choose a different model id."),
+                ));
+            }
             None => {
                 let build = studio_project::BuildId::generate().0;
                 self.conn.execute(
@@ -1452,7 +1501,7 @@ impl Service {
                 )?;
                 // Builds use their own connection: this one starts once the
                 // command commits.
-                self.wb_builds.push(build.clone());
+                self.wb_builds.push((build.clone(), version));
                 build
             }
         };
@@ -1477,16 +1526,16 @@ impl Service {
         let Some(db_path) = self.conn.path().map(PathBuf::from) else {
             return;
         };
-        for build in builds {
+        for (build, version) in builds {
             let db_path = db_path.clone();
-            std::thread::spawn(move || run_build(db_path, build));
+            std::thread::spawn(move || run_build(db_path, build, version));
         }
     }
 
     pub(super) fn custom_op(&mut self, op: &str, args: &Value) -> Result<Value, ServiceError> {
         match op {
-            "workbench.model_register" => {
-                let mut answer = self.register(args)?;
+            "workbench.model_register" | "workbench.model_preview" => {
+                let mut answer = self.register(args, op == "workbench.model_preview")?;
                 answer["ok"] = json!(true);
                 Ok(answer)
             }

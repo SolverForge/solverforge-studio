@@ -175,6 +175,13 @@ fn fill_ranks_each_open_shift_and_applying_one_makes_a_child_dataset() {
         json!([{"constraint": "Unassigned shift", "level": "hard", "delta": "1hard/0soft"}])
     );
     assert!(options["revision"].is_string());
+    assert_eq!(
+        wb.refused(
+            "workbench.fill_apply",
+            json!({"dataset": dataset["id"], "item": "Shift#0", "value": best["id"]})
+        ),
+        "invalid_argument"
+    );
     let applied = wb.call(
         "workbench.fill_apply",
         json!({"dataset": dataset["id"], "item": "Shift#0", "value": best["id"], "expected_revision":options["revision"]}),
@@ -217,7 +224,7 @@ fn fill_ranks_each_open_shift_and_applying_one_makes_a_child_dataset() {
     assert_eq!(
         wb.refused(
             "workbench.fill_apply",
-            json!({"dataset": dataset["id"], "item": "Shift#1", "value": "Nurse#7"})
+            json!({"dataset": dataset["id"], "item": "Shift#1", "value": "Nurse#7", "expected_revision":options["revision"]})
         ),
         "unknown_value"
     );

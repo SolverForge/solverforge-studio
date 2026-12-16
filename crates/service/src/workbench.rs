@@ -9,23 +9,27 @@ mod datasets;
 mod experiments;
 mod geometry;
 pub(crate) mod guards;
+mod handoff;
 mod import;
 mod insight;
 mod patching;
 mod profiles;
 mod projection;
 mod ranking;
+mod release;
+pub use release::install;
 mod settings;
 mod streets;
 mod tables;
 pub(crate) mod tiles;
 mod trends;
+mod watch;
 
 use crate::dispatch::{Command, Service, ServiceError, now};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout};
 use std::sync::{Arc, Mutex};
@@ -76,25 +80,31 @@ impl Queue {
     }
 }
 
-/// Where the vendored engine binary is: next to the service binary when
-/// installed; `STUDIO_WORKBENCH_ENGINE` overrides it for tests.
-pub fn engine_path() -> Option<PathBuf> {
+fn engine_path(conn: &rusqlite::Connection) -> Result<PathBuf, ServiceError> {
     if let Some(path) = std::env::var_os("STUDIO_WORKBENCH_ENGINE") {
         let path = PathBuf::from(path);
-        return path.is_file().then_some(path);
+        return path.is_file().then_some(path).ok_or_else(engine_missing);
     }
-    let exe = std::env::current_exe().ok()?;
+    if let Some(dir) = conn.path().and_then(|p| Path::new(p).parent())
+        && let Some(path) = release::installed(dir)?
+    {
+        return Ok(path);
+    }
+    let exe = std::env::current_exe().map_err(|_| engine_missing())?;
     let sibling = exe.with_file_name(format!(
         "solverforge-workbench{}",
         std::env::consts::EXE_SUFFIX
     ));
-    sibling.is_file().then_some(sibling)
+    sibling
+        .is_file()
+        .then_some(sibling)
+        .ok_or_else(engine_missing)
 }
 
 fn engine_missing() -> ServiceError {
     ServiceError::new(
         "engine_missing",
-        "The vendored Workbench engine is not built",
+        "Check STUDIO_WORKBENCH_ENGINE or run studio-service workbench install",
     )
 }
 
@@ -103,6 +113,7 @@ fn invalid_argument(what: &str) -> ServiceError {
 }
 
 fn spawn_engine(exe: &Path, args: &[&str]) -> Result<Child, ServiceError> {
+    release::check_before_launch(exe)?;
     let mut command = std::process::Command::new(exe);
     command
         .args(args)
@@ -121,14 +132,44 @@ fn spawn_engine(exe: &Path, args: &[&str]) -> Result<Child, ServiceError> {
     command.spawn().map_err(|_| engine_missing())
 }
 
-/// One engine event per stdout line. Lines that are not JSON objects with
-/// an `event` key are skipped: a model's own console output lands there.
-fn events(stdout: ChildStdout) -> impl Iterator<Item = Value> {
-    BufReader::new(stdout)
-        .lines()
-        .map_while(Result::ok)
-        .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
-        .filter(|value| value.get("event").is_some_and(Value::is_string))
+const MAX_OUTPUT_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Bound the read itself, including model console noise and unterminated lines.
+/// Synchronous replies share one budget. Streaming solves retain one event at a time.
+fn read_events(
+    stdout: impl Read,
+    budget: u64,
+    streaming: bool,
+    mut accept: impl FnMut(Value),
+) -> Result<(), ServiceError> {
+    let mut reader = BufReader::new(stdout);
+    let mut remaining = budget;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let bytes = reader
+            .by_ref()
+            .take(remaining + 1)
+            .read_until(b'\n', &mut line)
+            .map_err(|e| ServiceError::new("engine_io", e.to_string()))? as u64;
+        if bytes == 0 {
+            return Ok(());
+        }
+        if bytes > remaining {
+            return Err(ServiceError::new(
+                "engine_output_too_large",
+                "the engine's answer exceeded the size limit",
+            ));
+        }
+        if !streaming {
+            remaining -= bytes;
+        }
+        if let Ok(value) = serde_json::from_slice::<Value>(&line)
+            && value.get("event").is_some_and(Value::is_string)
+        {
+            accept(value);
+        }
+    }
 }
 
 fn write_request(stdin: &mut ChildStdin, request: &Value) -> Result<(), ServiceError> {
@@ -167,18 +208,39 @@ fn run_sync(
 ) -> Result<EngineRun, ServiceError> {
     let mut child = spawn_engine(exe, args)?;
     let mut stdin = child.stdin.take().ok_or_else(engine_missing)?;
-    // An engine that dies before reading its request is reported by its
-    // exit below, not by the closed pipe.
-    if let Some(request) = request {
-        let _ = write_request(&mut stdin, request);
-    }
-    drop(stdin);
     let stdout = child.stdout.take().ok_or_else(engine_missing)?;
-    let reader = std::thread::spawn(move || events(stdout).collect::<Vec<_>>());
-    let code = wait_for(&mut child, timeout)?;
-    let events = reader
-        .join()
-        .map_err(|_| ServiceError::new("engine_io", "engine reader panicked"))?;
+    let start = Instant::now();
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut events = Vec::new();
+        let result = read_events(stdout, MAX_OUTPUT_BYTES, false, |e| events.push(e));
+        let _ = send.send(result.map(|()| events));
+    });
+    // Drain stdout while sending the plan. A worker can print before reading stdin.
+    let (events, code) = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            if let Some(request) = request {
+                let _ = write_request(&mut stdin, request);
+            }
+        });
+        let result = receive.recv_timeout(timeout).unwrap_or_else(|err| {
+            Err(match err {
+                std::sync::mpsc::RecvTimeoutError::Timeout => {
+                    ServiceError::new("engine_timeout", "The engine did not answer in time")
+                }
+                std::sync::mpsc::RecvTimeoutError::Disconnected => {
+                    ServiceError::new("engine_io", "engine reader stopped")
+                }
+            })
+        });
+        if result.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let events = result?;
+        let code = wait_for(&mut child, timeout.saturating_sub(start.elapsed()))?;
+        Ok::<_, ServiceError>((events, code))
+    })?;
     let run = EngineRun { events };
     if code != 0 && run.event("error").is_none() {
         return Err(ServiceError::new("engine_failed", "the engine failed"));
@@ -208,7 +270,7 @@ fn engine_for(conn: &rusqlite::Connection, model: &str) -> Result<PathBuf, Servi
                 ))
             }
         }
-        None => engine_path().ok_or_else(engine_missing),
+        None => engine_path(conn),
     }
 }
 
@@ -260,6 +322,39 @@ fn wait_for(child: &mut Child, timeout: Duration) -> Result<i32, ServiceError> {
     }
 }
 
+fn stock_version(exe: &Path) -> Result<Value, ServiceError> {
+    let run = run_sync(exe, &["--version"], None, DESCRIBE_TIMEOUT)?;
+    if let Some(error) = run.refusal() {
+        return Err(error);
+    }
+    let version = run.event("version").ok_or_else(|| {
+        ServiceError::new("not_installed", "the engine did not report its version")
+    })?;
+    let reported = version["version"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| ServiceError::new("engine_failed", "invalid engine version"))?;
+    // Explicit overrides may supply a compatible host with a different release.
+    if reported != ENGINE_VERSION && std::env::var_os("STUDIO_WORKBENCH_ENGINE").is_none() {
+        return Err(ServiceError::new(
+            "engine_version_mismatch",
+            format!(
+                "Expected Workbench {ENGINE_VERSION}, got {}",
+                version["version"]
+            ),
+        ));
+    }
+    if !version["models"].as_array().is_some_and(|models| {
+        !models.is_empty()
+            && models
+                .iter()
+                .all(|m| m["id"].as_str().is_some_and(|id| !id.is_empty()))
+    }) {
+        return Err(ServiceError::new("engine_failed", "invalid model catalog"));
+    }
+    Ok(version.clone())
+}
+
 /// The model catalog, cached for the service's lifetime: describes never
 /// change for a pinned engine.
 fn describes(service: &mut Service) -> Result<Vec<Value>, ServiceError> {
@@ -269,15 +364,9 @@ fn describes(service: &mut Service) -> Result<Vec<Value>, ServiceError> {
             return Ok(cache.values().cloned().collect());
         }
     }
-    let exe = engine_path().ok_or_else(engine_missing)?;
-    let version = run_sync(&exe, &["--version"], None, DESCRIBE_TIMEOUT)
-        .ok()
-        .filter(|run| run.refusal().is_none())
-        .ok_or_else(|| ServiceError::new("engine_failed", "the engine failed to start"))?;
-    let listed = version
-        .event("version")
-        .and_then(|e| e["models"].as_array())
-        .ok_or_else(|| ServiceError::new("engine_failed", "no version event"))?;
+    let exe = engine_path(&service.conn)?;
+    let version = stock_version(&exe)?;
+    let listed = version["models"].as_array().expect("validated catalog");
     let mut cache = HashMap::new();
     for model in listed {
         let id = model["id"].as_str().unwrap_or_default();
@@ -446,9 +535,11 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
             "SELECT r.id, r.dataset, r.model, r.kind, r.status, r.priority, r.profile, r.label,
                     r.plan_digest, r.initial_score, r.score, r.feasible, r.config, r.overrides,
                     r.telemetry, r.analysis, r.kpis, r.issues, r.error, r.created_at,
-                    r.started_at, r.finished_at, d.name, p.name, r.experiment, r.judged_score, r.judged_feasible, r.judge_error
+                    r.started_at, r.finished_at, d.name, p.name, r.experiment, r.judged_score, r.judged_feasible, r.judge_error,
+                    r.submitted_project, r.submitted_by, workspace.name
              FROM wb_runs r LEFT JOIN wb_datasets d ON d.id = r.dataset
                             LEFT JOIN wb_profiles p ON p.id = r.profile
+                            LEFT JOIN projects workspace ON workspace.id = r.submitted_project
              WHERE r.id = ?1",
             params![id],
             |r| {
@@ -482,6 +573,9 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
                     "judged_score":r.get::<_,Option<String>>(25)?,
                     "judged_feasible":r.get::<_,Option<bool>>(26)?,
                     "judge_error":parse(r.get(27)?),
+                    "submitted_project": r.get::<_, Option<String>>(28)?,
+                    "submitted_by": r.get::<_, Option<String>>(29)?,
+                    "project_name": r.get::<_, Option<String>>(30)?,
                 }))
             },
         )
@@ -514,6 +608,9 @@ fn run_brief(record: &Value) -> Value {
         "priority",
         "profile",
         "dataset_name",
+        "submitted_project",
+        "submitted_by",
+        "project_name",
         "label",
         "initial_score",
         "experiment_id",
@@ -554,7 +651,9 @@ fn run_points(service: &Service, run: &str) -> Result<Value, ServiceError> {
     let rows = stmt.query_map(params![run], |r| {
         Ok(json!({"elapsed_ms": r.get::<_, i64>(0)?, "score": r.get::<_, String>(1)?, "saved": r.get::<_, bool>(2)?}))
     })?;
-    Ok(Value::Array(rows.collect::<Result<Vec<_>, _>>()?))
+    let mut points = rows.collect::<Result<Vec<_>, _>>()?;
+    ranking::target_times(&mut points);
+    Ok(Value::Array(points))
 }
 
 /// The latest finished solve of the same dataset made before `run`, to
@@ -705,13 +804,13 @@ fn demo_roads(model: &str, demo: Option<&str>) -> Option<&'static DemoRoads> {
     let key = format!("{model}/{}", demo?);
     DEMO_ROADS.iter().find(|d| d.demo == key)
 }
-const ROADS_RELEASE_URL: &str =
+const RELEASE_URL: &str =
     "https://github.com/blackopsrepl/hermes-solverforge-workbench/releases/download/engine-v0.3.0";
 const MAX_ROADS_BYTES: u64 = 512 * 1024 * 1024;
 const ROADS_TIMEOUT: Duration = Duration::from_secs(1800);
 
 fn demo_roads_url(roads: &DemoRoads) -> String {
-    format!("{ROADS_RELEASE_URL}/roads-{}.gz", roads.name)
+    format!("{RELEASE_URL}/roads-{}.gz", roads.name)
 }
 
 /// The pinned road network a stock demo runs on, downloaded, verified and
@@ -719,55 +818,89 @@ fn demo_roads_url(roads: &DemoRoads) -> String {
 /// A failed download leaves the run without roads: nothing else is
 /// contacted in its place. A body that does not match its pin is refused.
 fn install_demo_roads(cache_dir: &Path, roads: &DemoRoads) -> Result<(), ServiceError> {
-    let (name, pin) = (roads.name, roads.pin);
+    cache_demo_roads(cache_dir, roads, download_demo_roads)
+}
+
+fn cache_demo_roads(
+    cache_dir: &Path,
+    roads: &DemoRoads,
+    download: impl FnOnce(&str) -> Result<Vec<u8>, ServiceError>,
+) -> Result<(), ServiceError> {
+    let name = roads.name;
     let target = cache_dir.join(name);
     if target.is_file() {
         return Ok(());
     }
+    // Parallel experiment runs may need the same network before any run has it.
+    let storage = |e: std::io::Error| ServiceError::new("storage", e.to_string());
+    std::fs::create_dir_all(cache_dir).map_err(storage)?;
+    let lock = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(cache_dir.join(format!("{name}.lock")))
+        .map_err(storage)?;
+    lock.lock().map_err(storage)?;
+    if target.is_file() {
+        return Ok(());
+    }
     let url = demo_roads_url(roads);
+    let body = download(&url)?;
+    let actual = hex_digest(&body);
+    if actual != roads.pin {
+        return Err(ServiceError::new(
+            "checksum_mismatch",
+            format!("expected sha256 {} for {name}, got {actual}", roads.pin),
+        ));
+    }
+    let partial = cache_dir.join(format!("{name}.part"));
+    let unpack = || -> Result<(), ServiceError> {
+        let mut file = std::io::BufWriter::new(std::fs::File::create(&partial).map_err(storage)?);
+        let mut gzip = flate2::read::GzDecoder::new(&body[..]);
+        std::io::copy(&mut gzip, &mut file)
+            .map_err(|e| ServiceError::new("bad_download", format!("{url}: {e}")))?;
+        std::io::Write::flush(&mut file).map_err(storage)?;
+        drop(file);
+        std::fs::rename(&partial, &target).map_err(storage)
+    };
+    let result = unpack();
+    if result.is_err() {
+        let _ = std::fs::remove_file(partial);
+    }
+    result
+}
+
+fn download_demo_roads(url: &str) -> Result<Vec<u8>, ServiceError> {
+    download_asset(url, MAX_ROADS_BYTES, "roads_unavailable")
+}
+
+fn download_asset(url: &str, limit: u64, code: &str) -> Result<Vec<u8>, ServiceError> {
     let unavailable = |e: &dyn std::fmt::Display| {
-        ServiceError::new(
-            "roads_unavailable",
-            format!("the road network could not be downloaded from {url}: {e}"),
-        )
+        ServiceError::new(code, format!("Could not download {url}: {e}"))
     };
     // A dropped connection or a flapping resolver is retried twice before
     // the run reports the roads unavailable.
     let fetch = || -> Result<Vec<u8>, ureq::Error> {
-        ureq::get(&url)
+        ureq::get(url)
             .header("User-Agent", "solverforge-studio")
             .call()?
             .body_mut()
             .with_config()
-            .limit(MAX_ROADS_BYTES)
+            .limit(limit)
             .read_to_vec()
     };
     let mut attempt = 0;
-    let body = loop {
+    loop {
         match fetch() {
-            Ok(body) => break body,
+            Ok(body) => return Ok(body),
             Err(e) if attempt == 2 => return Err(unavailable(&e)),
             Err(_) => {
                 attempt += 1;
                 std::thread::sleep(Duration::from_secs(2 * attempt));
             }
         }
-    };
-    let actual = hex_digest(&body);
-    if actual != *pin {
-        return Err(ServiceError::new(
-            "checksum_mismatch",
-            format!("expected sha256 {pin} for {name}, got {actual}"),
-        ));
     }
-    let mut unpacked = Vec::new();
-    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&body[..]), &mut unpacked)
-        .map_err(|e| ServiceError::new("bad_download", format!("{url}: {e}")))?;
-    std::fs::create_dir_all(cache_dir).map_err(|e| ServiceError::new("storage", e.to_string()))?;
-    let partial = cache_dir.join(format!("{name}.part"));
-    std::fs::write(&partial, unpacked)
-        .and_then(|_| std::fs::rename(&partial, &target))
-        .map_err(|e| ServiceError::new("storage", e.to_string()))
 }
 
 fn hex_digest(bytes: &[u8]) -> String {
@@ -1216,13 +1349,17 @@ fn drive_run(work: &mut RunWork, store: &RunStore, queue: &Queue) -> Result<(), 
     let outcome = if written.is_ok() {
         record_solve(run_id, store, stdout)
     } else {
-        None
+        Ok(None)
     };
     // Close the control pipe but retain the slot through common evaluation.
     if let Some(job) = queue.jobs.lock().unwrap().get_mut(&work.run_id) {
         job.stdin = None;
     }
+    if outcome.is_err() {
+        let _ = child.kill();
+    }
     let code = child.wait().ok().and_then(|s| s.code());
+    let outcome = outcome.map_err(|error| ("failed", error))?;
     let Some(outcome) = outcome else {
         return Err((
             "failed",
@@ -1290,11 +1427,18 @@ fn add_point(store: &RunStore, run_id: &str, event: &Value, score: &str, digest:
 /// Records a solve's progress as it streams: a point per report, the
 /// current best score, and the best plan at most every two seconds.
 /// Returns the final `done` or `error` event, if the engine sent one.
-fn record_solve(run_id: &str, store: &RunStore, stdout: ChildStdout) -> Option<Value> {
+fn record_solve(
+    run_id: &str,
+    store: &RunStore,
+    stdout: ChildStdout,
+) -> Result<Option<Value>, ServiceError> {
     let mut last_plan_write: Option<Instant> = None;
     let mut outcome = None;
-    for event in events(stdout) {
-        match event["event"].as_str() {
+    read_events(
+        stdout,
+        MAX_OUTPUT_BYTES,
+        true,
+        |event| match event["event"].as_str() {
             Some(kind @ ("progress" | "best")) => {
                 let score = event["best_score"].as_str();
                 let due = kind == "best"
@@ -1320,14 +1464,19 @@ fn record_solve(run_id: &str, store: &RunStore, stdout: ChildStdout) -> Option<V
             }
             Some("error") => outcome = Some(event),
             _ => {}
-        }
-    }
-    outcome
+        },
+    )?;
+    Ok(outcome)
+}
+
+fn recorded_count(constraint: &Value) -> usize {
+    constraint["matches"].as_array().map_or(0, Vec::len)
 }
 
 /// A constraint's analysis with its matches cut to `limit`.
 fn trimmed(constraint: &Value, limit: usize) -> Value {
     let mut constraint = constraint.clone();
+    constraint["recorded_count"] = json!(recorded_count(&constraint));
     if let Some(matches) = constraint["matches"].as_array_mut() {
         matches.truncate(limit);
     }
@@ -1621,16 +1770,16 @@ impl Service {
     /// (PLAN §5), so runs that were not scored under the same weights are
     /// judged again under the first run's weights, and the answer says so.
     fn compare(&mut self, mut runs: Vec<Value>) -> Result<Value, ServiceError> {
+        let model = runs[0]["model"].as_str().unwrap_or_default().to_string();
+        if runs.iter().any(|r| r["model"] != *model) {
+            return Err(ServiceError::new(
+                "mixed_models",
+                "Select runs of the same model to compare their scores",
+            ));
+        }
         let judge = runs[0]["config"]["weights"].clone();
         let rejudged = runs.iter().any(|r| r["config"]["weights"] != judge);
         if rejudged {
-            let model = runs[0]["model"].as_str().unwrap_or_default().to_string();
-            if runs.iter().any(|r| r["model"] != *model) {
-                return Err(ServiceError::new(
-                    "mixed_models",
-                    "runs of different models do not compare",
-                ));
-            }
             let exe = engine_for(&self.conn, &model)?;
             for run in &mut runs {
                 let plan = self.dataset_plan(run["plan_digest"].as_str())?;
@@ -1661,9 +1810,11 @@ impl Service {
         let constraints: Vec<Value> = names
             .iter()
             .map(|name| {
-                json!({"name": name, "scores": runs.iter()
+                let scores = runs
+                    .iter()
                     .map(|run| value_in(run, "analysis", "name", name, "score"))
-                    .collect::<Vec<_>>()})
+                    .collect::<Vec<_>>();
+                json!({"name": name, "scores": scores, "deltas": ranking::score_deltas(&scores)})
             })
             .collect();
         let kpis: Vec<Value> = kpi_ids
@@ -1675,20 +1826,43 @@ impl Service {
                         .find(|v| !v.is_null())
                         .unwrap_or(fallback)
                 };
+                let values = runs
+                    .iter()
+                    .map(|run| value_in(run, "kpis", "id", kpi, "value"))
+                    .collect::<Vec<_>>();
+                let unit = first("unit", json!(""));
+                let deltas = values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, value)| {
+                        if i == 0
+                            || value_in(&runs[i], "kpis", "id", kpi, "unit")
+                                != value_in(&runs[0], "kpis", "id", kpi, "unit")
+                        {
+                            return None;
+                        }
+                        Some(value.as_f64()? - values[0].as_f64()?)
+                    })
+                    .collect::<Vec<_>>();
                 json!({
                     "id": kpi,
-                    "values": runs.iter()
-                        .map(|run| value_in(run, "kpis", "id", kpi, "value"))
-                        .collect::<Vec<_>>(),
+                    "values": values,
+                    "deltas": deltas,
                     "label": first("label", kpi.clone()),
-                    "unit": first("unit", json!("")),
+                    "unit": unit,
                 })
             })
             .collect();
         let briefs: Vec<Value> = runs.iter().map(run_brief).collect();
+        let scores = runs
+            .iter()
+            .map(|run| run["score"].clone())
+            .collect::<Vec<_>>();
         Ok(json!({
             "ok": true,
             "runs": briefs,
+            "baseline_run": runs[0]["id"],
+            "score_deltas": ranking::score_deltas(&scores),
             "constraints": constraints,
             "kpis": kpis,
             "judged_by": if rejudged { runs[0]["id"].clone() } else { Value::Null },
@@ -1743,6 +1917,7 @@ impl Service {
     /// measures roads, runs the engine and records the outcome.
     fn start_run(
         &mut self,
+        cmd: &Command,
         dataset: &str,
         solving: bool,
         overrides: Option<&Value>,
@@ -1802,8 +1977,8 @@ impl Service {
         let run_id = studio_project::RunId::generate().0;
         self.conn.execute(
             "INSERT INTO wb_runs (id, dataset, model, kind, profile, config, overrides, priority,
-                                  status, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                  status, created_at, submitted_project, submitted_by)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 run_id,
                 dataset,
@@ -1814,7 +1989,9 @@ impl Service {
                 overrides.to_string(),
                 priority,
                 if solving { "queued" } else { "solving" },
-                now()
+                now(),
+                cmd.project.as_ref().map(|id| id.as_str()),
+                cmd.actor
             ],
         )?;
         if !solving {
@@ -1862,6 +2039,69 @@ impl Service {
     }
 
     pub(super) fn workbench(&mut self, cmd: &Command) -> Result<Value, ServiceError> {
+        // The native confirmation belongs to the desktop. Hermes owns its own prompts.
+        if cmd.actor == "ui"
+            && matches!(
+                cmd.op.as_str(),
+                "workbench.dataset_delete" | "workbench.profile_delete" | "workbench.model_remove"
+            )
+        {
+            if cmd.args["confirmed"] != true {
+                return Err(ServiceError::new(
+                    "confirm_required",
+                    "Confirm deletion first",
+                ));
+            }
+            if cmd.op == "workbench.dataset_delete" {
+                let id = cmd.args["dataset"]
+                    .as_str()
+                    .ok_or_else(|| invalid_argument("a dataset id"))?;
+                let count: u64 = self.conn.query_row(
+                    "SELECT count(*) FROM wb_runs WHERE dataset=?1",
+                    [id],
+                    |row| row.get(0),
+                )?;
+                if cmd.args["expected_runs"].as_u64() != Some(count) {
+                    return Err(ServiceError::new(
+                        "confirm_required",
+                        "The run count changed. Review the dataset before deleting it.",
+                    ));
+                }
+            }
+        }
+        // Run creation needs the submitting envelope, not fields in the plan.
+        match cmd.op.as_str() {
+            "workbench.experiment_create" => return self.create_experiment(cmd),
+            "workbench.solve" | "workbench.evaluate" => {
+                let args = &cmd.args;
+                let dataset = args["dataset"]
+                    .as_str()
+                    .ok_or_else(|| invalid_argument("a dataset id"))?;
+                let priority = match &args["priority"] {
+                    Value::Null => 5,
+                    value => value
+                        .as_i64()
+                        .filter(|p| (0..=10).contains(p))
+                        .ok_or_else(|| {
+                            ServiceError::new(
+                                "invalid_priority",
+                                "priority is a whole number from 0 (last) to 10 (first)",
+                            )
+                        })?,
+                };
+                let profile = args["profile"].as_str().unwrap_or_default();
+                let overrides = Some(&args["overrides"]).filter(|o| o.is_object());
+                return self.start_run(
+                    cmd,
+                    dataset,
+                    cmd.op == "workbench.solve",
+                    overrides,
+                    profile,
+                    priority,
+                );
+            }
+            _ => {}
+        }
         // Run links written before an import name the plugin's own ids;
         // the arguments are rewritten only when one of them does.
         let mut legacy: Vec<(String, String)> = Vec::new();
@@ -1935,19 +2175,15 @@ impl Service {
 
     pub(super) fn workbench_op(&mut self, op: &str, args: &Value) -> Result<Value, ServiceError> {
         match op {
+            "workbench.watch" => watch::poll(&self.conn, args),
             "workbench.trends" => self.trends(args),
-            "workbench.experiment_create" => self.create_experiment(args),
+
             "workbench.experiment"
             | "workbench.experiment_cancel"
             | "workbench.experiment_delete" => self.experiment(op, args),
             "workbench.status" => {
-                let exe = engine_path().ok_or_else(engine_missing)?;
-                let version = run_sync(&exe, &["--version"], None, DESCRIBE_TIMEOUT)
-                    .ok()
-                    .and_then(|run| run.event("version").cloned())
-                    .ok_or_else(|| {
-                        ServiceError::new("not_installed", "the engine did not start")
-                    })?;
+                let exe = engine_path(&self.conn)?;
+                let version = stock_version(&exe)?;
                 let count = |status: &str| -> Result<i64, ServiceError> {
                     Ok(self.conn.query_row(
                         "SELECT count(*) FROM wb_runs WHERE status=?1",
@@ -2067,29 +2303,6 @@ impl Service {
                 card["latest_run"] = latest_solve(self, &model)?;
                 Ok(json!({"ok": true, "model": card}))
             }
-            "workbench.solve" | "workbench.evaluate" => {
-                let solving = op == "workbench.solve";
-                let dataset = args["dataset"]
-                    .as_str()
-                    .ok_or_else(|| invalid_argument("a dataset id"))?
-                    .to_string();
-                // 0 runs last, 10 first; a solve queues at 5 unless told.
-                let priority = match &args["priority"] {
-                    Value::Null => 5,
-                    value => value
-                        .as_i64()
-                        .filter(|p| (0..=10).contains(p))
-                        .ok_or_else(|| {
-                            ServiceError::new(
-                                "invalid_priority",
-                                "priority is a whole number from 0 (last) to 10 (first)",
-                            )
-                        })?,
-                };
-                let profile = args["profile"].as_str().unwrap_or_default();
-                let overrides = Some(&args["overrides"]).filter(|o| o.is_object());
-                self.start_run(&dataset, solving, overrides, profile, priority)
-            }
             "workbench.run" => {
                 let id = args["run"]
                     .as_str()
@@ -2143,7 +2356,15 @@ impl Service {
                         "a run's name is text of at most 120 characters",
                     ));
                 }
-                brief(self, id)?;
+                let current = brief(self, id)?;
+                if let Some(expected) = args.get("expected_label")
+                    && expected.as_str() != Some(current["label"].as_str().unwrap_or_default())
+                {
+                    return Err(ServiceError::new(
+                        "stale",
+                        "The run name changed. Review the saved name before renaming.",
+                    ));
+                }
                 // An empty name goes back to naming the run by its time.
                 self.conn.execute(
                     "UPDATE wb_runs SET label=?1 WHERE id=?2",
@@ -2261,23 +2482,31 @@ impl Service {
                                 .as_str()
                                 .is_some_and(|l| l.to_lowercase().contains(&needle))
                     };
+                    // A missing entity in a sampled list is not proof of absence.
+                    let partial = analysis.iter().any(|item| {
+                        item["match_count"]
+                            .as_u64()
+                            .is_none_or(|total| total > recorded_count(item) as u64)
+                    });
                     let hits: Vec<Value> = analysis
                         .iter()
                         .filter_map(|item| {
-                            let matches: Vec<Value> = item["matches"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter(|m| {
-                                    m["entities"]
-                                        .as_array()
-                                        .is_some_and(|es| es.iter().any(names))
-                                })
-                                .take(limit)
-                                .cloned()
-                                .collect();
+                            let mut matches = Vec::new();
+                            let mut matching_count = 0;
+                            for m in item["matches"].as_array().into_iter().flatten() {
+                                if m["entities"]
+                                    .as_array()
+                                    .is_some_and(|es| es.iter().any(names))
+                                {
+                                    matching_count += 1;
+                                    if matches.len() < limit {
+                                        matches.push(m.clone());
+                                    }
+                                }
+                            }
                             (!matches.is_empty()).then(|| {
                                 let mut hit = trimmed(item, 0);
+                                hit["matching_count"] = json!(matching_count);
                                 hit["matches"] = Value::Array(matches);
                                 hit
                             })
@@ -2287,6 +2516,7 @@ impl Service {
                         "ok": true,
                         "run_id": id,
                         "entity": entity,
+                        "partial": partial,
                         "constraints": hits,
                     }));
                 }
@@ -2316,6 +2546,19 @@ impl Service {
                     runs.push(run_record(self, id)?);
                 }
                 self.compare(runs)
+            }
+            "workbench.optimizer_preview" => self.optimizer_preview(args),
+            "workbench.export_optimizer" => self.export_optimizer(args),
+            "workbench.export_dispatch" => {
+                let path = args["path"]
+                    .as_str()
+                    .filter(|path| std::path::Path::new(path).is_absolute())
+                    .ok_or_else(|| {
+                        ServiceError::new("invalid_path", "Enter the full path to a new folder.")
+                    })?;
+                let destination =
+                    crate::optimizer::export_dispatch(path, self.service_dir().as_deref())?;
+                Ok(json!({"ok":true, "path":destination, "status":"exported"}))
             }
             "workbench.export" => {
                 let path = args["path"]
@@ -2348,11 +2591,16 @@ impl Service {
             "workbench.dataset_table" => self.dataset_table(args),
             op if op.starts_with("workbench.dataset") => self.datasets_op(op, args),
             op if op.starts_with("workbench.profile_") => self.profiles_op(op, args),
-            "workbench.model_register" | "workbench.model_build" | "workbench.model_remove" => {
-                self.custom_op(op, args)
-            }
+            "workbench.variant_source" => self.variant(args, false),
+            "workbench.variant_create" => self.variant(args, true),
+            "workbench.model_preview"
+            | "workbench.model_register"
+            | "workbench.model_build"
+            | "workbench.model_remove" => self.custom_op(op, args),
             "workbench.import_preview" | "workbench.import" => self.import_op(op, args),
             "workbench.view"
+            | "workbench.move_preview"
+            | "workbench.move_apply"
             | "workbench.edits"
             | "workbench.changes"
             | "workbench.fill"
@@ -2366,11 +2614,11 @@ impl Service {
     fn catalog_records(&self, list: &str, models: &[Value]) -> Result<Value, ServiceError> {
         let sql = match list {
             "datasets" => {
-                "SELECT id, model, name, created_at, origin, 0 FROM wb_datasets
+                "SELECT id, model, name, created_at, origin, 0, tags FROM wb_datasets
                 ORDER BY CAST(created_at AS INTEGER) DESC, rowid DESC"
             }
             "profiles" => {
-                "SELECT id, model, name, updated_at, description, is_default FROM wb_profiles
+                "SELECT id, model, name, updated_at, description, is_default, NULL FROM wb_profiles
                 ORDER BY CAST(updated_at AS INTEGER) DESC, rowid DESC"
             }
             _ => return Err(invalid_argument("datasets or profiles")),
@@ -2381,11 +2629,15 @@ impl Service {
         while let Some(row) = rows.next()? {
             let id: String = row.get(1)?;
             if let Some(model) = models.iter().find(|m| m["id"] == id) {
-                records.push(json!({
+                let mut record = json!({
                     "id": row.get::<_, String>(0)?, "model_id": id, "model_name": model["name"],
                     "name": row.get::<_, String>(2)?, "time": row.get::<_, String>(3)?,
                     "detail": row.get::<_, String>(4)?, "is_default": row.get::<_, bool>(5)?,
-                }));
+                });
+                if list == "datasets" {
+                    record["tags"] = datasets::parse(row.get(6)?, json!([]));
+                }
+                records.push(record);
             }
         }
         Ok(Value::Array(records))
@@ -2442,6 +2694,107 @@ impl Service {
 mod tests {
     use super::roads_due;
     use serde_json::json;
+
+    #[test]
+    #[ignore = "downloads the pinned Milan network from the engine release"]
+    fn parallel_demo_roads_verify_unpack_and_fetch_only_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let model = "pickup-delivery-routing";
+        let demo = Some("MILAN_TWO_DAYS");
+        assert!(super::demo_roads("field-service-routing", demo).is_none());
+        assert!(super::demo_roads(model, Some("OTHER")).is_none());
+        let roads = super::demo_roads(model, demo).unwrap();
+        let cache = std::env::temp_dir().join(format!("studio-roads-{}", std::process::id()));
+        std::fs::create_dir(&cache).unwrap();
+        let target = cache.join(roads.name);
+        let bad = super::cache_demo_roads(&cache, roads, |_| Ok(vec![0])).unwrap_err();
+        assert_eq!(bad.code, "checksum_mismatch");
+        assert!(!target.exists());
+        let requests = AtomicUsize::new(0);
+        let install = || {
+            super::cache_demo_roads(&cache, roads, |url| {
+                assert!(url.ends_with("/roads-45.3345_9.0268_45.6008_9.3499.json.gz"));
+                assert_eq!(requests.fetch_add(1, Ordering::SeqCst), 0);
+                super::download_demo_roads(url)
+            })
+            .unwrap();
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(install);
+            scope.spawn(install);
+        });
+        install();
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            super::hex_digest(&std::fs::read(target).unwrap()),
+            "51e4233f2b7121c6a3834c2aa125f0d5f306ae53df11b8c48d4371ed6dc7a7ce"
+        );
+        std::fs::remove_dir_all(cache).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn engine_discovery_rejects_non_engines_and_strips_caller_environment() {
+        let error = super::stock_version(std::path::Path::new("/bin/true")).unwrap_err();
+        assert_eq!(error.code, "not_installed");
+        let child = super::spawn_engine(std::path::Path::new("/usr/bin/env"), &[]).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert!(output.stdout.is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn engine_refusals_keep_their_code_and_detail_on_nonzero_exit() {
+        let run = super::run_sync(
+            std::path::Path::new("/bin/sh"),
+            &["-c", r#"printf '%s\n' '{"event":"error","error":{"code":"invalid_dataset","message":"unknown employee","issues":["e42"]}}'; exit 1"#],
+            None,
+            std::time::Duration::from_secs(5),
+        ).unwrap();
+        let error = run.refusal().unwrap();
+        assert_eq!(error.code, "invalid_dataset");
+        assert_eq!(error.message, "unknown employee");
+        assert_eq!(
+            run.event("error").unwrap()["error"]["issues"],
+            json!(["e42"])
+        );
+    }
+
+    #[test]
+    fn output_budget_counts_noise_and_distinguishes_streams_from_replies() {
+        let bytes = b"banner\n\xff\n{\"event\":\"started\"}\n{\"other\":1}\n{\"event\":\"done\"}";
+        let mut events = Vec::new();
+        let limit = bytes.len() as u64;
+        super::read_events(&bytes[..], limit, false, |e| events.push(e)).unwrap();
+        assert_eq!(
+            events,
+            [json!({"event":"started"}), json!({"event":"done"})]
+        );
+        let err = super::read_events(&bytes[..], limit - 1, false, |_| {}).unwrap_err();
+        assert_eq!(err.code, "engine_output_too_large");
+        super::read_events(&bytes[..], 20, true, |_| {}).unwrap();
+        let err = super::read_events(&bytes[..], 19, true, |_| {}).unwrap_err();
+        assert_eq!(err.code, "engine_output_too_large");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn oversized_engine_output_invalidates_even_a_complete_answer() {
+        let run = super::run_sync(
+            std::path::Path::new("/bin/sh"),
+            &[
+                "-c",
+                r#"printf '%s\n' '{"event":"done"}'; exec /usr/bin/head -c 268435457 /dev/zero"#,
+            ],
+            None,
+            std::time::Duration::from_secs(30),
+        );
+        assert_eq!(
+            run.err().map(|e| e.code).as_deref(),
+            Some("engine_output_too_large")
+        );
+    }
 
     #[test]
     fn demo_ids_title_as_python_did() {

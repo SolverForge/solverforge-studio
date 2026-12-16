@@ -13,6 +13,13 @@ fn main() {
         .unwrap_or_default()
         .join("solverforge-studio");
     let mut socket = default_socket();
+    if cfg!(windows) && std::env::var_os("STUDIO_DATA_DIR").is_none() {
+        data_dir = std::env::var_os("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default()
+            .join("SolverForge")
+            .join("Studio");
+    }
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -28,6 +35,23 @@ fn main() {
                         eprintln!("Dispatch export failed: {}", error.message);
                         std::process::exit(1);
                     }
+                }
+                return;
+            }
+            "workbench" => {
+                let action = args.next().unwrap_or_else(|| "status".into());
+                if args.next().is_some()
+                    || !matches!(action.as_str(), "status" | "install" | "models" | "runs")
+                {
+                    eprintln!(
+                        "Usage: studio-service [--data-dir DIR] workbench [status|install|models|runs]"
+                    );
+                    std::process::exit(2);
+                }
+                let reply = studio_service::client::workbench_command(&data_dir, &action);
+                println!("{reply:#}");
+                if reply["ok"] != true {
+                    std::process::exit(1);
                 }
                 return;
             }

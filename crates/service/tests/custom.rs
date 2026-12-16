@@ -178,6 +178,8 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
     let opened = wb.call(
         "project.open",
         json!({"path":root,"files":{
+        "crew-finish.lp":include_str!("../../../docs/studio/case/crew-finish.lp"),
+        "crew-finish.lp.mapping.json":include_str!("../../../docs/studio/case/crew-finish.lp.mapping.json"),
         "crew.lp":include_str!("../../../docs/studio/case/crew.lp"),
         "crew.lp.mapping.json":include_str!("../../../docs/studio/case/crew.lp.mapping.json")}}),
     );
@@ -219,6 +221,51 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
     assert!(checked["candidate_run"]["config"].get("engine").is_none());
     assert_eq!(checked["report"]["objective"], 7.);
     assert_eq!(checked["candidate"]["evaluation"]["score"], solved["score"]);
+    let auxiliary = review(
+        "aux-inspect",
+        json!({"file":"crew-finish.lp","mode":"inspect"}),
+    );
+    let mut completion = from_run.clone();
+    completion["file"] = json!("crew-finish.lp");
+    completion["candidate"]["mapping_digest"] = auxiliary["mapping_digest"].clone();
+    assert_eq!(
+        review("no-inference", completion.clone())["code"],
+        "unmapped"
+    );
+    completion["mode"] = json!("completion");
+    let finished = review("aux-complete", completion.clone());
+    assert_eq!(finished["report"]["status"], "optimal", "{finished}");
+    assert_eq!(finished["report"]["pins"], json!({"1":0,"2":1,"3":1,"4":0}));
+    assert_eq!(finished["report"]["values"][0], 6.);
+    assert_eq!(finished["report"]["objective"], 6.);
+    assert_eq!(
+        finished["candidate_run"]["plan_digest"],
+        solved["plan_digest"]
+    );
+    assert_eq!(
+        finished["candidate"]["evaluation"]["score"],
+        solved["score"]
+    );
+    assert_eq!(
+        finished["candidate_run"]["decisions"],
+        checked["candidate_run"]["decisions"]
+    );
+    let mut edit = json!({"file":"crew-finish.lp","mode":"check","candidate":completion["candidate"],
+        "base_values":[9,1,0,0,1],"decisions":[{"id":"wire","value":"ada"},{"id":"pipe","value":"ben"}]});
+    let corrected = review("correct", edit.clone());
+    assert_eq!(corrected["report"]["objective"], 9., "{corrected}");
+    assert_eq!(corrected["report"]["check"]["feasible"], true);
+    assert_eq!(corrected["candidate"]["evaluation"]["feasible"], true);
+    assert!(corrected.get("candidate_run").is_none());
+    let mut rejected = edit.clone();
+    rejected["decisions"] = json!([{"id":"wire","value":"ben"},{"id":"pipe","value":"ada"}]);
+    let rejected = review("reject-edit", rejected);
+    edit["decisions"].as_array_mut().unwrap().pop();
+    assert_eq!(review("missing-choice", edit.clone())["code"], "unmapped");
+    edit["candidate_run"] = completion["candidate_run"].clone();
+    assert_eq!(review("overwrite-solve", edit)["code"], "invalid_argument");
+    completion["pins"] = json!({"0":9});
+    assert_eq!(review("no-edits", completion)["code"], "invalid_argument");
     from_run["candidate_run"]["plan_digest"] = json!("changed");
     assert_eq!(
         review("stale-run", json!(from_run))["code"],
@@ -280,6 +327,25 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
     assert_eq!(replay["candidate"], bad["candidate"]);
     assert_eq!(replay["candidate_links"], bad["candidate_links"]);
     assert_eq!(replay["report"]["domain_verdict"], "unknown");
+    let save =
+        |r: &Value| json!({"file":"crew-finish.lp","review":r["review"],"artifact":r["artifact"]});
+    let op = "formulation.save_candidate";
+    assert_eq!(
+        dispatch("refuse", op, save(&rejected))["code"],
+        "invalid_plan"
+    );
+    let mut wrong = save(&corrected);
+    wrong["artifact"] = rejected["artifact"].clone();
+    assert_eq!(dispatch("wrong", op, wrong)["code"], "stale_preview");
+    let saved = dispatch("keep", op, save(&corrected));
+    assert_eq!(saved["ok"], true, "{saved}");
+    assert_eq!(dispatch("keep", op, save(&corrected)), saved);
+    let child = wb.call(
+        "workbench.dataset",
+        json!({"dataset":saved["child_dataset"]["id"],"include_plan":true}),
+    );
+    assert_eq!(child["dataset"]["parent_id"], target["dataset"]);
+    assert_eq!(child["dataset"]["plan"], corrected["candidate"]["plan"]);
     let stored = wb.call(
         "workbench.dataset",
         json!({"dataset":target["dataset"],"include_plan":true}),
@@ -382,6 +448,23 @@ fn a_scalar_project_is_a_model_with_weights_that_solves() {
         .unwrap()["value"]
         .clone();
     assert_eq!(open, 8.0);
+    let fill = wb.call(
+        "workbench.fill",
+        json!({"dataset":dataset["id"],"items":["task-0"],"top":2}),
+    );
+    let item = &fill["items"][0];
+    assert_eq!(item["label"], "electrical job 0");
+    assert_eq!(item["type"], "Task");
+    let best = &item["options"][0];
+    assert!(matches!(best["label"].as_str(), Some("Ada" | "Dario")));
+    let copy = wb.call("workbench.fill_apply", json!({"dataset":dataset["id"],"item":"task-0","value":best["id"],"expected_revision":fill["revision"]}));
+    assert_eq!(
+        wb.call(
+            "workbench.evaluate",
+            json!({"dataset":copy["dataset"]["id"]})
+        )["run"]["score"],
+        "-7hard/0soft"
+    );
     // A profile weights a constraint through the plan's #[constraint_weights] field.
     wb.call(
         "workbench.profile_save",
@@ -400,6 +483,58 @@ fn a_scalar_project_is_a_model_with_weights_that_solves() {
         "{run}"
     );
 
+    let view = wb.call("workbench.view", json!({"run":run["id"]}));
+    assert_eq!(view["view"]["kind"], "assignments");
+    let board = &view["view"]["boards"][0];
+    assert_eq!(board["title"], "Task by Resource");
+    let lanes = board["lanes"].as_array().unwrap();
+    assert_eq!(
+        lanes.iter().map(|l| &l["label"]).collect::<Vec<_>>(),
+        ["Ada", "Bruno", "Carla"]
+    );
+    assert_eq!(
+        lanes
+            .iter()
+            .map(|l| l["items"].as_array().unwrap().len())
+            .sum::<usize>(),
+        8
+    );
+    assert_eq!(board["unassigned"], json!([]));
+
+    let preview = "workbench.optimizer_preview";
+    let export = "workbench.export_optimizer";
+    let kit = root.with_file_name("crew-kit");
+    let mut args =
+        json!({"run":run["id"],"path":kit,"expected_plan":run["plan_digest"],"include_data":true});
+    assert_eq!(wb.refused(export, args.clone()), "stale");
+    std::fs::write(root.join("internal.json"), "private").unwrap();
+    args["review"] = wb.call(preview, json!({"run":run["id"]}))["review"].clone();
+    let mut partial = args.clone();
+    partial["review"]["files"] = json!([]);
+    assert_eq!(wb.refused(export, partial), "stale");
+    #[cfg(unix)]
+    {
+        let link = root.join("src/alias.rs");
+        std::os::unix::fs::symlink(root.join("internal.json"), &link).unwrap();
+        assert_eq!(wb.refused(export, args.clone()), "unsupported_source");
+        std::fs::remove_file(link).unwrap();
+    }
+    assert!(!kit.exists());
+    wb.call(export, args.clone());
+    assert!(!kit.join("model/internal.json").exists());
+    assert!(
+        !std::fs::read_to_string(kit.join("Cargo.toml"))
+            .unwrap()
+            .contains(root.to_str().unwrap())
+    );
+    assert!(
+        std::process::Command::new("cargo")
+            .args(["tree", "--locked", "--offline", "--depth", "0"])
+            .current_dir(&kit)
+            .status()
+            .unwrap()
+            .success()
+    );
     // A change to the project shows on the model and a new registration rebuilds it.
     let lib = root.join("src/lib.rs");
     std::fs::write(&lib, std::fs::read_to_string(&lib).unwrap() + "\n").unwrap();
@@ -407,7 +542,26 @@ fn a_scalar_project_is_a_model_with_weights_that_solves() {
         wb.call("workbench.model", json!({"model": "crew-tasks"}))["model"]["changed"],
         true
     );
-    let (rebuilt, build) = wb.register(json!({"path": root.to_str().unwrap()}));
+    let db = rusqlite::Connection::open(wb.dir.join("service.db")).unwrap();
+    args["path"] = json!(kit.with_file_name("changed"));
+    assert_eq!(wb.refused(export, args.clone()), "stale");
+    let engine = |record: &Value| -> PathBuf {
+        db.query_row(
+            "SELECT json_extract(config,'$.engine') FROM wb_runs WHERE id=?1",
+            [record["id"].as_str().unwrap()],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap()
+        .into()
+    };
+    let original = engine(&run);
+    let original_bytes = std::fs::read(&original).unwrap();
+    let adapter = original.with_file_name("src").join("main.rs");
+    let original_source = std::fs::read(&adapter).unwrap();
+    let lock = original.with_file_name("Cargo.lock");
+    let original_lock = std::fs::read(&lock).unwrap();
+    let (rebuilt, build) =
+        wb.register(json!({"path": root.to_str().unwrap(), "name":"Crew revised"}));
     assert_eq!(
         (rebuilt["built"].clone(), build["status"].clone()),
         (json!(true), json!("done"))
@@ -417,6 +571,41 @@ fn a_scalar_project_is_a_model_with_weights_that_solves() {
         false
     );
 
+    let revised = wb.call("workbench.evaluate", json!({"dataset":dataset["id"]}));
+    let current = engine(&revised["run"]);
+    assert_eq!(wb.refused(export, args), "stale");
+    assert_eq!(engine(&run), original);
+    assert_ne!(
+        original, current,
+        "rebuilding replaced a saved run's engine"
+    );
+    assert!(std::fs::read(&original).unwrap() == original_bytes);
+    assert_eq!(std::fs::read(adapter).unwrap(), original_source);
+    assert_eq!(std::fs::read(lock).unwrap(), original_lock);
+    assert_ne!(
+        std::fs::read(current.with_file_name("src").join("main.rs")).unwrap(),
+        original_source
+    );
+    for (exe, name) in [(original, "Crew tasks"), (current, "Crew revised")] {
+        use std::io::Write;
+        let mut child = std::process::Command::new(exe)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(
+            child.stdin.take().unwrap(),
+            "{}",
+            json!({"command":"describe","model":"crew-tasks"})
+        )
+        .unwrap();
+        let reply = child.wait_with_output().unwrap();
+        assert!(reply.status.success());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&reply.stdout).unwrap()["name"],
+            name
+        );
+    }
     // Registration refuses a stock id and another project's id.
     assert_eq!(
         wb.refused(
@@ -465,19 +654,83 @@ fn a_list_project_solves_its_rounds_without_weights() {
         json!({"model": "route-visits", "demo": "SMALL"}),
     )["dataset"]
         .clone();
+    let mut source = dataset["id"].clone();
+    for (visit, position) in [("visit-0", "route-1@0"), ("visit-1", "route-1@1")] {
+        let fill = wb.call(
+            "workbench.fill",
+            json!({"dataset":source,"items":[visit],"top":20}),
+        );
+        let item = &fill["items"][0];
+        if visit == "visit-0" {
+            assert_eq!(item["label"], "Via Roma 1");
+            assert_eq!(item["options"][0]["label"], "Van 1, first");
+            assert_eq!(
+                item["options"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|o| &o["id"])
+                    .collect::<Vec<_>>(),
+                ["route-0@0", "route-1@0", "route-2@0"]
+            );
+        }
+        source = wb.call("workbench.fill_apply", json!({"dataset":source,"item":visit,"value":position,"expected_revision":fill["revision"]}))["dataset"]["id"].clone();
+    }
+    let after = wb.call(
+        "workbench.dataset",
+        json!({"dataset":source,"include_plan":true}),
+    );
+    assert_eq!(
+        after["dataset"]["plan"]["routes"][1]["visits"],
+        json!([0, 1])
+    );
+    let moved = wb.call(
+        "workbench.fill",
+        json!({"dataset":source,"items":["visit-0"],"top":20}),
+    );
+    let positions = moved["items"][0]["options"].as_array().unwrap();
+    for (id, expected) in [
+        ("route-1@0", true),
+        ("route-1@1", true),
+        ("route-1@2", false),
+    ] {
+        assert_eq!(positions.iter().any(|o| o["id"] == id), expected);
+    }
     let run = wb.solve(&dataset);
     assert_eq!(run["status"], "completed", "{run}");
     // Ten visits on three vans of capacity 4, 5 and 6: the even split 4/3/3 costs 34.
     assert_eq!(run["score"], "0hard/-34soft");
+    let view = wb.call("workbench.view", json!({"run":run["id"]}));
+    let lanes = view["view"]["boards"][0]["lanes"].as_array().unwrap();
+    assert_eq!(
+        lanes.iter().map(|l| &l["label"]).collect::<Vec<_>>(),
+        ["Van 1", "Van 2", "Van 3"]
+    );
+    let mut counts = lanes
+        .iter()
+        .map(|l| l["items"].as_array().unwrap().len())
+        .collect::<Vec<_>>();
+    counts.sort_unstable();
+    assert_eq!(counts, [3, 3, 4]);
 
     // Removing it drops its data and engine but not the project.
     assert_eq!(
-        wb.refused("workbench.model_remove", json!({"model": "toy"})),
+        wb.refused(
+            "workbench.model_remove",
+            json!({"model": "toy", "confirmed":true})
+        ),
         "stock_model"
     );
     let built = wb.dir.join("custom").join("route-visits");
     assert!(built.is_dir());
-    wb.call("workbench.model_remove", json!({"model": "route-visits"}));
+    assert_eq!(
+        wb.refused("workbench.model_remove", json!({"model":"route-visits"})),
+        "confirm_required"
+    );
+    wb.call(
+        "workbench.model_remove",
+        json!({"model": "route-visits", "confirmed":true}),
+    );
     assert_eq!(
         wb.refused("workbench.model", json!({"model": "route-visits"})),
         "unknown_model"
@@ -519,6 +772,67 @@ fn a_build_failure_reports_the_compiler_errors_and_registers_nothing() {
     assert_eq!(
         wb.refused("workbench.model", json!({"model": "route-visits"})),
         "unknown_model"
+    );
+}
+
+#[test]
+fn review_is_bound_to_the_resolved_project_and_its_sources() {
+    let mut wb = bench("review");
+    let one = wb.project("crew-tasks").canonicalize().unwrap();
+    let two = wb.project("route-visits");
+    let review = wb.call(
+        "workbench.model_preview",
+        json!({"path":one.join("src/..")}),
+    )["review"]
+        .clone();
+    assert_eq!(review["path"], json!(one));
+    assert_eq!(
+        wb.refused(
+            "workbench.model_register",
+            json!({"path":two,"review":review})
+        ),
+        "project_changed"
+    );
+    let plan = one.join("src/domain/plan.rs");
+    let mut text = std::fs::read_to_string(&plan).unwrap();
+    text.push('\n');
+    std::fs::write(plan, text).unwrap();
+    assert_eq!(
+        wb.refused(
+            "workbench.model_register",
+            json!({"path":one,"review":review})
+        ),
+        "project_changed"
+    );
+    assert_eq!(
+        wb.call("workbench.model_build", json!({}))["builds"],
+        json!([])
+    );
+}
+
+#[test]
+fn pending_registration_cannot_be_reused_by_another_project() {
+    let mut wb = bench("distinct");
+    let one = wb.project("crew-tasks").canonicalize().unwrap();
+    let two = wb.project("route-visits");
+    let db = rusqlite::Connection::open(wb.dir.join("service.db")).unwrap();
+    db.execute(
+        "INSERT INTO wb_builds(id,model,name,path,status,phase,created_at)
+        VALUES ('first','crew','Crew',?1,'building','Compiling','1')",
+        [one.to_str().unwrap()],
+    )
+    .unwrap();
+    let same = wb.call(
+        "workbench.model_register",
+        json!({"path":one.join("src/.."),"model":"crew"}),
+    );
+    assert_eq!(same["build"]["id"], "first");
+    assert_eq!(
+        wb.refused(
+            "workbench.model_register",
+            json!({"path":two,"model":"crew"})
+        ),
+        "id_taken"
     );
 }
 

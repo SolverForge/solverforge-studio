@@ -374,6 +374,28 @@ fn a_v0_1_0_database_imports() {
 }
 
 #[test]
+fn a_database_with_fill_but_no_copy_imports_and_can_be_duplicated() {
+    let mut wb = bench("fill-only");
+    let schema = CURRENT.replace("'fill', 'copy'", "'fill'");
+    let (path, db) = wb.plugin("fill-only", &schema);
+    db.execute(
+        "INSERT INTO datasets (id, model_id, name, origin, plan, created_at) VALUES ('d1', 'toy', 'Filled', 'fill', ?1, '2026-11-01T08:00:00+00:00')",
+        [plan()],
+    )
+    .unwrap();
+    drop(db);
+    let preview = wb.preview(&path);
+    assert_eq!(preview["variants"], json!(["origin check without copy"]));
+    wb.import(&path);
+    let id = format!("imp-{}-d1", preview["namespace"].as_str().unwrap());
+    let copy = wb.call("workbench.dataset_patch", json!({"dataset":id}));
+    assert_eq!(copy["dataset"]["origin"], "copy");
+    assert_eq!(copy["dataset"]["parent_id"], id);
+    let original = wb.call("workbench.dataset", json!({"dataset":id}));
+    assert_eq!(original["dataset"]["origin"], "fill");
+}
+
+#[test]
 fn a_database_an_earlier_rebuild_renamed_imports() {
     let mut wb = bench("renamed");
     let schema = CURRENT.replace("'fill', 'copy'", "'fill'");

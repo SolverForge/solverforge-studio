@@ -167,7 +167,7 @@ fn each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted() {
     for dataset in &made {
         wb.call(
             "workbench.dataset_delete",
-            json!({"dataset": dataset["id"]}),
+            json!({"dataset": dataset["id"], "confirmed":true,"expected_runs":0}),
         );
     }
     // A restart reads the catalog again.
@@ -241,7 +241,7 @@ fn the_engines_models_join_the_catalog_with_a_read_only_standard_profile() {
     assert_eq!(
         wb.refused(
             "workbench.profile_delete",
-            json!({"model": "toy", "profile": "Standard"})
+            json!({"model": "toy", "profile": "Standard", "confirmed":true})
         ),
         "read_only"
     );
@@ -292,8 +292,44 @@ fn freezing_needs_a_date_time_and_a_model_with_time() {
 #[test]
 fn evaluate_scores_the_plan_as_it_stands() {
     let mut wb = bench("evaluate");
+    assert_eq!(
+        wb.call("workbench.models", json!({}))["models"][0]["id"],
+        "toy"
+    );
+    assert_eq!(
+        wb.refused("workbench.run", json!({"run":"missing"})),
+        "unknown_run"
+    );
+    assert_eq!(
+        wb.refused("workbench.model", json!({"model":"missing"})),
+        "unknown_model"
+    );
     let dataset = wb.demo(json!({}));
+    let fill = wb.call(
+        "workbench.fill",
+        json!({"dataset":dataset["id"],"top":2,"gateway_profile":"default"}),
+    );
+    assert!(!fill["items"].as_array().unwrap().is_empty());
+    assert_eq!(
+        wb.refused(
+            "workbench.fill",
+            json!({"dataset":dataset["id"],"gateway_profile":"default","profile":"missing"})
+        ),
+        "unknown_profile"
+    );
     let run = wb.evaluate(&dataset, json!({}));
+    let detail = wb.call("workbench.run", json!({"run":run["id"],"max_matches":2}));
+    assert_eq!(
+        detail["run"]["analysis"][0]["matches"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        wb.dataset(&dataset["id"], false)["runs"][0]["id"],
+        run["id"]
+    );
     assert_eq!(run["status"], "completed");
     assert_eq!(run["score"], "-6hard/0soft");
     assert_eq!(run["feasible"], false);
@@ -829,6 +865,7 @@ fn a_dataset_reads_its_size_and_its_parent_by_name() {
 fn renaming_retagging_and_deleting_a_dataset_takes_its_runs() {
     let mut wb = bench("update");
     let dataset = wb.demo(json!({}));
+    let before = wb.dataset(&dataset["id"], false);
     let renamed = wb.call(
         "workbench.dataset_update",
         json!({"dataset": dataset["id"], "name": "  Week one ", "tags": ["b", "a"]}),
@@ -841,15 +878,49 @@ fn renaming_retagging_and_deleting_a_dataset_takes_its_runs() {
     assert_eq!(
         wb.refused(
             "workbench.dataset_update",
+            json!({"dataset":dataset["id"],"tags":[],"expected_edit":before["edit_token"]})
+        ),
+        "stale"
+    );
+    let current = wb.dataset(&dataset["id"], false);
+    assert_eq!(current["tags"], renamed["tags"]);
+    assert_eq!(current["revision"], before["revision"]);
+    assert_ne!(current["edit_token"], before["edit_token"]);
+    assert_eq!(
+        wb.refused(
+            "workbench.dataset_update",
             json!({"dataset": dataset["id"], "name": ""})
         ),
         "invalid_name"
     );
     let child = wb.patch(&dataset, json!({}));
+    assert_eq!(wb.refused("workbench.dataset_delete", json!({"dataset":dataset["id"],"confirmed":true,"expected_runs":0,"expected_deletion":current["deletion_token"]})), "stale");
     let run = wb.evaluate(&dataset, json!({}));
+    let path = wb.files().join("week.json");
+    wb.call(
+        "workbench.export",
+        json!({"dataset":dataset["id"],"path":path}),
+    );
+    let plan: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert!(plan["shifts"].is_array());
+    assert_eq!(
+        wb.refused("workbench.dataset_delete", json!({"dataset":dataset["id"]})),
+        "confirm_required"
+    );
+    assert_eq!(
+        wb.refused(
+            "workbench.dataset_delete",
+            json!({"dataset":dataset["id"],"confirmed":true,"expected_runs":0})
+        ),
+        "confirm_required"
+    );
+    assert_eq!(
+        wb.dataset(&dataset["id"], false)["runs"][0]["id"],
+        run["id"]
+    );
     let deleted = wb.call(
         "workbench.dataset_delete",
-        json!({"dataset": dataset["id"]}),
+        json!({"dataset": dataset["id"],"confirmed":true,"expected_runs":1}),
     );
     assert_eq!(deleted["deleted"], dataset["id"]);
     assert_eq!(
@@ -890,6 +961,13 @@ fn profiles_export_and_import() {
     assert_eq!(imported["solve"], json!({"seconds": 5}));
     let document: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(document["format"], "solverforge-workbench-profile");
+    assert_eq!(
+        wb.refused(
+            "workbench.profile_import",
+            json!({"document":document,"path":path})
+        ),
+        "one_source"
+    );
     let from_document = wb.call(
         "workbench.profile_import",
         json!({"document": document, "name": "Third"}),
@@ -981,9 +1059,16 @@ fn a_profile_save_checks_names_revisions_weights_and_the_limit() {
         ),
         "too_many_profiles"
     );
+    assert_eq!(
+        wb.refused(
+            "workbench.profile_delete",
+            json!({"model":"toy","profile":"P0"})
+        ),
+        "confirm_required"
+    );
     let deleted = wb.call(
         "workbench.profile_delete",
-        json!({"model": "toy", "profile": "P0"}),
+        json!({"model": "toy", "profile": "P0","confirmed":true}),
     );
     assert_eq!(deleted["ok"], true);
     wb.call(

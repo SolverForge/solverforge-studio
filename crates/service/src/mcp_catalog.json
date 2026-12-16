@@ -1,5 +1,30 @@
 [
  {
+  "name":"solverforge_studio_variant_source","op":"workbench.variant_source",
+  "description":"Read the editable Rust files and solver settings of a built custom model. Use the returned revision to branch the project.",
+  "inputSchema":{"type":"object","properties":{"model":{"type":"string"}},"required":["model"],"additionalProperties":false}
+ },
+ {
+  "name":"solverforge_studio_variant_create","op":"workbench.variant_create",
+  "description":"Create a separate CLI project in a new folder. Provide changed files as a map from exact source names to complete replacement text. Review and register under a new model ID to build it.",
+  "inputSchema":{"type":"object","properties":{"model":{"type":"string"},"revision":{"type":"string"},"edits":{"type":"object"},"path":{"type":"string"},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["model","revision","edits","path","request_id"],"additionalProperties":false}
+ },
+ {
+  "name":"solverforge_studio_view","op":"workbench.view",
+  "description":"Inspect a dataset or run. For employee scheduling use view.model.lanes, their item ids and revision to preview a move.",
+  "inputSchema":{"type":"object","properties":{"dataset":{"type":"string"},"run":{"type":"string"}},"additionalProperties":false}
+ },
+ {
+  "name":"solverforge_studio_move_preview","op":"workbench.move_preview",
+  "description":"Evaluate a shift in another employee lane without saving. Use the same dataset or run and expected_revision from view.",
+  "inputSchema":{"type":"object","properties":{"dataset":{"type":"string"},"run":{"type":"string"},"item":{"type":"string"},"lane":{"type":"string"},"expected_revision":{"type":"string"}},"required":["item","lane","expected_revision"],"additionalProperties":false}
+ },
+ {
+  "name":"solverforge_studio_move_apply","op":"workbench.move_apply",
+  "description":"Re-evaluate and save the exact move as a child roster. Repeat the preview arguments and supply its review token. Reuse request_id only for identical retries.",
+  "inputSchema":{"type":"object","properties":{"dataset":{"type":"string"},"run":{"type":"string"},"item":{"type":"string"},"lane":{"type":"string"},"expected_revision":{"type":"string"},"review":{"type":"string"},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["item","lane","expected_revision","review","request_id"],"additionalProperties":false}
+ },
+ {
   "name":"solverforge_studio_experiment_create","op":"workbench.experiment_create",
   "description":"Queue every dataset × profile combination with one common evaluation profile. Up to 200 runs.",
   "inputSchema":{"type":"object","properties":{"datasets":{"type":"array","items":{"type":"string"},"minItems":1},"profiles":{"type":"array","items":{"type":"string"},"minItems":1},"judge":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":10},"name":{"type":"string"},"overrides":{"type":"object"},"repeats":{"type":"integer","minimum":1,"maximum":20},"request_id":{"type":"string"}},"required":["datasets","profiles","request_id"],"additionalProperties":false}
@@ -169,6 +194,10 @@
      "type": "string",
      "description": "Demo dataset id; empty string for the model's default demo"
     },
+    "check_digest": {
+     "type": "string",
+     "description": "From dataset_check. Refuse to save if the file, plan or check result changed."
+    },
     "plan": {
      "type": "object",
      "description": "The problem as JSON in the model's format"
@@ -304,10 +333,13 @@
  {
   "name": "solverforge_studio_dataset_update",
   "op": "workbench.dataset_update",
-  "description": "Rename a dataset or replace its tags.",
+  "description": "Rename a dataset or replace its tags. Pass its edit_token as expected_edit to prevent overwriting concurrent edits.",
   "inputSchema": {
    "type": "object",
    "properties": {
+    "expected_edit": {
+     "type": "string"
+    },
     "dataset": {
      "type": "string"
     },
@@ -337,10 +369,12 @@
  {
   "name": "solverforge_studio_changes",
   "op": "workbench.changes",
-  "description": "What a solve changed: against the run it replans (a dataset made with from_run) or else the previous solve of its dataset, how many items stayed with their holder, and which moved, were added, were left open or were removed. against is null when there is nothing to compare with.",
+  "description": "Compare assignments between two saved points of one run using from_ms and to_ms. Omit both to compare against the run it replans or the previous solve of its dataset. Lists moved, added, opened and removed items and counts unchanged assignments. against is null when there is no previous plan.",
   "inputSchema": {
    "type": "object",
    "properties": {
+    "from_ms": {"type": "integer", "minimum": 0},
+    "to_ms": {"type": "integer", "minimum": 0},
     "run": {
      "type": "string"
     }
@@ -432,10 +466,13 @@
  {
   "name": "solverforge_studio_dataset_delete",
   "op": "workbench.dataset_delete",
-  "description": "Delete a dataset and all its runs.",
+  "description": "Delete a dataset and all its runs. Children keep their plans but lose the parent link. Pass deletion_token from dataset as expected_deletion to reject changes since review.",
   "inputSchema": {
    "type": "object",
    "properties": {
+    "expected_deletion": {
+     "type": "string"
+    },
     "dataset": {
      "type": "string"
     },
@@ -874,6 +911,10 @@
      "type": "string",
      "maxLength": 120
     },
+    "expected_label": {
+     "type": "string",
+     "description": "Pass the label read from run, or an empty string for an unnamed run. A concurrent rename returns stale."
+    },
     "request_id": {
      "type": "string",
      "minLength": 1,
@@ -969,6 +1010,10 @@
     "profile": {
      "type": "string",
      "description": "Profile whose weights and parameters score the options"
+    },
+    "expected_revision": {
+     "type": "string",
+     "description": "If set, rank only if the plan and scoring settings still match this Fill revision."
     }
    },
    "required": [],
@@ -978,7 +1023,7 @@
  {
   "name": "solverforge_studio_fill_apply",
   "op": "workbench.fill_apply",
-  "description": "Apply one fill option: a new dataset with the item placed (its parent is the dataset the plan came from). item and value are the ids solverforge_studio_fill returned.",
+  "description": "Place one option in a new child dataset. Use the same source and profile as solverforge_studio_fill, with its item id, value id and revision. If stale, rank again before choosing.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -993,6 +1038,10 @@
     },
     "value": {
      "type": "string"
+    },
+    "expected_revision": {
+     "type": "string",
+     "description": "The revision returned by solverforge_studio_fill for these options."
     },
     "name": {
      "type": "string"
@@ -1010,6 +1059,7 @@
    "required": [
     "item",
     "value",
+    "expected_revision",
     "request_id"
    ],
    "additionalProperties": false

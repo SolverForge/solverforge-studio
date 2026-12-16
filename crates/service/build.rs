@@ -45,6 +45,24 @@ fn main() {
             files.push(root.clone());
         }
     }
+    // Embed only pinned host files. Never package an installed tree or target directory.
+    let mut stock = String::from("&[\n");
+    for name in include_str!("export/stock-files.txt").lines() {
+        let tree = match name {
+            "Cargo.toml" | "Cargo.lock" => "runtime",
+            _ => "engine",
+        };
+        let source = PathBuf::from(format!("../../workers/workbench/{tree}/{name}"));
+        println!("cargo::rerun-if-changed={}", source.display());
+        stock.push_str(&format!(
+            "({name:?}, include_bytes!({:?})),\n",
+            source.canonicalize().unwrap()
+        ));
+        files.push(source);
+    }
+    stock.push(']');
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(out.join("stock.rs"), stock).unwrap();
     files.sort();
     let mut hasher = Sha256::new();
     for file in &files {

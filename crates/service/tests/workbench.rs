@@ -128,6 +128,198 @@ fn code(out: &Value) -> &str {
 }
 
 #[test]
+fn unknown_actions_and_non_object_bodies_are_refused_before_dispatch() {
+    let mut f = fixture("action-body");
+    for (op, args, code) in [
+        ("workbench.nope", json!({}), "unknown_op"),
+        (
+            "workbench.solve",
+            json!(["not", "an", "object"]),
+            "invalid_argument",
+        ),
+        ("workbench.runs", json!(null), "invalid_argument"),
+        ("workbench.export", json!("path"), "invalid_argument"),
+    ] {
+        let reply = f.service.dispatch(&cmd("action", op, args));
+        assert_eq!(reply["ok"], false, "{op}");
+        assert_eq!(reply["code"], code, "{op}: {reply}");
+    }
+    assert_eq!(
+        f.call("action", "workbench.runs", json!({}))["runs"],
+        json!([])
+    );
+}
+
+#[test]
+fn move_requires_the_reviewed_roster_and_creates_only_one_child() {
+    let mut f = fixture("move");
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let source = json!({"dataset":dataset});
+    let view = f.call("start", "workbench.view", source.clone());
+    let lanes = view["view"]["model"]["lanes"].as_array().unwrap();
+    let open = lanes.iter().find(|row| row["id"] == "open").unwrap();
+    let targets: Vec<_> = lanes.iter().filter(|row| row["id"] != "open").collect();
+    let mut args = json!({"dataset":dataset,"item":open["items"][0]["id"],"lane":targets[0]["id"],"expected_revision":view["revision"]});
+    let preview = f.call("preview", "workbench.move_preview", args.clone());
+    assert!(preview["move"]["score"].is_string());
+    assert!(preview["move"]["changes"].is_array());
+    args["review"] = preview["review"].clone();
+    let mut stale = args.clone();
+    stale["lane"] = targets[1]["id"].clone();
+    assert_eq!(
+        f.service
+            .dispatch(&cmd("changed", "workbench.move_apply", stale))["code"],
+        "stale"
+    );
+    let mut old = args.clone();
+    old["expected_revision"] = json!("stale");
+    assert_eq!(
+        f.service.dispatch(&cmd("old", "workbench.move_apply", old))["code"],
+        "stale"
+    );
+    let result = f.call("apply", "workbench.move_apply", args.clone());
+    assert_eq!(
+        result,
+        f.call("apply", "workbench.move_apply", args.clone())
+    );
+    assert_eq!(
+        view["revision"],
+        f.call("parent", "workbench.view", source)["revision"]
+    );
+    let child = f.call(
+        "child",
+        "workbench.view",
+        json!({"dataset":result["dataset"]["id"]}),
+    );
+    let lane = child["view"]["model"]["lanes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == args["lane"])
+        .unwrap();
+    assert!(
+        lane["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == args["item"])
+    );
+}
+
+#[test]
+fn explanations_never_replay_write_receipts_or_create_new_ones() {
+    let mut f = fixture("explain-reads");
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let project = f.call(
+        "open",
+        "project.create",
+        json!({"name":"Roster","data_dir":f.dir.join("roster")}),
+    );
+    let mut write = cmd("evaluate", "workbench.evaluate", json!({"dataset":dataset}));
+    write.project = Some(serde_json::from_value(project["project"]["id"].clone()).unwrap());
+    write.actor = "mcp:hermes".into();
+    let receipt = f.service.dispatch(&write);
+    let id = receipt["run"]["id"].as_str().expect("evaluation run");
+    assert_eq!(receipt["run"]["submitted_by"], "mcp:hermes");
+    assert_eq!(
+        receipt["run"]["submitted_project"],
+        project["project"]["id"]
+    );
+    let finished = f.wait_finished(id, Duration::from_secs(30));
+    assert_eq!(finished["status"], "completed");
+    let mut read = cmd("evaluate", "workbench.explain", json!({"run":id}));
+    read.project = write.project.clone();
+    let native = f.service.dispatch(&read);
+    assert_eq!(native["run_id"], id);
+    read.actor = write.actor.clone();
+    assert_eq!(f.service.dispatch(&read), native);
+    f.service = Service::open(&f.dir).unwrap();
+    read.args["constraint"] = finished["analysis"][0]["name"].clone();
+    let runs = f.call("history", "workbench.runs", json!({}));
+    assert_eq!(runs["runs"][0]["project_name"], "Roster");
+    assert_eq!(runs["runs"][0]["submitted_by"], "mcp:hermes");
+    let filtered = f.service.dispatch(&read);
+    assert_eq!(filtered["constraints"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["constraints"][0]["name"], read.args["constraint"]);
+    let rule = &filtered["constraints"][0];
+    assert_eq!(rule["match_count"], 426);
+    assert_eq!(rule["recorded_count"], 100);
+    assert_eq!(rule["matches"].as_array().unwrap().len(), 20);
+    read.args = json!({"run":id,"entity":"early","limit":1});
+    let by_shift = f.service.dispatch(&read);
+    assert_eq!(by_shift["partial"], true);
+    let subset = &by_shift["constraints"][0];
+    assert_eq!(subset["recorded_count"], 100);
+    assert!(subset["matching_count"].as_u64().unwrap() > 1);
+    assert_eq!(subset["matches"].as_array().unwrap().len(), 1);
+    read.args = json!({"run":id,"entity":"no-such-shift"});
+    let absent = f.service.dispatch(&read);
+    assert_eq!(absent["partial"], true);
+    assert_eq!(absent["constraints"], json!([]));
+    assert_eq!(f.service.dispatch(&write), receipt);
+    let db = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
+    let count: i64 = db
+        .query_row(
+            "SELECT count(*) FROM receipts WHERE project_id=?1",
+            [write.project.unwrap().0],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn watch_reports_each_transition_once_per_window_even_when_scores_repeat() {
+    let mut f = fixture("watch");
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let db = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
+    let mut poll = |cursor: &Value| f.call("watch", "workbench.watch", json!({"cursor":cursor}));
+    let idle = poll(&json!({}));
+    assert_eq!(idle["events"], json!([]));
+    assert_eq!(idle["busy"], false);
+    db.execute("INSERT INTO wb_runs(id,dataset,model,status,created_at) VALUES ('r',?1,'employee-scheduling','queued','1')", [dataset]).unwrap();
+    let queued = poll(&idle["cursor"]);
+    assert_eq!(queued["status"]["queued"], 1);
+    assert_eq!(queued["events"][0]["status"], "queued");
+    assert_eq!(poll(&idle["cursor"]), queued);
+    assert_eq!(poll(&queued["cursor"])["events"], json!([]));
+    db.execute_batch(
+        "UPDATE wb_runs SET status='solving',score='0hard/-1soft' WHERE id='r';
+        INSERT INTO wb_run_points(run,elapsed_ms,score) VALUES ('r',1,'0hard/-1soft');
+        INSERT INTO wb_builds(id,model,name,path,status,phase,compiled,total,created_at)
+        VALUES ('b','crew','Crew','/crew','building','Compiling',3,90,'1');",
+    )
+    .unwrap();
+    let working = poll(&queued["cursor"]);
+    assert_eq!(working["status"]["solving"], 1);
+    assert_eq!(working["events"][0]["points"], 1);
+    assert_eq!(working["events"][1]["compiled"], 3);
+    db.execute_batch(
+        "INSERT INTO wb_run_points(run,elapsed_ms,score) VALUES ('r',2,'0hard/-1soft');",
+    )
+    .unwrap();
+    let point = poll(&working["cursor"]);
+    assert_eq!(point["events"].as_array().unwrap().len(), 1);
+    assert_eq!(point["events"][0]["points"], 2);
+    assert_eq!(point["events"][0]["score"], working["events"][0]["score"]);
+    db.execute_batch("UPDATE wb_runs SET status='completed' WHERE id='r'; UPDATE wb_builds SET compiled=4 WHERE id='b';").unwrap();
+    let building = poll(&point["cursor"]);
+    assert_eq!(building["events"].as_array().unwrap().len(), 2);
+    assert_eq!(building["events"][0]["finished"], true);
+    assert_eq!(building["events"][0]["id"], "r");
+    assert_eq!(building["events"][1]["compiled"], 4);
+    db.execute_batch("UPDATE wb_builds SET status='done' WHERE id='b';")
+        .unwrap();
+    let done = poll(&building["cursor"]);
+    assert_eq!(done["busy"], false);
+    assert_eq!(
+        done["events"],
+        json!([{"kind":"build","model":"crew","id":"b","finished":true}])
+    );
+    assert_eq!(poll(&done["cursor"]), idle);
+}
+
+#[test]
 fn matrix_compares_two_profiles_on_two_datasets_with_repeats() {
     let mut f = fixture("matrix-repeats");
     let model = "employee-scheduling";
@@ -166,6 +358,15 @@ fn matrix_compares_two_profiles_on_two_datasets_with_repeats() {
     for cell in cells {
         assert_eq!(cell["finished"], 2, "{cell}");
         assert_eq!(cell["best"]["score"], cell["median"]);
+        for (i, sample) in cell["samples"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(sample["run_id"], cell["run_ids"][1 - i]);
+            assert_eq!(sample["repeat"], i + 1);
+            assert!(sample["elapsed_ms"].is_number(), "{sample}");
+            assert_eq!(sample["frontier"].is_boolean(), sample["feasible"] == true);
+            if cell["profile_id"] != report["profiles"][0] {
+                assert!(sample["delta"].is_string(), "{sample}");
+            }
+        }
         for id in cell["run_ids"].as_array().unwrap() {
             assert!(seen.insert(id.as_str().unwrap()));
             let reply = f.call("detail", "workbench.run", json!({"run":id}));
@@ -342,10 +543,22 @@ fn status_reports_the_engine_and_unknown_models_are_refused() {
 #[test]
 fn rail_lists_records_across_models_without_opening_one() {
     let mut f = fixture("rail");
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    f.call(
+        "tag",
+        "workbench.dataset_update",
+        json!({"dataset":dataset,"tags":["night", "pilot"]}),
+    );
+    let tagged = f.call("exact", "workbench.datasets", json!({"tag":"night"}));
+    assert_eq!(tagged["datasets"][0]["id"], dataset);
     for list in ["datasets", "profiles"] {
         let reply = f.call(list, "workbench.models", json!({"list": list}));
         assert_eq!(reply["list"], list);
         let rows = reply["records"].as_array().unwrap();
+        if list == "datasets" {
+            let row = rows.iter().find(|row| row["id"] == dataset).unwrap();
+            assert_eq!(row["tags"], tagged["datasets"][0]["tags"]);
+        }
         for model in MODELS {
             assert!(
                 rows.iter().any(|row| row["model_id"] == model
@@ -365,9 +578,10 @@ fn rail_lists_records_across_models_without_opening_one() {
 #[test]
 fn roster_links_concurrent_shifts_to_their_rows() {
     let mut f = fixture("concurrent-shifts");
+    let literal = "</script><script>alert(1)</script>";
     let plan = json!({
         "schedule":{"start":"2027-03-01T00:00","end":"2027-03-02T00:00"},
-        "employees":[{"id":"ann"},{"id":"bob"},{"id":"cy"}],
+        "employees":[{"id":"ann","name":literal},{"id":"bob"},{"id":"cy"}],
         "scheduleRules":{"concurrency":[{"max":1,"withTags":["icu"]}]},
         "shifts":[
             {"id":"a","employee":"ann","tags":["icu"],"start":"2027-03-01T07:00","end":"2027-03-01T15:00"},
@@ -387,6 +601,7 @@ fn roster_links_concurrent_shifts_to_their_rows() {
     );
     let lanes = drawing["view"]["model"]["lanes"].as_array().unwrap();
     assert_eq!(lanes.len(), 3);
+    assert_eq!(lanes[0]["label"], literal);
     for (lane, shift) in lanes.iter().zip(["a", "b", "c"]) {
         let item = &lane["items"][0];
         assert_eq!(item["id"], shift);
@@ -445,6 +660,56 @@ fn a_real_absence_reopens_future_work_and_keeps_the_committed_roster() {
     let latest = f.call("latest", "workbench.view", json!({"run":parent["id"]}));
     assert_ne!(first["revision"], last["revision"]);
     assert_eq!(last["revision"], latest["revision"]);
+    for (drawing, point) in [(&first, saved[0]), (&last, *saved.last().unwrap())] {
+        assert_eq!(
+            drawing["displayed_point"]["elapsed_ms"],
+            point["elapsed_ms"]
+        );
+        assert_eq!(drawing["displayed_point"]["score"], point["score"]);
+    }
+    assert_eq!(latest["displayed_point"], last["displayed_point"]);
+    let times = json!({"run":parent["id"],"from_ms":saved[0]["elapsed_ms"],"to_ms":saved.last().unwrap()["elapsed_ms"]});
+    let diff = f.call("snapshot-diff", "workbench.changes", times.clone());
+    assert_eq!(diff["against"]["from_revision"], first["revision"]);
+    assert_eq!(diff["against"]["to_revision"], last["revision"]);
+    let changed =
+        diff["moved"].as_array().unwrap().len() + diff["opened"].as_array().unwrap().len();
+    assert!(changed > 0);
+    // An unchosen alternative is absent from the roster, not an open shift.
+    let assignments = |snapshot: &Value| {
+        let mut map = std::collections::BTreeMap::new();
+        for lane in snapshot["view"]["model"]["lanes"].as_array().unwrap() {
+            for item in lane["items"].as_array().unwrap() {
+                assert!(
+                    map.insert(item["id"].as_str().unwrap().to_owned(), lane["id"].clone())
+                        .is_none()
+                );
+            }
+        }
+        map
+    };
+    let before = assignments(&first);
+    let after = assignments(&last);
+    let unchanged = before
+        .iter()
+        .filter(|(id, owner)| after.get(*id) == Some(*owner))
+        .count();
+    assert_eq!(diff["stayed"], unchanged);
+    assert_eq!(
+        changed + unchanged + diff["added"].as_array().unwrap().len(),
+        after.len()
+    );
+    assert_eq!(
+        changed + unchanged + diff["removed"].as_array().unwrap().len(),
+        before.len()
+    );
+    let mut missing = times;
+    missing["from_ms"] = json!(999999999);
+    assert_eq!(
+        f.service
+            .dispatch(&cmd("unsaved-diff", "workbench.changes", missing))["code"],
+        "no_snapshot"
+    );
     let absent = f.service.dispatch(&cmd(
         "missing",
         "workbench.view",
@@ -725,6 +990,26 @@ fn every_stock_model_runs_the_full_matrix() {
                 .is_some_and(|a| !a.is_empty())
         );
         assert_eq!(finished["kind"], "solve");
+        let kit = f.exports().join("optimizer");
+        f.call(
+            "handoff",
+            "workbench.export_optimizer",
+            json!({"run":run,"path":kit,"include_data":true,"expected_plan":finished["plan_digest"]}),
+        );
+        let request: Value =
+            serde_json::from_slice(&std::fs::read(kit.join("solve.json")).unwrap()).unwrap();
+        assert_eq!(request["model"], model);
+        assert_eq!(request["termination"]["seconds"], 10);
+        assert!(request.get("roads").is_none());
+        let replay = std::process::Command::new(ENGINE)
+            .stdin(std::fs::File::open(kit.join("evaluate.json")).unwrap())
+            .output()
+            .unwrap();
+        let checked: Value = serde_json::from_slice(&replay.stdout).unwrap();
+        assert!(replay.status.success(), "{model}: {}", checked["error"]);
+        assert_eq!(checked["score"], finished["score"], "{model}");
+        assert_eq!(checked["feasible"], finished["feasible"], "{model}");
+        std::fs::remove_dir_all(kit).unwrap();
         let drawing = f.call("drawing", "workbench.view", json!({"run":run}));
         let view = &drawing["view"];
         assert_eq!(view["kind"], card["view"], "{model}");
@@ -751,7 +1036,7 @@ fn every_stock_model_runs_the_full_matrix() {
                     "{model}: complete route changed"
                 );
                 assert!(
-                    route["path"].as_str().is_some_and(|p| !p.is_empty()),
+                    route["path"].as_str().is_some_and(|p| p.len() > 20),
                     "{model}"
                 );
             }
@@ -978,6 +1263,15 @@ fn compare_reads_two_runs_and_runs_filter() {
     // Different weights do not compare raw: both plans were judged again
     // under the first run's weights.
     assert_eq!(compared["judged_by"], ids[0], "{compared}");
+    assert_eq!(
+        compared["score_deltas"],
+        json!([null, "0hard/0medium/0soft"])
+    );
+    assert_eq!(compared["kpis"][0]["deltas"], json!([null, 0.0]));
+    assert_eq!(
+        compared["constraints"][0]["deltas"],
+        json!([null, "0hard/0medium/0soft"])
+    );
     let constraints = compared["constraints"].as_array().unwrap();
     assert!(!constraints.is_empty());
     assert!(
@@ -996,6 +1290,22 @@ fn compare_reads_two_runs_and_runs_filter() {
         .service
         .dispatch(&cmd("c1", "workbench.compare", json!({"runs": [ids[0]]})));
     assert_eq!(code(&too_few), "too_few");
+    // Both models use Standard with an empty weight map, but the rules differ.
+    let factory = f.first_demo_dataset("task-scheduling");
+    let other = f.call("factory", "workbench.evaluate", json!({"dataset":factory}));
+    let other_id = other["run"]["id"].as_str().unwrap();
+    assert_eq!(
+        f.wait_finished(other_id, Duration::from_secs(60))["status"],
+        "completed"
+    );
+    for id in &ids {
+        let mixed = f.service.dispatch(&cmd(
+            "mixed",
+            "workbench.compare",
+            json!({"runs":[id,other_id]}),
+        ));
+        assert_eq!(code(&mixed), "mixed_models");
+    }
     // runs filters by dataset and status.
     let runs = f.call(
         "r",
@@ -1074,6 +1384,85 @@ fn a_dead_worker_is_reported_instead_of_solving_forever() {
     let finished = f.wait_finished(&run, Duration::from_secs(30));
     assert_eq!(finished["status"], "failed", "{finished}");
     assert_eq!(finished["error"]["code"], "engine_failed", "{finished}");
+}
+
+#[test]
+fn stock_optimizer_requires_opt_in_and_the_reviewed_plan() {
+    let mut f = fixture("stock-source");
+    let root = f.exports();
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let run = f.call("start", "workbench.evaluate", json!({"dataset":dataset}));
+    let id = run["run"]["id"].as_str().unwrap();
+    let saved = f.wait_finished(id, Duration::from_secs(30));
+    let op = "workbench.export_optimizer";
+    let mut args = json!({"run":id,"path":root.join("public")});
+    let public = f.call("public", op, args.clone());
+    assert_eq!(public["include_data"], false);
+    assert!(!root.join("public/evaluate.json").exists());
+    assert!(!root.join("public/solve.json").exists());
+    assert_eq!(
+        std::fs::read(root.join("public/Cargo.lock")).unwrap(),
+        include_bytes!("../../../workers/workbench/runtime/Cargo.lock")
+    );
+    args["include_data"] = json!(true);
+    args["path"] = json!(root.join("private"));
+    assert_eq!(
+        code(&f.service.dispatch(&cmd("stale", op, args.clone()))),
+        "stale"
+    );
+    assert!(!root.join("private").exists());
+    args["expected_plan"] = saved["plan_digest"].clone();
+    let exported = f.call("private", op, args.clone());
+    assert_eq!(f.call("private", op, args), exported);
+    let metadata = std::fs::read_to_string(root.join("private/model.json")).unwrap();
+    assert!(!metadata.contains(ENGINE));
+    assert_eq!(
+        serde_json::from_str::<Value>(&metadata).unwrap()["run"]["score"],
+        saved["score"]
+    );
+    assert!(root.join("private/solve.json").is_file());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn dispatch_source_export_is_guarded_and_retries_do_not_overwrite() {
+    let mut f = fixture("dispatch-source");
+    let root = f.exports();
+    let op = "workbench.export_dispatch";
+    let relative = f
+        .service
+        .dispatch(&cmd("relative", op, json!({"path":"dispatch-kit"})));
+    assert_eq!(relative["code"], "invalid_path");
+    let path = root.join("dispatch-kit");
+    let args = json!({"path":path});
+    let reply = f.call("kit", op, args.clone());
+    assert_eq!(
+        reply["path"],
+        path.canonicalize().unwrap().to_string_lossy().as_ref()
+    );
+    assert!(path.join("SHA256SUMS").is_file());
+    let source = path.join("dispatch/src/main.rs");
+    std::fs::write(&source, "local changes").unwrap();
+    assert_eq!(f.call("kit", op, args.clone()), reply);
+    assert_eq!(
+        f.service.dispatch(&cmd("again", op, args))["code"],
+        "already_exists"
+    );
+    assert_eq!(std::fs::read_to_string(source).unwrap(), "local changes");
+    let mut protected = vec![f.dir.join("kit"), root.join(".hidden")];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&f.dir, root.join("alias")).unwrap();
+        protected.push(root.join("alias/kit"));
+    }
+    for (index, target) in protected.iter().enumerate() {
+        let denied = f
+            .service
+            .dispatch(&cmd(&format!("deny-{index}"), op, json!({"path":target})));
+        assert_eq!(denied["code"], "protected_path", "{denied}");
+        assert!(!target.exists());
+    }
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

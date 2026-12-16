@@ -3,6 +3,62 @@ use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
+/// Display differences between host reports, never between plans. Keep the
+/// level labels and reject mismatched shapes instead of dropping a level.
+fn reported_change(first: &str, current: &str) -> Option<String> {
+    let mut before = first.split('/');
+    let mut changes = Vec::new();
+    for part in current.split('/') {
+        let base = before.next()?;
+        let a = base.trim_end_matches(char::is_alphabetic);
+        let b = part.trim_end_matches(char::is_alphabetic);
+        let level = &part[b.len()..];
+        if &base[a.len()..] != level {
+            return None;
+        }
+        let difference = match (a.parse::<i64>(), b.parse::<i64>()) {
+            (Ok(a), Ok(b)) => (i128::from(b) - i128::from(a)).to_string(),
+            _ if a.contains('.') || b.contains('.') => {
+                let delta = b.parse::<f64>().ok()? - a.parse::<f64>().ok()?;
+                if !delta.is_finite() {
+                    return None;
+                }
+                delta.to_string()
+            }
+            _ => return None,
+        };
+        changes.push(format!("{difference}{level}"));
+    }
+    before.next().is_none().then(|| changes.join("/"))
+}
+
+pub(super) fn score_deltas(scores: &[Value]) -> Vec<Option<String>> {
+    scores
+        .iter()
+        .enumerate()
+        .map(|(i, value)| {
+            if i == 0 {
+                return None;
+            }
+            reported_change(scores[0].as_str()?, value.as_str()?)
+        })
+        .collect()
+}
+
+#[test]
+fn report_differences_preserve_levels_and_missing_data() {
+    assert_eq!(
+        reported_change("-2hard/9007199254740993soft", "0hard/9007199254740992soft").as_deref(),
+        Some("2hard/-1soft")
+    );
+    assert_eq!(reported_change("0hard/1soft", "0hard/1medium"), None);
+    assert_eq!(reported_change("0hard/1soft", "0hard"), None);
+    assert_eq!(
+        score_deltas(&[Value::Null, json!("1soft")]),
+        vec![None, None]
+    );
+}
+
 fn levels(score: &Value) -> Vec<f64> {
     score
         .as_str()
@@ -11,14 +67,122 @@ fn levels(score: &Value) -> Vec<f64> {
         .filter_map(|s| s.trim_end_matches(char::is_alphabetic).parse().ok())
         .collect()
 }
+
+// Host scores are normally integral. Preserve the order of adjacent i64s
+// beyond the precision of f64, including when a time tie decides dominance.
+fn compare_scores(a: &Value, b: &Value) -> Ordering {
+    let integers = |score: &Value| {
+        score
+            .as_str()?
+            .split('/')
+            .map(|s| s.trim_end_matches(char::is_alphabetic).parse::<i64>().ok())
+            .collect::<Option<Vec<_>>>()
+    };
+    match (integers(a), integers(b)) {
+        (Some(a), Some(b)) => a.cmp(&b),
+        _ => levels(a).partial_cmp(&levels(b)).unwrap_or(Ordering::Equal),
+    }
+}
 fn order(a: &Value, b: &Value) -> Ordering {
     (b["feasible"] == true)
         .cmp(&(a["feasible"] == true))
-        .then_with(|| {
-            levels(&b["score"])
-                .partial_cmp(&levels(&a["score"]))
-                .unwrap_or(Ordering::Equal)
-        })
+        .then_with(|| compare_scores(&b["score"], &a["score"]))
+}
+
+/// A report without a saved plan is still evidence for time to target.
+/// Keep the running maxima so a later regression cannot reset the clock.
+pub(super) fn target_times(points: &mut [Value]) {
+    let mut highs: Vec<(Value, Value)> = Vec::new();
+    for point in points {
+        let score = &point["score"];
+        let i = highs.partition_point(|(value, _)| compare_scores(value, score).is_lt());
+        if i == highs.len() {
+            highs.push((score.clone(), point["elapsed_ms"].clone()));
+        }
+        point["target_ms"] = highs[i].1.clone();
+    }
+}
+
+#[test]
+fn target_time_keeps_unsaved_improvements_and_does_not_interpolate() {
+    let mut points = [
+        "-1hard/4soft",
+        "0hard/-7soft",
+        "0hard/-7soft",
+        "0hard/-4soft",
+        "0hard/-6soft",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, score)| json!({"elapsed_ms":i*50,"score":score,"saved":i!=1}))
+    .collect::<Vec<_>>();
+    target_times(&mut points);
+    assert_eq!(
+        points
+            .iter()
+            .map(|p| p["target_ms"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [0, 50, 50, 150, 150]
+    );
+}
+
+fn evaluated(run: &Value) -> bool {
+    matches!(run["status"].as_str(), Some("completed" | "incomplete"))
+        && run["judged_score"].is_string()
+        && run["judged_feasible"].is_boolean()
+}
+
+/// Rows arrive newest first. Pair by admission order within a dataset and
+/// profile, never by finish order or by an assumed random seed.
+fn observations(group: &mut [Value], runs: &[Value], repeats: u64) {
+    let mut samples = Vec::new();
+    for cell in group.iter() {
+        let rows = runs
+            .iter()
+            .rev()
+            .filter(|r| r["dataset"] == cell["dataset_id"] && r["profile"] == cell["profile_id"]);
+        samples.push(rows.enumerate().map(|(i, r)| {
+            let judged = evaluated(r);
+            json!({"run_id":r["id"],"status":r["status"],"repeat":(cell["runs"] == repeats).then_some(i+1),
+                "elapsed_ms":r["telemetry"]["elapsed_ms"].as_u64(),
+                "score":judged.then_some(&r["judged_score"]), "feasible":judged.then_some(&r["judged_feasible"])})
+        }).collect::<Vec<_>>());
+    }
+    for (profile, cell) in group.iter_mut().enumerate() {
+        let mut rows = samples[profile].clone();
+        for (i, row) in rows.iter_mut().enumerate() {
+            if profile != 0
+                && row["repeat"].is_number()
+                && let Some(base) = samples[0].get(i)
+                && base["repeat"] == row["repeat"]
+                && let (Some(a), Some(b)) = (base["score"].as_str(), row["score"].as_str())
+            {
+                row["delta"] = json!(reported_change(a, b));
+                row["baseline_run"] = base["run_id"].clone();
+            }
+            if row["feasible"] != true {
+                continue;
+            }
+            let Some(ms) = row["elapsed_ms"].as_u64() else {
+                continue;
+            };
+            let dominated = samples.iter().flatten().any(|other| {
+                if other["feasible"] != true {
+                    return false;
+                }
+                let Some(time) = other["elapsed_ms"].as_u64() else {
+                    return false;
+                };
+                if time > ms {
+                    return false;
+                }
+                let quality = compare_scores(&other["score"], &row["score"]);
+                quality.is_gt() || (quality.is_eq() && time < ms)
+            });
+            row["frontier"] = json!(!dominated);
+        }
+        cell["samples"] = Value::Array(rows);
+    }
 }
 fn cell(dataset: &Value, profile: &Value, runs: &[Value]) -> Value {
     let mut ranked = Vec::new();
@@ -30,10 +194,7 @@ fn cell(dataset: &Value, profile: &Value, runs: &[Value]) -> Value {
         .filter(|r| r["dataset"] == *dataset && r["profile"] == *profile)
     {
         ids.push(&r["id"]);
-        if !matches!(r["status"].as_str(), Some("completed" | "incomplete"))
-            || !r["judged_score"].is_string()
-            || !r["judged_feasible"].is_boolean()
-        {
+        if !evaluated(r) {
             continue;
         }
         ranked.push(
@@ -99,6 +260,11 @@ pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
         for p in report["profiles"].as_array().into_iter().flatten() {
             cells.push(cell(d, p, runs));
         }
+        observations(
+            &mut cells[start..],
+            runs,
+            report["repeats"].as_u64().unwrap_or_default(),
+        );
         let mut group = cells[start..]
             .iter()
             .filter(|c| !c["best"].is_null())
@@ -167,4 +333,36 @@ pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
     report["dataset_names"] = Value::Object(names);
     report["profile_names"] = Value::Object(profiles);
     report["kpis"] = json!(kpis);
+}
+
+#[test]
+fn frontier_compares_only_timed_feasible_observations_on_the_same_dataset() {
+    let run = |id: &str, profile: &str, score: &str, time: Option<u64>, feasible: bool| {
+        json!({"id":id,"dataset":"a","profile":profile,"status":"completed",
+            "judged_score":score,"judged_feasible":feasible,"telemetry":{"elapsed_ms":time}})
+    };
+    let mut report = json!({"datasets":["a","b"],"profiles":["base","trial"],"repeats":3});
+    let mut different = run("other", "base", "9999999999999999", Some(1), true);
+    different["dataset"] = json!("b");
+    let runs = [
+        different,
+        run("t3", "trial", "9999999999999999", None, true),
+        run("b3", "base", "9999999999999999", Some(1), false),
+        run("t2", "trial", "9007199254740993", Some(20), true),
+        run("b2", "base", "9007199254740992", Some(20), true),
+        run("t1", "trial", "10", Some(5), true),
+        run("b1", "base", "10", Some(5), true),
+    ];
+    summarize(&mut report, &runs);
+    let base = &report["cells"][0]["samples"];
+    let trial = &report["cells"][1]["samples"];
+    assert_eq!(base[0]["frontier"], true);
+    assert_eq!(trial[0]["frontier"], true);
+    assert_eq!(base[1]["frontier"], false);
+    assert_eq!(trial[1]["frontier"], true);
+    assert_eq!(trial[1]["baseline_run"], "b2");
+    assert_eq!(trial[1]["delta"], "1");
+    assert!(base[2]["frontier"].is_null());
+    assert!(trial[2]["frontier"].is_null());
+    assert!(report["cells"][2]["samples"][0]["repeat"].is_null());
 }

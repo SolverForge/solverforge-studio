@@ -235,12 +235,36 @@ pub fn request(data: &Path, op: &str, project: Option<&str>, args: Value) -> io:
     )
 }
 
+/// Local user commands shared by the console, command palette and composer.
+pub fn workbench_command(data: &Path, action: &str) -> Value {
+    use serde_json::json;
+    match action {
+        "install" => crate::workbench::install(data)
+            .unwrap_or_else(|e| json!({"ok":false,"code":e.code,"error":e.message})),
+        "status" | "models" | "runs" => {
+            request(data, &format!("workbench.{action}"), None, json!({})).unwrap_or_else(|e| {
+                match e
+                    .get_ref()
+                    .and_then(|err| err.downcast_ref::<crate::dispatch::ServiceError>())
+                {
+                    Some(error) => error.to_json(),
+                    None => json!({"ok":false,"code":"service_io","error":e.to_string()}),
+                }
+            })
+        }
+        _ => {
+            json!({"ok":false,"code":"invalid_argument","error":"Expected status, install, models or runs"})
+        }
+    }
+}
+
 /// What the service may know of the desktop's environment: where the
 /// user's files, tools and Hermes live, and how to reach the network.
 /// Nothing else passes, so no credential or token reaches it. Without these
 /// it could find neither cargo for a custom build nor the Workbench plugin's
 /// database to import.
-const SERVICE_ENV: [&str; 26] = [
+const SERVICE_ENV: [&str; 27] = [
+    "STUDIO_WORKBENCH_ENGINE",
     "PATH",
     "HOME",
     "USERPROFILE",
@@ -284,6 +308,8 @@ fn reply_timeout(op: &str) -> Duration {
     const SLOW: &[&str] = &[
         "workbench.edits",
         "workbench.view",
+        "workbench.move_preview",
+        "workbench.move_apply",
         "workbench.fill",
         "workbench.fill_apply",
         "workbench.changes",
@@ -295,7 +321,11 @@ fn reply_timeout(op: &str) -> Duration {
         "workbench.evaluate",
         "workbench.compare",
         "workbench.export",
+        "workbench.export_dispatch",
+        "workbench.export_optimizer",
         "workbench.model_register",
+        "workbench.variant_source",
+        "workbench.variant_create",
         "workbench.profile_import",
     ];
     if SLOW.contains(&op) {
@@ -333,6 +363,7 @@ mod tests {
             ("OPENAI_API_KEY", "sk-x"),
             ("GITHUB_TOKEN", "t"),
             ("HERMES_HOME", "/h"),
+            ("STUDIO_WORKBENCH_ENGINE", "/opt/solverforge-workbench"),
             ("AWS_SECRET_ACCESS_KEY", "s"),
         ]
         .map(|(k, v)| (k.into(), v.into()));
@@ -340,7 +371,10 @@ mod tests {
             .into_iter()
             .map(|(k, _)| k.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(kept, ["PATH", "HOME", "HERMES_HOME"]);
+        assert_eq!(
+            kept,
+            ["PATH", "HOME", "HERMES_HOME", "STUDIO_WORKBENCH_ENGINE"]
+        );
     }
 
     #[test]

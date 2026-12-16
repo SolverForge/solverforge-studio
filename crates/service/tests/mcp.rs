@@ -159,6 +159,22 @@ fn disconnect_during_solve_preserves_the_run_and_retries_are_idempotent() {
     let mut changed = solve();
     changed["overrides"]["solve"]["seconds"] = json!(4);
     assert_eq!(mcp.call("solve", changed)["code"], "conflict");
+    let rename =
+        || json!({"run":run,"label":"Agent draft","expected_label":"","request_id":"name"});
+    let native = ui("workbench.run_update", json!({"run":run,"label":"Desktop"}));
+    assert_eq!(native["run"]["label"], "Desktop");
+    let refused = mcp.call("run_update", rename());
+    assert_eq!(refused["code"], "stale", "{refused}");
+    assert_eq!(
+        mcp.call("run", json!({"run":run}))["run"]["label"],
+        "Desktop"
+    );
+    let mut reviewed = rename();
+    reviewed["expected_label"] = json!("Desktop");
+    reviewed["request_id"] = json!("reviewed");
+    let saved = mcp.call("run_update", reviewed.clone());
+    assert_eq!(saved["run"]["label"], "Agent draft");
+    assert_eq!(mcp.call("run_update", reviewed), saved);
     let fetch = || ui("workbench.run", json!({"run":run}));
     let owner = fetch();
     assert_eq!(owner["run"]["dataset"], *dataset);
@@ -328,7 +344,9 @@ fn catalog_uses_project_relative_paths_and_shared_file_checks() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(names.len(), 42);
+    assert_eq!(names.len(), 47);
+    assert!(names.contains(&"solverforge_studio_variant_source"));
+    assert!(names.contains(&"solverforge_studio_variant_create"));
     assert!(names.contains(&"solverforge_studio_dataset_patch"));
     assert!(names.contains(&"solverforge_studio_experiment_create"));
 
@@ -350,10 +368,23 @@ fn catalog_uses_project_relative_paths_and_shared_file_checks() {
     );
     assert_eq!(exported["ok"], true, "{exported}");
     assert!(folder.join("plan.json").is_file());
-    let copy = mcp.call(
-        "dataset_create",
-        json!({"model":"employee-scheduling","path":"plan.json","name":"Copy","request_id":"copy"}),
-    );
+    let source = json!({"model":"employee-scheduling","path":"plan.json"});
+    let check = mcp.call("dataset_check", source.clone());
+    assert_eq!(check["valid"], true, "{check}");
+    assert!(check["check_digest"].is_string());
+    let original = std::fs::read(folder.join("plan.json")).unwrap();
+    let mut changed: Value = serde_json::from_slice(&original).unwrap();
+    changed["employees"][0]["name"] = json!("Edited after review");
+    std::fs::write(folder.join("plan.json"), changed.to_string()).unwrap();
+    let mut save = source;
+    save["name"] = json!("Copy");
+    save["check_digest"] = check["check_digest"].clone();
+    save["request_id"] = json!("changed-file");
+    let refused = mcp.call("dataset_create", save.clone());
+    assert_eq!(refused["code"], "stale_preview", "{refused}");
+    std::fs::write(folder.join("plan.json"), original).unwrap();
+    save["request_id"] = json!("copy");
+    let copy = mcp.call("dataset_create", save);
     assert_eq!(copy["ok"], true, "{copy}");
     for path in [
         "../escape.json".to_owned(),
@@ -429,7 +460,7 @@ fn every_catalog_tool_answers_through_the_adapter() {
     call("dataset_check", json!({"model":model,"path":"week.json"}));
     call(
         "dataset_update",
-        json!({"dataset":dataset,"name":"Tools week 2","request_id":"rename"}),
+        json!({"dataset":dataset,"name":"Tools week 2","expected_edit":made["dataset"]["edit_token"],"request_id":"rename"}),
     );
     call("edits", json!({"dataset":dataset}));
     let patched = call(
@@ -475,7 +506,10 @@ fn every_catalog_tool_answers_through_the_adapter() {
     }
     call("explain", json!({"run":run}));
     call("changes", json!({"run":run}));
-    call("compare", json!({"runs":[eval["run"]["id"],run]}));
+    let pair = json!({"runs":[eval["run"]["id"],run]});
+    let compared = call("compare", pair.clone());
+    assert_eq!(compared, bench.ui("workbench.compare", pair));
+    assert!(compared["score_deltas"][1].is_string());
     let trends = call("trends", json!({"model":model}));
     assert_eq!(trends, bench.ui("workbench.trends", json!({"model":model})));
     assert_eq!(trends["solves"].as_array().unwrap().len(), 1);
@@ -493,9 +527,16 @@ fn every_catalog_tool_answers_through_the_adapter() {
     }
     let fill = call("fill", json!({"dataset":dataset,"top":1}));
     let item = &fill["items"][0];
+    let view = call("view", json!({"dataset":dataset}));
+    let mut proposal = json!({"dataset":dataset,"item":item["id"],"lane":view["view"]["model"]["lanes"][1]["id"],"expected_revision":view["revision"]});
+    let preview = call("move_preview", proposal.clone());
+    proposal["review"] = preview["review"].clone();
+    proposal["request_id"] = json!("assign");
+    let reassigned = call("move_apply", proposal);
+    assert_eq!(reassigned["dataset"]["parent_id"], dataset);
     call(
         "fill_apply",
-        json!({"dataset":dataset,"item":item["id"],"value":item["options"][0]["id"],"request_id":"place"}),
+        json!({"dataset":dataset,"item":item["id"],"value":item["options"][0]["id"],"expected_revision":fill["revision"],"request_id":"place"}),
     );
     let long = call(
         "solve",
@@ -585,6 +626,18 @@ fn every_catalog_tool_answers_through_the_adapter() {
     assert_eq!(text["code"], "invalid_path", "{text}");
 
     // A stock model cannot go, so there is nothing to ask.
+    for (tool, args) in [
+        ("variant_source", json!({"model":model})),
+        (
+            "variant_create",
+            json!({"model":model,"revision":"stock","path":"variant","edits":{},"request_id":"stock-variant"}),
+        ),
+    ] {
+        used.insert(format!("solverforge_studio_{tool}"));
+        let refusal = mcp.call(tool, args);
+        assert_eq!(refusal["code"], "invalid_argument", "{refusal}");
+        assert!(!bench.folder.join("variant").exists());
+    }
     used.insert("solverforge_studio_model_remove".to_owned());
     let stock = mcp.call("model_remove", json!({"model":model,"request_id":"rm"}));
     assert_eq!(stock["code"], "stock_model", "{stock}");
@@ -612,9 +665,10 @@ fn every_catalog_tool_answers_through_the_adapter() {
     let demos = mcp.call("datasets", json!({"model":"task-scheduling"}));
     let demo = &demos["datasets"][0];
     assert_eq!(demo["origin"], "demo", "{demos}");
+    let detail = mcp.call("dataset", json!({"dataset":demo["id"]}));
     let gone = mcp.call(
         "dataset_delete",
-        json!({"dataset":demo["id"],"request_id":"demo"}),
+        json!({"dataset":demo["id"],"expected_deletion":detail["dataset"]["deletion_token"],"request_id":"demo"}),
     );
     assert_eq!(gone["ok"], true, "{gone}");
     let models = mcp.call("models", json!({}));
@@ -626,14 +680,52 @@ fn every_catalog_tool_answers_through_the_adapter() {
         .unwrap();
     assert_eq!(card["datasets"], 0, "{card}");
     let listed = mcp.rpc("tools/list", json!({}));
-    let advertised: std::collections::BTreeSet<String> = listed["tools"]
+    let advertised: std::collections::BTreeMap<_, _> = listed["tools"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|t| t["name"].as_str().unwrap().to_owned())
-        .filter(|name| !name.starts_with("solverforge_studio_load_"))
+        .map(|t| (t["name"].as_str().unwrap().to_owned(), &t["inputSchema"]))
+        .filter(|(name, _)| !name.starts_with("solverforge_studio_load_"))
         .collect();
-    assert_eq!(advertised, used);
+    let ledger: Value =
+        toml::from_str(include_str!("../../../docs/studio/parity/ledger.toml")).unwrap();
+    let tools = ledger["tool"].as_array().unwrap();
+    let studio_only = [
+        "view",
+        "move_preview",
+        "move_apply",
+        "variant_source",
+        "variant_create",
+    ];
+    assert_eq!(tools.len() + studio_only.len(), advertised.len());
+    for suffix in studio_only {
+        let name = format!("solverforge_studio_{suffix}");
+        assert!(advertised.contains_key(&name) && used.remove(&name));
+    }
+    for row in tools {
+        let suffix = row["key"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("solverforge_workbench_")
+            .unwrap();
+        let name = format!("solverforge_studio_{suffix}");
+        assert!(used.remove(&name), "missing or duplicate exercise: {name}");
+        assert_eq!(row["studio_command"], format!("workbench.{suffix}"));
+        let schema = advertised[&name];
+        for field in ["required_args", "optional_args"] {
+            for arg in row[field].as_array().unwrap() {
+                let key = arg.as_str().unwrap().split_whitespace().next().unwrap();
+                assert!(schema["properties"].get(key).is_some(), "{name} lost {key}");
+                if field == "required_args" {
+                    assert!(
+                        schema["required"].as_array().unwrap().contains(arg),
+                        "{name} must require {key}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(used.is_empty(), "unmapped tools: {used:?}");
     mcp.close();
 }
 
@@ -684,6 +776,25 @@ fn an_agent_builds_and_removes_a_custom_model() {
     }
     let card = mcp.call("model", json!({"model":model}));
     assert_eq!(card["ok"], true, "{card}");
+    let source = mcp.call("variant_source", json!({"model":model}));
+    let file = "src/constraints/spread_hours.rs";
+    let original = source["sources"][file].as_str().unwrap();
+    let edited = format!("{original}\n");
+    let mut args = json!({"model":model,"revision":"stale","edits":{(file):edited},"path":"alternate","request_id":"stale"});
+    assert_eq!(mcp.call("variant_create", args.clone())["code"], "stale");
+    args["revision"] = source["revision"].clone();
+    args["request_id"] = json!("branch");
+    let result = mcp.call("variant_create", args.clone());
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(mcp.call("variant_create", args), result);
+    assert_eq!(
+        std::fs::read_to_string(bench.folder.join("alternate").join(file)).unwrap(),
+        edited
+    );
+    assert_eq!(
+        std::fs::read_to_string(bench.folder.join(model).join(file)).unwrap(),
+        original
+    );
     let removed = mcp.call("model_remove", json!({"model":model,"request_id":"rm"}));
     assert_eq!(removed["ok"], true, "{removed}");
     assert!(

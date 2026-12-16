@@ -77,7 +77,7 @@ pub struct Service {
     /// once it commits.
     pub(crate) wb_kick: Option<std::path::PathBuf>,
     /// Custom model builds a command queued: started once it commits.
-    pub(crate) wb_builds: Vec<String>,
+    pub(crate) wb_builds: Vec<(String, String)>,
 }
 
 impl Service {
@@ -170,6 +170,12 @@ impl Service {
                 "Unknown Studio client operation",
             ));
         }
+        if cmd.op.starts_with("workbench.") && !cmd.args.is_object() {
+            return Err(ServiceError::new(
+                "invalid_argument",
+                "Workbench arguments must be a JSON object",
+            ));
+        }
         // Reads answer from current state; only writes carry receipts.
         match cmd.op.as_str() {
             "service.handshake" | "project.list" | "artifact.get" | "conversation.current" => {
@@ -208,10 +214,12 @@ impl Service {
             // Workbench reads answer current state: a retried run listing
             // must show the solve that started in between.
             "workbench.status"
+            | "workbench.watch"
             | "workbench.models"
             | "workbench.model"
             | "workbench.run"
             | "workbench.runs"
+            | "workbench.explain"
             | "workbench.compare"
             | "workbench.trends"
             | "workbench.experiment"
@@ -220,10 +228,14 @@ impl Service {
             | "workbench.dataset"
             | "workbench.dataset_check"
             | "workbench.model_build"
+            | "workbench.model_preview"
+            | "workbench.variant_source"
+            | "workbench.optimizer_preview"
             | "workbench.import_preview"
             | "workbench.dataset_table"
             | "workbench.settings"
             | "workbench.view"
+            | "workbench.move_preview"
             | "workbench.changes"
             | "workbench.edits"
             | "workbench.fill" => {
