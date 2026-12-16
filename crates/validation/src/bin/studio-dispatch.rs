@@ -140,6 +140,84 @@ fn repair(path: &Path, locked: &str) -> Result<Value> {
 fn main() -> Result<()> {
     let arg = std::env::args_os().nth(1).ok_or("missing snapshot")?;
     let path = Path::new(&arg);
+    if std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("routes")) {
+        use studio_validation::routing::{Instance, Tours, full, pool};
+        let instance = Instance::read(path)?;
+        let mut args = std::env::args_os().skip(3);
+        let op = args
+            .next()
+            .ok_or("expected input, check, decode, verify-pool, full or pool")?;
+        let result = match op.to_str() {
+            Some("input") => {
+                let mut data = json!(instance);
+                data["routes"] = if let Some(source) = args.next() {
+                    let plan: Tours = serde_json::from_slice(&std::fs::read(source)?)?;
+                    instance.verify(&plan)?;
+                    json!(plan.routes)
+                } else {
+                    json!([])
+                };
+                data
+            }
+            Some("check" | "decode") => {
+                let text = std::fs::read_to_string(args.next().ok_or("missing solution")?)?;
+                let plan: Tours = if op == "decode" {
+                    Tours::from_solution(&text)?
+                } else {
+                    serde_json::from_str(&text)?
+                };
+                instance.verify(&plan)?;
+                json!(plan)
+            }
+            Some("verify-pool") => {
+                let record: Value = serde_json::from_slice(&std::fs::read(
+                    args.next().ok_or("missing pool receipt")?,
+                )?)?;
+                let mut plans = Vec::new();
+                for source in args {
+                    plans.push(serde_json::from_slice(&std::fs::read(source)?)?);
+                }
+                json!(pool::verify_selection(
+                    &instance,
+                    &plans,
+                    instance.nodes.len() - 1,
+                    &record
+                )?)
+            }
+            Some("full" | "pool") => {
+                let lp = args.next().ok_or("missing output model")?;
+                let seconds: f64 = args
+                    .next()
+                    .ok_or("missing seconds")?
+                    .to_string_lossy()
+                    .parse()?;
+                if !(0.0..=3600.).contains(&seconds) || Path::new(&lp).exists() {
+                    return Err("expected a new model path and 0–3600 seconds".into());
+                }
+                let mut plans = Vec::new();
+                for source in args {
+                    plans.push(serde_json::from_slice(&std::fs::read(source)?)?);
+                }
+                if op == "full" {
+                    if !plans.is_empty() {
+                        return Err("full formulation is cold only".into());
+                    }
+                    full::solve(&instance, Path::new(&lp), seconds)?
+                } else {
+                    pool::select(
+                        &instance,
+                        &plans,
+                        instance.nodes.len() - 1,
+                        Path::new(&lp),
+                        seconds,
+                    )?
+                }
+            }
+            _ => return Err("unknown route operation".into()),
+        };
+        println!("{result}");
+        return Ok(());
+    }
     if let Some(op @ ("solver-request" | "solver-check")) = std::env::args_os()
         .nth(2)
         .as_deref()
