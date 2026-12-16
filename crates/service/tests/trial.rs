@@ -45,6 +45,31 @@ fn bounded_generated_worker() {
         )
     };
     let budget = |ms, bytes| open(ms, bytes).unwrap();
+    let probe = input.with_extension("affinity");
+    assert!(
+        std::process::Command::new("rustc")
+            .args(["--edition=2024", "tests/fixtures/affinity.rs", "-o"])
+            .arg(&probe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let affinity = budget(1500, 8192)
+        .run(
+            &probe,
+            &work.join("lean.toml"),
+            File::open(&input).unwrap(),
+            4,
+            1,
+            &cancel,
+        )
+        .unwrap();
+    std::fs::remove_file(probe).unwrap();
+    std::fs::remove_file(input.with_extension("1500-8192.db")).unwrap();
+    assert_eq!(
+        affinity.output,
+        Some(serde_json::json!({"denied":true,"parallelism":1}))
+    );
     let mut pending = budget(1500, 4096);
     let path = input.with_extension("1500-4096.db");
     let lock = rusqlite::Connection::open(&path).unwrap();
