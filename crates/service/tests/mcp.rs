@@ -114,7 +114,7 @@ fn hermes_project_binding_needs_no_studio_grant() {
     let bench = Catalog::new("direct");
     let mut mcp = bench.mcp();
     let status = mcp.call("status", json!({}));
-    assert_eq!(status["status"]["custom_models"]["solverforge"], "0.32.2");
+    assert_eq!(status["status"]["custom_models"]["solverforge"], "0.32.1");
     assert_eq!(status["status"]["custom_models"]["cli"], "4.3.0");
     let list = mcp.rpc("tools/list", json!({}));
     let tools = list["tools"].as_array().unwrap();

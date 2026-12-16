@@ -176,7 +176,7 @@ pub(super) fn host_solverforge(sources: &Path) -> Result<String, CustomError> {
 pub(super) fn compatibility() -> Value {
     match sources().and_then(|root| host_solverforge(&root)) {
         Ok(version) => {
-            let cli = (version == "0.32.2").then_some("4.3.0");
+            let cli = (version == "0.32.1").then_some("4.3.0");
             json!({"solverforge":version,"cli":cli})
         }
         Err(error) => json!({"code":error.code,"error":error.message}),
@@ -1704,12 +1704,17 @@ mod tests {
     }
 
     #[test]
-    fn cli_patch_range_accepts_the_host_but_an_exact_pin_does_not() {
+    fn cli_target_accepts_both_the_generated_requirement_and_an_exact_pin() {
         let root = copy("crew-tasks");
         let cargo = root.join("Cargo.toml");
         let text = std::fs::read_to_string(&cargo).unwrap();
         let dep = format!("version = \"{}\"", release());
-        for (requirement, accepted) in [("0.32.1", true), ("=0.32.1", false)] {
+        for (requirement, accepted) in [
+            ("0.32.1", true),
+            ("=0.32.1", true),
+            ("0.32.2", false),
+            ("=0.32.2", false),
+        ] {
             let manifest = text.replace(&dep, &format!("version = \"{requirement}\""));
             std::fs::write(&cargo, manifest).unwrap();
             let result = inspect(&root, &release());
