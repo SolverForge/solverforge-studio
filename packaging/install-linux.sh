@@ -19,15 +19,23 @@ activate() {
     mv -Tf "$base/.next-$$" "$base/$2"
 }
 old=$(readlink "$base/current" || true)
+usage() { echo 'Usage: install.sh [install [--routing ROUTE_TRIAL HGS]|rollback]' >&2; exit 2; }
 case ${1:-install} in
     rollback)
+        (( $# == 1 )) || usage
         last=$(readlink "$base/previous" || true)
         [[ $last == build.* && $last != */* && -x $base/$last/bin/studio ]] || { echo 'No previous installation' >&2; exit 1; }
         activate "$last" current
         if [[ -n $old ]]; then activate "$old" previous; fi
         exit 0 ;;
-    install) ;;
-    *) echo 'Usage: install.sh [install|rollback]' >&2; exit 2 ;;
+    install)
+        if (( $# > 1 )); then
+            [[ $# == 4 && $2 == --routing ]] || usage
+            for worker in "$3" "$4"; do
+                [[ -f $worker && -x $worker ]] || { echo "Missing executable: $worker" >&2; exit 1; }
+            done
+        fi ;;
+    *) usage ;;
 esac
 mkdir -p "$apps" "$icons"
 build=$(mktemp -d "$base/build.XXXXXXXX")
@@ -38,6 +46,12 @@ for exe in studio studio-service studio-dispatch solverforge-workbench; do
     test -x "$build/bin/$exe"
 done
 test -s "$build/share/solverforge-studio/workbench/Cargo.toml"
+if (( $# == 4 )); then
+    install -m 0755 -- "$3" "$build/bin/route-trial"
+    install -m 0755 -- "$4" "$build/bin/hgs"
+    (cd "$build/bin" && sha256sum route-trial hgs studio-dispatch) >"$build/routing.sha256"
+    (cd "$build/bin" && sha256sum --strict -c ../routing.sha256)
+fi
 # Desktop Entry Exec has two escaping layers, plus percent field codes.
 exe=$base/current/bin/studio
 exe=${exe//\\/\\\\\\\\}
