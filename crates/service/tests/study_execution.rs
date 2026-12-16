@@ -415,6 +415,9 @@ fn run_ipc(root: &std::path::Path, work: &std::path::Path, source: &Command, tri
             if frozen["execution"]["state"] != "running" {
                 let partial = &frozen["coverage"];
                 assert_eq!(partial["valid"], 1, "{partial}");
+                assert!(partial["judge_cpu_us"].as_u64().unwrap() > 0);
+                assert_eq!(partial["pending_check"], false);
+                println!("Partial: {partial}");
                 assert_eq!(partial["remaining_open"], 29);
                 assert_eq!(partial["sealed"], 15);
                 assert_eq!(

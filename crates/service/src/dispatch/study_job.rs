@@ -145,7 +145,11 @@ impl Service {
                 let mut view = status.lock().unwrap_or_else(|e| e.into_inner());
                 match outcome {
                     Ok(Ok(coverage)) => {
-                        view["state"] = if coverage["exhausted"].is_string() {
+                        view["state"] = if coverage["failed_check"] == true
+                            && cancel.load(Ordering::Acquire)
+                        {
+                            json!("cancelled")
+                        } else if coverage["exhausted"].is_string() {
                             json!("budget_exhausted")
                         } else if coverage["remaining_open"] == 0 && coverage["closed"] != true {
                             json!("complete")

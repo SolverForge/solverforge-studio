@@ -10,7 +10,7 @@ Use the two trusted executables from the preparation step below. From the extrac
 
 Execution requires a systemd user manager, `/usr/bin/bwrap` and the Linux `/usr/lib64` runtime layout. Check the installed files with `(cd ~/.local/opt/solverforge-studio/current/bin && sha256sum -c ../routing.sha256)`. Compare the hashes to the trusted builds before freezing. Use the `studio-dispatch` and `hgs` hashes directly for the judge and competitor. For each SolverForge arm, hash the lowercase `route-trial` digest, a colon and the lowercase digest of the exact allowed `.study.toml` file, without a trailing newline. A changed binary or configuration requires a new review.
 
-Use **Run next trial** to inspect one attempt, or **Run open trials** to continue unattended. The preview reserves the full watchdog per trial. If the remaining allowance cannot fund another reservation, the editor shows the limiting resource and retains checked results. Worker CPU excludes preparation and judging. Sealed rows are never run by these controls.
+Use **Run next trial** to inspect one attempt, or **Run open trials** to continue unattended. The preview reserves the full watchdog per trial. If the remaining allowance cannot fund another reservation, the editor shows the limiting resource and retains checked results. Worker and judge CPU are reported separately. Both draw from the same allowance, including the judge’s input conversion. The service’s own staging work is excluded. Sealed rows are never run by these controls.
 
 ## Linux acceptance runs
 

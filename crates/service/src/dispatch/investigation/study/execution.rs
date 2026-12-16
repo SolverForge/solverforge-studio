@@ -37,6 +37,7 @@ impl Scratch {
             "case.vrp",
             "input",
             "plan",
+            "verdict",
         ] {
             match std::fs::remove_file(path.join(name)) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
@@ -220,6 +221,7 @@ impl Service {
         let instance = dir.0.join("case.vrp");
         let input = dir.0.join("input");
         let plan = dir.0.join("plan");
+        let verdict = dir.0.join("verdict");
         let artifacts = self.artifacts.clone();
         let key = key.to_owned();
         let capacity = &source["frozen"]["capacity"];
@@ -243,11 +245,14 @@ impl Service {
             let b = &c.budget;
             let checker = || {
                 let mut command = std::process::Command::new(&pinned);
+                command.env_clear();
                 // Staging changes $ORIGIN. Resolve HiGHS from the installed judge's directory.
                 if let Some(bin) = judge.parent()
                     && bin.join("libhighs.so.1").is_file()
                 {
                     command.env("LD_LIBRARY_PATH", bin);
+                } else if let Some(paths) = std::env::var_os("LD_LIBRARY_PATH") {
+                    command.env("LD_LIBRARY_PATH", paths);
                 }
                 command
             };
@@ -275,13 +280,19 @@ impl Service {
                     std::fs::write(&toml, load(configs.get(arm).ok_or_else(stale)?)?)
                         .map_err(storage)?;
                 }
-                let prepared = checker()
-                    .arg(&instance)
-                    .args(["routes", "input"])
-                    .stdout(File::create(&input).map_err(storage)?)
-                    .status()
+                let prepared = budget
+                    .check_case(
+                        ordinal,
+                        "input",
+                        checker().arg(&instance).args(["routes", "input"]),
+                        File::create(&input).map_err(storage)?,
+                        cancel,
+                    )
                     .map_err(storage)?;
-                if !prepared.success() {
+                if !prepared && cancel.load(std::sync::atomic::Ordering::Acquire) {
+                    break;
+                }
+                if !prepared {
                     return Err(bad("Judge could not decode the frozen case"));
                 }
                 if !budget.can_admit().map_err(storage)? {
@@ -323,15 +334,22 @@ impl Service {
                             .map_err(storage)?;
                         "check"
                     };
-                    let checked = checker()
-                        .arg(&instance)
-                        .args(["routes", op])
-                        .arg(&plan)
-                        .output()
+                    let checked = budget
+                        .check_case(
+                            ordinal,
+                            op,
+                            checker().arg(&instance).args(["routes", op]).arg(&plan),
+                            File::create(&verdict).map_err(storage)?,
+                            cancel,
+                        )
                         .map_err(storage)?;
-                    if checked.status.success() {
+                    if !checked && cancel.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
+                    if checked {
                         let result: Value =
-                            serde_json::from_slice(&checked.stdout).map_err(storage)?;
+                            serde_json::from_reader(File::open(&verdict).map_err(storage)?)
+                                .map_err(storage)?;
                         let cost = result["cost"].as_i64().ok_or_else(stale)?;
                         budget.judged(ordinal, Some(cost)).map_err(storage)?;
                     } else {

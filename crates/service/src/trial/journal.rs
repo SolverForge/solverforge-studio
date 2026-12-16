@@ -107,6 +107,7 @@ impl Journal {
         let db = Connection::open(path).map_err(io::Error::other)?;
         db.execute_batch("PRAGMA synchronous=FULL;
             CREATE TABLE IF NOT EXISTS budget(id INTEGER PRIMARY KEY CHECK(id=1), limits TEXT NOT NULL, boot TEXT NOT NULL, deadline INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS checks(id INTEGER PRIMARY KEY, ordinal INTEGER NOT NULL, phase TEXT NOT NULL, cpu_us INTEGER, elapsed_us INTEGER, success INTEGER);
             CREATE TABLE IF NOT EXISTS attempts(ordinal INTEGER PRIMARY KEY, unit TEXT UNIQUE NOT NULL, seed INTEGER NOT NULL, started INTEGER NOT NULL, receipt TEXT);").map_err(io::Error::other)?;
         let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
         let deadline = now_us()?
@@ -173,6 +174,16 @@ impl Journal {
     }
 
     pub(super) fn restore(&self, cpu: &mut Duration, output: &mut u64) -> io::Result<()> {
+        let (used, incomplete, failed) = super::checker::usage(&self.db)?;
+        if incomplete {
+            return Err(io::Error::other("Missing independent judge usage"));
+        }
+        if failed {
+            return Err(io::Error::other(
+                "Independent judge stopped without a verdict",
+            ));
+        }
+        *cpu = cpu.saturating_sub(Duration::from_micros(used));
         // Recovery must not deserialize the entire history of route plans.
         let mut statement = self
             .db

@@ -1,5 +1,6 @@
 //! Serial Linux investigation worker. A worker sees its input stream, its
 //! configuration and runtime libraries. No writable project or agent channel.
+mod checker;
 mod journal;
 mod matrix;
 use std::{

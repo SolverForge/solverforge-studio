@@ -45,6 +45,9 @@ impl TrialBudget {
         let mut rows = Vec::new();
         let mut checked = 0;
         let mut measured = 0u64;
+        let mut judge_cpu = 0;
+        let mut pending_check = false;
+        let mut failed_check = false;
         let mut missing = 0;
         let mut closed = false;
         let mut exhausted = None;
@@ -92,6 +95,8 @@ impl TrialBudget {
                 }
                 rows.push(json!({"ordinal":ordinal,"state":status,"elapsed_us":elapsed,"cpu_us":cpu,"cost":cost}));
             }
+            (judge_cpu, pending_check, failed_check) = super::checker::usage(&db)?;
+            closed |= pending_check || failed_check;
             // A successful last receipt can still leave too little for the next
             // watchdog. Reconstruct the same admission decision after restart.
             if !closed && missing == 0 && rows.len() < matrix.len() {
@@ -103,7 +108,7 @@ impl TrialBudget {
                 let cpu: Duration = serde_json::from_value(limits["cpu"].clone())?;
                 exhausted = Self::exhausted(
                     super::journal::Journal::remaining_wall(&db)?,
-                    cpu.saturating_sub(Duration::from_micros(measured)),
+                    cpu.saturating_sub(Duration::from_micros(measured.saturating_add(judge_cpu))),
                     limits["output"]
                         .as_u64()
                         .ok_or_else(mismatch)?
@@ -114,7 +119,7 @@ impl TrialBudget {
             }
         }
         Ok(
-            json!({"planned":study["trials"],"sealed":study["sealed_trials"],"remaining_open":matrix.len()-rows.len(),"attempted":rows.len(),"valid":checked,"measured_cpu_us":measured,"missing_cpu":missing,"rows":rows,"closed":closed,"exhausted":exhausted}),
+            json!({"planned":study["trials"],"sealed":study["sealed_trials"],"remaining_open":matrix.len()-rows.len(),"attempted":rows.len(),"valid":checked,"measured_cpu_us":measured,"judge_cpu_us":judge_cpu,"pending_check":pending_check,"failed_check":failed_check,"missing_cpu":missing,"rows":rows,"closed":closed,"exhausted":exhausted}),
         )
     }
 }
