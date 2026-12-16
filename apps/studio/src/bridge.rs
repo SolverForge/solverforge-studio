@@ -659,6 +659,7 @@ impl qobject::AppController {
                 | "study.preview"
                 | "study.freeze"
                 | "study.select"
+                | "study.compare"
                 | "study.trial"
                 | "study.run"
                 | "study.cancel"

@@ -344,7 +344,7 @@ fn catalog_uses_project_relative_paths_and_shared_file_checks() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    let study_tools = if cfg!(target_os = "linux") { 7 } else { 3 };
+    let study_tools = if cfg!(target_os = "linux") { 8 } else { 3 };
     assert_eq!(names.len(), 47 + study_tools);
     assert_eq!(
         names
@@ -465,6 +465,19 @@ fn study_tools_freeze_the_reviewed_revision_and_refuse_stale_execution() {
     );
     #[cfg(target_os = "linux")]
     {
+        let empty = mcp.call(
+            "study_compare",
+            json!({"revision":revision,"review":frozen["artifact"],"candidate":"lean"}),
+        );
+        assert_eq!(empty["attempted"], 0, "{empty}");
+        assert_eq!(
+            empty["comparisons"][0]["exceptions"]
+                .as_array()
+                .unwrap()
+                .len(),
+            10
+        );
+        assert!(empty["comparisons"][0]["median_percent"].is_null());
         let early = mcp.call("study_select", json!({"revision":revision,"review":frozen["artifact"],"candidate":"lean","request_id":"early"}));
         assert_eq!(early["code"], "invalid_study", "{early}");
     }

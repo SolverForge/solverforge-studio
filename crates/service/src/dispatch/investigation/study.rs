@@ -1,6 +1,8 @@
 //! Freeze the reviewed trial matrix before any solver can start.
 use super::*;
 #[cfg(target_os = "linux")]
+mod comparison;
+#[cfg(target_os = "linux")]
 mod execution;
 #[cfg(target_os = "linux")]
 mod selection;
@@ -104,7 +106,10 @@ impl Service {
     }
 
     pub(super) fn study(&self, cmd: &Command, manifest: &Value) -> Result<Value> {
-        if matches!(cmd.op.as_str(), "study.sources" | "study.select") {
+        if matches!(
+            cmd.op.as_str(),
+            "study.sources" | "study.select" | "study.compare"
+        ) {
             let files = manifest.as_object().ok_or_else(stale)?;
             let mut draft = Value::Null;
             if let Some(key) = files.get("experiment.study.json").and_then(Value::as_str) {
@@ -147,6 +152,10 @@ impl Service {
                     frozen["coverage"] = self.study_coverage(&key, &record)?;
                     frozen["selection"] = self.selection(&key)?;
                 }
+            }
+            #[cfg(target_os = "linux")]
+            if cmd.op == "study.compare" {
+                return comparison::compare(cmd, &frozen);
             }
             #[cfg(target_os = "linux")]
             if cmd.op == "study.select" {

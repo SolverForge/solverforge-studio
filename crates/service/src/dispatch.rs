@@ -202,6 +202,8 @@ impl Service {
                     .optional()?
                     .ok_or_else(|| ServiceError::new("not_found", "Unknown Studio project"));
             }
+            #[cfg(target_os = "linux")]
+            "study.compare" => return self.investigate(cmd),
             "study.sources"
             | "study.preview"
             | "dispatch.current"

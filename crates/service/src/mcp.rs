@@ -62,6 +62,7 @@ pub(crate) fn operation(op: &str) -> bool {
             | "study.preview"
             | "study.freeze"
             | "study.select"
+            | "study.compare"
             | "study.trial"
             | "study.run"
             | "study.cancel"
@@ -85,6 +86,8 @@ fn project_tools() -> impl Iterator<Item = Tool> {
         Tool {suffix:"study_sources",description:"Read the current project revision, investigation draft, available files, frozen matrix and execution coverage. Sealed inputs are excluded.",fields:&[],required:&[]},
         Tool {suffix:"study_preview",description:"Check a complete edited investigation contract against the revision from study_sources. Review the matrix and capacity before freezing.",fields:&[("revision","string"),("contract","object")],required:&["revision","contract"]},
         Tool {suffix:"study_freeze",description:"Freeze the exact previewed contract using its review digest. This does not start workers.",fields:&[("revision","string"),("contract","object"),("review","string"),("request_id","string")],required:&["revision","contract","review","request_id"]},
+        #[cfg(target_os = "linux")]
+        Tool {suffix:"study_compare",description:"Compare one reviewed variant with the baseline and competitor on open cases. Unattempted seeds and failures remain in the denominator. Negative cost changes favor the variant. No held-out claim.",fields:&[("revision","string"),("review","string"),("candidate","string")],required:&["revision","review","candidate"]},
         #[cfg(target_os = "linux")]
         Tool {suffix:"study_select",description:"Irreversibly freeze one reviewed variant after open trials. Commits the sealed case digests to this selection without opening them or promoting the build.",fields:&[("revision","string"),("review","string"),("candidate","string"),("request_id","string")],required:&["revision","review","candidate","request_id"]},
         #[cfg(target_os = "linux")]
@@ -169,6 +172,7 @@ impl Adapter<'_> {
             "study_sources" => "study.sources",
             "study_preview" => "study.preview",
             "study_freeze" => "study.freeze",
+            "study_compare" => "study.compare",
             "study_select" => "study.select",
             "study_trial" => "study.trial",
             "study_run" => "study.run",

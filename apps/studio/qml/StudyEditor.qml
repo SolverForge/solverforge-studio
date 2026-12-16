@@ -13,7 +13,9 @@ Popup {
     property string artifact
     property var coverage: null
     property var selection: null
-    onArtifactChanged: selection = null
+    property var report: null
+    onArtifactChanged: { selection = null; report = null }
+    onRunningTrialChanged: if (runningTrial) report = null
     property var execution: null
     property string refreshTag
     readonly property bool runningTrial: execution?.state === "running"
@@ -104,11 +106,13 @@ Popup {
                 editor.refreshTag = ""
                 const update = JSON.parse(text)
                 if (!update.ok || update.frozen?.review !== editor.artifact) {
+                    editor.report = null
                     editor.notice = update.error || qsTr("Frozen study changed. Reopen this investigation.")
                     editor.coverage = null
                     editor.execution = null
                     return
                 }
+                if (editor.report && (editor.report.attempted !== update.frozen.coverage?.attempted || editor.coverage?.valid !== update.frozen.coverage?.valid)) editor.report = null
                 editor.selection = update.frozen.selection ?? null
                 editor.coverage = update.frozen.coverage ?? null
                 editor.execution = update.frozen.execution ?? null
@@ -133,6 +137,8 @@ Popup {
                 editor.coverage = reply.frozen?.coverage ?? null
                 editor.execution = reply.frozen?.execution ?? null
                 hypothesis.forceActiveFocus()
+            } else if (tag.endsWith(":compare")) {
+                editor.report = reply
             } else if (reply.state === "candidate_frozen") {
                 editor.selection = reply
             } else if (reply.state === "frozen") {
@@ -281,16 +287,26 @@ Popup {
                     }
                 }
                 RowLayout {
-                    visible: !!editor.artifact && editor.coverage?.remaining_open === 0 && !editor.runningTrial && !editor.selection
+                    visible: !!editor.artifact && !!editor.coverage && !editor.runningTrial
                     ComboBox {
                         id: variant
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        Accessible.name: qsTr("Candidate for sealed trials")
+                        Accessible.name: qsTr("Variant to compare or freeze")
+                        onActivated: editor.report = null
                         model: editor.preview?.study.contract.variants ?? []
                         enabled: !editor.busy
                     }
                     StudioButton {
+                        text: editor.report ? qsTr("Trial rows") : qsTr("Compare costs")
+                        enabled: !editor.busy && variant.currentIndex >= 0
+                        onClicked: {
+                            if (editor.report) editor.report = null
+                            else editor.send("compare", {review: editor.artifact, candidate: variant.currentText})
+                        }
+                    }
+                    StudioButton {
+                        visible: !editor.selection && editor.coverage?.remaining_open === 0
                         text: qsTr("Freeze candidate")
                         enabled: !editor.busy && variant.currentIndex >= 0
                         onClicked: editor.send("select", {review: editor.artifact, candidate: variant.currentText})
@@ -306,8 +322,72 @@ Popup {
                     text: editor.selection ? qsTr("Frozen candidate: %1 · %2 sealed trials pending · No promotion\nSelection: %3").arg(editor.selection.candidate).arg(editor.selection.trials).arg(editor.selection.artifact)
                         : qsTr("Freezing permanently assigns the sealed cases to this candidate. It does not open them.")
                 }
+                Caption {
+                    visible: !!editor.report
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: editor.report?.promotion === "rejected" ? Theme.coral : Theme.muted
+                    text: (editor.report?.promotion === "rejected" ? qsTr("Promotion rejected: worse protected median on %1.\n").arg(editor.report.protected_regressions.join(", ")) : "")
+                        + qsTr("Open cases only · Negative changes favor the variant. Overall estimates use complete cases.")
+                }
+                ListView {
+                    id: contrasts
+                    visible: !!editor.report
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    activeFocusOnTab: true
+                    model: editor.report?.comparisons ?? []
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: ColumnLayout {
+                        id: effect
+                        required property var modelData
+                        width: contrasts.width - Theme.space(4)
+                        function pct(value: var): string { return value == null ? "—" : value.toFixed(2) + "%" }
+                        Caption {
+                            Layout.fillWidth: true
+                            topPadding: Theme.space(2)
+                            wrapMode: Text.WrapAnywhere
+                            color: effect.modelData.median_percent > 0 ? Theme.amber : effect.modelData.median_percent < 0 ? Theme.mint : Theme.text
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: text
+                            text: {
+                                const c = effect.modelData
+                                const ci = c.instance_bootstrap_95
+                                return qsTr("%1 · %2 vs %3 · %4").arg(c.split).arg(c.candidate).arg(c.baseline).arg(effect.pct(c.median_percent))
+                                    + (ci ? qsTr(" · 95% interval %1 to %2").arg(effect.pct(ci[0])).arg(effect.pct(ci[1])) : qsTr(" · Too few cases for an interval"))
+                            }
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            text: {
+                                const c = effect.modelData
+                                return qsTr("%1 of %2 pairs · %3 wins · %4 ties · %5 losses").arg(c.wins+c.ties+c.losses).arg(c.planned_pairs).arg(c.wins).arg(c.ties).arg(c.losses)
+                            }
+                        }
+                        Repeater {
+                            model: effect.modelData.instances
+                            Caption {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                wrapMode: Text.WrapAnywhere
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: text
+                                text: {
+                                    const r = modelData
+                                    const range = r.range_percent
+                                    return qsTr("%1 · median costs %2 vs %3 · paired change %4").arg(r.case).arg(r.candidate_median ?? "—").arg(r.baseline_median ?? "—").arg(effect.pct(r.paired_percent))
+                                        + (range ? qsTr(" (%1 to %2)").arg(effect.pct(range[0])).arg(effect.pct(range[1])) : "")
+                                        + (r.complete ? "" : qsTr(" · incomplete"))
+                                }
+                            }
+                        }
+                    }
+                }
                 ListView {
                     id: rows
+                    visible: !editor.report
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true

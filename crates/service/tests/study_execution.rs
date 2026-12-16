@@ -185,6 +185,14 @@ fn exercise(interrupt: bool, ipc: bool) {
             .run_route_trial(&trial(2), &worker, &judge, core, &cancel)
             .is_err()
     );
+    let compare = request(
+        "study.compare",
+        json!({"review":preview["review"],"candidate":"lean"}),
+    );
+    let partial = reopened.dispatch(&compare);
+    assert_eq!(partial["remaining_open"], 29, "{partial}");
+    assert_eq!(partial["comparisons"][0]["planned_pairs"], 5);
+    assert!(partial["comparisons"][0]["instances"][0]["pairs"][0]["difference"].is_null());
     let mut last = coverage;
     let mut seen = std::collections::BTreeSet::new();
     for (index, row) in preview["study"]["matrix"]
@@ -230,6 +238,30 @@ fn exercise(interrupt: bool, ipc: bool) {
     assert_eq!(last["valid"], 30);
     assert_eq!(last["remaining_open"], 0);
     assert_eq!(last["sealed"], 15);
+    let report = reopened.dispatch(&compare);
+    assert_eq!(report["attempted"], 30);
+    let protected = &report["comparisons"][2]["instances"][0];
+    let worse = protected["candidate_median"].as_f64().unwrap()
+        > protected["baseline_median"].as_f64().unwrap();
+    assert_eq!(
+        report["promotion"],
+        if worse { "rejected" } else { "inconclusive" }
+    );
+    assert_eq!(report["comparisons"].as_array().unwrap().len(), 4);
+    for (i, effect) in report["comparisons"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(effect["baseline"], ["stock", "HGS"][i % 2]);
+        assert_eq!(effect["split"], ["training", "protected"][i / 2]);
+        assert_eq!(effect["complete_instances"], 1);
+        assert!(effect["instance_bootstrap_95"].is_null());
+        let pair = &effect["instances"][0]["pairs"][0];
+        let offset = i / 2 * 15;
+        assert_eq!(pair["seed"], 17);
+        assert_eq!(
+            pair["difference"],
+            last["rows"][offset + 2]["cost"].as_i64().unwrap()
+                - last["rows"][offset + i % 2]["cost"].as_i64().unwrap()
+        );
+    }
     let select = |name| {
         request(
             "study.select",
