@@ -257,13 +257,13 @@ Popup {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     wrapMode: Text.Wrap
-                    color: editor.preview && !editor.preview.study.fits_before_overhead ? Theme.amber : Theme.muted
+                    color: editor.preview?.capacity?.limiting_resource ? Theme.amber : Theme.muted
                     text: {
                         if (!editor.preview) return qsTr("Preview to check the run order and budget before freezing.")
                         const capacity = editor.preview.capacity
                         const limit = capacity.limiting_resource
                         const reason = !limit ? "" : limit === "cpu_ms" ? qsTr(" CPU limited.") : limit === "wall_ms" ? qsTr(" Wall time limited.") : qsTr(" CPU and wall time limited.")
-                        return qsTr("%1 of %2 full trials fit before overhead.%3\nSelected inputs: %4 bytes. Disk remaining: %5 bytes.")
+                        return qsTr("Budget covers %1 of %2 full trial reservations before overhead.%3\nSelected inputs: %4 bytes. Disk remaining: %5 bytes.")
                             .arg(capacity.full_trials).arg(editor.preview.study.trials).arg(reason)
                             .arg(capacity.input_bytes.toLocaleString(Qt.locale(), 'f', 0))
                             .arg(capacity.remaining_disk_bytes.toLocaleString(Qt.locale(), 'f', 0))

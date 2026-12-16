@@ -74,7 +74,7 @@ impl Service {
         let count = b
             .wall_ms
             .min(b.cpu_ms)
-            .checked_div(b.trial_ms)
+            .checked_div(b.watchdog_ms.unwrap_or(b.trial_ms))
             .ok_or_else(stale)?
             .min(total);
         let limiting = if count == total {
