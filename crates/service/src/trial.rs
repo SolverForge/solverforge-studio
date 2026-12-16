@@ -280,6 +280,12 @@ impl TrialBudget {
             .args([
                 "-p",
                 &format!("CPUAffinity={}", self.core),
+                // CPUAffinity sets the initial mask. Keep it fixed across
+                // exec and thread creation for the entire worker unit.
+                "-p",
+                "SystemCallFilter=~sched_setaffinity",
+                "-p",
+                "SystemCallErrorNumber=EPERM",
                 "-p",
                 "TasksMax=16",
                 "-p",
