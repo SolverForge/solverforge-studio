@@ -22,6 +22,14 @@ After the open trials finish, compare the variants and choose **Freeze candidate
 
 The request contains the rotated schedule, build and judge digests, the baseline and selected TOML, and the remaining CPU and file allowances. It uses the original Linux boot and absolute `CLOCK_BOOTTIME` deadline in microseconds. Exporting it again does not restart the clock. A stale selection, an exposed case, a mismatched SolverForge build or an exhausted budget prevents export. The request contains no case files or trial answers. It is not proof of independent execution. Keep private cases under a separate restricted account on the same host.
 
+### Custodian execution
+
+Use a dedicated unprivileged account with its own systemd user manager and a trusted installation of the pinned routing workers and judge. Confirm the request SHA-256 with the operator independently of the transferred file. A digest sent alongside an untrusted request does not authenticate it. Do not proceed if a case has been exposed since export.
+
+Keep one persistent directory (mode 0700) for the cohort. Store each case there as a regular file named by its lowercase SHA-256 (mode 0600, no links, at most 1 MiB). From the custodian installation run `./studio-service evaluate-holdout PRIVATE_DIRECTORY REQUEST_SHA256 < request.json > result.json`. Keep the directory, journals and diagnostic output private. Return only the result on success. Its row ordinals refer to the frozen schedule; check coverage before drawing conclusions. A successful command can report partial coverage when the budget runs out.
+
+Retry the identical request in the same directory after interruption. The journal preserves attempts and charges, and the directory records which request claimed each case. Never copy or reset this state to rerun a cohort. For a public rehearsal under the Studio account use `rehearse-holdout` instead. Its results are exploratory and cannot qualify a candidate.
+
 ## Linux acceptance runs
 
 From the repository root with the native HiGHS build installed in `target/highs`, run `bash ci/prepare-routing.sh` once into an absent `target/studio-bc`. This requires sibling `vrp-benchmark` and `solverforge-bench` checkouts with the revisions in that script. It exports the generated model without changing either checkout. The adapter loads the chosen TOML at runtime. Distances are EUC_2D, rounded separately per edge. Each customer can have a dedicated vehicle; `k` in an X filename is not a fleet constraint in this experiment.

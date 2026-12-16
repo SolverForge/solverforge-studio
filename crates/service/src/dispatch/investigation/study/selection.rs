@@ -1,6 +1,24 @@
 //! Commit one candidate before a custodian can evaluate any sealed case.
 use super::*;
 
+pub(super) fn schedule(
+    arms: [&str; 3],
+    cases: &[String],
+    seeds: &[u32],
+    versions: &BTreeMap<String, String>,
+) -> Vec<Value> {
+    let mut matrix = Vec::new();
+    for (case, digest) in cases.iter().enumerate() {
+        for (i, seed) in seeds.iter().enumerate() {
+            for j in 0..arms.len() {
+                let arm = arms[(case + i + j) % arms.len()];
+                matrix.push(json!({"case":digest,"seed":seed,"arm":arm,"build":versions[arm]}));
+            }
+        }
+    }
+    matrix
+}
+
 impl Service {
     pub(super) fn selection(&self, review: &str) -> Result<Value> {
         let saved: Option<String> = self.conn.query_row(
@@ -59,16 +77,7 @@ impl Service {
             return Err(bad("A sealed case is already committed to another review"));
         }
         let arms = [c.baseline.as_str(), c.competitor.as_str(), selected];
-        let mut matrix = Vec::new();
-        for (case, digest) in c.holdout.iter().enumerate() {
-            for (i, seed) in c.seeds.iter().enumerate() {
-                for j in 0..arms.len() {
-                    let arm = arms[(case + i + j) % arms.len()];
-                    matrix
-                        .push(json!({"case":digest,"seed":seed,"arm":arm,"build":c.versions[arm]}));
-                }
-            }
-        }
+        let matrix = schedule(arms, &c.holdout, &c.seeds, &c.versions);
         let evidence = self.save_record(coverage)?;
         let artifact = self.save_record(&json!({"schema":"studio-selection/1","review":review,
             "candidate":selected,"evidence":evidence,"matrix":matrix,"judge":c.versions[&c.judge],

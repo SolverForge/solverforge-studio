@@ -25,6 +25,39 @@ fn main() {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             #[cfg(target_os = "linux")]
+            mode @ ("evaluate-holdout" | "rehearse-holdout") => {
+                use std::io::Read;
+                let (Some(root), Some(expected), None) = (args.next(), args.next(), args.next())
+                else {
+                    eprintln!(
+                        "Usage: studio-service {mode} PRIVATE_DIRECTORY REQUEST_SHA256 < request.json"
+                    );
+                    std::process::exit(2);
+                };
+                let mut bytes = Vec::new();
+                let result = std::io::stdin()
+                    .take(16 << 20)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| e.to_string())
+                    .and_then(|_| {
+                        Service::evaluate_holdout(
+                            std::path::Path::new(&root),
+                            &expected,
+                            &bytes,
+                            mode == "rehearse-holdout",
+                        )
+                        .map_err(|e| e.message)
+                    });
+                match result {
+                    Ok(report) => println!("{report}"),
+                    Err(error) => {
+                        eprintln!("Holdout evaluation refused: {error}");
+                        std::process::exit(1);
+                    }
+                }
+                return;
+            }
+            #[cfg(target_os = "linux")]
             "export-holdout" => {
                 use sha2::{Digest, Sha256};
                 let (Some(selection), None) = (args.next(), args.next()) else {

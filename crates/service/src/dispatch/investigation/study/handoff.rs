@@ -59,7 +59,7 @@ impl Service {
             plan["candidate"].as_str().ok_or_else(stale)?,
         ] {
             let digest = execution::configuration(
-                &c,
+                &c.files,
                 &record,
                 worker,
                 c.versions.get(arm).ok_or_else(stale)?,

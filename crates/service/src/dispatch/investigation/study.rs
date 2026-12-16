@@ -3,6 +3,8 @@ use super::*;
 #[cfg(target_os = "linux")]
 mod comparison;
 #[cfg(target_os = "linux")]
+mod custodian;
+#[cfg(target_os = "linux")]
 mod execution;
 #[cfg(target_os = "linux")]
 mod handoff;
