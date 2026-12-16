@@ -344,7 +344,15 @@ fn catalog_uses_project_relative_paths_and_shared_file_checks() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(names.len(), 47);
+    let study_tools = if cfg!(target_os = "linux") { 6 } else { 3 };
+    assert_eq!(names.len(), 47 + study_tools);
+    assert_eq!(
+        names
+            .iter()
+            .filter(|n| n.starts_with("solverforge_studio_study_"))
+            .count(),
+        study_tools
+    );
     assert!(names.contains(&"solverforge_studio_variant_source"));
     assert!(names.contains(&"solverforge_studio_variant_create"));
     assert!(names.contains(&"solverforge_studio_dataset_patch"));
@@ -420,7 +428,58 @@ fn catalog_uses_project_relative_paths_and_shared_file_checks() {
     mcp.close();
 }
 
-/// Exercise the entire catalog through the same project connection.
+#[test]
+fn study_tools_freeze_the_reviewed_revision_and_refuse_stale_execution() {
+    let bench = Catalog::new("study");
+    for (name, contents) in [
+        ("train.study.vrp", "training"),
+        ("guard.study.vrp", "protected"),
+    ] {
+        std::fs::write(bench.folder.join(name), contents).unwrap();
+    }
+    let opened = client::open_project(&bench.data, Some(bench.folder.clone())).unwrap();
+    let mut mcp = bench.mcp();
+    let sources = mcp.call("study_sources", json!({}));
+    let revision = &sources["revision"];
+    assert_eq!(revision, &opened["revision"]["id"]);
+    let contract = json!({
+        "hypothesis":"Removing ruin improves median distance", "family":"routing",
+        "baseline":"stock", "competitor":"other", "judge":"check", "variants":["lean"],
+        "versions":{"stock":"a".repeat(64),"other":"b".repeat(64),"check":"c".repeat(64),"lean":"d".repeat(64)},
+        "seeds":[17,29,43,61,83], "training":["train.study.vrp"], "protected":["guard.study.vrp"],
+        "files":[], "holdout":["e".repeat(64)], "custodian":"separate operator",
+        "budget":{"wall_ms":300000,"cpu_ms":300000,"trial_ms":5000,"threads":1,"memory_mib":512,"disk_mib":100,"model_calls":0,"tool_calls":0}
+    });
+    let preview = mcp.call(
+        "study_preview",
+        json!({"revision":revision,"contract":contract}),
+    );
+    assert_eq!(preview["study"]["sealed_trials"], 15, "{preview}");
+    let freeze = json!({"revision":revision,"contract":contract,"review":preview["review"],"request_id":"freeze"});
+    let frozen = mcp.call("study_freeze", freeze.clone());
+    assert_eq!(frozen["state"], "frozen", "{frozen}");
+    assert_eq!(mcp.call("study_freeze", freeze), frozen);
+    assert_eq!(
+        mcp.call("study_sources", json!({}))["frozen"]["review"],
+        frozen["artifact"]
+    );
+    #[cfg(target_os = "linux")]
+    for op in ["study_trial", "study_run", "study_cancel"] {
+        let mut args =
+            json!({"revision":revision,"review":frozen["artifact"],"ordinal":2,"request_id":op});
+        let expected = if op == "study_cancel" {
+            "invalid_study"
+        } else {
+            "stale_preview"
+        };
+        assert_eq!(mcp.call(op, args.clone())["code"], expected);
+        args["worker"] = json!("/bin/true");
+        assert_eq!(mcp.call(op, args)["code"], "invalid_argument");
+    }
+    mcp.close();
+}
+
+/// Exercise the entire Workbench catalog through the same project connection.
 #[test]
 fn every_catalog_tool_answers_through_the_adapter() {
     let bench = Catalog::new("tools");
@@ -686,6 +745,7 @@ fn every_catalog_tool_answers_through_the_adapter() {
         .iter()
         .map(|t| (t["name"].as_str().unwrap().to_owned(), &t["inputSchema"]))
         .filter(|(name, _)| !name.starts_with("solverforge_studio_load_"))
+        .filter(|(name, _)| !name.starts_with("solverforge_studio_study_"))
         .collect();
     let ledger: Value =
         toml::from_str(include_str!("../../../docs/studio/parity/ledger.toml")).unwrap();

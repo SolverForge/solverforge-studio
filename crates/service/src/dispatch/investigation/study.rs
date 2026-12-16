@@ -137,7 +137,7 @@ impl Service {
                 }
             }
             return Ok(
-                json!({"ok":true,"files":files.keys().collect::<Vec<_>>(),"draft":draft,"frozen":frozen}),
+                json!({"ok":true,"revision":cmd.expected_revision,"files":files.keys().collect::<Vec<_>>(),"draft":draft,"frozen":frozen}),
             );
         }
         let input = &cmd.args["contract"];

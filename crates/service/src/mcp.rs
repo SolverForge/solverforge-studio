@@ -58,9 +58,22 @@ pub(crate) fn operation(op: &str) -> bool {
             | "apply"
             | "discard"
             | "dispatch.capture"
+            | "study.sources"
+            | "study.preview"
+            | "study.freeze"
+            | "study.trial"
+            | "study.run"
+            | "study.cancel"
     ) || catalog().iter().any(|tool| tool["op"] == op)
 }
-fn load_tools() -> impl Iterator<Item = Tool> {
+fn project_tools() -> impl Iterator<Item = Tool> {
+    #[cfg(target_os = "linux")]
+    let control: &'static [(&str, &str)] = &[
+        ("revision", "string"),
+        ("review", "string"),
+        ("ordinal", "integer"),
+        ("request_id", "string"),
+    ];
     let receipt: &'static [(&str, &str)] = &[
         ("revision", "string"),
         ("preview", "string"),
@@ -68,6 +81,15 @@ fn load_tools() -> impl Iterator<Item = Tool> {
         ("request_id", "string"),
     ];
     [
+        Tool {suffix:"study_sources",description:"Read the current project revision, investigation draft, available files, frozen matrix and execution coverage. Sealed inputs are excluded.",fields:&[],required:&[]},
+        Tool {suffix:"study_preview",description:"Check a complete edited investigation contract against the revision from study_sources. Review the matrix and capacity before freezing.",fields:&[("revision","string"),("contract","object")],required:&["revision","contract"]},
+        Tool {suffix:"study_freeze",description:"Freeze the exact previewed contract using its review digest. This does not start workers.",fields:&[("revision","string"),("contract","object"),("review","string"),("request_id","string")],required:&["revision","contract","review","request_id"]},
+        #[cfg(target_os = "linux")]
+        Tool {suffix:"study_trial",description:"Start one open trial using frozen.review and ordinal = coverage.attempted + 1. Poll study_sources.",fields:control,required:&["revision","review","ordinal","request_id"]},
+        #[cfg(target_os = "linux")]
+        Tool {suffix:"study_run",description:"Start the remaining open trials using frozen.review and ordinal = coverage.attempted + 1. Poll study_sources. Never opens sealed cases.",fields:control,required:&["revision","review","ordinal","request_id"]},
+        #[cfg(target_os = "linux")]
+        Tool {suffix:"study_cancel",description:"Stop the active investigation using frozen.review and execution.ordinal (the starting ordinal). Cancellation closes the budget.",fields:control,required:&["revision","review","ordinal","request_id"]},
         Tool {suffix:"load_inspect",description:"Inspect load.lp, active plan, independent violations with all contributors, SolverForge score, source mapping and checked repair costs. Use child.plan when present, otherwise dossier.parent.",fields:&[],required:&[]},
         Tool {suffix:"load_preview",description:"Preview one crate moving to Van 2. Supply active digest as parent and explicitly name every pinned crate (empty array for none). Return changed source rows and checks without applying.",fields:&[("revision","string"),("entity","string"),("parent","string"),("pins","array"),("request_id","string")],required:&["revision","entity","parent","pins","request_id"]},
         Tool {suffix:"load_discard",description:"Discard this exact transfer preview without changing the parent.",fields:receipt,required:&["revision","preview","digest","request_id"]},
@@ -104,6 +126,7 @@ impl Tool {
                                 .as_array()
                                 .is_some_and(|a| a.len() <= 1 && a.iter().all(Value::is_string)),
                             "integer" => v.is_u64(),
+                            "object" => v.is_object(),
                             "boolean" => v.is_boolean(),
                             _ => v.as_str().is_some_and(|s| {
                                 key != "request_id" || (!s.trim().is_empty() && s.len() <= 128)
@@ -123,7 +146,7 @@ impl Adapter<'_> {
             .unwrap_or_else(|_|json!({"ok":false,"code":"transport","error":"Studio unavailable. Check run history before retrying a write."}))
     }
     fn invoke(&self, params: &mut Value, context: Value) -> Value {
-        let Some(tool) = load_tools().find(|t| params["name"] == t.name()) else {
+        let Some(tool) = project_tools().find(|t| params["name"] == t.name()) else {
             return self.invoke_catalog(params, &context);
         };
         let mut args = params
@@ -131,7 +154,7 @@ impl Adapter<'_> {
             .map(Value::take)
             .unwrap_or_else(|| json!({}));
         if !tool.valid(&args) {
-            return json!({"ok":false,"code":"invalid_argument","error":"Expected only the declared fields; use the revision from load_inspect"});
+            return json!({"ok":false,"code":"invalid_argument","error":"Use the declared fields and the revision returned by study_sources or load_inspect"});
         }
         let key = args.as_object_mut().and_then(|o| o.remove("request_id"));
         let request = RequestId::generate();
@@ -140,6 +163,12 @@ impl Adapter<'_> {
             .and_then(Value::as_str)
             .unwrap_or(request.as_str());
         let op = match tool.suffix {
+            "study_sources" => "study.sources",
+            "study_preview" => "study.preview",
+            "study_freeze" => "study.freeze",
+            "study_trial" => "study.trial",
+            "study_run" => "study.run",
+            "study_cancel" => "study.cancel",
             "load_inspect" => "dispatch.inspect",
             "load_preview" => {
                 args["destination"] = json!("van-2");
@@ -209,7 +238,7 @@ impl Adapter<'_> {
                         catalog()
                             .iter()
                             .map(|t| json!({"name":t["name"],"description":t["description"],"inputSchema":t["inputSchema"]}))
-                            .chain(load_tools().map(|t|t.schema())).collect()
+                            .chain(project_tools().map(|t|t.schema())).collect()
                     };
                     json!({"tools":available})
                 } else {
