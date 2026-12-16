@@ -249,6 +249,30 @@ impl HighsJob {
         self.change_row_bounds(row, -self.infinity(), upper)
     }
 
+    /// Supply a primal start without changing the model's bounds.
+    pub fn set_start(&mut self, values: &[f64]) -> Result<()> {
+        if values.len() != self.num_col() || !values.iter().all(|v| v.is_finite()) {
+            return Err(HighsError::Model("Invalid primal start".into()));
+        }
+        // SAFETY: HiGHS copies one value per column; absent row and dual arrays are null.
+        let code = unsafe {
+            ffi::Highs_setSolution(
+                self.handle,
+                values.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        if code != ffi::STATUS_OK {
+            return Err(HighsError::Api {
+                op: "setSolution",
+                code,
+            });
+        }
+        Ok(())
+    }
+
     fn incumbent(&self) -> Result<Option<(f64, Vec<f64>)>> {
         let mut status = ffi::SOLUTION_STATUS_NONE;
         // SAFETY: the handle owns this job and the buffer has one slot per column.

@@ -32,7 +32,7 @@ fn fix(h: &HighsJob, two: &str, three: &str, van: &str) -> Result<()> {
     Ok(())
 }
 
-fn inspect(path: &Path, vans: [&str; 2], pin: Option<&str>) -> Result<Value> {
+fn inspect(path: &Path, vans: [&str; 2], pin: Option<(&str, &str)>) -> Result<Value> {
     let mut candidate = Candidate {
         schema_version: 1,
         instance_digest: format!("{:x}", Sha256::digest(SOURCE)),
@@ -66,8 +66,8 @@ fn inspect(path: &Path, vans: [&str; 2], pin: Option<&str>) -> Result<Value> {
             },
         );
     }
-    if let Some(id) = pin {
-        candidate.pins.insert(DecisionId(id.into()), "van-3".into());
+    if let Some((id, van)) = pin {
+        candidate.pins.insert(DecisionId(id.into()), van.into());
     }
     let mut report = judge(&instance, &candidate);
     let score =
@@ -119,7 +119,7 @@ fn repair(path: &Path, locked: &str) -> Result<Value> {
             return Err("non-binary repair".into());
         };
     }
-    let mut child = inspect(path, vans, Some(locked))?;
+    let mut child = inspect(path, vans, Some((locked, "van-3")))?;
     if child["report"].as_object().is_none()
         || [
             "implementation_agreement",
@@ -140,10 +140,61 @@ fn repair(path: &Path, locked: &str) -> Result<Value> {
 fn main() -> Result<()> {
     let arg = std::env::args_os().nth(1).ok_or("missing snapshot")?;
     let path = Path::new(&arg);
+    if let Some(op @ ("solver-request" | "solver-check")) = std::env::args_os()
+        .nth(2)
+        .as_deref()
+        .and_then(|s| s.to_str())
+    {
+        use studio_validation::formulation::external;
+        let settings: Value = serde_json::from_slice(&std::fs::read(
+            std::env::args_os()
+                .nth(3)
+                .ok_or("missing settings JSON file")?,
+        )?)?;
+        let output = if op == "solver-request" {
+            external::request(path, &settings)?
+        } else {
+            external::validate(path, &settings, std::io::stdin().lock())?
+        };
+        println!("{output}");
+        return Ok(());
+    }
     if std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("review")) {
         let args: Value = serde_json::from_reader(std::io::stdin().lock())?;
         let bytes = std::fs::read(path)?;
         let digest = format!("{:x}", Sha256::digest(&bytes));
+        if let Some(text) = args["dispatch_plan"].as_str() {
+            if bytes != SOURCE || cfg!(feature = "seed-capacity-fault") {
+                return Err("untrusted dispatch source or worker".into());
+            }
+            let pinned = args["pinned"].as_bool().ok_or("missing pin policy")?;
+            let checked =
+                studio_validation::dispatch::solution::check(text.as_bytes(), pinned, SOURCE);
+            let result = match checked {
+                Err(error) => json!({"error":error.to_string()}),
+                Ok(check) if check["valid"] != true => {
+                    let reason = check["report"]["violations"][0]["constraint"]
+                        .as_str()
+                        .unwrap_or("Claimed score does not match the assignments");
+                    json!({"error":reason})
+                }
+                Ok(check) => {
+                    let assignments = &check["candidate"]["assignments"];
+                    let vans = COLUMNS.map(|(id, _, _)| {
+                        assignments[id]["normalized"].as_str().unwrap_or_default()
+                    });
+                    let plan = inspect(path, vans, pinned.then_some(("C-101", "van-2")))?;
+                    if plan["candidate"] != check["candidate"]
+                        || plan["minutes"] != check["minutes"]
+                    {
+                        return Err("Imported decisions differ from checked plan".into());
+                    }
+                    json!({"plan":plan})
+                }
+            };
+            println!("{}", json!({"digest":digest,"dispatch_result":result}));
+            return Ok(());
+        }
         let result = match studio_validation::formulation::review(path, &args) {
             Ok(report) => json!({"digest":digest,"report":report}),
             Err(error) => {

@@ -6,6 +6,7 @@ use worker_highs::{HighsJob, Outcome, worker::Formulation};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const TOL: f64 = 1e-7;
 
+pub mod external;
 mod reduction;
 
 #[derive(Default)]
@@ -75,6 +76,7 @@ fn audit(
     if !reconstructed.is_finite() {
         return Err("objective overflow".into());
     }
+    let mut row_details = Vec::with_capacity(f.rows.len());
     for (i, r) in f.rows.iter().enumerate() {
         let activity = r.terms.iter().map(|&(j, a)| x[j] * a).sum::<f64>();
         if !activity.is_finite() {
@@ -82,6 +84,7 @@ fn audit(
         }
         let gap = (r.lower - activity).max(activity - r.upper);
         rows.observe(i, gap)?;
+        row_details.push([activity, gap.max(0.)]);
         if gap > TOL {
             violations.push(json!({"row":i,"activity":activity,"residual":gap}));
         }
@@ -93,7 +96,7 @@ fn audit(
         violations.push(json!({"reported":objective,"reconstructed":reconstructed,"scale":scale}));
     }
     // Keep diagnostics outside the immutable check compared by regression replay.
-    let residuals = json!({"rows":rows.report(),"bounds":bounds.report(),
+    let residuals = json!({"rows":rows.report(),"activity_and_violation":row_details,"bounds":bounds.report(),
         "integrality":integrality.report(),"relaxed":relaxed});
     Ok((
         json!({"consistent":violations.is_empty(),"feasible":feasible,"objective_agreement":agreement,
@@ -230,6 +233,19 @@ pub fn review(path: &Path, args: &Value) -> Result<Value> {
     Ok(report)
 }
 
+fn assignment(input: &Value) -> Result<Vec<f64>> {
+    input
+        .as_array()
+        .ok_or("Expected a complete assignment")?
+        .iter()
+        .map(|v| {
+            v.as_f64()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| "Expected a finite value for each column".into())
+        })
+        .collect()
+}
+
 fn review_once(path: &Path, args: &Value, omitted: Option<usize>) -> Result<Value> {
     let mode = args["mode"].as_str().ok_or("missing mode")?;
     if !matches!(
@@ -315,6 +331,20 @@ fn review_once(path: &Path, args: &Value, omitted: Option<usize>) -> Result<Valu
     let supported = f.hessian.is_empty() || certified(&f);
     report["supported"] = json!(supported);
     let mip = !relaxed && f.columns.iter().any(|c| c.integer);
+    if let Some(start) = args.get("start") {
+        if mode != "original" || !mip {
+            return Err("A starting assignment requires an original integer solve".into());
+        }
+        let values = assignment(start)?;
+        let (check, _) = audit(&f, &values, None, false)?;
+        if check["feasible"] != true {
+            return Err(
+                "Starting assignment violates the source model. Check the assignment first.".into(),
+            );
+        }
+        h.set_start(&values)?;
+        report["start"] = json!({"values":values,"objective":check["reconstructed"]});
+    }
     if let Some(limits) = args.get("limits") {
         if matches!(mode, "inspect" | "check") {
             return Err("Limits require a solve".into());
@@ -327,16 +357,7 @@ fn review_once(path: &Path, args: &Value, omitted: Option<usize>) -> Result<Valu
     if mode == "check" {
         // A dense vector identifies each original column exactly once, including
         // unnamed auxiliaries. Never optimize a missing value during a check.
-        let values = args["values"]
-            .as_array()
-            .ok_or("Expected a complete assignment")?
-            .iter()
-            .map(|v| {
-                v.as_f64()
-                    .filter(|v| v.is_finite())
-                    .ok_or("Expected a finite value for each column")
-            })
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let values = assignment(&args["values"])?;
         let claimed = args
             .get("claimed")
             .map(|v| {

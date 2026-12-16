@@ -1,4 +1,5 @@
 //! Independent business checks for the two-crate dispatch fixture.
+pub mod solution;
 use studio_project::{Candidate, DecisionId, Severity, ValidationReport, Verdict, Violation};
 
 /// A van in the business contract: capacity in crates, straight from the
