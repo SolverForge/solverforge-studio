@@ -6,7 +6,10 @@ use studio_service::dispatch::{Command, Service};
 fn only_the_reviewed_matrix_survives_reopen() {
     let root = std::env::temp_dir().join(RequestId::generate().as_str());
     let mut service = Service::open(&root).unwrap();
-    let draft = json!({"hypothesis":"Removing ruin improves median distance","family":"routing","baseline":"stock","competitor":"other","judge":"check","variants":["lean"],"versions":{"stock":"a".repeat(64),"other":"b".repeat(64),"check":"c".repeat(64),"lean":"d".repeat(64)},"seeds":[17,29,43,61,83],"training":["train.study.vrp"],"protected":["guard.study.vrp"],"files":[],"holdout":["e".repeat(64)],"custodian":"separate operator","budget":{"wall_ms":300000,"cpu_ms":300000,"trial_ms":5000,"threads":1,"memory_mib":512,"disk_mib":100,"model_calls":0,"tool_calls":0}});
+    use sha2::{Digest, Sha256};
+    let mut draft = json!({"hypothesis":"Removing ruin improves median distance","family":"routing","baseline":"stock","competitor":"other","judge":"check","variants":["lean"],"versions":{"stock":"a".repeat(64),"other":"b".repeat(64),"check":"c".repeat(64),"lean":"d".repeat(64)},"seeds":[17,29,43,61,83],"training":["train.study.vrp"],"protected":["guard.study.vrp"],"files":[],"holdout":["e".repeat(64)],"custodian":"separate operator","budget":{"wall_ms":300000,"cpu_ms":300000,"trial_ms":5000,"threads":1,"memory_mib":512,"disk_mib":100,"model_calls":0,"tool_calls":0}});
+    let sealed = "private case";
+    draft["holdout"][0] = json!(format!("{:x}", Sha256::digest(sealed)));
     let opened=service.dispatch(&Command{v:1,id:"open".into(),actor:"ui".into(),op:"project.open".into(),project:None,expected_revision:None,args:json!({"path":root.join("routing"),"files":{"experiment.study.json":draft.to_string(),"train.study.vrp":"train","guard.study.vrp":"guard"}})});
     let request = |op: &str, args: Value| Command {
         v: 1,
@@ -85,6 +88,29 @@ fn only_the_reviewed_matrix_survives_reopen() {
         reopened.dispatch(&sources)["frozen"]["capacity"],
         preview["capacity"]
     );
+    // Importing the same bytes elsewhere invalidates isolation, not open evidence.
+    let imported = reopened.dispatch(&Command {
+        v: 1,
+        id: "other".into(),
+        actor: "ui".into(),
+        op: "project.open".into(),
+        project: None,
+        expected_revision: None,
+        args: json!({"path":root.join("other"),"files":{"renamed.study.vrp":sealed}}),
+    });
+    assert_eq!(imported["ok"], true);
+    drop(reopened);
+    let mut reopened = Service::open(&root).unwrap();
+    let current = reopened.dispatch(&sources);
+    assert_eq!(current["frozen"]["study"], *study);
+    assert_eq!(current["frozen"]["holdout_exposed"], true);
+    let retry = reopened.dispatch(&request("study.preview", json!({"contract":draft})));
+    assert_eq!(retry["code"], "invalid_study");
+    let again = reopened.dispatch(&request(
+        "study.freeze",
+        json!({"contract":draft,"review":preview["review"]}),
+    ));
+    assert_eq!(again["code"], "invalid_study");
     drop(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
