@@ -47,6 +47,7 @@ impl TrialBudget {
         let bytes = self.disk_left().min(16 << 20);
         let core = self.core as usize;
         let parent = std::process::id();
+        let mut isolate = super::address_space::judge()?;
         command
             .stdin(Stdio::null())
             .stdout(output)
@@ -78,7 +79,7 @@ impl TrialBudget {
                         return Err(io::Error::last_os_error());
                     }
                 }
-                Ok(())
+                isolate()
             });
         }
         // A crash before wait4 leaves unknown usage. Never refund it on reopen.

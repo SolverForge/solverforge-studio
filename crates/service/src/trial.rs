@@ -1,5 +1,6 @@
 //! Serial Linux investigation worker. A worker sees its input stream, its
 //! configuration and runtime libraries. No writable project or agent channel.
+mod address_space;
 mod checker;
 mod journal;
 mod matrix;
@@ -260,6 +261,7 @@ impl TrialBudget {
     ) -> io::Result<Attempt> {
         let start = Instant::now();
         self.check_admission()?;
+        let filter = address_space::filter()?;
         let exe = executable.canonicalize()?;
         let hgs = matches!(adapter, Adapter::Hgs { .. });
         let unit = format!("studio-{}.service", RequestId::generate().as_str());
@@ -337,6 +339,12 @@ impl TrialBudget {
             ])
             .args([
                 "/usr/bin/bwrap",
+                // Bubblewrap consumes descriptor 2; Rust reopens it on startup.
+                "--dev-bind",
+                "/dev/null",
+                "/dev/null",
+                "--seccomp",
+                "2",
                 "--unshare-all",
                 "--die-with-parent",
                 "--new-session",
@@ -401,10 +409,7 @@ impl TrialBudget {
                     .stdin(Stdio::null());
             }
         }
-        let mut child = command
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
+        let mut child = command.stdout(Stdio::piped()).stderr(filter).spawn()?;
         let mut stdout = child
             .stdout
             .take()
