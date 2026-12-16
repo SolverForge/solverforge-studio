@@ -93,6 +93,33 @@ fn exercise(interrupt: bool, ipc: bool) {
             .run_route_trial(&trial(1), &worker, &judge, core, &cancel)
             .is_err()
     );
+    if ipc {
+        let mut small = draft.clone();
+        small["budget"]["disk_mib"] = json!(1);
+        let review =
+            service.dispatch(&request("study.preview", json!({"contract":small})))["review"]
+                .clone();
+        let frozen = service.dispatch(&request(
+            "study.freeze",
+            json!({"contract":small,"review":review}),
+        ));
+        assert_eq!(frozen["ok"], true, "{frozen}");
+        let cmd = request("study.trial", json!({"review":review,"ordinal":1}));
+        let result = service.run_route_trial(&cmd, &worker, &judge, core, &cancel);
+        assert!(
+            matches!(&result, Err(e) if e.message.contains("disk limit")),
+            "{result:?}"
+        );
+        let state = service.dispatch(&request("study.sources", json!({})));
+        assert_eq!(state["frozen"]["coverage"]["attempted"], 0);
+        assert!(
+            !root
+                .join("investigations")
+                .join(review.as_str().unwrap())
+                .with_extension("work")
+                .exists()
+        );
+    }
     let saved = service.dispatch(&request(
         "study.freeze",
         json!({"contract":draft,"review":preview["review"]}),
