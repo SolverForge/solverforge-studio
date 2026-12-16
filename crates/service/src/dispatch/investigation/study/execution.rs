@@ -53,9 +53,32 @@ impl Drop for Scratch {
     }
 }
 
-fn digest(path: &Path) -> Result<String> {
+fn pin(source: &Path, target: &Path, check: &dyn Fn() -> std::io::Result<()>) -> Result<String> {
+    use std::{
+        io::{Read, Write},
+        os::unix::fs::OpenOptionsExt,
+    };
+    let mut input = File::open(source).map_err(storage)?;
+    if !input.metadata().map_err(storage)?.is_file() {
+        return Err(bad("Expected a regular study executable"));
+    }
+    let mut output = File::options()
+        .create_new(true)
+        .write(true)
+        .mode(0o700)
+        .open(target)
+        .map_err(storage)?;
     let mut hash = Sha256::new();
-    std::io::copy(&mut File::open(path).map_err(storage)?, &mut hash).map_err(storage)?;
+    let mut buffer = vec![0; 128 * 1024];
+    loop {
+        check().map_err(storage)?;
+        let n = input.read(&mut buffer).map_err(storage)?;
+        if n == 0 {
+            break;
+        }
+        output.write_all(&buffer[..n]).map_err(storage)?;
+        hash.update(&buffer[..n]);
+    }
     Ok(format!("{:x}", hash.finalize()))
 }
 
@@ -170,60 +193,6 @@ impl Service {
         let parent = path.parent().ok_or_else(stale)?;
         std::fs::create_dir_all(parent).map_err(storage)?;
         let _guard = Scratch::lock(&path).map_err(storage)?;
-        let scratch = path.with_extension("work");
-        std::fs::create_dir(&scratch).map_err(storage)?;
-        let dir = Scratch(scratch);
-        let solver = dir.0.join("worker");
-        let competitor = dir.0.join("competitor");
-        let mut configs = BTreeMap::new();
-        let mut binaries = BTreeMap::new();
-        let mut judge_path = None;
-        let toml = dir.0.join("trial.toml");
-        // Verify every participating build before spending the first seed.
-        for row in selected {
-            let arm = row["arm"].as_str().ok_or_else(stale)?;
-            let hgs = arm == c.competitor;
-            if let std::collections::btree_map::Entry::Vacant(slot) = binaries.entry(hgs) {
-                let (worker, judge) = resolve(hgs)?;
-                judge_path = Some(judge);
-                let exe = if hgs { &competitor } else { &solver };
-                std::fs::copy(worker, exe).map_err(storage)?;
-                slot.insert(digest(exe)?);
-            }
-            let binary = &binaries[&hgs];
-            let pin = c.versions.get(arm).ok_or_else(stale)?;
-            if hgs {
-                if binary != pin {
-                    return Err(bad("Competitor build changed"));
-                }
-            } else if !configs.contains_key(arm) {
-                let config = c
-                    .files
-                    .iter()
-                    .filter(|name| name.ends_with(".study.toml"))
-                    .find_map(|name| {
-                        let id = study["inputs"][name].as_str()?;
-                        let combined = format!("{:x}", Sha256::digest(format!("{binary}:{id}")));
-                        (combined == *pin).then_some(id)
-                    })
-                    .ok_or_else(|| {
-                        bad("Worker and allowed configuration do not match the frozen arm")
-                    })?;
-                configs.insert(arm.to_owned(), config.to_owned());
-            }
-        }
-        let judge = judge_path.ok_or_else(stale)?;
-        let pinned = dir.0.join("judge");
-        std::fs::copy(&judge, &pinned).map_err(storage)?;
-        if c.versions.get(&c.judge) != Some(&digest(&pinned)?) {
-            return Err(bad("Independent judge build changed"));
-        }
-        let instance = dir.0.join("case.vrp");
-        let input = dir.0.join("input");
-        let plan = dir.0.join("plan");
-        let verdict = dir.0.join("verdict");
-        let artifacts = self.artifacts.clone();
-        let key = key.to_owned();
         let capacity = &source["frozen"]["capacity"];
         let mut budget = TrialBudget::open(
             &path,
@@ -237,8 +206,69 @@ impl Service {
             core,
         )
         .map_err(storage)?;
-        budget.bind(&key, ordinal).map_err(storage)?;
+        budget.bind(key, ordinal).map_err(storage)?;
         budget.check_admission().map_err(storage)?;
+        let scratch = path.with_extension("work");
+        std::fs::create_dir(&scratch).map_err(storage)?;
+        let dir = Scratch(scratch);
+        let solver = dir.0.join("worker");
+        let competitor = dir.0.join("competitor");
+        let mut configs = BTreeMap::new();
+        let mut binaries = BTreeMap::new();
+        let mut judge_path = None;
+        let toml = dir.0.join("trial.toml");
+        let (judge, pinned) = budget
+            .stage(ordinal, "builds", |check| -> Result<_> {
+                // Verify every participating build before spending the first seed.
+                for row in selected {
+                    check().map_err(storage)?;
+                    let arm = row["arm"].as_str().ok_or_else(stale)?;
+                    let hgs = arm == c.competitor;
+                    if let std::collections::btree_map::Entry::Vacant(slot) = binaries.entry(hgs) {
+                        let (worker, judge) = resolve(hgs)?;
+                        judge_path = Some(judge);
+                        let exe = if hgs { &competitor } else { &solver };
+                        slot.insert(pin(&worker, exe, check)?);
+                    }
+                    let binary = &binaries[&hgs];
+                    let pin = c.versions.get(arm).ok_or_else(stale)?;
+                    if hgs {
+                        if binary != pin {
+                            return Err(bad("Competitor build changed"));
+                        }
+                    } else if !configs.contains_key(arm) {
+                        let config = c
+                            .files
+                            .iter()
+                            .filter(|name| name.ends_with(".study.toml"))
+                            .find_map(|name| {
+                                let id = study["inputs"][name].as_str()?;
+                                let combined =
+                                    format!("{:x}", Sha256::digest(format!("{binary}:{id}")));
+                                (combined == *pin).then_some(id)
+                            })
+                            .ok_or_else(|| {
+                                bad("Worker and allowed configuration do not match the frozen arm")
+                            })?;
+                        configs.insert(arm.to_owned(), config.to_owned());
+                    }
+                }
+                let judge = judge_path.ok_or_else(stale)?;
+                let pinned = dir.0.join("judge");
+                let digest = pin(&judge, &pinned, check)?;
+                if c.versions.get(&c.judge) != Some(&digest) {
+                    return Err(bad("Independent judge build changed"));
+                }
+                Ok((judge, pinned))
+            })
+            .map_err(storage)??;
+        budget.check_admission().map_err(storage)?;
+        let instance = dir.0.join("case.vrp");
+        let input = dir.0.join("input");
+        let plan = dir.0.join("plan");
+        let verdict = dir.0.join("verdict");
+        let artifacts = self.artifacts.clone();
+        let key = key.to_owned();
         Ok(Box::new(move |cancel| {
             let (_owner, _scratch) = (_guard, dir);
             let study = &source["frozen"]["study"];
@@ -271,14 +301,22 @@ impl Service {
                 let hgs = arm == c.competitor;
                 let seed = serde_json::from_value(row["seed"].clone()).map_err(storage)?;
                 let case = row["case"].as_str().ok_or_else(stale)?;
-                std::fs::write(
-                    &instance,
-                    load(study["inputs"][case].as_str().ok_or_else(stale)?)?,
-                )
-                .map_err(storage)?;
-                if !hgs {
-                    std::fs::write(&toml, load(configs.get(arm).ok_or_else(stale)?)?)
+                budget
+                    .stage(ordinal, "inputs", |_| -> Result<()> {
+                        std::fs::write(
+                            &instance,
+                            load(study["inputs"][case].as_str().ok_or_else(stale)?)?,
+                        )
                         .map_err(storage)?;
+                        if !hgs {
+                            std::fs::write(&toml, load(configs.get(arm).ok_or_else(stale)?)?)
+                                .map_err(storage)?;
+                        }
+                        Ok(())
+                    })
+                    .map_err(storage)??;
+                if !budget.can_admit().map_err(storage)? {
+                    break;
                 }
                 let prepared = budget
                     .check_case(
@@ -325,15 +363,23 @@ impl Service {
                 }
                 .map_err(storage)?;
                 if let Some(output) = attempt.output {
-                    let op = if hgs {
-                        std::fs::write(&plan, output.as_str().ok_or_else(stale)?)
-                            .map_err(storage)?;
-                        "decode"
-                    } else {
-                        std::fs::write(&plan, serde_json::to_vec(&output).map_err(storage)?)
-                            .map_err(storage)?;
-                        "check"
-                    };
+                    let op = budget
+                        .stage(ordinal, "plan", |_| -> Result<_> {
+                            let op = if hgs {
+                                std::fs::write(&plan, output.as_str().ok_or_else(stale)?)
+                                    .map_err(storage)?;
+                                "decode"
+                            } else {
+                                std::fs::write(
+                                    &plan,
+                                    serde_json::to_vec(&output).map_err(storage)?,
+                                )
+                                .map_err(storage)?;
+                                "check"
+                            };
+                            Ok(op)
+                        })
+                        .map_err(storage)??;
                     let checked = budget
                         .check_case(
                             ordinal,

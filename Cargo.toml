@@ -23,3 +23,7 @@ libc = "0.2"
 # The desktop inspects the same city-scale graphs as the release worker.
 [profile.dev.package.solverforge-maps]
 opt-level = 3
+
+# Verifying every staged worker consumes the investigation's CPU allowance.
+[profile.dev.package.sha2]
+opt-level = 3

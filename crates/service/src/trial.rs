@@ -3,6 +3,7 @@
 mod checker;
 mod journal;
 mod matrix;
+mod staging;
 use std::{
     fs::File,
     io::{self, Read},

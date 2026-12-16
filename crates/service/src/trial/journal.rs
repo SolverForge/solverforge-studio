@@ -16,7 +16,7 @@ pub(super) struct Journal {
     pub(super) db: Connection,
 }
 
-fn now_us() -> io::Result<u64> {
+pub(super) fn now_us() -> io::Result<u64> {
     let mut stamp = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
@@ -107,6 +107,7 @@ impl Journal {
         let db = Connection::open(path).map_err(io::Error::other)?;
         db.execute_batch("PRAGMA synchronous=FULL;
             CREATE TABLE IF NOT EXISTS budget(id INTEGER PRIMARY KEY CHECK(id=1), limits TEXT NOT NULL, boot TEXT NOT NULL, deadline INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS staging(id INTEGER PRIMARY KEY, ordinal INTEGER NOT NULL, phase TEXT NOT NULL, cpu_us INTEGER, elapsed_us INTEGER);
             CREATE TABLE IF NOT EXISTS checks(id INTEGER PRIMARY KEY, ordinal INTEGER NOT NULL, phase TEXT NOT NULL, cpu_us INTEGER, elapsed_us INTEGER, success INTEGER);
             CREATE TABLE IF NOT EXISTS attempts(ordinal INTEGER PRIMARY KEY, unit TEXT UNIQUE NOT NULL, seed INTEGER NOT NULL, started INTEGER NOT NULL, receipt TEXT);").map_err(io::Error::other)?;
         let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
@@ -174,6 +175,11 @@ impl Journal {
     }
 
     pub(super) fn restore(&self, cpu: &mut Duration, output: &mut u64) -> io::Result<()> {
+        let (staged, pending) = super::staging::usage(&self.db)?;
+        if pending {
+            return Err(io::Error::other("Missing preparation CPU usage"));
+        }
+        *cpu = cpu.saturating_sub(Duration::from_micros(staged));
         let (used, incomplete, failed) = super::checker::usage(&self.db)?;
         if incomplete {
             return Err(io::Error::other("Missing independent judge usage"));

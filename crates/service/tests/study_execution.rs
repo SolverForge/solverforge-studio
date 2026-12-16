@@ -116,6 +116,10 @@ fn exercise(interrupt: bool, ipc: bool) {
             .is_err()
     );
     let source = request("study.sources", json!({}));
+    let setup = service.dispatch(&source)["frozen"]["coverage"].clone();
+    assert!(setup["staging_cpu_us"].as_u64().unwrap() > 0);
+    assert_eq!(setup["attempted"], 0);
+    assert_eq!(setup["pending_stage"], false);
     if ipc {
         drop(service);
         run_ipc(&root, &work, &source, &trial(1));
@@ -317,7 +321,10 @@ fn run_ipc(root: &std::path::Path, work: &std::path::Path, source: &Command, tri
         fs::copy(work.join(from), bin.join(to)).unwrap();
     }
     let socket = ipc::endpoint(root);
-    let mut daemon = std::process::Command::new(bin.join("studio-service"))
+    let mut daemon = std::process::Command::new("/usr/bin/taskset")
+        .arg("--cpu-list")
+        .arg(std::env::var("STUDIO_TEST_CPU").unwrap())
+        .arg(bin.join("studio-service"))
         .env_clear()
         .env("HOME", root)
         .env("PATH", "/usr/bin:/bin")
@@ -392,21 +399,36 @@ fn run_ipc(root: &std::path::Path, work: &std::path::Path, source: &Command, tri
         assert_eq!(coverage["valid"], 2);
         assert_eq!(coverage["sealed"], 15);
 
-        // Leave enough CPU for one full watchdog, but not a second.
-        let mut contract = call(&json!(source))["frozen"]["study"]["contract"].clone();
-        contract["budget"]["cpu_ms"] = json!(2100);
-        let mut next = json!(source);
-        next["op"] = json!("study.preview");
-        next["args"] = json!({"contract":contract});
-        let preview = call(&next);
-        assert_eq!(preview["ok"], true, "{preview}");
-        next["op"] = json!("study.freeze");
-        next["id"] = json!(RequestId::generate().0);
-        next["args"]["review"] = preview["review"].clone();
-        assert_eq!(call(&next)["ok"], true);
-        start["id"] = json!(RequestId::generate().0);
-        start["args"] = json!({"review":preview["review"],"ordinal":1});
-        assert_eq!(call(&start)["state"], "accepted");
+        // An exact watchdog leaves no CPU for verifying binaries. Charge the
+        // setup without consuming a seed, and refuse a retry without restaging.
+        for cpu_ms in [2000, 2100] {
+            let mut contract = call(&json!(source))["frozen"]["study"]["contract"].clone();
+            contract["budget"]["cpu_ms"] = json!(cpu_ms);
+            let mut next = json!(source);
+            next["op"] = json!("study.preview");
+            next["args"] = json!({"contract":contract});
+            let preview = call(&next);
+            assert_eq!(preview["ok"], true, "{preview}");
+            next["op"] = json!("study.freeze");
+            next["id"] = json!(RequestId::generate().0);
+            next["args"]["review"] = preview["review"].clone();
+            assert_eq!(call(&next)["ok"], true);
+            start["id"] = json!(RequestId::generate().0);
+            start["args"] = json!({"review":preview["review"],"ordinal":1});
+            let reply = call(&start);
+            if cpu_ms == 2000 {
+                assert_eq!(reply["ok"], false, "{reply}");
+                let closed = call(&json!(source))["frozen"]["coverage"].clone();
+                assert_eq!(closed["exhausted"], "cpu", "{closed}");
+                assert_eq!(closed["attempted"], 0);
+                assert!(closed["staging_cpu_us"].as_u64().unwrap() > 0);
+                start["id"] = json!(RequestId::generate().0);
+                assert_eq!(call(&start)["ok"], false);
+                assert_eq!(call(&json!(source))["frozen"]["coverage"], closed);
+            } else {
+                assert_eq!(reply["state"], "accepted", "{reply}");
+            }
+        }
         let now = Instant::now();
         loop {
             std::thread::sleep(Duration::from_millis(45));
@@ -415,6 +437,7 @@ fn run_ipc(root: &std::path::Path, work: &std::path::Path, source: &Command, tri
             if frozen["execution"]["state"] != "running" {
                 let partial = &frozen["coverage"];
                 assert_eq!(partial["valid"], 1, "{partial}");
+                assert!(partial["staging_cpu_us"].as_u64().unwrap() > 0);
                 assert!(partial["judge_cpu_us"].as_u64().unwrap() > 0);
                 assert_eq!(partial["pending_check"], false);
                 println!("Partial: {partial}");
