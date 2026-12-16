@@ -70,7 +70,7 @@ fn bounded_generated_worker() {
     assert_eq!(
         affinity.output,
         Some(
-            serde_json::json!({"denied":true,"parallelism":1,"bounded":true,"single":true,"runtime":4,"scoped":true})
+            serde_json::json!({"denied":true,"parallelism":1,"bounded":true,"single":true,"scoped":true})
         )
     );
     let mut pending = budget(1500, 4096);

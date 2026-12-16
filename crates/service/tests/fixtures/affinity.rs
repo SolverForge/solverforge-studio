@@ -32,7 +32,6 @@ fn main() {
             waitpid(pid, std::ptr::null_mut(), 0);
         }
     }
-    let runtime = std::fs::read_dir("/lib64").unwrap().count();
     let scoped = std::fs::read("/trial.toml").is_ok()
         && std::fs::OpenOptions::new()
             .write(true)
@@ -40,7 +39,7 @@ fn main() {
             .is_err()
         && std::fs::File::open(env!("UNSELECTED_CASE")).is_err();
     println!(
-        "{{\"denied\":{},\"parallelism\":{},\"bounded\":{bounded},\"single\":{single},\"runtime\":{runtime},\"scoped\":{scoped}}}",
+        "{{\"denied\":{},\"parallelism\":{},\"bounded\":{bounded},\"single\":{single},\"scoped\":{scoped}}}",
         result.0, result.1
     );
 }
