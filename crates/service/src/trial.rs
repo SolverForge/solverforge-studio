@@ -37,6 +37,7 @@ pub struct TrialBudget {
     trial: Duration,
     memory: u64,
     output_left: u64,
+    scratch: u64,
     core: u32,
     slice: String,
 }
@@ -144,9 +145,28 @@ impl TrialBudget {
             trial,
             memory,
             output_left,
+            scratch: 0,
             core,
             slice,
         })
+    }
+
+    pub(crate) fn disk_left(&self) -> u64 {
+        self.output_left.saturating_sub(self.scratch)
+    }
+
+    pub(crate) fn reserve_scratch(&mut self, bytes: u64) -> io::Result<()> {
+        if bytes >= self.disk_left() {
+            return Err(io::Error::other(
+                "Study disk limit reached while staging files",
+            ));
+        }
+        self.scratch += bytes;
+        Ok(())
+    }
+
+    pub(crate) fn release_scratch(&mut self, bytes: u64) {
+        self.scratch -= bytes;
     }
 
     pub fn receipts(&self) -> io::Result<Vec<serde_json::Value>> {
@@ -217,7 +237,7 @@ impl TrialBudget {
         Ok(Self::exhausted(
             self.journal.wall_left()?,
             self.cpu,
-            self.output_left,
+            self.disk_left(),
             self.trial,
         )
         .is_none())
@@ -389,7 +409,7 @@ impl TrialBudget {
             .stdout
             .take()
             .ok_or_else(|| io::Error::other("No worker pipe"))?;
-        let limit = self.output_left.min(16 << 20) as usize;
+        let limit = self.disk_left().min(16 << 20) as usize;
         let overflow = AtomicBool::new(false);
         let (status, data, reason) = std::thread::scope(|scope| -> io::Result<_> {
             let reader = scope.spawn(|| -> io::Result<_> {

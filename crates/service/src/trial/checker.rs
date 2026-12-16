@@ -44,7 +44,7 @@ impl TrialBudget {
         let start = Instant::now();
         let allowance = self.journal.wall_left()?.min(self.cpu);
         let memory = self.memory;
-        let bytes = self.output_left.min(16 << 20);
+        let bytes = self.disk_left().min(16 << 20);
         let core = self.core as usize;
         let parent = std::process::id();
         command

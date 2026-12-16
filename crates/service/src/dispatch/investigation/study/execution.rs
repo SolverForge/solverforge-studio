@@ -53,7 +53,25 @@ impl Drop for Scratch {
     }
 }
 
-fn pin(source: &Path, target: &Path, check: &dyn Fn() -> std::io::Result<()>) -> Result<String> {
+fn charge(left: &mut u64, bytes: usize) -> Result<()> {
+    *left = left
+        .checked_sub(bytes as u64)
+        .filter(|n| *n > 0)
+        .ok_or_else(|| bad("Study disk limit reached while staging files"))?;
+    Ok(())
+}
+
+fn write_scratch(path: &Path, data: &[u8], left: &mut u64) -> Result<()> {
+    charge(left, data.len())?;
+    std::fs::write(path, data).map_err(storage)
+}
+
+fn pin(
+    source: &Path,
+    target: &Path,
+    left: &mut u64,
+    check: &dyn Fn() -> std::io::Result<()>,
+) -> Result<String> {
     use std::{
         io::{Read, Write},
         os::unix::fs::OpenOptionsExt,
@@ -76,6 +94,7 @@ fn pin(source: &Path, target: &Path, check: &dyn Fn() -> std::io::Result<()>) ->
         if n == 0 {
             break;
         }
+        charge(left, n)?;
         output.write_all(&buffer[..n]).map_err(storage)?;
         hash.update(&buffer[..n]);
     }
@@ -217,6 +236,7 @@ impl Service {
         let mut binaries = BTreeMap::new();
         let mut judge_path = None;
         let toml = dir.0.join("trial.toml");
+        let mut left = budget.disk_left();
         let (judge, pinned) = budget
             .stage(ordinal, "builds", |check| -> Result<_> {
                 // Verify every participating build before spending the first seed.
@@ -228,7 +248,7 @@ impl Service {
                         let (worker, judge) = resolve(hgs)?;
                         judge_path = Some(judge);
                         let exe = if hgs { &competitor } else { &solver };
-                        slot.insert(pin(&worker, exe, check)?);
+                        slot.insert(pin(&worker, exe, &mut left, check)?);
                     }
                     let binary = &binaries[&hgs];
                     let pin = c.versions.get(arm).ok_or_else(stale)?;
@@ -255,13 +275,16 @@ impl Service {
                 }
                 let judge = judge_path.ok_or_else(stale)?;
                 let pinned = dir.0.join("judge");
-                let digest = pin(&judge, &pinned, check)?;
+                let digest = pin(&judge, &pinned, &mut left, check)?;
                 if c.versions.get(&c.judge) != Some(&digest) {
                     return Err(bad("Independent judge build changed"));
                 }
                 Ok((judge, pinned))
             })
             .map_err(storage)??;
+        budget
+            .reserve_scratch(budget.disk_left() - left)
+            .map_err(storage)?;
         budget.check_admission().map_err(storage)?;
         let instance = dir.0.join("case.vrp");
         let input = dir.0.join("input");
@@ -301,20 +324,26 @@ impl Service {
                 let hgs = arm == c.competitor;
                 let seed = serde_json::from_value(row["seed"].clone()).map_err(storage)?;
                 let case = row["case"].as_str().ok_or_else(stale)?;
+                let mut left = budget.disk_left();
                 budget
                     .stage(ordinal, "inputs", |_| -> Result<()> {
-                        std::fs::write(
+                        write_scratch(
                             &instance,
-                            load(study["inputs"][case].as_str().ok_or_else(stale)?)?,
-                        )
-                        .map_err(storage)?;
+                            &load(study["inputs"][case].as_str().ok_or_else(stale)?)?,
+                            &mut left,
+                        )?;
                         if !hgs {
-                            std::fs::write(&toml, load(configs.get(arm).ok_or_else(stale)?)?)
-                                .map_err(storage)?;
+                            write_scratch(
+                                &toml,
+                                &load(configs.get(arm).ok_or_else(stale)?)?,
+                                &mut left,
+                            )?;
                         }
                         Ok(())
                     })
                     .map_err(storage)??;
+                let mut temporary = budget.disk_left() - left;
+                budget.reserve_scratch(temporary).map_err(storage)?;
                 if !budget.can_admit().map_err(storage)? {
                     break;
                 }
@@ -336,6 +365,9 @@ impl Service {
                 if !budget.can_admit().map_err(storage)? {
                     break;
                 }
+                let converted = input.metadata().map_err(storage)?.len();
+                budget.reserve_scratch(converted).map_err(storage)?;
+                temporary += converted;
                 let attempt = if hgs {
                     let data: Value = serde_json::from_reader(File::open(&input).map_err(storage)?)
                         .map_err(storage)?;
@@ -362,24 +394,36 @@ impl Service {
                     )
                 }
                 .map_err(storage)?;
+                std::fs::remove_file(&input).map_err(storage)?;
+                if !hgs {
+                    std::fs::remove_file(&toml).map_err(storage)?;
+                }
+                let case_bytes = instance.metadata().map_err(storage)?.len();
+                budget.release_scratch(temporary - case_bytes);
                 if let Some(output) = attempt.output {
+                    let mut left = budget.disk_left();
                     let op = budget
                         .stage(ordinal, "plan", |_| -> Result<_> {
                             let op = if hgs {
-                                std::fs::write(&plan, output.as_str().ok_or_else(stale)?)
-                                    .map_err(storage)?;
+                                write_scratch(
+                                    &plan,
+                                    output.as_str().ok_or_else(stale)?.as_bytes(),
+                                    &mut left,
+                                )?;
                                 "decode"
                             } else {
-                                std::fs::write(
+                                write_scratch(
                                     &plan,
-                                    serde_json::to_vec(&output).map_err(storage)?,
-                                )
-                                .map_err(storage)?;
+                                    &serde_json::to_vec(&output).map_err(storage)?,
+                                    &mut left,
+                                )?;
                                 "check"
                             };
                             Ok(op)
                         })
                         .map_err(storage)??;
+                    let plan_bytes = budget.disk_left() - left;
+                    budget.reserve_scratch(plan_bytes).map_err(storage)?;
                     let checked = budget
                         .check_case(
                             ordinal,
@@ -398,6 +442,9 @@ impl Service {
                                 .map_err(storage)?;
                         let cost = result["cost"].as_i64().ok_or_else(stale)?;
                         budget.judged(ordinal, Some(cost)).map_err(storage)?;
+                        std::fs::remove_file(&verdict).map_err(storage)?;
+                        std::fs::remove_file(&plan).map_err(storage)?;
+                        budget.release_scratch(plan_bytes);
                     } else {
                         return Err(ServiceError::new(
                             "judge_unknown",
@@ -405,6 +452,8 @@ impl Service {
                         ));
                     }
                 }
+                std::fs::remove_file(&instance).map_err(storage)?;
+                budget.release_scratch(case_bytes);
                 if matches!(attempt.state, "cancelled" | "output_limit" | "unaccounted") {
                     break;
                 }
