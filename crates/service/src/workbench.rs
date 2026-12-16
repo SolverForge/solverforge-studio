@@ -8,7 +8,7 @@ mod custom;
 mod datasets;
 mod experiments;
 mod geometry;
-mod guards;
+pub(crate) mod guards;
 mod import;
 mod insight;
 mod patching;

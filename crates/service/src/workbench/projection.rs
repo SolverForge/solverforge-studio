@@ -32,7 +32,64 @@ fn positions<'a>(
     Ok(ids)
 }
 
+fn matches_variable(d: &Value, var: &custom::Variable, values: &BTreeMap<&str, usize>) -> bool {
+    d["variable"] == var.field
+        && d["choices"].as_array().is_some_and(|choices| {
+            choices.len() == values.len()
+                && choices
+                    .iter()
+                    .all(|c| c["value"].as_str().is_some_and(|v| values.contains_key(v)))
+        })
+}
+
 impl Service {
+    pub(crate) fn save_projection(
+        &mut self,
+        checked: &Value,
+        artifact: &str,
+    ) -> Result<Value, ServiceError> {
+        let candidate = &checked["candidate"];
+        if checked["report"]["status"] != "feasible"
+            || checked["report"]["domain_verdict"] == "fail"
+            || candidate["evaluation"]["feasible"] != true
+        {
+            return Err(ServiceError::new(
+                "invalid_plan",
+                "Resolve the source and SolverForge violations before saving",
+            ));
+        }
+        let (current, _) = self.evaluate_projection(candidate, &checked["mapping"], None)?;
+        if current["plan"] != candidate["plan"]
+            || current["evaluation"]["score"] != candidate["evaluation"]["score"]
+            || current["evaluation"]["feasible"] != true
+        {
+            return Err(ServiceError::new(
+                "stale_preview",
+                "The candidate changed. Check the edits again.",
+            ));
+        }
+        let parent = self.dataset_record(candidate["dataset"].as_str().ok_or_else(mismatch)?)?;
+        let tags: Vec<String> = serde_json::from_value(parent.tags).map_err(|_| mismatch())?;
+        let plan = &current["plan"];
+        let size = datasets::size_of(&described(self, &parent.model)?, plan);
+        let history = json!([{"op":"formulation","artifact":artifact,"file":checked["file"],
+            "revision":checked["revision"],"source":checked["digest"],"mapping":checked["mapping_digest"]}]);
+        let name = format!("{} (corrected)", parent.name);
+        let id = self.add_dataset(
+            &parent.model,
+            &name,
+            plan,
+            "patch",
+            &tags,
+            Some(&parent.id),
+            &parent.config,
+            Some(&history),
+            &size,
+            None,
+        )?;
+        Ok(json!({"id":id,"model":parent.model,"name":name,"parent":parent.id}))
+    }
+
     pub(crate) fn candidate_targets(&self) -> Result<Value, ServiceError> {
         let mut stmt = self.conn.prepare("SELECT d.id,d.name,d.model,d.plan_digest,m.version FROM wb_datasets d JOIN wb_models m ON m.id=d.model WHERE d.plan_digest IS NOT NULL ORDER BY d.rowid DESC")?;
         let rows = stmt.query_map([],|r| Ok(json!({"dataset":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"model":r.get::<_,String>(2)?,"plan_digest":r.get::<_,String>(3)?,"version":r.get::<_,String>(4)?})))?;
@@ -90,6 +147,7 @@ impl Service {
         &self,
         target: &Value,
         selected: &Value,
+        table: &Value,
     ) -> Result<Value, ServiceError> {
         let (dataset, var) = self.projection_model(target)?;
         let mut run = run_record(self, selected["id"].as_str().ok_or_else(mismatch)?)?;
@@ -110,7 +168,16 @@ impl Service {
                 "Select a finished solve for this dataset and plan digest",
             ));
         }
-        let decisions = Self::scalar_decisions(&self.artifact_json(digest)?, &var)?;
+        let plan = self.artifact_json(digest)?;
+        let decisions = Self::scalar_decisions(&plan, &var)?;
+        let entries = table["decisions"].as_array().ok_or_else(mismatch)?;
+        let range = positions(&plan, var.target.as_ref().ok_or_else(mismatch)?)?;
+        if table["unmapped"] != json!([])
+            || entries.len() != decisions.as_array().ok_or_else(mismatch)?.len()
+            || !entries.iter().all(|d| matches_variable(d, &var, &range))
+        {
+            return Err(mismatch());
+        }
         Ok(
             json!({"id":run["id"],"plan_digest":digest,"score":run["score"],"feasible":run["feasible"],"config":run["config"],"decisions":decisions}),
         )
@@ -160,13 +227,7 @@ impl Service {
             let value = d["decoded"].as_str().ok_or_else(mismatch)?;
             let slot = *values.get(value).ok_or_else(mismatch)?;
             let choices = d["choices"].as_array().ok_or_else(mismatch)?;
-            if d["variable"] != var.field
-                || d["round_trip"] != true
-                || choices.len() != values.len()
-                || !choices
-                    .iter()
-                    .all(|c| c["value"].as_str().is_some_and(|v| values.contains_key(v)))
-            {
+            if d["round_trip"] != true || !matches_variable(d, &var, &values) {
                 return Err(mismatch());
             }
             let column = choices

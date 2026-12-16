@@ -116,6 +116,157 @@ fn code(out: &serde_json::Value) -> &str {
 }
 
 #[test]
+fn imported_dispatch_plan_is_rechecked_and_never_replaces_the_active_plan() {
+    use serde_json::json;
+    let mut f = fixture("dispatch-import");
+    let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("dispatch-{}.json", std::process::id()));
+    let args = json!({"path":file,"pinned":false});
+    std::fs::write(&file, include_bytes!("../export/known.json")).unwrap();
+    let good = f.call("fresh", "dispatch.import", args.clone());
+    assert_eq!(good["ok"], true, "{good}");
+    let check = &good["imported"];
+    assert_eq!(check["minutes"], 6);
+    assert_eq!(check["loads"], json!([99, 100]));
+    for field in [
+        "domain_feasibility",
+        "original_feasibility",
+        "implementation_agreement",
+    ] {
+        assert_eq!(check["report"][field], "pass");
+    }
+    std::fs::write(&file, include_bytes!("../export/overloaded.json")).unwrap();
+    assert_eq!(f.call("fresh", "dispatch.import", args.clone()), good);
+    let bad = f.call("over", "dispatch.import", args.clone());
+    assert_eq!(code(&bad), "invalid_plan", "{bad}");
+    assert!(bad["error"].as_str().unwrap().contains("101 > 100"));
+    std::fs::write(&file, "{}").unwrap();
+    assert_eq!(
+        code(&f.call("empty", "dispatch.import", args)),
+        "invalid_plan"
+    );
+    std::fs::remove_file(file).unwrap();
+    f.service = Service::open(&f.dir).unwrap();
+    let current = f.call("read", "dispatch.current", json!({}));
+    assert_eq!(current["active"], f.active);
+    assert_eq!(current["imported"], *check);
+}
+
+#[test]
+fn glpk_indices_bind_the_solution_to_named_columns_and_direction() {
+    use serde_json::json;
+    let mut f = fixture("glpk");
+    let op = "formulation.review";
+    let index = "p mip min 4 4 8\nn j 1 a3\nn j 2 b3\nn j 3 b2\nn j 4 a2\ne o f\n";
+    let sol = "s mip 4 4 o 6\ni 1 1\ni 2 1\ni 3 1\ni 4 1\nj 1 1\nj 2 0\nj 3 1\nj 4 0\ne o f\n";
+    for (i, (map, values, code)) in [
+        (index.to_string(), sol.to_string(), None),
+        (
+            index.replace("min", "max"),
+            sol.to_string(),
+            Some("incompatible_sense"),
+        ),
+        (
+            index.replace("4 a2", "1 a2"),
+            sol.to_string(),
+            Some("invalid_solution"),
+        ),
+        (
+            index.to_string(),
+            sol.replace("j 2 0", "j 1 0"),
+            Some("invalid_solution"),
+        ),
+        (
+            index.to_string(),
+            sol.replace("j 4 0\n", ""),
+            Some("invalid_solution"),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let files =
+            json!({"load.lp":String::from_utf8_lossy(LP),"load.lp.sol":values,"load.lp.glp":map});
+        let receipt = f.service.dispatch(&cmd(
+            &format!("open-{i}"),
+            "project.open",
+            None,
+            json!({"path":f.dir.join("src"),"files":files}),
+        ));
+        f.revision = receipt["revision"]["id"].as_str().unwrap().into();
+        let info = f.call(
+            &format!("inspect-{i}"),
+            op,
+            json!({"file":"load.lp","mode":"inspect"}),
+        );
+        let mut args =
+            json!({"file":"load.lp","mode":"solution","solution_digest":info["solution_digest"]});
+        assert_eq!(
+            f.call(&format!("stale-{i}"), op, args.clone())["code"],
+            "stale_preview"
+        );
+        args["index_digest"] = info["index_digest"].clone();
+        if code == Some("incompatible_sense") {
+            assert!(info["index_error"].is_string());
+            for mode in ["original", "relaxation"] {
+                let blocked = f.call(mode, op, json!({"file":"load.lp","mode":mode}));
+                assert_eq!(blocked["code"], "incompatible_sense");
+            }
+        }
+        let result = f.call(&format!("check-{i}"), op, args);
+        if let Some(code) = code {
+            assert_eq!(result["code"], code, "{result}");
+        } else {
+            assert_eq!(result["report"]["status"], "feasible", "{result}");
+            assert_eq!(result["report"]["values"], json!([0., 1., 1., 0.]));
+        }
+    }
+}
+
+#[test]
+fn saved_solution_checks_named_columns_and_ignores_reported_feasibility() {
+    use serde_json::json;
+    let mut f = fixture("saved-solution");
+    let op = "formulation.review";
+    let mut previous = json!(null);
+    for (i, (values, status)) in [
+        ("b3 0\na3 1\nb2 1\na2 0", "feasible"),
+        ("b3 0\na3 0\nb2 1\na2 1", "objective_mismatch"),
+        ("b3 1\na3 1\nb2 0\na2 0", "infeasible"),
+        ("b3 0\na3 1\nb2 1\nb2 0", "invalid_solution"),
+        ("b3 0\na3 1\nb2 NaN\na2 0", "invalid_solution"),
+        ("b3 0\na3 1\nb2 1", "invalid_solution"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let sol = format!(
+            "Model status\nOptimal\n\n# Primal solution values\nFeasible\nObjective 6\n# Columns 4\n{values}\n# Rows 4\n"
+        );
+        let receipt = f.service.dispatch(&cmd(&format!("open-{i}"),"project.open",None,json!({"path":f.dir.join("src"),"files":{"load.lp":String::from_utf8_lossy(LP),"load.lp.sol":sol}})));
+        f.revision = receipt["revision"]["id"].as_str().unwrap().into();
+        let inspected = f.call(
+            &format!("inspect-{i}"),
+            op,
+            json!({"file":"load.lp","mode":"inspect"}),
+        );
+        let check = |digest: &serde_json::Value| json!({"file":"load.lp","mode":"solution","solution_digest":digest});
+        assert_eq!(
+            f.call(&format!("old-{i}"), op, check(&previous))["ok"],
+            false
+        );
+        previous = inspected["solution_digest"].clone();
+        let result = f.call(&format!("check-{i}"), op, check(&previous));
+        if status == "invalid_solution" {
+            assert_eq!(result["code"], status, "{result}");
+        } else {
+            assert_eq!(result["report"]["status"], status, "{result}");
+            assert_eq!(result["checked_solution"], true);
+        }
+    }
+}
+
+#[test]
 fn export_evidence_tracks_input_drift_independently_of_assignment_replay() {
     use serde_json::json;
     let mut f = fixture("export-evidence");
@@ -140,12 +291,30 @@ fn export_evidence_tracks_input_drift_independently_of_assignment_replay() {
     assert_eq!(r["export"]["arguments"], export["arguments"]);
     assert_eq!(r["export"]["inputs"][0]["status"], "matches");
     assert_eq!(r["export"]["inputs"][1]["status"], "not_captured");
+    let mut page =
+        json!({"file":"load.lp","line":4,"digest":r["digest"],"input":r["export"]["inputs"][0]});
+    let read = f.call("input", "formulation.source", page.clone());
+    assert_eq!(read["source_page"]["name"], "input.lp", "{read}");
+    assert_eq!(
+        read["source_page"]["lines"][3]["text"],
+        std::str::from_utf8(LP).unwrap().lines().nth(3).unwrap()
+    );
+    page["input"]["name"] = json!("load.lp");
+    assert_eq!(
+        f.call("undeclared", "formulation.source", page.clone())["code"],
+        "stale_preview"
+    );
+    page["input"]["name"] = json!("input.lp");
     let saved = json!({"file":"load.lp","artifact":r["artifact"]});
     assert_eq!(
         f.call("save", "formulation.capture", json!(saved))["ok"],
         true
     );
     open(&mut f, "drift", &export, "changed");
+    assert_eq!(
+        f.call("old-input", "formulation.source", page)["code"],
+        "stale_preview"
+    );
     let replay = f.call("repeat", "formulation.replay", saved);
     assert_eq!(replay["replay"]["reproduced"], true, "{replay}");
     assert_eq!(replay["replay"]["export_changed"], true);
@@ -159,6 +328,48 @@ fn export_evidence_tracks_input_drift_independently_of_assignment_replay() {
     );
     assert!(stale["export_error"].is_string() && stale["export"].is_null());
     assert_eq!(stale["report"]["objective"], 6.);
+}
+
+#[test]
+fn reopening_restores_the_last_result_only_for_the_exact_revision_and_file() {
+    use serde_json::json;
+    let mut f = fixture("restore-result");
+    let current =
+        |f: &mut Fixture| f.call("same", "formulation.current", json!({"file":"load.lp"}));
+    assert_eq!(current(&mut f)["restored"], false);
+    let solved = f.call(
+        "same",
+        "formulation.review",
+        json!({"file":"load.lp","mode":"original"}),
+    );
+    assert_eq!(solved["report"]["status"], "optimal");
+    f.call(
+        "inspect-again",
+        "formulation.review",
+        json!({"file":"load.lp","mode":"inspect"}),
+    );
+    f.service = Service::open(&f.dir).unwrap();
+    let restored = current(&mut f);
+    assert_eq!(restored["restored"], true, "{restored}");
+    assert_eq!(restored["artifact"], solved["artifact"]);
+    assert_eq!(restored["report"], solved["report"]);
+    let next = f.call(
+        "next",
+        "formulation.review",
+        json!({"file":"load.lp","mode":"relaxation"}),
+    );
+    assert_eq!(current(&mut f)["artifact"], next["artifact"]);
+    let opened = f.service.dispatch(&cmd("new", "project.open", None,
+        json!({"path":f.dir.join("src"),"files":{"load.lp":String::from_utf8_lossy(LP),"other.lp":String::from_utf8_lossy(LP)}})));
+    f.revision = opened["revision"]["id"].as_str().unwrap().into();
+    assert_eq!(current(&mut f)["restored"], false);
+    let other = f.call(
+        "other",
+        "formulation.review",
+        json!({"file":"other.lp","mode":"original"}),
+    );
+    assert_eq!(other["ok"], true);
+    assert_eq!(current(&mut f)["restored"], false);
 }
 
 #[test]
@@ -308,6 +519,48 @@ fn preview_apply_then_stale_writes_are_refused() {
     assert_eq!(code(&replay), "stale_preview");
     let second = f.preview("pv2", serde_json::json!(["C-100"]));
     assert_eq!(code(&second), "stale_preview");
+}
+
+#[test]
+fn reopened_transfer_checks_lineage_and_saved_regression() {
+    use serde_json::json;
+    let mut f = fixture("reopen-transfer");
+    let saved = f.call("capture", "dispatch.capture", json!({}));
+    let p = f.preview("preview", json!(["C-100"]));
+    let receipt = json!({"preview":p["preview"],"digest":p["digest"]});
+    let applied = f.call("apply", "apply", receipt.clone());
+    assert_eq!(applied["applied"], true, "{applied}");
+    f.service = Service::open(&f.dir).unwrap();
+    let current = f.call("read", "dispatch.current", json!({}));
+    assert_eq!(current["child"], p["diff"]);
+    assert_eq!(current["child"]["parent"], f.active);
+    assert_eq!(current["active"], applied["digest"]);
+    assert_eq!(current["regression"], saved["regression"]);
+    assert_eq!(code(&f.call("retry", "apply", receipt)), "stale_preview");
+
+    let db = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
+    db.execute("UPDATE investigations SET active_digest=?1", [&f.active])
+        .unwrap();
+    assert_eq!(
+        code(&f.call("mixed", "dispatch.current", json!({}))),
+        "invalid_artifact"
+    );
+    db.execute(
+        "UPDATE investigations SET active_digest=?1",
+        [applied["digest"].as_str().unwrap()],
+    )
+    .unwrap();
+    std::fs::write(
+        f.dir
+            .join("artifacts")
+            .join(saved["regression"].as_str().unwrap()),
+        b"{}",
+    )
+    .unwrap();
+    assert_eq!(
+        code(&f.call("lost", "dispatch.inspect", json!({}))),
+        "invalid_artifact"
+    );
 }
 
 #[test]
@@ -563,6 +816,46 @@ fn reviewed_capacity_exposes_a_missing_constraint_without_changing_math() {
 }
 
 #[test]
+fn continuous_choices_require_opt_in_and_never_round_fractional_assignments() {
+    use serde_json::json;
+    let mut f = fixture("continuous");
+    let lp = "Minimize\n cost: x + y\nSubject To\n task: x + y = 1\nEnd\n";
+    let open = |f: &mut Fixture, id: &str, map: &serde_json::Value| {
+        let opened = f.service.dispatch(&cmd(id, "project.open", None,
+            json!({"path":f.dir.join("assignment"),"files":{"task.lp":lp,"task.lp.mapping.json":map.to_string()}})));
+        f.project = ProjectId(opened["project"]["id"].as_str().unwrap().into());
+        f.revision = opened["revision"]["id"].as_str().unwrap().into();
+    };
+    open(&mut f, "source", &json!({}));
+    let digest = f.call(
+        "digest",
+        "formulation.source",
+        json!({"file":"task.lp","line":1}),
+    );
+    let mut map = json!({"schema":"studio-one-hot/1","source_sha256":digest["digest"],"decisions":[{
+        "id":"task","entity":"Task","variable":"agent","rule":"assign","row":"task","line":4,
+        "choices":[{"value":"A","column":"x"},{"value":"B","column":"y"}]}]});
+    let check = |f: &mut Fixture, id: &str, values: serde_json::Value| {
+        f.call(
+            id,
+            "formulation.review",
+            json!({"file":"task.lp","mode":"check","values":values}),
+        )
+    };
+    open(&mut f, "implicit", &map);
+    assert!(check(&mut f, "strict", json!([1, 0]))["mapping_error"].is_string());
+    map["decisions"][0]["continuous"] = json!(true);
+    open(&mut f, "explicit", &map);
+    let exact = check(&mut f, "exact", json!([1, 0]));
+    assert_eq!(exact["mapping"]["decisions"][0]["decoded"], "A", "{exact}");
+    assert_eq!(exact["report"]["columns"][0]["integer"], false);
+    let split = check(&mut f, "split", json!([0.99999999, 0.00000001]));
+    assert_eq!(split["report"]["status"], "feasible");
+    assert_eq!(split["mapping"]["decisions"][0]["round_trip"], false);
+    assert!(split["mapping"]["decisions"][0]["decoded"].is_null());
+}
+
+#[test]
 fn one_hot_maps_only_explicit_verified_choices_and_preserves_partial_coverage() {
     use serde_json::{Value, json};
     let mut f = fixture("one-hot");
@@ -793,6 +1086,14 @@ fn check_assignment_never_repairs_missing_values_or_confuses_cost_with_feasibili
     assert_eq!(objective["replay"]["reconstructed"], 6.);
     let overload = check("overload", json!([0, 0, 1, 1]), 0.);
     assert_eq!(
+        overload["report"]["residuals"]["activity_and_violation"][3],
+        json!([2., 1.])
+    );
+    assert_eq!(
+        drift["report"]["residuals"]["activity_and_violation"][3],
+        json!([1., 0.])
+    );
+    assert_eq!(
         overload["report"]["residuals"]["rows"],
         json!({"index":3,"value":1.0})
     );
@@ -848,6 +1149,37 @@ fn check_assignment_never_repairs_missing_values_or_confuses_cost_with_feasibili
         check("fractional", json!([0.5, 0.5, 0.5, 0.5]), 7.5)["report"]["check"]["fractional"],
         json!([0, 1, 2, 3])
     );
+}
+
+#[test]
+fn time_limit_preserves_a_checked_start_without_pinning_it() {
+    use serde_json::json;
+    let mut f = fixture("checked-start");
+    let solve = |start: &serde_json::Value, ms| {
+        json!({"file":"load.lp","mode":"original","start":start,
+        "limits":{"presolve":false,"milliseconds":ms}})
+    };
+    let start = json!([1, 1, 0, 0]);
+    let timed = f.call("timeout", "formulation.review", solve(&start, 0));
+    let report = &timed["report"];
+    assert_eq!(report["status"], "time_limit", "{timed}");
+    assert_eq!(report["native_status"], 13);
+    assert_eq!(report["objective"], 15.);
+    assert_eq!(report["check"]["consistent"], true);
+    assert_eq!(report["values"], json!([1., 1., 0., 0.]));
+    let improved = f.call("improve", "formulation.review", solve(&start, 1000));
+    assert_eq!(improved["report"]["start"]["objective"], 15.);
+    assert_eq!(improved["report"]["objective"], 6.);
+    for bad in [
+        json!([0, 0, 1, 1]),
+        json!([1, 1]),
+        json!([0.5, 0.5, 0.5, 0.5]),
+    ] {
+        assert_eq!(
+            f.call(&bad.to_string(), "formulation.review", solve(&bad, 0))["ok"],
+            false
+        );
+    }
 }
 
 #[test]

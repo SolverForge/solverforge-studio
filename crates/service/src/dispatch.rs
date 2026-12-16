@@ -196,7 +196,11 @@ impl Service {
                     .optional()?
                     .ok_or_else(|| ServiceError::new("not_found", "Unknown Studio project"));
             }
-            "study.sources" | "study.preview" | "dispatch.current" | "formulation.source" => {
+            "study.sources"
+            | "study.preview"
+            | "dispatch.current"
+            | "formulation.source"
+            | "formulation.current" => {
                 return self.investigate(cmd);
             }
             "settings.get" => return self.preferences_op(&cmd.op, &cmd.args),
@@ -313,10 +317,12 @@ impl Service {
             op if op.starts_with("settings.") => self.preferences_op(op, &cmd.args),
             "study.freeze"
             | "formulation.review"
+            | "formulation.save_candidate"
             | "formulation.capture"
             | "formulation.replay"
             | "formulation.compare"
             | "dispatch.inspect"
+            | "dispatch.import"
             | "preview_move"
             | "apply"
             | "discard"

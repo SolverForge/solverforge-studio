@@ -29,6 +29,189 @@ fn columns(report: &Value) -> Result<BTreeMap<&str, usize>> {
     Ok(names)
 }
 
+/// Read only the primal vector. Recount row activities and the objective in the judge.
+pub(super) fn solution(bytes: &[u8], report: &Value) -> Result<Value> {
+    let invalid = || {
+        ServiceError::new(
+            "invalid_solution",
+            "Expected a HiGHS solution with a finite objective and one value per named column",
+        )
+    };
+    let mut lines = std::str::from_utf8(bytes)
+        .map_err(|_| invalid())?
+        .lines()
+        .map(str::trim);
+    if lines.find(|s| *s == "# Primal solution values").is_none()
+        || !matches!(lines.next(), Some("Feasible" | "Infeasible"))
+    {
+        return Err(invalid());
+    }
+    let number = |s: &str| {
+        s.parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(invalid)
+    };
+    let claimed = number(
+        lines
+            .next()
+            .and_then(|s| s.strip_prefix("Objective "))
+            .ok_or_else(invalid)?
+            .trim(),
+    )?;
+    let mut names = columns(report)?;
+    if lines
+        .next()
+        .and_then(|s| s.strip_prefix("# Columns "))
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        != Some(names.len())
+    {
+        return Err(invalid());
+    }
+    let mut values = vec![0.; names.len()];
+    for _ in 0..values.len() {
+        let line = lines.next().ok_or_else(invalid)?;
+        let (name, value) = line.rsplit_once(char::is_whitespace).ok_or_else(invalid)?;
+        let index = names.remove(name.trim_end()).ok_or_else(invalid)?;
+        values[index] = number(value)?;
+    }
+    if !lines.next().is_some_and(|s| s.starts_with("# Rows ")) {
+        return Err(invalid());
+    }
+    Ok(json!({"mode":"check", "values":values, "claimed":claimed}))
+}
+
+// GLPK's plain solution uses one-based indices, not the exported model's column order.
+pub(super) struct GlpkIndex<'a> {
+    indices: BTreeMap<usize, usize>,
+    rows: &'a str,
+    cols: &'a str,
+    class: &'a str,
+}
+
+fn invalid() -> ServiceError {
+    ServiceError::new(
+        "invalid_solution",
+        "Expected matching GLPK --write and --wglp files with one value per named column",
+    )
+}
+
+pub(super) fn glpk_index<'a>(index: &'a [u8], report: &Value) -> Result<GlpkIndex<'a>> {
+    let mut names = columns(report)?;
+    let count = names.len();
+    let mut indices = BTreeMap::new();
+    let mut map = std::str::from_utf8(index).map_err(|_| invalid())?.lines();
+    let header = map
+        .next()
+        .ok_or_else(invalid)?
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    let [
+        "p",
+        class @ ("lp" | "mip"),
+        direction @ ("min" | "max"),
+        rows,
+        cols,
+        _,
+    ] = header.as_slice()
+    else {
+        return Err(invalid());
+    };
+    if cols.parse::<usize>().ok() != Some(count) {
+        return Err(invalid());
+    }
+    if (*direction == "max") != (report["sense"] == "maximize") {
+        return Err(ServiceError::new(
+            "incompatible_sense",
+            "GLPK and the exported model disagree on objective direction. Check OBJSENSE in the MPS file.",
+        ));
+    }
+    for line in map {
+        let mut parts = line.split_whitespace();
+        if parts.next() != Some("n") || parts.next() != Some("j") {
+            continue;
+        }
+        let id = parts
+            .next()
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|i| (1..=count).contains(i))
+            .ok_or_else(invalid)?;
+        let column = names
+            .remove(parts.next().ok_or_else(invalid)?)
+            .ok_or_else(incompatible)?;
+        if parts.next().is_some() || indices.insert(id, column).is_some() {
+            return Err(invalid());
+        }
+    }
+    if !names.is_empty() {
+        return Err(incompatible());
+    }
+    Ok(GlpkIndex {
+        indices,
+        rows,
+        cols,
+        class,
+    })
+}
+
+pub(super) fn glpk_solution(bytes: &[u8], index: GlpkIndex<'_>) -> Result<Value> {
+    let GlpkIndex {
+        mut indices,
+        rows,
+        cols,
+        class,
+    } = index;
+    let count = indices.len();
+    let mut lines = std::str::from_utf8(bytes)
+        .map_err(|_| invalid())?
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "c" && !s.starts_with("c "));
+    let fields = lines
+        .next()
+        .ok_or_else(invalid)?
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    let number = |s: &str| {
+        s.parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(invalid)
+    };
+    let (mip, claimed) = match fields.as_slice() {
+        ["s", "bas", m, n, "f", _, obj] if *m == rows && *n == cols && class == "lp" => {
+            (false, number(obj)?)
+        }
+        ["s", "mip", m, n, "o" | "f", obj] if *m == rows && *n == cols && class == "mip" => {
+            (true, number(obj)?)
+        }
+        _ => return Err(invalid()),
+    };
+    let mut values = vec![0.; count];
+    for line in lines.by_ref() {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        let (id, value) = match fields.as_slice() {
+            ["i", ..] => continue,
+            ["j", id, v] if mip => (id, v),
+            ["j", id, _, v, _] if !mip => (id, v),
+            ["e", "o", "f"] if indices.is_empty() => {
+                if lines.next().is_some() {
+                    return Err(invalid());
+                }
+                return Ok(json!({"mode":"check","values":values,"claimed":claimed}));
+            }
+            _ => return Err(invalid()),
+        };
+        let column = id
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| indices.remove(&i))
+            .ok_or_else(invalid)?;
+        values[column] = number(value)?;
+    }
+    Err(invalid())
+}
+
 pub(super) fn project(before: &Value, after: &Value) -> Result<Value> {
     let old = columns(before)?;
     let new = columns(after)?;

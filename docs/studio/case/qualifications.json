@@ -1,0 +1,111 @@
+{
+  "resources": [
+    {
+      "id": "agent1",
+      "name": "Agent 1",
+      "skill": "trade1",
+      "slot": 0
+    },
+    {
+      "id": "agent2",
+      "name": "Agent 2",
+      "skill": "trade2",
+      "slot": 1
+    },
+    {
+      "id": "agent3",
+      "name": "Agent 3",
+      "skill": "trade3",
+      "slot": 2
+    },
+    {
+      "id": "agent4",
+      "name": "Agent 4",
+      "skill": "trade4",
+      "slot": 3
+    },
+    {
+      "id": "agent5",
+      "name": "Agent 5",
+      "skill": "trade5",
+      "slot": 4
+    },
+    {
+      "id": "agent6",
+      "name": "Agent 6",
+      "skill": "trade6",
+      "slot": 5
+    },
+    {
+      "id": "agent7",
+      "name": "Agent 7",
+      "skill": "trade7",
+      "slot": 6
+    },
+    {
+      "id": "agent8",
+      "name": "Agent 8",
+      "skill": "trade8",
+      "slot": 7
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task1",
+      "name": "Task 1",
+      "skill": "trade5",
+      "hours": 1,
+      "resource_idx": null
+    },
+    {
+      "id": "task2",
+      "name": "Task 2",
+      "skill": "trade1",
+      "hours": 1,
+      "resource_idx": null
+    },
+    {
+      "id": "task3",
+      "name": "Task 3",
+      "skill": "trade8",
+      "hours": 1,
+      "resource_idx": null
+    },
+    {
+      "id": "task4",
+      "name": "Task 4",
+      "skill": "trade7",
+      "hours": 1,
+      "resource_idx": null
+    },
+    {
+      "id": "task5",
+      "name": "Task 5",
+      "skill": "trade4",
+      "hours": 1,
+      "resource_idx": null
+    },
+    {
+      "id": "task6",
+      "name": "Task 6",
+      "skill": "trade6",
+      "hours": 1,
+      "resource_idx": null
+    },
+    {
+      "id": "task7",
+      "name": "Task 7",
+      "skill": "trade3",
+      "hours": 1,
+      "resource_idx": null
+    },
+    {
+      "id": "task8",
+      "name": "Task 8",
+      "skill": "trade2",
+      "hours": 1,
+      "resource_idx": null
+    }
+  ],
+  "score": null
+}

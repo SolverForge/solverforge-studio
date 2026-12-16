@@ -1,0 +1,36 @@
+{
+  "vans": [
+    {
+      "id": "van-2",
+      "name": "Van 2",
+      "start_load": 98,
+      "capacity": 100,
+      "slot": 0
+    },
+    {
+      "id": "van-3",
+      "name": "Van 3",
+      "start_load": 99,
+      "capacity": 100,
+      "slot": 1
+    }
+  ],
+  "crate_items": [
+    {
+      "id": "C-100",
+      "minutes": 9,
+      "pinned": false,
+      "van_idx": 1
+    },
+    {
+      "id": "C-101",
+      "minutes": 6,
+      "pinned": false,
+      "van_idx": 1
+    }
+  ],
+  "score": {
+    "hard": 0,
+    "soft": 0
+  }
+}

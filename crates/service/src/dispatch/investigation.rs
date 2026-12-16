@@ -201,10 +201,54 @@ impl Service {
                 .as_str()
                 .ok_or_else(|| ServiceError::new("missing_source", "File not in this revision"))?;
             let source = self.verified_bytes(key)?;
+            if cmd.op == "formulation.save_candidate" {
+                let receipt = cmd.args["review"].as_str().ok_or_else(invalid)?;
+                let artifact = cmd.args["artifact"].as_str().ok_or_else(invalid)?;
+                let known: bool = self.conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM receipts WHERE project_id=?1 AND actor=?2 AND key=?3
+                     AND json_extract(response,'$.review')=?3 AND json_extract(response,'$.artifact')=?4)",
+                    params![project,cmd.actor,receipt,artifact], |r|r.get(0))?;
+                if !known {
+                    return Err(stale());
+                }
+                let checked = self.record(artifact)?;
+                if checked["revision"] != rev
+                    || checked["file"] != name
+                    || checked["digest"] != key
+                    || checked["mapping_digest"] != manifest[format!("{name}.mapping.json")]
+                {
+                    return Err(stale());
+                }
+                let child = self.save_projection(&checked, artifact)?;
+                return Ok(
+                    json!({"ok":true,"file":name,"artifact":artifact,"child_dataset":child}),
+                );
+            }
             if cmd.op == "formulation.source" {
                 if cmd.args.get("digest").is_some_and(|digest| digest != key) {
                     return Err(stale());
                 }
+                let input = cmd.args.get("input");
+                let (source, page_name, page_digest) = if let Some(selected) = input {
+                    let filename = selected["name"].as_str().ok_or_else(invalid)?;
+                    let digest = manifest[filename].as_str().ok_or_else(stale)?;
+                    let declaration = manifest[format!("{name}.export.json")]
+                        .as_str()
+                        .ok_or_else(stale)?;
+                    let export =
+                        provenance::inspect(&self.verified_bytes(declaration)?, key, &manifest)
+                            .map_err(|_| stale())?;
+                    if selected["snapshot_sha256"] != digest
+                        || !export["inputs"].as_array().is_some_and(|inputs| {
+                            inputs.iter().any(|item| item["name"] == filename)
+                        })
+                    {
+                        return Err(stale());
+                    }
+                    (self.verified_bytes(digest)?, filename, digest)
+                } else {
+                    (source, name, key)
+                };
                 let text = std::str::from_utf8(&source)
                     .map_err(|_| ServiceError::new("encoding", "Source is not UTF-8"))?;
                 let total = text.lines().count();
@@ -248,7 +292,7 @@ impl Service {
                     ));
                 }
                 return Ok(json!({"ok":true,"revision":rev,"file":name,"digest":key,
-                    "source_page":{"first":start+1,"target":target,"total":total,"part":part,"lines":lines}}));
+                    "source_page":{"name":page_name,"digest":page_digest,"input":input,"first":start+1,"target":target,"total":total,"part":part,"lines":lines}}));
             }
             let reviewed = cmd.args.get("reviewed_capacity");
             if let Some(approval) = reviewed
@@ -269,27 +313,129 @@ impl Service {
                 })?;
                 Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
             };
+            let finish = |mut result: Value| -> Result<Value> {
+                result["regressions"] = json!(saved()?);
+                let mut older = self.conn.prepare("SELECT c.artifact,c.source,c.severity,c.revision FROM formulation_checks c JOIN revisions r ON r.id=c.revision WHERE r.project_id=?1 AND c.source<>?2 AND c.file=?3 AND c.saved_at IS NOT NULL ORDER BY CAST(c.saved_at AS REAL) DESC,c.rowid DESC")?;
+                let rows = older.query_map(params![project,key,name],|row| {
+                    Ok(json!({"artifact":row.get::<_,String>(0)?,"source":row.get::<_,String>(1)?,"severity":row.get::<_,String>(2)?,"revision":row.get::<_,String>(3)?}))
+                })?;
+                result["prior_checks"] = Value::Array(rows.collect::<rusqlite::Result<Vec<_>>>()?);
+                if result["mapping"].is_object() {
+                    result["candidate_targets"] = self.candidate_targets()?;
+                }
+                result["ok"] = json!(true);
+                Ok(result)
+            };
+            if cmd.op == "formulation.current" {
+                let artifact: Option<String> = self
+                    .conn
+                    .query_row(
+                        "SELECT artifact FROM formulation_results WHERE revision=?1 AND file=?2",
+                        params![rev, name],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let Some(artifact) = artifact else {
+                    return Ok(json!({"ok":true,"file":name,"restored":false}));
+                };
+                let mut result = self.record(&artifact)?;
+                if result["revision"] != rev
+                    || result["file"] != name
+                    || result["digest"] != key
+                    || !result["report"].is_object()
+                {
+                    return Err(ServiceError::new(
+                        "invalid_artifact",
+                        "Saved result does not match this snapshot",
+                    ));
+                }
+                result["artifact"] = json!(artifact);
+                result["restored"] = json!(true);
+                return finish(result);
+            }
             let mut previous = None;
             let compare = cmd.op == "formulation.compare";
             let mut request;
             let mut projected = None;
-            let args = if let Some(selected) = cmd.args.get("candidate_run") {
+            let solution = manifest[format!("{name}.sol")].as_str();
+            let index = manifest[format!("{name}.glp")].as_str();
+            let checking_solution =
+                cmd.op == "formulation.review" && cmd.args["mode"] == "solution";
+            let args = if let Some(base) = cmd.args.get("base_values") {
                 if cmd.op != "formulation.review"
                     || cmd.args["mode"] != "check"
-                    || [
-                        "values",
-                        "claimed",
-                        "decisions",
-                        "pins",
-                        "limits",
-                        "without",
-                    ]
-                    .iter()
-                    .any(|k| cmd.args.get(*k).is_some())
+                    || cmd.args.as_object().ok_or_else(invalid)?.keys().any(|k| {
+                        !matches!(
+                            k.as_str(),
+                            "file"
+                                | "mode"
+                                | "revision"
+                                | "candidate"
+                                | "base_values"
+                                | "decisions"
+                        )
+                    })
+                {
+                    return Err(invalid());
+                }
+                let digest = manifest[format!("{name}.mapping.json")]
+                    .as_str()
+                    .ok_or_else(stale)?;
+                if cmd.args["candidate"]["mapping_digest"] != digest {
+                    return Err(stale());
+                }
+                let inspected =
+                    self.compute_dossier(&source, extension, Some(&json!({"mode":"inspect"})))?;
+                if inspected["digest"] != key {
+                    return Err(stale());
+                }
+                let table = mapping::project(&self.verified_bytes(digest)?, &source, &inspected)
+                    .map_err(|e| ServiceError::new("unmapped", e))?;
+                let values = mapping::correct(&table, &cmd.args["decisions"], base)
+                    .map_err(|e| ServiceError::new("unmapped", e))?;
+                request = json!({"mode":"check","values":values});
+                &request
+            } else if checking_solution {
+                let digest = solution.ok_or_else(stale)?;
+                if cmd.args["solution_digest"] != digest || cmd.args["index_digest"] != json!(index)
+                {
+                    return Err(stale());
+                }
+                if cmd.args.as_object().ok_or_else(invalid)?.keys().any(|k| {
+                    !matches!(
+                        k.as_str(),
+                        "file" | "mode" | "solution_digest" | "index_digest" | "revision"
+                    )
+                }) {
+                    return Err(invalid());
+                }
+                let inspected =
+                    self.compute_dossier(&source, extension, Some(&json!({"mode":"inspect"})))?;
+                if inspected["digest"] != key {
+                    return Err(stale());
+                }
+                let bytes = self.verified_bytes(digest)?;
+                request = if let Some(index) = index {
+                    impact::glpk_solution(
+                        &bytes,
+                        impact::glpk_index(&self.verified_bytes(index)?, &inspected["report"])?,
+                    )?
+                } else {
+                    impact::solution(&bytes, &inspected["report"])?
+                };
+                &request
+            } else if let Some(selected) = cmd.args.get("candidate_run") {
+                let complete = cmd.args["mode"] == "completion";
+                if cmd.op != "formulation.review"
+                    || (!complete && cmd.args["mode"] != "check")
+                    || (!complete && cmd.args.get("limits").is_some())
+                    || ["values", "start", "claimed", "decisions", "pins", "without"]
+                        .iter()
+                        .any(|k| cmd.args.get(*k).is_some())
                 {
                     return Err(ServiceError::new(
                         "invalid_argument",
-                        "Check the recorded SolverForge plan without edits or completion",
+                        "Recorded SolverForge decisions cannot be edited during a source check",
                     ));
                 }
                 let target = &cmd.args["candidate"];
@@ -299,36 +445,54 @@ impl Service {
                 if target["mapping_digest"] != digest {
                     return Err(stale());
                 }
-                let run = self.run_projection(target, selected)?;
                 let inspected =
                     self.compute_dossier(&source, extension, Some(&json!({"mode":"inspect"})))?;
                 if inspected["digest"] != key {
                     return Err(stale());
                 }
-                let pins = mapping::project(&self.verified_bytes(digest)?, &source, &inspected)
-                    .and_then(|table| mapping::encode(&table, &run["decisions"]))
+                let table = mapping::project(&self.verified_bytes(digest)?, &source, &inspected)
+                    .map_err(|e| ServiceError::new("unmapped", e))?;
+                let run = self.run_projection(target, selected, &table)?;
+                let pins = mapping::encode(&table, &run["decisions"])
                     .map_err(|e| ServiceError::new("unmapped", e))?;
                 let n = inspected["report"]["columns"]
                     .as_array()
                     .ok_or_else(invalid)?
                     .len();
-                let values = (0..n)
-                    .map(|i| {
-                        pins[i.to_string()].as_u64().ok_or_else(|| {
+                request = if complete {
+                    let aux = table["auxiliaries"].as_array().ok_or_else(invalid)?;
+                    if aux.is_empty()
+                        || pins.as_object().ok_or_else(invalid)?.len() + aux.len() != n
+                    {
+                        return Err(ServiceError::new(
+                            "unmapped",
+                            "Only declared auxiliaries may remain free",
+                        ));
+                    }
+                    let mut completion = json!({"mode":"completion","pins":pins});
+                    if let Some(limits) = cmd.args.get("limits") {
+                        completion["limits"] = limits.clone();
+                    }
+                    completion
+                } else {
+                    let values = (0..n)
+                        .map(|i| {
+                            pins[i.to_string()].as_u64().ok_or_else(|| {
                             ServiceError::new(
                                 "unmapped",
                                 "Every column needs a SolverForge decision; no values are inferred",
                             )
                         })
-                    })
-                    .collect::<Result<Vec<_>>>()?;
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    json!({"mode":"check","values":values})
+                };
                 projected = Some(run);
-                request = json!({"mode":"check","values":values});
                 &request
             } else if let Some(decisions) = cmd.args.get("decisions") {
                 if cmd.op != "formulation.review"
                     || cmd.args["mode"] != "completion"
-                    || ["pins", "values", "claimed"]
+                    || ["pins", "values", "claimed", "start"]
                         .iter()
                         .any(|&k| cmd.args.get(k).is_some())
                 {
@@ -412,6 +576,18 @@ impl Service {
                 previous = Some((artifact, record));
                 &request
             };
+            // Free MPS can discard maximization. Never optimize a known lossy export.
+            if let Some(digest) = index
+                && !checking_solution
+                && args["mode"] != "inspect"
+            {
+                let inspected =
+                    self.compute_dossier(&source, extension, Some(&json!({"mode":"inspect"})))?;
+                if inspected["digest"] != key {
+                    return Err(stale());
+                }
+                impact::glpk_index(&self.verified_bytes(digest)?, &inspected["report"])?;
+            }
             let mut result = self.compute_dossier(&source, extension, Some(args))?;
             if result["digest"] != key {
                 return Err(ServiceError::new(
@@ -436,6 +612,20 @@ impl Service {
             result["revision"] = json!(rev);
             result["file"] = json!(name);
             result["studio_version"] = json!(env!("CARGO_PKG_VERSION"));
+            if args["mode"] == "inspect"
+                && let Some(digest) = index
+                && let Err(error) =
+                    impact::glpk_index(&self.verified_bytes(digest)?, &result["report"])
+            {
+                result["index_error"] = json!(error.message);
+            }
+            if let Some(digest) = index {
+                result["index_digest"] = json!(digest);
+            }
+            if let Some(digest) = solution {
+                result["solution_digest"] = json!(digest);
+                result["checked_solution"] = json!(checking_solution);
+            }
             if let Some(digest) = manifest[format!("{name}.export.json")].as_str() {
                 let bytes = self.verified_bytes(digest)?;
                 result["export_digest"] = json!(digest);
@@ -457,16 +647,18 @@ impl Service {
             }
             if let Some(target) = cmd.args.get("candidate") {
                 if cmd.op != "formulation.review"
-                    || cmd.args["mode"] != "check"
+                    || (cmd.args["mode"] != "check" && projected.is_none())
                     || !result["mapping_digest"].is_string()
                     || target["mapping_digest"] != result["mapping_digest"]
                 {
                     return Err(stale());
                 }
-                let (candidate, links) =
-                    self.evaluate_projection(target, &result["mapping"], projected.as_ref())?;
-                result["candidate"] = candidate;
-                result["candidate_links"] = links;
+                if projected.is_none() || result["report"]["values"].is_array() {
+                    let (candidate, links) =
+                        self.evaluate_projection(target, &result["mapping"], projected.as_ref())?;
+                    result["candidate"] = candidate;
+                    result["candidate_links"] = links;
+                }
                 if let Some(run) = projected {
                     result["candidate_run"] = run;
                 }
@@ -566,17 +758,17 @@ impl Service {
                     params![artifact,rev,name,key,severity])?;
             }
             result["artifact"] = json!(artifact);
-            result["regressions"] = json!(saved()?);
-            let mut older = self.conn.prepare("SELECT c.artifact,c.source,c.severity,c.revision FROM formulation_checks c JOIN revisions r ON r.id=c.revision WHERE r.project_id=?1 AND c.source<>?2 AND c.file=?3 AND c.saved_at IS NOT NULL ORDER BY CAST(c.saved_at AS REAL) DESC,c.rowid DESC")?;
-            let rows = older.query_map(params![project,key,name],|row| {
-                Ok(json!({"artifact":row.get::<_,String>(0)?,"source":row.get::<_,String>(1)?,"severity":row.get::<_,String>(2)?,"revision":row.get::<_,String>(3)?}))
-            })?;
-            result["prior_checks"] = Value::Array(rows.collect::<rusqlite::Result<Vec<_>>>()?);
-            if result["mapping"].is_object() {
-                result["candidate_targets"] = self.candidate_targets()?;
+            if cmd.args.get("base_values").is_some() {
+                result["review"] = json!(cmd.id);
             }
-            result["ok"] = json!(true);
-            return Ok(result);
+            if result["report"]["mode"] != "inspect" {
+                self.conn.execute(
+                    "INSERT INTO formulation_results(revision,file,artifact) VALUES (?1,?2,?3)
+                     ON CONFLICT(revision,file) DO UPDATE SET artifact=excluded.artifact",
+                    params![rev, name, artifact],
+                )?;
+            }
+            return finish(result);
         }
         let key = manifest["load.lp"].as_str().ok_or_else(invalid)?;
         let source = self.verified_bytes(key)?;
@@ -618,20 +810,124 @@ impl Service {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
         let parent = &dossier["parent"];
+        let mut applied = child.as_deref().map(|k| self.record(k)).transpose()?;
+        let plan = match &applied {
+            Some(record) => {
+                if record["revision"] != rev || record["parent"] != parent["digest"] {
+                    return Err(ServiceError::new(
+                        "invalid_artifact",
+                        "The saved transfer belongs to another revision or parent plan",
+                    ));
+                }
+                &record["plan"]
+            }
+            None => parent,
+        };
+        if plan["digest"] != active {
+            return Err(ServiceError::new(
+                "invalid_artifact",
+                "The active plan does not match the saved investigation",
+            ));
+        }
+        let counterexample = || json!({"revision":rev,"formulation":key,"counterexample":parent,"mapping":dossier["mapping"]});
         match cmd.op.as_str() {
             "dispatch.inspect" | "dispatch.current" => {
-                let mut applied = child.as_deref().map(|k| self.record(k)).transpose()?;
+                if let Some(sha) = &regression
+                    && self.record(sha)? != counterexample()
+                {
+                    return Err(ServiceError::new(
+                        "invalid_artifact",
+                        "The saved regression does not match this investigation",
+                    ));
+                }
                 if let Some(record) = &mut applied
                     && record.get("changes").is_none()
                 {
                     record["changes"] = transfer::changes(&dossier, record)?;
                 }
+                let saved: Option<String> = self.conn.query_row(
+                    "SELECT imported FROM investigations WHERE revision=?1",
+                    [rev],
+                    |row| row.get(0),
+                )?;
+                let imported = saved.map(|sha| self.record(&sha)).transpose()?;
+                if let Some(record) = &imported
+                    && (record["revision"] != rev || record["candidate"]["instance_digest"] != key)
+                {
+                    return Err(ServiceError::new(
+                        "invalid_artifact",
+                        "Imported result belongs to another revision",
+                    ));
+                }
                 Ok(
-                    json!({"ok":true,"revision":rev,"active":active,"child":applied,"regression":regression,"dossier":dossier}),
+                    json!({"ok":true,"revision":rev,"active":active,"child":applied,"regression":regression,"dossier":dossier,"imported":imported}),
                 )
             }
+            "dispatch.import" => {
+                use std::io::Read;
+                let path = cmd.args["path"]
+                    .as_str()
+                    .filter(|p| std::path::Path::new(p).is_absolute())
+                    .ok_or_else(|| {
+                        ServiceError::new(
+                            "invalid_path",
+                            "Enter the full path to a plan JSON file.",
+                        )
+                    })?;
+                let pinned = cmd.args["pinned"].as_bool().ok_or_else(invalid)?;
+                let real = crate::workbench::guards::read(
+                    path,
+                    self.conn
+                        .path()
+                        .and_then(|p| std::path::Path::new(p).parent()),
+                )?;
+                let mut text = String::new();
+                std::fs::File::open(real)
+                    .map_err(storage)?
+                    .take(65537)
+                    .read_to_string(&mut text)
+                    .map_err(storage)?;
+                if text.len() > 65536 {
+                    return Err(ServiceError::new("invalid_plan", "Plan exceeds 64 KiB"));
+                }
+                let args = json!({"dispatch_plan":text,"pinned":pinned});
+                let mut response = self.compute_dossier(&source, "lp", Some(&args))?;
+                if response["digest"] != key {
+                    return Err(ServiceError::new(
+                        "validation_unknown",
+                        "The worker checked a different formulation",
+                    ));
+                }
+                let result = &mut response["dispatch_result"];
+                if let Some(error) = result["error"].as_str() {
+                    return Err(ServiceError::new("invalid_plan", error));
+                }
+                let mut imported = result["plan"].take();
+                if imported["candidate"]["instance_digest"] != key
+                    || [
+                        "implementation_agreement",
+                        "domain_feasibility",
+                        "original_feasibility",
+                    ]
+                    .iter()
+                    .any(|field| imported["report"][field] != "pass")
+                {
+                    return Err(ServiceError::new(
+                        "validation_unknown",
+                        "The checks did not confirm the imported plan",
+                    ));
+                }
+                imported["revision"] = json!(rev);
+                imported["input"] = json!(self.save_record(&args)?);
+                let sha = self.save_record(&imported)?;
+                self.conn.execute(
+                    "UPDATE investigations SET imported=?1 WHERE revision=?2",
+                    params![sha, rev],
+                )?;
+                Ok(json!({"ok":true,"imported":imported,"artifact":sha}))
+            }
             "dispatch.capture" => {
-                let sha=self.save_record(&json!({"revision":rev,"formulation":key,"counterexample":parent,"mapping":dossier["mapping"]}))?;
+                let sha = self.save_record(&counterexample())?;
                 self.conn.execute(
                     "UPDATE investigations SET regression=?1 WHERE revision=?2",
                     params![sha, rev],

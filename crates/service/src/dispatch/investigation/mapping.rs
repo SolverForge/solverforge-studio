@@ -25,6 +25,8 @@ struct Decision {
     rule: String,
     row: String,
     line: usize,
+    #[serde(default)]
+    continuous: bool,
     choices: Vec<Choice>,
 }
 #[derive(Deserialize)]
@@ -60,6 +62,34 @@ pub(super) fn encode(table: &Value, assignments: &Value) -> Result<Value, String
         }
     }
     Ok(pins)
+}
+
+/// Replace all mapped choices without optimizing or inferring auxiliary values.
+pub(super) fn correct(table: &Value, decisions: &Value, base: &Value) -> Result<Value, String> {
+    let pins = encode(table, decisions)?;
+    let mut values = base
+        .as_array()
+        .ok_or("Missing original assignment")?
+        .clone();
+    let fixed = pins.as_object().ok_or("Missing choices")?;
+    if table["unmapped"] != json!([])
+        || fixed.len()
+            + table["auxiliaries"]
+                .as_array()
+                .ok_or("Missing auxiliaries")?
+                .len()
+            != values.len()
+        || decisions.as_array().map(Vec::len) != table["decisions"].as_array().map(Vec::len)
+        || values.iter().any(|v| !v.is_number())
+    {
+        return Err("Choose every decision and retain all auxiliary values".into());
+    }
+    for (i, value) in values.iter_mut().enumerate() {
+        if let Some(choice) = fixed.get(&i.to_string()) {
+            *value = choice.clone();
+        }
+    }
+    Ok(Value::Array(values))
 }
 
 fn index(items: &[Value]) -> HashMap<&str, Option<usize>> {
@@ -144,11 +174,17 @@ pub(super) fn project(bytes: &[u8], source: &[u8], result: &Value) -> Result<Val
             let i = resolve(&choice.column)?;
             if choice.value.trim().is_empty()
                 || !labels.insert(&choice.value)
-                || cols[i]["integer"] != true
+                || cols[i]["integer"] != !d.continuous
                 || cols[i]["lower"].as_f64() != Some(0.)
-                || cols[i]["upper"].as_f64() != Some(1.)
+                || !(cols[i]["upper"].as_f64() == Some(1.)
+                    || (d.continuous && cols[i]["upper"].is_null()))
             {
-                return Err(format!("Expected distinct binary choices for {}", d.id));
+                let kind = if d.continuous {
+                    "nonnegative continuous"
+                } else {
+                    "binary"
+                };
+                return Err(format!("Expected distinct {kind} choices for {}", d.id));
             }
             terms.insert(i);
             choices.push(json!({"value":choice.value,"column":choice.column,"index":i}));
@@ -183,7 +219,13 @@ pub(super) fn project(bytes: &[u8], source: &[u8], result: &Value) -> Result<Val
                 })
             })
         });
-        entries.push(json!({"id":d.id,"entity":d.entity,"variable":d.variable,"rule":d.rule,"row":row,"line":d.line,"choices":choices,"decoded":decoded,"round_trip":round_trip}));
+        let mut entry = json!({"id":d.id,"entity":d.entity,"variable":d.variable,"rule":d.rule,"row":row,"line":d.line,"choices":choices,"decoded":decoded,"round_trip":round_trip});
+        // A unit-sum row bounds nonnegative columns by one. It does not
+        // imply integrality: only an exact one-hot vector decodes above.
+        if d.continuous {
+            entry["continuous"] = json!(true);
+        }
+        entries.push(entry);
     }
     let unmapped: Vec<_> = (0..cols.len()).filter(|i| !used.contains(i)).collect();
     Ok(

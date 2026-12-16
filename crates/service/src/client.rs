@@ -81,8 +81,8 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
     let formulations = files.keys().cloned().collect::<Vec<_>>();
     files.append(&mut study_files);
     for name in &formulations {
-        for kind in ["mapping", "export"] {
-            let sidecar = format!("{name}.{kind}.json");
+        for kind in ["mapping.json", "export.json", "sol", "glp"] {
+            let sidecar = format!("{name}.{kind}");
             let path = folder.join(&sidecar);
             let meta = match path.symlink_metadata() {
                 Ok(meta) => meta,
@@ -95,6 +95,34 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
                 )));
             }
             files.insert(sidecar, std::fs::read_to_string(path)?);
+        }
+        // Derive local names from the formulation, never from declaration paths.
+        let Some(export) = files
+            .get(&format!("{name}.export.json"))
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        else {
+            continue;
+        };
+        let Some(inputs) = export["inputs"].as_array() else {
+            continue;
+        };
+        for extension in ["mod", "dat"] {
+            let sibling = Path::new(name).with_extension(extension);
+            let Some(label) = sibling.to_str() else {
+                continue;
+            };
+            if !inputs.iter().any(|entry| entry["name"] == label) {
+                continue;
+            }
+            let path = folder.join(&sibling);
+            if let Ok(meta) = path.symlink_metadata()
+                && meta.is_file()
+                && meta.len() <= 1024 * 1024
+                && let Ok(text) = std::fs::read_to_string(path)
+                && !text.contains('\0')
+            {
+                files.insert(label.to_owned(), text);
+            }
         }
     }
     let socket = ensure_service(data)?;

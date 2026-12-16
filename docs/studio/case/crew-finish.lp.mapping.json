@@ -1,0 +1,13 @@
+{
+  "schema": "studio-one-hot/1",
+  "source_sha256": "63583b4c60855ce69be87f7d7f67a3ddecceba6ea77128f2a200b6ab25f19e48",
+  "units": "minutes",
+  "assumptions": ["Both jobs start together. The LP measures time; SolverForge checks trade qualifications."],
+  "auxiliaries": ["finish"],
+  "decisions": [
+    {"id":"wire", "entity":"Wiring", "variable":"resource_idx", "rule":"assign_every_task", "row":"wiring", "line":4,
+     "choices":[{"value":"ben", "column":"wire_ben"}, {"value":"ada", "column":"wire_ada"}]},
+    {"id":"pipe", "entity":"Plumbing", "variable":"resource_idx", "rule":"assign_every_task", "row":"plumbing", "line":5,
+     "choices":[{"value":"ben", "column":"pipe_ben"}, {"value":"ada", "column":"pipe_ada"}]}
+  ]
+}
