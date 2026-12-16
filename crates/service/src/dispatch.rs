@@ -299,6 +299,8 @@ impl Service {
             #[cfg(target_os = "linux")]
             "study.trial" | "study.run" | "study.cancel" => self.study_control(cmd),
             #[cfg(target_os = "linux")]
+            "study.select" => self.investigate(cmd),
+            #[cfg(target_os = "linux")]
             "study.freeze" if self.studies.running_for(cmd) => Err(ServiceError::new(
                 "busy",
                 "Finish or cancel the current investigation before replacing it",

@@ -177,7 +177,7 @@ impl Service {
         let manifest = self.record(&digest)?;
         if matches!(
             cmd.op.as_str(),
-            "study.sources" | "study.preview" | "study.freeze"
+            "study.sources" | "study.preview" | "study.freeze" | "study.select"
         ) {
             return self.study(cmd, &manifest);
         }

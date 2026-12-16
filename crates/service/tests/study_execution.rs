@@ -230,12 +230,46 @@ fn exercise(interrupt: bool, ipc: bool) {
     assert_eq!(last["valid"], 30);
     assert_eq!(last["remaining_open"], 0);
     assert_eq!(last["sealed"], 15);
+    let select = |name| {
+        request(
+            "study.select",
+            json!({"review":preview["review"],"candidate":name}),
+        )
+    };
+    assert_eq!(reopened.dispatch(&select("stock"))["code"], "invalid_study");
+    let selection = reopened.dispatch(&select("lean"));
+    assert_eq!(selection["state"], "candidate_frozen", "{selection}");
+    assert_eq!(selection["build"], variant);
+    assert_eq!(selection["trials"], 15);
+    let read = |key: &Value| {
+        let bytes = fs::read(root.join("artifacts").join(key.as_str().unwrap())).unwrap();
+        assert_eq!(hash(&bytes), *key);
+        serde_json::from_slice::<Value>(&bytes).unwrap()
+    };
+    let plan = read(&selection["artifact"]);
+    assert_eq!(read(&plan["evidence"]), last);
+    assert_eq!(plan["judge"], draft["versions"]["check"]);
+    let matrix = plan["matrix"].as_array().unwrap();
+    assert_eq!(matrix.len(), 15);
+    for (index, row) in matrix.iter().enumerate() {
+        let arm = ["stock", "HGS", "lean"][(index + index / 3) % 3];
+        assert_eq!(row["case"], draft["holdout"][0]);
+        assert_eq!(row["seed"], draft["seeds"][index / 3]);
+        assert_eq!(row["arm"], arm);
+        assert_eq!(row["build"], draft["versions"][arm]);
+    }
+    assert_eq!(reopened.dispatch(&select("lean")), selection);
+    assert_eq!(reopened.dispatch(&source)["frozen"]["selection"], selection);
     assert!(
         reopened
             .run_route_trial(&trial(31), &worker, &judge, core, &cancel)
             .is_err()
     );
     drop(reopened);
+    assert_eq!(
+        Service::open(&root).unwrap().dispatch(&source)["frozen"]["selection"],
+        selection
+    );
     assert_eq!(
         Service::open(&root).unwrap().dispatch(&source)["frozen"]["coverage"],
         last

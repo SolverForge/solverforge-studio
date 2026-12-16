@@ -2,6 +2,8 @@
 use super::*;
 #[cfg(target_os = "linux")]
 mod execution;
+#[cfg(target_os = "linux")]
+mod selection;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -102,7 +104,7 @@ impl Service {
     }
 
     pub(super) fn study(&self, cmd: &Command, manifest: &Value) -> Result<Value> {
-        if cmd.op == "study.sources" {
+        if matches!(cmd.op.as_str(), "study.sources" | "study.select") {
             let files = manifest.as_object().ok_or_else(stale)?;
             let mut draft = Value::Null;
             if let Some(key) = files.get("experiment.study.json").and_then(Value::as_str) {
@@ -143,7 +145,12 @@ impl Service {
                 {
                     frozen["execution"] = self.studies.status(&key);
                     frozen["coverage"] = self.study_coverage(&key, &record)?;
+                    frozen["selection"] = self.selection(&key)?;
                 }
+            }
+            #[cfg(target_os = "linux")]
+            if cmd.op == "study.select" {
+                return self.freeze_candidate(cmd, &frozen);
             }
             return Ok(
                 json!({"ok":true,"revision":cmd.expected_revision,"files":files.keys().collect::<Vec<_>>(),"draft":draft,"frozen":frozen}),

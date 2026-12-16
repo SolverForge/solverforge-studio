@@ -12,6 +12,8 @@ Popup {
     property string notice
     property string artifact
     property var coverage: null
+    property var selection: null
+    onArtifactChanged: selection = null
     property var execution: null
     property string refreshTag
     readonly property bool runningTrial: execution?.state === "running"
@@ -107,6 +109,7 @@ Popup {
                     editor.execution = null
                     return
                 }
+                editor.selection = update.frozen.selection ?? null
                 editor.coverage = update.frozen.coverage ?? null
                 editor.execution = update.frozen.execution ?? null
                 return
@@ -126,9 +129,12 @@ Popup {
                 contract.cursorPosition = 0
                 editor.preview = reply.frozen
                 editor.artifact = reply.frozen?.review ?? ""
+                editor.selection = reply.frozen?.selection ?? null
                 editor.coverage = reply.frozen?.coverage ?? null
                 editor.execution = reply.frozen?.execution ?? null
                 hypothesis.forceActiveFocus()
+            } else if (reply.state === "candidate_frozen") {
+                editor.selection = reply
             } else if (reply.state === "frozen") {
                 editor.artifact = reply.artifact
                 editor.refresh()
@@ -273,6 +279,32 @@ Popup {
                             .arg(capacity.input_bytes.toLocaleString(Qt.locale(), 'f', 0))
                             .arg(capacity.remaining_disk_bytes.toLocaleString(Qt.locale(), 'f', 0))
                     }
+                }
+                RowLayout {
+                    visible: !!editor.artifact && editor.coverage?.remaining_open === 0 && !editor.runningTrial && !editor.selection
+                    ComboBox {
+                        id: variant
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Accessible.name: qsTr("Candidate for sealed trials")
+                        model: editor.preview?.study.contract.variants ?? []
+                        enabled: !editor.busy
+                    }
+                    StudioButton {
+                        text: qsTr("Freeze candidate")
+                        enabled: !editor.busy && variant.currentIndex >= 0
+                        onClicked: editor.send("select", {review: editor.artifact, candidate: variant.currentText})
+                    }
+                }
+                Caption {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: !!editor.selection || (!!editor.artifact && editor.coverage?.remaining_open === 0 && !editor.runningTrial)
+                    wrapMode: Text.WrapAnywhere
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                    text: editor.selection ? qsTr("Frozen candidate: %1 · %2 sealed trials pending · No promotion\nSelection: %3").arg(editor.selection.candidate).arg(editor.selection.trials).arg(editor.selection.artifact)
+                        : qsTr("Freezing permanently assigns the sealed cases to this candidate. It does not open them.")
                 }
                 ListView {
                     id: rows
