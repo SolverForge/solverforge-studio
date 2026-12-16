@@ -11,8 +11,8 @@ pub struct Observation {
     pub seed: u32,
     pub arm: String,
     pub state: String,
-    pub elapsed_s: f64,
-    pub cpu_s: f64,
+    pub elapsed_s: Option<f64>,
+    pub cpu_s: Option<f64>,
     pub cost: Option<i64>,
     pub credit: bool,
 }
@@ -66,9 +66,10 @@ pub fn contrast(
         .iter()
         .filter(|r| r.split == split && (r.arm == baseline || r.arm == candidate))
     {
-        if r.elapsed_s < 0.
-            || r.cpu_s < 0.
-            || r.cost.is_some_and(|c| c < 0)
+        if [r.elapsed_s, r.cpu_s].into_iter().any(|time| match time {
+            Some(seconds) => !seconds.is_finite() || seconds < 0.,
+            None => r.credit,
+        }) || r.cost.is_some_and(|c| c < 0)
             || (r.credit && r.eligible().is_none())
         {
             return Err("invalid observation".into());

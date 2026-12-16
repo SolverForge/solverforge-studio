@@ -14,8 +14,8 @@ fn credit_is_paired_and_censored_attempts_stay_in_the_denominator() {
                     cost: Some(price * scale),
                     credit: true,
                     state: "valid".into(),
-                    elapsed_s: 5.,
-                    cpu_s: 5.,
+                    elapsed_s: Some(5.),
+                    cpu_s: Some(5.),
                 });
             }
         }
@@ -28,7 +28,7 @@ fn credit_is_paired_and_censored_attempts_stay_in_the_denominator() {
         serde_json::json!([-10.0, -10.0])
     );
     rows[1].credit = false;
-    rows[1].elapsed_s = 6.;
+    rows[1].elapsed_s = Some(6.);
     let partial = compare(&rows).unwrap();
     assert_eq!(partial["planned_pairs"], 10);
     assert_eq!(partial["wins"], 9);
@@ -36,6 +36,14 @@ fn credit_is_paired_and_censored_attempts_stay_in_the_denominator() {
     assert_eq!(partial["complete_instances"], 1);
     assert!(partial["instance_bootstrap_95"].is_null());
     assert!(compare(&rows[1..]).is_err());
+    rows[1].state = "not_run".into();
+    rows[1].cost = None;
+    rows[1].elapsed_s = None;
+    rows[1].cpu_s = None;
+    let missing = compare(&rows).unwrap();
+    assert_eq!(missing["exceptions"][0]["state"], "not_run");
+    assert!(missing["exceptions"][0]["elapsed_s"].is_null());
+    assert_eq!(missing["planned_pairs"], 10);
     rows[1].seed = 2;
     assert!(compare(&rows).is_err());
 }

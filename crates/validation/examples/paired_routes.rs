@@ -25,7 +25,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     for (r, expected) in rows.iter().zip(matrix.lines()) {
         if format!("{}\t{}\t{}\t{}", r.split, r.case, r.seed, r.arm) != expected
-            || r.credit != (r.state == "valid" && r.elapsed_s <= 5.5)
+            || r.elapsed_s.is_none()
+            || r.cpu_s.is_none()
+            || r.credit != (r.state == "valid" && r.elapsed_s.is_some_and(|s| s <= 5.5))
             || r.cost.is_some() != (r.state == "valid")
         {
             return Err(format!("receipt mismatch: {expected}").into());
@@ -56,7 +58,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     println!(
         "{}",
-        json!({"contract":contract,"attempts":rows.len(),"eligible":rows.iter().filter(|r|r.credit).count(),"cpu_s":rows.iter().map(|r|r.cpu_s).sum::<f64>(),"trial_s":rows.iter().map(|r|r.elapsed_s).sum::<f64>(),"comparisons":effects,"promotion":"inconclusive: public exploratory split, no isolated custodian"})
+        json!({"contract":contract,"attempts":rows.len(),"eligible":rows.iter().filter(|r|r.credit).count(),"cpu_s":rows.iter().filter_map(|r|r.cpu_s).sum::<f64>(),"trial_s":rows.iter().filter_map(|r|r.elapsed_s).sum::<f64>(),"comparisons":effects,"promotion":"inconclusive: public exploratory split, no isolated custodian"})
     );
     Ok(())
 }
