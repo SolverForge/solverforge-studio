@@ -3,6 +3,7 @@
 
 pub mod candidate;
 pub mod id;
+pub mod paired;
 pub mod revision;
 pub mod search;
 
