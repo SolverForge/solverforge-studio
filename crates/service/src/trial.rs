@@ -2,6 +2,7 @@
 //! configuration and runtime libraries. No writable project or agent channel.
 mod address_space;
 mod checker;
+pub(crate) mod disk;
 mod journal;
 mod matrix;
 mod staging;
@@ -38,6 +39,7 @@ pub struct TrialBudget {
     trial: Duration,
     memory: u64,
     output_left: u64,
+    disk: Option<disk::Disk>,
     scratch: u64,
     core: u32,
     slice: String,
@@ -109,10 +111,22 @@ impl TrialBudget {
     pub fn open(
         path: &Path,
         wall: Duration,
+        cpu: Duration,
+        trial: Duration,
+        memory: u64,
+        output: u64,
+        core: u32,
+    ) -> io::Result<Self> {
+        Self::open_study(path, wall, cpu, trial, memory, (output, 0), core)
+    }
+
+    pub(crate) fn open_study(
+        path: &Path,
+        wall: Duration,
         mut cpu: Duration,
         trial: Duration,
         memory: u64,
-        mut output_left: u64,
+        (mut output_left, reserve): (u64, u64),
         core: u32,
     ) -> io::Result<Self> {
         if trial.is_zero()
@@ -137,8 +151,22 @@ impl TrialBudget {
         if !result.status.success() || !slice.starts_with('/') || !slice.ends_with("/app.slice") {
             return Err(io::Error::other("User cgroup unavailable"));
         }
-        let limits = serde_json::json!({"wall":wall,"cpu":cpu,"trial":trial,"memory":memory,"output":output_left,"core":core});
-        let journal = journal::Journal::open(path, limits, wall)?;
+        let available = output_left + reserve;
+        let disk = if reserve == 0 {
+            None
+        } else {
+            let disk = disk::Disk::for_path(
+                path.parent()
+                    .ok_or_else(|| io::Error::other("Missing study directory"))?,
+                available,
+            )?;
+            if disk.reserve != reserve {
+                return Err(io::Error::other("Study disk allocation changed"));
+            }
+            Some(disk)
+        };
+        let limits = serde_json::json!({"wall":wall,"cpu":cpu,"trial":trial,"memory":memory,"output":available,"core":core});
+        let journal = journal::Journal::open(path, limits, wall, disk.as_ref())?;
         journal.restore(&mut cpu, &mut output_left)?;
         Ok(Self {
             journal,
@@ -146,6 +174,7 @@ impl TrialBudget {
             trial,
             memory,
             output_left,
+            disk,
             scratch: 0,
             core,
             slice,
@@ -234,11 +263,19 @@ impl TrialBudget {
         }
     }
 
+    fn output_limit(&self) -> io::Result<u64> {
+        let bytes = self.disk_left().min(16 << 20);
+        match &self.disk {
+            Some(disk) => Ok(bytes.min(disk.room(&self.journal.db)?)),
+            None => Ok(bytes),
+        }
+    }
+
     pub(crate) fn can_admit(&self) -> io::Result<bool> {
         Ok(Self::exhausted(
             self.journal.wall_left()?,
             self.cpu,
-            self.disk_left(),
+            self.output_limit()?,
             self.trial,
         )
         .is_none())
@@ -271,6 +308,7 @@ impl TrialBudget {
             "ExecStopPost=/usr/bin/cp /sys/fs/cgroup{}/{unit}/cpu.stat {usage}",
             self.slice
         );
+        let limit = self.output_limit()? as usize;
         self.journal.reserve(&unit, seed)?;
         let cpu = std::mem::take(&mut self.cpu);
         let permit = Permit::issue(&usage)?;
@@ -414,7 +452,6 @@ impl TrialBudget {
             .stdout
             .take()
             .ok_or_else(|| io::Error::other("No worker pipe"))?;
-        let limit = self.disk_left().min(16 << 20) as usize;
         let overflow = AtomicBool::new(false);
         let (status, data, reason) = std::thread::scope(|scope| -> io::Result<_> {
             let reader = scope.spawn(|| -> io::Result<_> {

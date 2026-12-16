@@ -109,6 +109,8 @@ impl TrialBudget {
                 ).map_err(io::Error::other)?;
                 let limits: Value = serde_json::from_str(&limits)?;
                 let cpu: Duration = serde_json::from_value(limits["cpu"].clone())?;
+                let available = limits["output"].as_u64().ok_or_else(mismatch)?;
+                let disk = super::disk::Disk::for_path(path, available)?;
                 exhausted = Self::exhausted(
                     super::journal::Journal::remaining_wall(&db)?,
                     cpu.saturating_sub(Duration::from_micros(
@@ -116,10 +118,9 @@ impl TrialBudget {
                             .saturating_add(judge_cpu)
                             .saturating_add(staging_cpu),
                     )),
-                    limits["output"]
-                        .as_u64()
-                        .ok_or_else(mismatch)?
-                        .saturating_sub(used),
+                    (available - disk.reserve)
+                        .saturating_sub(used)
+                        .min(disk.room(&db)?),
                     serde_json::from_value(limits["trial"].clone())?,
                 );
                 closed = exhausted.is_some();

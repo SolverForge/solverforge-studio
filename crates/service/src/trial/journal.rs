@@ -91,10 +91,15 @@ impl Journal {
         if bound != review {
             return Err(io::Error::other("Study journal identity mismatch"));
         }
-        Self { _owner: owner, db }.recover()
+        Self { _owner: owner, db }.recover(Some(path))
     }
 
-    pub(super) fn open(path: &Path, limits: Value, wall: Duration) -> io::Result<Self> {
+    pub(super) fn open(
+        path: &Path,
+        limits: Value,
+        wall: Duration,
+        disk: Option<&super::disk::Disk>,
+    ) -> io::Result<Self> {
         let owner = File::options()
             .create(true)
             .truncate(false)
@@ -105,6 +110,9 @@ impl Journal {
             .try_lock()
             .map_err(|_| io::Error::other("Investigation already running"))?;
         let db = Connection::open(path).map_err(io::Error::other)?;
+        if let Some(disk) = disk {
+            disk.configure(&db)?;
+        }
         db.execute_batch("PRAGMA synchronous=FULL;
             CREATE TABLE IF NOT EXISTS budget(id INTEGER PRIMARY KEY CHECK(id=1), limits TEXT NOT NULL, boot TEXT NOT NULL, deadline INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS staging(id INTEGER PRIMARY KEY, ordinal INTEGER NOT NULL, phase TEXT NOT NULL, cpu_us INTEGER, elapsed_us INTEGER);
@@ -127,11 +135,11 @@ impl Journal {
             return Err(io::Error::other("Investigation limits changed"));
         }
         let journal = Self { _owner: owner, db };
-        journal.recover()?;
+        journal.recover(None)?;
         Ok(journal)
     }
 
-    fn recover(&self) -> io::Result<()> {
+    fn recover(&self, study_path: Option<&Path>) -> io::Result<()> {
         let pending = self
             .db
             .query_row(
@@ -149,6 +157,18 @@ impl Journal {
             }
             if active(&unit)? {
                 return Err(io::Error::other("Investigation worker still running"));
+            }
+            // Revoke and stop even if a legacy database exceeds the new cap.
+            if let Some(path) = study_path {
+                let db = &self.db;
+                let available: u64 = db
+                    .query_row(
+                        "SELECT json_extract(limits,'$.output') FROM budget WHERE id=1",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .map_err(io::Error::other)?;
+                super::disk::Disk::for_path(path, available)?.configure(db)?;
             }
             let path = usage_file(&unit)?;
             let row = json!({"state":"interrupted","cpu_us":measured(&path),"elapsed_us":null,"reconciled_after_us":now_us()?.checked_sub(start),"output":null,"closed":true});

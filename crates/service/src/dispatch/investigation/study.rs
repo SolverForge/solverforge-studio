@@ -70,6 +70,15 @@ impl Service {
         }
         let remaining = disk.checked_sub(input_bytes).filter(|&n| n > 0)
             .ok_or_else(|| bad(format!("Selected inputs use {input_bytes} bytes. Raise the disk limit above this or exclude files.")))?;
+        #[cfg(target_os = "linux")]
+        let reserve = crate::trial::disk::Disk::for_path(
+            std::path::Path::new(self.conn.path().ok_or_else(stale)?),
+            remaining,
+        )
+        .map_err(|e| bad(e.to_string()))?
+        .reserve;
+        #[cfg(not(target_os = "linux"))]
+        let reserve = 0u64;
         let total = record["trials"].as_u64().ok_or_else(stale)?;
         let count = b
             .wall_ms
@@ -87,7 +96,7 @@ impl Service {
             })
         };
         Ok(
-            json!({"input_bytes":input_bytes,"remaining_disk_bytes":remaining,
+            json!({"input_bytes":input_bytes,"journal_reserve_bytes":reserve,"remaining_disk_bytes":remaining-reserve,
             "memory_bytes":memory,"full_trials":count,"limiting_resource":limiting}),
         )
     }

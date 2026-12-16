@@ -213,6 +213,19 @@ fn exercise(interrupt: bool, ipc: bool) {
         assert!(result["cost"].as_i64().unwrap() > 0);
         assert!(result["cpu_us"].as_u64().unwrap() > 0);
     }
+    let db = root
+        .join("investigations")
+        .join(preview["review"].as_str().unwrap())
+        .with_extension("db");
+    let used = db.metadata().unwrap().len();
+    let reserve = preview["capacity"]["journal_reserve_bytes"]
+        .as_u64()
+        .unwrap();
+    assert!(
+        used > 0 && used * 3 <= reserve,
+        "journal {used}, reserve {reserve}"
+    );
+    assert!(!db.with_extension("db-journal").exists());
     assert_eq!(seen.len(), 30);
     assert_eq!(last["valid"], 30);
     assert_eq!(last["remaining_open"], 0);

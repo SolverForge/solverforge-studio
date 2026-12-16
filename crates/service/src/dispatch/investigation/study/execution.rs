@@ -213,15 +213,20 @@ impl Service {
         std::fs::create_dir_all(parent).map_err(storage)?;
         let _guard = Scratch::lock(&path).map_err(storage)?;
         let capacity = &source["frozen"]["capacity"];
-        let mut budget = TrialBudget::open(
+        let mut budget = TrialBudget::open_study(
             &path,
             Duration::from_millis(b.wall_ms),
             Duration::from_millis(b.cpu_ms),
             Duration::from_millis(b.watchdog_ms.unwrap_or(b.trial_ms)),
             capacity["memory_bytes"].as_u64().ok_or_else(stale)?,
-            capacity["remaining_disk_bytes"]
-                .as_u64()
-                .ok_or_else(stale)?,
+            (
+                capacity["remaining_disk_bytes"]
+                    .as_u64()
+                    .ok_or_else(stale)?,
+                capacity["journal_reserve_bytes"]
+                    .as_u64()
+                    .ok_or_else(stale)?,
+            ),
             core,
         )
         .map_err(storage)?;
