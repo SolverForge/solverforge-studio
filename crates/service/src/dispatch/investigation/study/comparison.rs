@@ -61,7 +61,7 @@ pub(super) fn compare(cmd: &Command, frozen: &Value) -> Result<Value> {
         "rejected"
     };
     Ok(
-        json!({"ok":true,"review":review,"candidate":candidate,"scope":"open",
+        json!({"ok":true,"review":review,"candidate":candidate,"scope":"open","holdout_exposed":frozen["holdout_exposed"],
         "attempted":coverage["attempted"],"remaining_open":coverage["remaining_open"],
         "sealed":coverage["sealed"],"comparisons":comparisons,"promotion":promotion,"protected_regressions":regressions}),
     )

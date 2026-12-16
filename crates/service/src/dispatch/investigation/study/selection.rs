@@ -19,6 +19,11 @@ impl Service {
         if cmd.args["review"] != review {
             return Err(stale());
         }
+        if frozen["holdout_exposed"] != false {
+            return Err(bad(
+                "Holdout exposed in Studio. These results are exploratory only.",
+            ));
+        }
         let selected = cmd.args["candidate"].as_str().ok_or_else(stale)?;
         let study = &frozen["study"];
         let c: Contract = serde_json::from_value(study["contract"].clone()).map_err(storage)?;

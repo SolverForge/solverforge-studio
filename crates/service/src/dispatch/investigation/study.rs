@@ -53,6 +53,26 @@ fn sha(s: &str) -> bool {
 }
 
 impl Service {
+    // Every project and prior revision shares the same readable artifact store.
+    // Check membership by digest without retrieving any holdout bytes.
+    fn holdout_exposed(&self, contract: &Value) -> Result<bool> {
+        let mut known = self
+            .conn
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM artifacts WHERE sha256=?1)")?;
+        for entry in contract["holdout"].as_array().ok_or_else(stale)? {
+            let id = entry.as_str().filter(|id| sha(id)).ok_or_else(stale)?;
+            if known.query_row([id], |row| row.get::<_, bool>(0))?
+                || self
+                    .artifacts
+                    .contains(id)
+                    .map_err(|e| ServiceError::new("storage", e.to_string()))?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     // Derived from verified bytes, outside the review hash so existing frozen
     // plans retain their identity. Sealed data is never opened for estimation.
     fn study_capacity(&self, record: &Value) -> Result<Value> {
@@ -144,8 +164,8 @@ impl Service {
                 {
                     return Err(stale());
                 }
-                frozen =
-                    json!({"review":key,"study":record,"capacity":self.study_capacity(&record)?});
+                frozen = json!({"review":key,"study":record,"capacity":self.study_capacity(&record)?,
+                    "holdout_exposed":self.holdout_exposed(&record["contract"])?});
                 #[cfg(target_os = "linux")]
                 {
                     frozen["execution"] = self.studies.status(&key);
@@ -245,6 +265,11 @@ impl Service {
                     "Holdouts require unique sealed digests outside this project",
                 ));
             }
+        }
+        if self.holdout_exposed(input)? {
+            return Err(bad(
+                "A holdout was already imported into Studio. Use a new sealed case.",
+            ));
         }
         let mut matrix = Vec::with_capacity(rows);
         for (split, group) in [("training", &c.training), ("protected", &c.protected)] {

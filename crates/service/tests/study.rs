@@ -88,6 +88,15 @@ fn only_the_reviewed_matrix_survives_reopen() {
         reopened.dispatch(&sources)["frozen"]["capacity"],
         preview["capacity"]
     );
+    let exposed_now =
+        |service: &mut Service| service.dispatch(&sources)["frozen"]["holdout_exposed"].clone();
+    assert_eq!(exposed_now(&mut reopened), false);
+    // An interrupted import can leave readable bytes before the database commit.
+    let path = root
+        .join("artifacts")
+        .join(draft["holdout"][0].as_str().unwrap());
+    std::fs::write(&path, sealed).unwrap();
+    assert_eq!(exposed_now(&mut reopened), true);
     // Importing the same bytes elsewhere invalidates isolation, not open evidence.
     let imported = reopened.dispatch(&Command {
         v: 1,
@@ -99,6 +108,7 @@ fn only_the_reviewed_matrix_survives_reopen() {
         args: json!({"path":root.join("other"),"files":{"renamed.study.vrp":sealed}}),
     });
     assert_eq!(imported["ok"], true);
+    std::fs::remove_file(path).unwrap();
     drop(reopened);
     let mut reopened = Service::open(&root).unwrap();
     let current = reopened.dispatch(&sources);

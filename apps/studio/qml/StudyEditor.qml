@@ -14,7 +14,8 @@ Popup {
     property var coverage: null
     property var selection: null
     property var report: null
-    onArtifactChanged: { selection = null; report = null }
+    property bool exposed: false
+    onArtifactChanged: { selection = null; report = null; exposed = false }
     onRunningTrialChanged: if (runningTrial) report = null
     property var execution: null
     property string refreshTag
@@ -113,6 +114,7 @@ Popup {
                     return
                 }
                 if (editor.report && (editor.report.attempted !== update.frozen.coverage?.attempted || editor.coverage?.valid !== update.frozen.coverage?.valid)) editor.report = null
+                editor.exposed = update.frozen.holdout_exposed === true
                 editor.selection = update.frozen.selection ?? null
                 editor.coverage = update.frozen.coverage ?? null
                 editor.execution = update.frozen.execution ?? null
@@ -133,11 +135,13 @@ Popup {
                 contract.cursorPosition = 0
                 editor.preview = reply.frozen
                 editor.artifact = reply.frozen?.review ?? ""
+                editor.exposed = reply.frozen?.holdout_exposed === true
                 editor.selection = reply.frozen?.selection ?? null
                 editor.coverage = reply.frozen?.coverage ?? null
                 editor.execution = reply.frozen?.execution ?? null
                 hypothesis.forceActiveFocus()
             } else if (tag.endsWith(":compare")) {
+                editor.exposed = reply.holdout_exposed === true
                 editor.report = reply
             } else if (reply.state === "candidate_frozen") {
                 editor.selection = reply
@@ -225,7 +229,7 @@ Popup {
                     : c.exhausted === "wall" ? qsTr("Insufficient time for another trial")
                     : c.exhausted === "output" ? qsTr("Output limit reached") : qsTr("Closed")
                 const state = editor.runningTrial ? active : c.closed ? reason : c.remaining_open ? qsTr("Idle") : qsTr("Open trials complete")
-                return qsTr("%1 · %2 attempted · %3 valid · %4 remaining · %5 sealed · Worker CPU: %6 s").arg(state).arg(c.attempted).arg(c.valid).arg(c.remaining_open).arg(c.sealed).arg((c.measured_cpu_us / 1000000).toFixed(3))
+                return qsTr("%1 · %2 attempted · %3 valid · %4 remaining · %5 holdout trials · Worker CPU: %6 s").arg(state).arg(c.attempted).arg(c.valid).arg(c.remaining_open).arg(c.sealed).arg((c.measured_cpu_us / 1000000).toFixed(3))
                     + (c.judge_cpu_us ? qsTr(" · Judge CPU: %1 s").arg((c.judge_cpu_us / 1000000).toFixed(3)) : "")
                     + (c.staging_cpu_us ? qsTr(" · Preparation CPU: %1 s").arg((c.staging_cpu_us / 1000000).toFixed(3)) : "")
                     + (c.missing_cpu ? qsTr(" · %1 awaiting CPU accounting").arg(c.missing_cpu) : "")
@@ -268,7 +272,7 @@ Popup {
                 Heading {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    text: editor.preview ? qsTr("%1 trials · %2 sealed").arg(editor.preview.study.trials).arg(editor.preview.study.sealed_trials) : qsTr("Project snapshot")
+                    text: editor.exposed ? qsTr("Exploratory results only") : editor.preview ? qsTr("%1 trials · %2 sealed").arg(editor.preview.study.trials).arg(editor.preview.study.sealed_trials) : qsTr("Project snapshot")
                 }
                 Caption {
                     Layout.fillWidth: true
@@ -306,7 +310,7 @@ Popup {
                         }
                     }
                     StudioButton {
-                        visible: !editor.selection && editor.coverage?.remaining_open === 0
+                        visible: !editor.exposed && !editor.selection && editor.coverage?.remaining_open === 0
                         text: qsTr("Freeze candidate")
                         enabled: !editor.busy && variant.currentIndex >= 0
                         onClicked: editor.send("select", {review: editor.artifact, candidate: variant.currentText})
@@ -315,11 +319,13 @@ Popup {
                 Caption {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    visible: !!editor.selection || (!!editor.artifact && editor.coverage?.remaining_open === 0 && !editor.runningTrial)
-                    wrapMode: Text.WrapAnywhere
+                    visible: editor.exposed || !!editor.selection || (!!editor.artifact && editor.coverage?.remaining_open === 0 && !editor.runningTrial)
+                    wrapMode: Text.Wrap
                     Accessible.role: Accessible.StaticText
                     Accessible.name: text
-                    text: editor.selection ? qsTr("Frozen candidate: %1 · %2 sealed trials pending · No promotion\nSelection: %3").arg(editor.selection.candidate).arg(editor.selection.trials).arg(editor.selection.artifact)
+                    color: editor.exposed ? Theme.coral : Theme.muted
+                    text: editor.exposed ? qsTr("A holdout was imported into Studio. Open results are preserved. Use new sealed cases for independent evaluation.")
+                        : editor.selection ? qsTr("Frozen candidate: %1 · %2 sealed trials pending · No promotion\nSelection: %3").arg(editor.selection.candidate).arg(editor.selection.trials).arg(editor.selection.artifact)
                         : qsTr("Freezing permanently assigns the sealed cases to this candidate. It does not open them.")
                 }
                 Caption {

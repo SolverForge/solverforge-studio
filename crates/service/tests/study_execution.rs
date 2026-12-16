@@ -297,6 +297,13 @@ fn exercise(interrupt: bool, ipc: bool) {
             .run_route_trial(&trial(31), &worker, &judge, core, &cancel)
             .is_err()
     );
+    let exposed = reopened.dispatch(&request(
+        "artifact.put",
+        json!({"bytes":"sealed fixture identity"}),
+    ));
+    assert_eq!(exposed["sha256"], draft["holdout"][0]);
+    assert_eq!(reopened.dispatch(&compare)["holdout_exposed"], true);
+    assert_eq!(reopened.dispatch(&select("lean"))["code"], "invalid_study");
     drop(reopened);
     assert_eq!(
         Service::open(&root).unwrap().dispatch(&source)["frozen"]["selection"],
