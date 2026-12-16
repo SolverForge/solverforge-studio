@@ -310,6 +310,19 @@ fn exercise(interrupt: bool, ipc: bool) {
             .run_route_trial(&trial(31), &worker, &judge, core, &cancel)
             .is_err()
     );
+    let handoff = request(
+        "study.handoff",
+        json!({"selection":selection["artifact"],"worker":binary}),
+    );
+    let packet = &reopened.dispatch(&handoff)["packet"];
+    assert_eq!(packet["plan"], plan);
+    assert_eq!(packet["configs"], json!({"stock":config,"lean":lean}));
+    assert_eq!(packet["cpu_us"], remaining["cpu_us"]);
+    assert_eq!(packet["deadline_us"], remaining["deadline_us"]);
+    assert_eq!(reopened.dispatch(&handoff)["packet"], *packet);
+    let mut wrong = handoff.clone();
+    wrong.args["worker"] = json!(hash(b"other"));
+    assert_eq!(reopened.dispatch(&wrong)["code"], "invalid_study");
     // Expiry after selection must not change its evidence or renew the clock.
     rusqlite::Connection::open(&db)
         .unwrap()
@@ -319,6 +332,7 @@ fn exercise(interrupt: bool, ipc: bool) {
     assert_eq!(expired["frozen"]["holdout_budget"]["wall_us"], 0);
     assert_eq!(expired["frozen"]["holdout_budget"]["exhausted"], "wall");
     assert_eq!(expired["frozen"]["selection"], selection);
+    assert_eq!(reopened.dispatch(&handoff)["code"], "invalid_study");
     let exposed = reopened.dispatch(&request(
         "artifact.put",
         json!({"bytes":"sealed fixture identity"}),

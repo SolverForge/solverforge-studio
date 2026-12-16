@@ -204,6 +204,8 @@ impl Service {
             }
             #[cfg(target_os = "linux")]
             "study.compare" => return self.investigate(cmd),
+            #[cfg(target_os = "linux")]
+            "study.handoff" => return self.study_handoff(cmd),
             "study.sources"
             | "study.preview"
             | "dispatch.current"

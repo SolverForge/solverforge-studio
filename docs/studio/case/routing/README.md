@@ -16,6 +16,12 @@ Linux x86-64 and little-endian AArch64 workers use a seccomp filter after sandbo
 
 Use **Run next trial** to inspect one attempt, or **Run open trials** to continue unattended. The preview reserves the full watchdog per trial. If the remaining allowance cannot fund another reservation, the editor shows the limiting resource and retains checked results. Worker, judge and preparation CPU draw from the same allowance. Preparation includes verifying and copying executables, loading frozen inputs and writing plans for the judge. Failed build checks consume CPU without spending a seed. Allow headroom above the watchdog for preparation and input conversion. Older journals retain only the measurements recorded at execution. Sealed rows are never run by these controls.
 
+## Export a frozen holdout request on Linux
+
+After the open trials finish, compare the variants and choose **Freeze candidate**. Copy the selection digest, not the review digest. From the installed `bin` directory, run `./studio-service --data-dir DIR export-holdout SELECTION_SHA256 > request.json` with the same data directory as Studio. Use a private destination and check the exit status before transferring the request.
+
+The request contains the rotated schedule, build and judge digests, the baseline and selected TOML, and the remaining CPU and file allowances. It uses the original Linux boot and absolute `CLOCK_BOOTTIME` deadline in microseconds. Exporting it again does not restart the clock. A stale selection, an exposed case, a mismatched SolverForge build or an exhausted budget prevents export. The request contains no case files or trial answers. It is not proof of independent execution. Keep private cases under a separate restricted account on the same host.
+
 ## Linux acceptance runs
 
 From the repository root with the native HiGHS build installed in `target/highs`, run `bash ci/prepare-routing.sh` once into an absent `target/studio-bc`. This requires sibling `vrp-benchmark` and `solverforge-bench` checkouts with the revisions in that script. It exports the generated model without changing either checkout. The adapter loads the chosen TOML at runtime. Distances are EUC_2D, rounded separately per edge. Each customer can have a dedicated vehicle; `k` in an X filename is not a fleet constraint in this experiment.

@@ -24,6 +24,39 @@ fn main() {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            #[cfg(target_os = "linux")]
+            "export-holdout" => {
+                use sha2::{Digest, Sha256};
+                let (Some(selection), None) = (args.next(), args.next()) else {
+                    eprintln!(
+                        "Usage: studio-service [--data-dir DIR] export-holdout SELECTION_SHA256"
+                    );
+                    std::process::exit(2);
+                };
+                let export = || -> std::io::Result<()> {
+                    let worker = std::env::current_exe()?.with_file_name("route-trial");
+                    let mut digest = Sha256::new();
+                    std::io::copy(&mut std::fs::File::open(worker)?, &mut digest)?;
+                    let args = serde_json::json!({"selection":selection,"worker":format!("{:x}",digest.finalize())});
+                    let reply =
+                        studio_service::client::request(&data_dir, "study.handoff", None, args)?;
+                    if reply["ok"] != true {
+                        return Err(std::io::Error::other(
+                            reply["error"]
+                                .as_str()
+                                .unwrap_or("Handoff denied")
+                                .to_owned(),
+                        ));
+                    }
+                    serde_json::to_writer(std::io::stdout().lock(), &reply["packet"])?;
+                    Ok(())
+                };
+                if let Err(error) = export() {
+                    eprintln!("Cannot export holdout request: {error}");
+                    std::process::exit(1);
+                }
+                return;
+            }
             "export-dispatch" => {
                 let (Some(destination), None) = (args.next(), args.next()) else {
                     eprintln!("Usage: studio-service export-dispatch NEW_DIRECTORY");

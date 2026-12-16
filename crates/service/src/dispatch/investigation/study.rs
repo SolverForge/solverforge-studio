@@ -5,6 +5,8 @@ mod comparison;
 #[cfg(target_os = "linux")]
 mod execution;
 #[cfg(target_os = "linux")]
+mod handoff;
+#[cfg(target_os = "linux")]
 mod selection;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};

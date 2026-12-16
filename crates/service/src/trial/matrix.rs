@@ -112,7 +112,7 @@ impl TrialBudget {
                 let cpu: Duration = serde_json::from_value(limits["cpu"].clone())?;
                 let available = limits["output"].as_u64().ok_or_else(mismatch)?;
                 let disk = super::disk::Disk::for_path(path, available)?;
-                let wall = super::journal::Journal::remaining_wall(&db)?;
+                let (wall, deadline) = super::journal::Journal::remaining_wall(&db)?;
                 let cpu = cpu.saturating_sub(Duration::from_micros(
                     measured
                         .saturating_add(judge_cpu)
@@ -122,7 +122,7 @@ impl TrialBudget {
                 let trial = serde_json::from_value(limits["trial"].clone())?;
                 if rows.len() == matrix.len() {
                     // Wall time keeps ticking after selection. Never hash it into evidence.
-                    remaining = json!({"wall_us":wall.as_micros(),"cpu_us":cpu.as_micros(),
+                    remaining = json!({"deadline_us":deadline,"wall_us":wall.as_micros(),"cpu_us":cpu.as_micros(),
                         "payload_bytes":payload,"exhausted":Self::exhausted(wall,cpu,payload,trial)});
                 } else {
                     exhausted = Self::exhausted(wall, cpu, payload.min(disk.room(&db)?), trial);

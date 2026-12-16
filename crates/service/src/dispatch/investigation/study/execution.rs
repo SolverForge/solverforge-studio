@@ -66,6 +66,23 @@ fn write_scratch(path: &Path, data: &[u8], left: &mut u64) -> Result<()> {
     std::fs::write(path, data).map_err(storage)
 }
 
+pub(super) fn configuration<'a>(
+    c: &Contract,
+    study: &'a Value,
+    binary: &str,
+    pin: &str,
+) -> Result<&'a str> {
+    c.files
+        .iter()
+        .filter(|name| name.ends_with(".study.toml"))
+        .find_map(|name| {
+            let id = study["inputs"][name].as_str()?;
+            let combined = format!("{:x}", Sha256::digest(format!("{binary}:{id}")));
+            (combined == pin).then_some(id)
+        })
+        .ok_or_else(|| bad("Worker and allowed configuration do not match the frozen arm"))
+}
+
 fn pin(
     source: &Path,
     target: &Path,
@@ -262,19 +279,7 @@ impl Service {
                             return Err(bad("Competitor build changed"));
                         }
                     } else if !configs.contains_key(arm) {
-                        let config = c
-                            .files
-                            .iter()
-                            .filter(|name| name.ends_with(".study.toml"))
-                            .find_map(|name| {
-                                let id = study["inputs"][name].as_str()?;
-                                let combined =
-                                    format!("{:x}", Sha256::digest(format!("{binary}:{id}")));
-                                (combined == *pin).then_some(id)
-                            })
-                            .ok_or_else(|| {
-                                bad("Worker and allowed configuration do not match the frozen arm")
-                            })?;
+                        let config = configuration(&c, study, binary, pin)?;
                         configs.insert(arm.to_owned(), config.to_owned());
                     }
                 }
