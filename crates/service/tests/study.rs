@@ -28,6 +28,11 @@ fn only_the_reviewed_matrix_survives_reopen() {
     assert_eq!(study["matrix"][3]["arm"], "other");
     assert_eq!(preview["capacity"]["input_bytes"], 10);
     assert_eq!(preview["capacity"]["full_trials"], 45);
+    let mut guarded = draft.clone();
+    guarded["budget"]["watchdog_ms"] = json!(8000);
+    guarded["budget"]["cpu_ms"] = json!(11999);
+    let guarded = service.dispatch(&request("study.preview", json!({"contract":guarded})));
+    assert_eq!(guarded["capacity"]["full_trials"], 1);
     for (field, limit, expected) in [("cpu_ms", 11999, 2), ("wall_ms", 15999, 3)] {
         let mut limited = draft.clone();
         limited["budget"][field] = json!(limit);
