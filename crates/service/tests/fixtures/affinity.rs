@@ -13,5 +13,27 @@ fn main() {
     })
     .join()
     .unwrap();
-    println!("{{\"denied\":{},\"parallelism\":{}}}", result.0, result.1);
+    let mut reservation = Vec::<u8>::new();
+    let bounded = reservation.try_reserve_exact(513 << 20).is_err();
+    unsafe extern "C" {
+        fn fork() -> i32;
+        fn _exit(code: i32) -> !;
+        fn waitpid(pid: i32, status: *mut i32, flags: i32) -> i32;
+    }
+    // SAFETY: the helper has joined, and a child exits immediately.
+    let pid = unsafe { fork() };
+    let single =
+        pid == -1 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::PermissionDenied;
+    if pid == 0 {
+        unsafe { _exit(0) }
+    }
+    if pid > 0 {
+        unsafe {
+            waitpid(pid, std::ptr::null_mut(), 0);
+        }
+    }
+    println!(
+        "{{\"denied\":{},\"parallelism\":{},\"bounded\":{bounded},\"single\":{single}}}",
+        result.0, result.1
+    );
 }

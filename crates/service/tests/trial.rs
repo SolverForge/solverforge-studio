@@ -68,7 +68,7 @@ fn bounded_generated_worker() {
     std::fs::remove_file(input.with_extension("1500-8192.db")).unwrap();
     assert_eq!(
         affinity.output,
-        Some(serde_json::json!({"denied":true,"parallelism":1}))
+        Some(serde_json::json!({"denied":true,"parallelism":1,"bounded":true,"single":true}))
     );
     let mut pending = budget(1500, 4096);
     let path = input.with_extension("1500-4096.db");
