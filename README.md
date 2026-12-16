@@ -39,8 +39,11 @@ field service routing, and pick-up and delivery routing. Each one carries demo
 datasets, so you can pick a model, choose a dataset and press Solve.
 
 The roster changes as the solver finds better assignments. Choose **Hold view**
-to read one without stopping the solve. Click a saved point in the search
-history to revisit the plan behind that score, then **Follow latest** to catch up.
+to keep the roster, its score and the time marker together while the curve
+continues to grow. Click a saved point to revisit an earlier plan, then
+**Follow latest** to catch up. If a saved plan is temporarily unavailable,
+Studio keeps the previous drawing on screen. **Retry snapshot** asks for
+the same instant again.
 **Reached by** shows the first time SolverForge reported that score or better.
 That can be earlier than the saved plan. Studio keeps score updates between
 snapshots, so it can show when a run reached a target even if you can't open
@@ -55,8 +58,12 @@ the first snapshot and pins the second. **Back to replay** leaves the
 original pin in place.
 
 <p align="center">
-  <img src="assets/screens/roster.webp" alt="A live monthly roster showing open shifts, rest periods and the hard, medium and soft scores above the schedule" width="960">
+  <img src="assets/screens/roster.webp" alt="A roster held at 8.622 seconds. Search continued past the white marker. Two early shifts are flagged and two support shifts remain open on Monday." width="960">
 </p>
+
+Choose **Find a flagged shift** to jump to a rule violation on the roster.
+**Run settings** shows the settings SolverForge used, including overrides
+for this run, even if you’ve since edited the profile.
 
 Above the roster, each three-hour block shows the number of open shifts and
 the number of people with overlapping shifts. Someone with three overlapping
@@ -266,8 +273,10 @@ you’re ready. For example:
 > two people free. Check which SolverForge CLI the host accepts, generate the
 > project in this folder, register it, then show me the first feasible plan.
 
-Studio hosts SolverForge 0.32.2. SolverForge CLI 4.3.0 generates a compatible
-`0.32.1` Cargo requirement. An exact `=0.32.1` pin excludes the host release.
+Studio runs SolverForge 0.32.1, the scaffold target of SolverForge CLI 4.3.0.
+The host accepts both the generated `0.32.1` requirement and an exact `=0.32.1`
+pin. To use the same release outside Studio, run `cargo update -p solverforge
+--precise 0.32.1` in your project and keep its `Cargo.lock`.
 
 ## Work with an agent
 
