@@ -28,6 +28,18 @@ fn only_the_reviewed_matrix_survives_reopen() {
     assert_eq!(study["matrix"][3]["arm"], "other");
     assert_eq!(preview["capacity"]["input_bytes"], 10);
     assert_eq!(preview["capacity"]["full_trials"], 45);
+    #[cfg(target_os = "linux")]
+    {
+        let capacity = &preview["capacity"];
+        let reserved = capacity["journal_reserve_bytes"]
+            .as_u64()
+            .unwrap_or_default();
+        assert!(reserved > 0, "{capacity}");
+        assert_eq!(
+            capacity["remaining_disk_bytes"].as_u64().unwrap() + reserved + 10,
+            100 << 20
+        );
+    }
     let mut guarded = draft.clone();
     guarded["budget"]["watchdog_ms"] = json!(8000);
     guarded["budget"]["cpu_ms"] = json!(11999);
