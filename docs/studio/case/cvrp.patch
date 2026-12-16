@@ -1,0 +1,76 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -10,7 +10,7 @@
+ path = "src/main.rs"
+
+ [dependencies]
+-solverforge = { version = "=0.31.1", features = ["serde", "console", "verbose-logging"] }
++solverforge = { version = "=0.32.1", default-features = false, features = ["serde"] }
+
+ # Command-line shell
+ clap = { version = "4.6.1", features = ["derive"] }
+@@ -26,3 +26,5 @@
+
+ [features]
+ schema = ["dep:schemars"]
++
++[workspace]
+--- a/solverforge.app.toml
++++ b/solverforge.app.toml
+@@ -8,8 +8,8 @@
+ cli_version = "4.2.2"
+
+ [runtime]
+-target = "solverforge 0.31.2"
+-runtime_source = "crates.io: solverforge 0.31.2"
++target = "solverforge 0.32.1"
++runtime_source = "crates.io: solverforge 0.32.1"
+
+ [demo]
+ default_size = "standard"
+--- a/src/domain/plan.rs
++++ b/src/domain/plan.rs
+@@ -19,7 +19,8 @@
+ /// limit. The objective is the total Euclidean distance travelled.
+ #[planning_solution(
+     constraints = "crate::constraints::create_constraints",
+-    solver_toml = "../../solver.toml"
++    solver_toml = "../../solver.toml",
++    config = "trial_config"
+ )]
+ #[shadow_variable_updates(list_owner = "vehicles", post_update_listener = "refresh_vehicle")]
+ #[derive(Serialize, Deserialize)]
+@@ -43,6 +44,13 @@
+     /// coordinates the first time a move asks for them.
+     #[serde(skip, default)]
+     pub routing: Arc<OnceLock<ProblemData<EuclideanMetric>>>,
++}
++
++fn trial_config(_: &Plan, default: solverforge::SolverConfig) -> solverforge::SolverConfig {
++    let Some(path) = std::env::var_os("STUDY_CONFIG") else { return default };
++    solverforge::SolverConfig::from_toml_file(path).unwrap()
++        .with_random_seed(std::env::var("STUDY_SEED").unwrap().parse().unwrap())
++        .with_termination_seconds(std::env::var("STUDY_SECONDS").unwrap().parse().unwrap())
+ }
+
+ impl Plan {
+--- a/src/domain/route.rs
++++ b/src/domain/route.rs
+@@ -3,7 +3,7 @@
+ use super::Customer;
+
+ /// Score units per unit of distance: `HardSoftDecimalScore` keeps five decimals.
+-pub const SCALE: f64 = 100_000.0;
++pub const SCALE: f64 = 1.0;
+
+ /// What one tour amounts to.
+ #[derive(Clone, Copy, Debug, Default, PartialEq)]
+@@ -41,7 +41,7 @@
+ /// Euclidean distance in the unit square.
+ pub fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
+     let (dx, dy) = (a.0 - b.0, a.1 - b.1);
+-    (dx * dx + dy * dy).sqrt()
++    (dx * dx + dy * dy).sqrt().round()
+ }
+
+ #[cfg(test)]
