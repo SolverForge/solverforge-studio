@@ -8,32 +8,6 @@ use std::sync::{
     mpsc,
 };
 
-pub(crate) fn study_core() -> Result<u32> {
-    let allowed = std::fs::read_to_string("/proc/thread-self/status")
-        .map_err(|e| ServiceError::new("runtime", e.to_string()))?;
-    let core = allowed
-        .lines()
-        .find_map(|s| s.strip_prefix("Cpus_allowed_list:"))
-        .and_then(|s| s.trim().split([',', '-']).next()?.parse().ok())
-        .ok_or_else(|| ServiceError::new("runtime", "Cannot determine study CPU"))?;
-    Ok(core)
-}
-
-pub(crate) fn installed_builds(hgs: bool) -> Result<(std::path::PathBuf, std::path::PathBuf)> {
-    let host = std::env::current_exe().map_err(|e| ServiceError::new("runtime", e.to_string()))?;
-    let worker = host.with_file_name(if hgs { "hgs" } else { "route-trial" });
-    let judge = host.with_file_name("studio-dispatch");
-    for path in [&worker, &judge] {
-        if !path.is_file() {
-            return Err(ServiceError::new(
-                "runtime",
-                format!("Missing installed study executable: {}", path.display()),
-            ));
-        }
-    }
-    Ok((worker, judge))
-}
-
 #[derive(Default)]
 pub(super) struct Jobs {
     current: Option<Job>,
@@ -128,7 +102,28 @@ impl Service {
                 "A study trial is already running",
             ));
         }
-        let run = self.prepare_route_trial(cmd, study_core()?, installed_builds)?;
+        let allowed = std::fs::read_to_string("/proc/thread-self/status")
+            .map_err(|e| ServiceError::new("runtime", e.to_string()))?;
+        let core = allowed
+            .lines()
+            .find_map(|s| s.strip_prefix("Cpus_allowed_list:"))
+            .and_then(|s| s.trim().split([',', '-']).next()?.parse().ok())
+            .ok_or_else(|| ServiceError::new("runtime", "Cannot determine study CPU"))?;
+        let run = self.prepare_route_trial(cmd, core, |hgs| {
+            let host =
+                std::env::current_exe().map_err(|e| ServiceError::new("runtime", e.to_string()))?;
+            let worker = host.with_file_name(if hgs { "hgs" } else { "route-trial" });
+            let judge = host.with_file_name("studio-dispatch");
+            for path in [&worker, &judge] {
+                if !path.is_file() {
+                    return Err(ServiceError::new(
+                        "runtime",
+                        format!("Missing installed study executable: {}", path.display()),
+                    ));
+                }
+            }
+            Ok((worker, judge))
+        })?;
         let cancel = Arc::new(AtomicBool::new(false));
         let status = Arc::new(Mutex::new(
             json!({"state":"running","ordinal":ordinal,"batch":cmd.op=="study.run"}),

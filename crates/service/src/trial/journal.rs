@@ -179,22 +179,19 @@ impl Journal {
     }
 
     pub(super) fn wall_left(&self) -> io::Result<Duration> {
-        Self::remaining_wall(&self.db).map(|(wall, _)| wall)
+        Self::remaining_wall(&self.db)
     }
 
-    pub(super) fn remaining_wall(db: &Connection) -> io::Result<(Duration, u64)> {
+    pub(super) fn remaining_wall(db: &Connection) -> io::Result<Duration> {
         let (boot, deadline): (String, u64) = db
             .query_row("SELECT boot,deadline FROM budget WHERE id=1", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .map_err(io::Error::other)?;
         if boot != std::fs::read_to_string("/proc/sys/kernel/random/boot_id")? {
-            return Ok((Duration::ZERO, 0));
+            return Ok(Duration::ZERO);
         }
-        Ok((
-            Duration::from_micros(deadline.saturating_sub(now_us()?)),
-            deadline,
-        ))
+        Ok(Duration::from_micros(deadline.saturating_sub(now_us()?)))
     }
 
     pub(super) fn restore(&self, cpu: &mut Duration, output: &mut u64) -> io::Result<()> {

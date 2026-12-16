@@ -447,14 +447,16 @@ fn study_tools_freeze_the_reviewed_revision_and_refuse_stale_execution() {
         "baseline":"stock", "competitor":"other", "judge":"check", "variants":["lean"],
         "versions":{"stock":"a".repeat(64),"other":"b".repeat(64),"check":"c".repeat(64),"lean":"d".repeat(64)},
         "seeds":[17,29,43,61,83], "training":["train.study.vrp"], "protected":["guard.study.vrp"],
-        "files":[], "holdout":["e".repeat(64)], "custodian":"separate operator",
-        "budget":{"wall_ms":300000,"cpu_ms":300000,"trial_ms":5000,"threads":1,"memory_mib":512,"disk_mib":100,"model_calls":0,"tool_calls":0}
+        "files":[],
+        "budget":{"wall_ms":300000,"cpu_ms":300000,"trial_ms":5000,"threads":1,"memory_mib":512,"disk_mib":100}
     });
     let preview = mcp.call(
         "study_preview",
         json!({"revision":revision,"contract":contract}),
     );
-    assert_eq!(preview["study"]["sealed_trials"], 15, "{preview}");
+    assert_eq!(preview["study"]["sealed_trials"], 0, "{preview}");
+    assert_eq!(preview["study"]["trials"], 30);
+    assert!(preview["study"].get("agent_limits").is_none());
     let freeze = json!({"revision":revision,"contract":contract,"review":preview["review"],"request_id":"freeze"});
     let frozen = mcp.call("study_freeze", freeze.clone());
     assert_eq!(frozen["state"], "frozen", "{frozen}");

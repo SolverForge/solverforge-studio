@@ -3,13 +3,7 @@ use super::*;
 #[cfg(target_os = "linux")]
 mod comparison;
 #[cfg(target_os = "linux")]
-mod custodian;
-#[cfg(target_os = "linux")]
 mod execution;
-#[cfg(target_os = "linux")]
-mod handoff;
-#[cfg(target_os = "linux")]
-mod returned;
 #[cfg(target_os = "linux")]
 mod selection;
 use serde::Deserialize;
@@ -29,7 +23,6 @@ struct Contract {
     training: Vec<String>,
     protected: Vec<String>,
     holdout: Vec<String>,
-    custodian: String,
     seeds: Vec<u32>,
     files: Vec<String>,
     budget: Budget,
@@ -45,8 +38,20 @@ struct Budget {
     threads: u32,
     memory_mib: u64,
     disk_mib: u64,
-    model_calls: u32,
-    tool_calls: u32,
+}
+
+// Old projects carried agent settings in the study. Strip them from editable
+// copies only; saved reviews and historical evidence keep their original hashes.
+fn solver_contract(mut input: Value) -> Value {
+    if let Some(fields) = input.as_object_mut() {
+        fields.remove("custodian");
+        fields.entry("holdout").or_insert_with(|| json!([]));
+        if let Some(budget) = fields.get_mut("budget").and_then(Value::as_object_mut) {
+            budget.remove("model_calls");
+            budget.remove("tool_calls");
+        }
+    }
+    input
 }
 
 fn bad(message: impl Into<String>) -> ServiceError {
@@ -59,6 +64,13 @@ fn sha(s: &str) -> bool {
 }
 
 impl Service {
+    // Read-only support for reports saved by earlier versions.
+    #[cfg(target_os = "linux")]
+    pub(super) fn returned(&self, selection: &str) -> Result<Option<Value>> {
+        let key:Option<String>=self.conn.query_row("SELECT json_extract(response,'$.artifact') FROM receipts WHERE json_extract(response,'$.state')='holdout_received' AND json_extract(response,'$.selection')=?1 LIMIT 1",[selection],|r|r.get(0)).optional()?;
+        key.map(|id| self.record(&id)).transpose()
+    }
+
     // Every project and prior revision shares the same readable artifact store.
     // Check membership by digest without retrieving any holdout bytes.
     fn holdout_exposed(&self, contract: &Value) -> Result<bool> {
@@ -82,8 +94,9 @@ impl Service {
     // Derived from verified bytes, outside the review hash so existing frozen
     // plans retain their identity. Sealed data is never opened for estimation.
     fn study_capacity(&self, record: &Value) -> Result<Value> {
-        let b: Budget = serde_json::from_value(record["contract"]["budget"].clone())
-            .map_err(|e| bad(e.to_string()))?;
+        let b: Budget =
+            serde_json::from_value(solver_contract(record["contract"].clone())["budget"].take())
+                .map_err(|e| bad(e.to_string()))?;
         let bytes = |mib: u64| {
             mib.checked_mul(1 << 20)
                 .filter(|&n| n <= i64::MAX as u64)
@@ -145,6 +158,7 @@ impl Service {
                 }
                 draft = serde_json::from_slice(&bytes)
                     .map_err(|e| bad(format!("experiment.study.json: {e}")))?;
+                draft = solver_contract(draft);
                 serde_json::from_value::<Contract>(draft.clone())
                     .map_err(|e| bad(format!("experiment.study.json: {e}")))?;
             }
@@ -177,7 +191,9 @@ impl Service {
                     frozen["execution"] = self.studies.status(&key);
                     let (coverage, remaining) = self.study_coverage(&key, &record)?;
                     frozen["coverage"] = coverage;
-                    frozen["holdout_budget"] = remaining;
+                    if record["sealed_trials"] != 0 {
+                        frozen["holdout_budget"] = remaining;
+                    }
                     frozen["selection"] = self.selection(&key)?;
                     if let Some(id) = frozen["selection"]["artifact"].as_str()
                         && let Some(report) = self.returned(id)?
@@ -194,22 +210,24 @@ impl Service {
             if cmd.op == "study.select" {
                 return self.freeze_candidate(cmd, &frozen);
             }
+            let editable = frozen
+                .get("study")
+                .map(|study| solver_contract(study["contract"].clone()));
             return Ok(
-                json!({"ok":true,"revision":cmd.expected_revision,"files":files.keys().collect::<Vec<_>>(),"draft":draft,"frozen":frozen}),
+                json!({"ok":true,"editable":editable,"revision":cmd.expected_revision,"files":files.keys().collect::<Vec<_>>(),"draft":draft,"frozen":frozen}),
             );
         }
-        let input = &cmd.args["contract"];
+        let input = &solver_contract(cmd.args["contract"].clone());
         let c: Contract = serde_json::from_value(input.clone()).map_err(|e| bad(e.to_string()))?;
-        if [&c.hypothesis, &c.family, &c.custodian]
+        if [&c.hypothesis, &c.family]
             .iter()
             .any(|s| s.trim().is_empty())
             || c.training.is_empty()
             || c.protected.is_empty()
-            || c.holdout.is_empty()
             || c.variants.is_empty()
         {
             return Err(bad(
-                "Name the hypothesis, family and custodian; include training, protected and sealed cases and at least one variant",
+                "Name the hypothesis and family; include training and protected cases and at least one variant",
             ));
         }
         if c.seeds.iter().collect::<BTreeSet<_>>().len() != 5 || c.seeds.len() != 5 {
@@ -296,7 +314,7 @@ impl Service {
             }
         }
         let nominal_ms = rows as u64 * b.trial_ms;
-        let record = json!({"schema":"studio-study/1","project":cmd.project,"revision":cmd.expected_revision,"contract":input,"inputs":inputs,"matrix":matrix,"sealed_trials":c.holdout.len()*15,"trials":rows,"nominal_ms":nominal_ms,"fits_before_overhead":nominal_ms<=b.wall_ms.min(b.cpu_ms),"agent_limits":{"model_calls":b.model_calls,"tool_calls":b.tool_calls},"promotion":{"paired_seeds":5,"no_feasibility_loss":true,"no_protected_median_loss":true,"positive_family_median":true,"held_out_instance_bootstrap":0.95}});
+        let record = json!({"schema":"studio-study/1","project":cmd.project,"revision":cmd.expected_revision,"contract":input,"inputs":inputs,"matrix":matrix,"sealed_trials":c.holdout.len()*15,"trials":rows,"nominal_ms":nominal_ms,"fits_before_overhead":nominal_ms<=b.wall_ms.min(b.cpu_ms),"promotion":{"paired_seeds":5,"no_feasibility_loss":true,"no_protected_median_loss":true,"positive_family_median":true,"held_out_instance_bootstrap":0.95}});
         let capacity = self.study_capacity(&record)?;
         let review = format!(
             "{:x}",

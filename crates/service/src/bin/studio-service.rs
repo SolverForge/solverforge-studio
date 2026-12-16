@@ -24,88 +24,6 @@ fn main() {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            #[cfg(target_os = "linux")]
-            mode @ ("evaluate-holdout" | "rehearse-holdout") => {
-                use std::io::Read;
-                let (Some(root), Some(expected), None) = (args.next(), args.next(), args.next())
-                else {
-                    eprintln!(
-                        "Usage: studio-service {mode} PRIVATE_DIRECTORY REQUEST_SHA256 < request.json"
-                    );
-                    std::process::exit(2);
-                };
-                let mut bytes = Vec::new();
-                let result = std::io::stdin()
-                    .take(16 << 20)
-                    .read_to_end(&mut bytes)
-                    .map_err(|e| e.to_string())
-                    .and_then(|_| {
-                        Service::evaluate_holdout(
-                            std::path::Path::new(&root),
-                            &expected,
-                            &bytes,
-                            mode == "rehearse-holdout",
-                        )
-                        .map_err(|e| e.message)
-                    });
-                match result {
-                    Ok(report) => println!("{report}"),
-                    Err(error) => {
-                        eprintln!("Holdout evaluation refused: {error}");
-                        std::process::exit(1);
-                    }
-                }
-                return;
-            }
-            #[cfg(target_os = "linux")]
-            mode @ ("export-holdout" | "import-holdout") => {
-                use sha2::{Digest, Sha256};
-                let (Some(selection), None) = (args.next(), args.next()) else {
-                    eprintln!("Usage: studio-service [--data-dir DIR] {mode} SELECTION_SHA256");
-                    std::process::exit(2);
-                };
-                let export = || -> std::io::Result<()> {
-                    let worker = std::env::current_exe()?.with_file_name("route-trial");
-                    let mut digest = Sha256::new();
-                    std::io::copy(&mut std::fs::File::open(worker)?, &mut digest)?;
-                    let mut args = serde_json::json!({"selection":selection,"worker":format!("{:x}",digest.finalize())});
-                    let op = if mode == "import-holdout" {
-                        use std::io::Read;
-                        let mut bytes = Vec::new();
-                        std::io::stdin().take(2_097_153).read_to_end(&mut bytes)?;
-                        if bytes.len() > 2_097_152 {
-                            return Err(std::io::Error::other("Holdout report exceeds 2 MiB"));
-                        }
-                        args["report"] = serde_json::from_slice(&bytes)?;
-                        "study.import_holdout"
-                    } else {
-                        "study.handoff"
-                    };
-                    let reply = studio_service::client::request(&data_dir, op, None, args)?;
-                    if reply["ok"] != true {
-                        return Err(std::io::Error::other(
-                            reply["error"]
-                                .as_str()
-                                .unwrap_or("Handoff denied")
-                                .to_owned(),
-                        ));
-                    }
-                    serde_json::to_writer(
-                        std::io::stdout().lock(),
-                        if mode == "import-holdout" {
-                            &reply
-                        } else {
-                            &reply["packet"]
-                        },
-                    )?;
-                    Ok(())
-                };
-                if let Err(error) = export() {
-                    eprintln!("{mode}: {error}");
-                    std::process::exit(1);
-                }
-                return;
-            }
             "export-dispatch" => {
                 let (Some(destination), None) = (args.next(), args.next()) else {
                     eprintln!("Usage: studio-service export-dispatch NEW_DIRECTORY");
@@ -157,7 +75,11 @@ fn main() {
                 return;
             }
             "--socket" => socket = args.next().map(std::path::PathBuf::from).unwrap_or(socket),
-            _ => {}
+            _ => {
+                // A retired subcommand must not start a daemon.
+                eprintln!("Unknown studio-service argument: {arg}");
+                std::process::exit(2);
+            }
         }
     }
 

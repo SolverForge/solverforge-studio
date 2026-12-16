@@ -8,7 +8,8 @@ pub(super) fn compare(cmd: &Command, frozen: &Value) -> Result<Value> {
         return Err(stale());
     }
     let study = &frozen["study"];
-    let contract: Contract = serde_json::from_value(study["contract"].clone()).map_err(storage)?;
+    let contract: Contract =
+        serde_json::from_value(solver_contract(study["contract"].clone())).map_err(storage)?;
     let candidate = cmd.args["candidate"].as_str().ok_or_else(stale)?;
     if !contract.variants.iter().any(|name| name == candidate) {
         return Err(bad("Choose a variant from the frozen matrix"));

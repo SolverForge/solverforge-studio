@@ -1,23 +1,5 @@
-//! Commit one candidate before a custodian can evaluate any sealed case.
+//! Commit one candidate before evaluating reserved cases.
 use super::*;
-
-pub(super) fn schedule(
-    arms: [&str; 3],
-    cases: &[String],
-    seeds: &[u32],
-    versions: &BTreeMap<String, String>,
-) -> Vec<Value> {
-    let mut matrix = Vec::new();
-    for (case, digest) in cases.iter().enumerate() {
-        for (i, seed) in seeds.iter().enumerate() {
-            for j in 0..arms.len() {
-                let arm = arms[(case + i + j) % arms.len()];
-                matrix.push(json!({"case":digest,"seed":seed,"arm":arm,"build":versions[arm]}));
-            }
-        }
-    }
-    matrix
-}
 
 impl Service {
     pub(super) fn selection(&self, review: &str) -> Result<Value> {
@@ -44,7 +26,11 @@ impl Service {
         }
         let selected = cmd.args["candidate"].as_str().ok_or_else(stale)?;
         let study = &frozen["study"];
-        let c: Contract = serde_json::from_value(study["contract"].clone()).map_err(storage)?;
+        let c: Contract =
+            serde_json::from_value(solver_contract(study["contract"].clone())).map_err(storage)?;
+        if c.holdout.is_empty() {
+            return Err(bad("No holdout was reserved for this study"));
+        }
         if !c.variants.iter().any(|arm| arm == selected) {
             return Err(bad("Choose a variant from the frozen matrix"));
         }
@@ -77,11 +63,20 @@ impl Service {
             return Err(bad("A sealed case is already committed to another review"));
         }
         let arms = [c.baseline.as_str(), c.competitor.as_str(), selected];
-        let matrix = schedule(arms, &c.holdout, &c.seeds, &c.versions);
+        let mut matrix = Vec::new();
+        for (case, digest) in c.holdout.iter().enumerate() {
+            for (i, seed) in c.seeds.iter().enumerate() {
+                for j in 0..arms.len() {
+                    let arm = arms[(case + i + j) % arms.len()];
+                    matrix
+                        .push(json!({"case":digest,"seed":seed,"arm":arm,"build":c.versions[arm]}));
+                }
+            }
+        }
         let evidence = self.save_record(coverage)?;
         let artifact = self.save_record(&json!({"schema":"studio-selection/1","review":review,
             "candidate":selected,"evidence":evidence,"matrix":matrix,"judge":c.versions[&c.judge],
-            "custodian":c.custodian,"budget":study["contract"]["budget"],"promotion":study["promotion"]}))?;
+            "budget":solver_contract(study["contract"].clone())["budget"],"promotion":study["promotion"]}))?;
         Ok(
             json!({"ok":true,"state":"candidate_frozen","review":review,"candidate":selected,
             "build":c.versions[selected],"artifact":artifact,"sealed":c.holdout,"trials":matrix.len()}),

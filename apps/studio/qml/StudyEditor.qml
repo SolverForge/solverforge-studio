@@ -132,9 +132,10 @@ Popup {
                 editor.notice = reply.error
             } else if (tag.endsWith(":sources")) {
                 editor.files = reply.files.filter(name => name !== "experiment.study.json")
-                const draft = Object.assign({}, reply.frozen?.study.contract ?? reply.draft ?? {family: "", baseline: "", competitor: "", variants: [], judge: "", versions: {}, training: [], protected: [], holdout: [], custodian: "", seeds: [17,29,43,61,83], files: [], budget: {trial_ms: 5000, wall_ms: 600000, cpu_ms: 600000, threads: 1, memory_mib: 2048, disk_mib: 512, model_calls: 0, tool_calls: 0}})
+                const draft = Object.assign({}, reply.editable ?? reply.draft ?? {family: "", baseline: "", competitor: "", variants: [], judge: "", versions: {}, training: [], protected: [], seeds: [17,29,43,61,83], files: [], budget: {trial_ms: 5000, wall_ms: 600000, cpu_ms: 600000, threads: 1, memory_mib: 2048, disk_mib: 512}})
                 hypothesis.text = draft.hypothesis ?? ""
                 delete draft.hypothesis
+                if (!draft.holdout?.length) delete draft.holdout
                 contract.text = JSON.stringify(draft, null, 2)
                 contract.cursorPosition = 0
                 editor.preview = reply.frozen
@@ -235,6 +236,7 @@ Popup {
                     : c.exhausted === "wall" ? qsTr("Insufficient time for another trial")
                     : c.exhausted === "output" ? qsTr("Output limit reached") : qsTr("Closed")
                 const state = editor.runningTrial ? active : c.closed ? reason : c.remaining_open ? qsTr("Idle") : qsTr("Open trials complete")
+                if (!c.sealed) return qsTr("%1 · %2 attempted · %3 valid · %4 remaining · Worker CPU: %5 s").arg(state).arg(c.attempted).arg(c.valid).arg(c.remaining_open).arg((c.measured_cpu_us / 1000000).toFixed(3))
                 return qsTr("%1 · %2 attempted · %3 valid · %4 remaining · %5 holdout trials · Worker CPU: %6 s").arg(state).arg(c.attempted).arg(c.valid).arg(c.remaining_open).arg(c.sealed).arg((c.measured_cpu_us / 1000000).toFixed(3))
                     + (c.judge_cpu_us ? qsTr(" · Judge CPU: %1 s").arg((c.judge_cpu_us / 1000000).toFixed(3)) : "")
                     + (c.staging_cpu_us ? qsTr(" · Preparation CPU: %1 s").arg((c.staging_cpu_us / 1000000).toFixed(3)) : "")
@@ -253,7 +255,7 @@ Popup {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     wrapMode: Text.Wrap
-                    text: qsTr("Map each build and judge name to its SHA-256 in versions. Use snapshot paths for training and protected cases, only sealed digests for holdout.")
+                    text: qsTr("Map each build and judge name to its SHA-256 in versions. Use snapshot paths for training and protected cases.")
                 }
                 ScrollView {
                     Layout.fillWidth: true
@@ -278,7 +280,7 @@ Popup {
                 Heading {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    text: editor.exposed ? qsTr("Exploratory results only") : editor.preview ? qsTr("%1 trials · %2 sealed").arg(editor.preview.study.trials).arg(editor.preview.study.sealed_trials) : qsTr("Project snapshot")
+                    text: editor.exposed ? qsTr("Exploratory results only") : !editor.preview ? qsTr("Project snapshot") : editor.preview.study.sealed_trials ? qsTr("%1 trials · %2 sealed").arg(editor.preview.study.trials).arg(editor.preview.study.sealed_trials) : qsTr("%1 trials").arg(editor.preview.study.trials)
                 }
                 Caption {
                     Layout.fillWidth: true
@@ -316,7 +318,7 @@ Popup {
                         }
                     }
                     StudioButton {
-                        visible: !editor.exposed && !editor.selection && editor.coverage?.remaining_open === 0
+                        visible: editor.coverage?.sealed > 0 && !editor.exposed && !editor.selection && editor.coverage?.remaining_open === 0
                         text: qsTr("Freeze candidate")
                         enabled: !editor.busy && variant.currentIndex >= 0
                         onClicked: editor.send("select", {review: editor.artifact, candidate: variant.currentText})
@@ -325,7 +327,7 @@ Popup {
                 Caption {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    visible: editor.exposed || !!editor.selection || (!!editor.artifact && editor.coverage?.remaining_open === 0 && !editor.runningTrial)
+                    visible: editor.exposed || !!editor.selection || (editor.coverage?.sealed > 0 && !!editor.artifact && editor.coverage?.remaining_open === 0 && !editor.runningTrial)
                     wrapMode: Text.Wrap
                     Accessible.role: Accessible.StaticText
                     Accessible.name: text
@@ -335,7 +337,7 @@ Popup {
                         : qsTr("Freezing permanently assigns the sealed cases to this candidate. It does not open them.")
                 }
                 Caption {
-                    visible: !editor.exposed && editor.coverage?.remaining_open === 0
+                    visible: editor.coverage?.sealed > 0 && !editor.exposed && editor.coverage?.remaining_open === 0
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     color: !editor.holdoutBudget || editor.holdoutBudget.exhausted ? Theme.amber : Theme.muted
@@ -465,6 +467,7 @@ Popup {
                     }
                 }
                 Caption {
+                    visible: editor.preview?.study.sealed_trials > 0
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     wrapMode: Text.Wrap

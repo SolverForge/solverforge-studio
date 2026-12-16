@@ -181,21 +181,6 @@ impl TrialBudget {
         })
     }
 
-    pub(crate) fn before_deadline(deadline: u64) -> io::Result<bool> {
-        Ok(journal::now_us()? < deadline)
-    }
-
-    pub(crate) fn limit_deadline(&self, deadline: u64) -> io::Result<()> {
-        self.journal
-            .db
-            .execute(
-                "UPDATE budget SET deadline=min(deadline,?1) WHERE id=1",
-                [deadline],
-            )
-            .map_err(io::Error::other)?;
-        Ok(())
-    }
-
     pub(crate) fn disk_left(&self) -> u64 {
         self.output_left.saturating_sub(self.scratch)
     }

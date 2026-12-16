@@ -9,7 +9,7 @@ use std::{
 };
 
 type PreparedTrial = Box<dyn FnOnce(&AtomicBool) -> Result<Value> + Send>;
-pub(super) struct Scratch(PathBuf);
+struct Scratch(PathBuf);
 impl Scratch {
     // Cover staging and judging too: neither phase necessarily owns a trial
     // journal yet. A second opener must leave a live owner's files alone.
@@ -25,7 +25,7 @@ impl Scratch {
         Ok(file)
     }
 
-    pub(super) fn clean(path: &Path) -> std::io::Result<()> {
+    fn clean(path: &Path) -> std::io::Result<()> {
         if path.is_symlink() {
             return Err(std::io::Error::other("Unexpected scratch symlink"));
         }
@@ -64,23 +64,6 @@ fn charge(left: &mut u64, bytes: usize) -> Result<()> {
 fn write_scratch(path: &Path, data: &[u8], left: &mut u64) -> Result<()> {
     charge(left, data.len())?;
     std::fs::write(path, data).map_err(storage)
-}
-
-pub(super) fn configuration<'a>(
-    files: &[String],
-    study: &'a Value,
-    binary: &str,
-    pin: &str,
-) -> Result<&'a str> {
-    files
-        .iter()
-        .filter(|name| name.ends_with(".study.toml"))
-        .find_map(|name| {
-            let id = study["inputs"][name].as_str()?;
-            let combined = format!("{:x}", Sha256::digest(format!("{binary}:{id}")));
-            (combined == pin).then_some(id)
-        })
-        .ok_or_else(|| bad("Worker and allowed configuration do not match the frozen arm"))
 }
 
 fn pin(
@@ -204,7 +187,7 @@ impl Service {
             .ok_or_else(stale)? as usize;
         let mut sources = request.clone();
         sources.op = "study.sources".into();
-        let mut source = self.investigate(&sources)?;
+        let source = self.investigate(&sources)?;
         let frozen = &source["frozen"];
         if frozen["review"] != key || frozen["coverage"]["attempted"] != ordinal - 1 {
             return Err(stale());
@@ -216,81 +199,25 @@ impl Service {
         } else {
             ordinal
         };
-        let artifacts = self.artifacts.clone();
-        let batch = RouteBatch {
-            key: key.to_owned(),
-            path: self.trial_path(key)?,
-            study: source["frozen"]["study"].take(),
-            capacity: source["frozen"]["capacity"].take(),
-            ordinal,
-            end,
-            transfer: None,
-        };
-        batch.prepare(core, resolve, move |id| {
-            artifacts
-                .get_verified(id)
-                .map_err(storage)?
-                .ok_or_else(stale)
-        })
-    }
-}
-
-#[derive(Deserialize)]
-struct RouteBuilds {
-    budget: Budget,
-    files: Vec<String>,
-    competitor: String,
-    judge: String,
-    versions: BTreeMap<String, String>,
-}
-
-pub(super) struct RouteBatch {
-    pub key: String,
-    pub path: PathBuf,
-    pub study: Value,
-    pub capacity: Value,
-    pub ordinal: usize,
-    pub end: usize,
-    pub transfer: Option<(u64, u64)>,
-}
-
-impl RouteBatch {
-    pub(super) fn prepare(
-        self,
-        core: u32,
-        resolve: impl Fn(bool) -> Result<(PathBuf, PathBuf)>,
-        load: impl Fn(&str) -> Result<Vec<u8>> + Send + 'static,
-    ) -> Result<PreparedTrial> {
-        let Self {
-            key,
-            path,
-            study,
-            capacity,
-            ordinal,
-            end,
-            transfer,
-        } = self;
-        let matrix = study["matrix"].as_array().ok_or_else(stale)?;
         let selected = matrix
             .get(ordinal - 1..end)
             .filter(|r| !r.is_empty())
             .ok_or_else(|| bad("No open trial at that ordinal"))?;
-        let c: RouteBuilds = serde_json::from_value(study["contract"].clone()).map_err(storage)?;
+        let c: Contract =
+            serde_json::from_value(solver_contract(study["contract"].clone())).map_err(storage)?;
         let b = &c.budget;
         if !b.trial_ms.is_multiple_of(1000) {
             return Err(bad("Route trials require whole seconds"));
         }
+        let path = self.trial_path(key)?;
         let parent = path.parent().ok_or_else(stale)?;
         std::fs::create_dir_all(parent).map_err(storage)?;
         let _guard = Scratch::lock(&path).map_err(storage)?;
-
+        let capacity = &source["frozen"]["capacity"];
         let mut budget = TrialBudget::open_study(
             &path,
             Duration::from_millis(b.wall_ms),
-            transfer.map_or_else(
-                || Duration::from_millis(b.cpu_ms),
-                |(cpu, _)| Duration::from_micros(cpu),
-            ),
+            Duration::from_millis(b.cpu_ms),
             Duration::from_millis(b.watchdog_ms.unwrap_or(b.trial_ms)),
             capacity["memory_bytes"].as_u64().ok_or_else(stale)?,
             (
@@ -304,10 +231,7 @@ impl RouteBatch {
             core,
         )
         .map_err(storage)?;
-        budget.bind(&key, ordinal).map_err(storage)?;
-        if let Some((_, deadline)) = transfer {
-            budget.limit_deadline(deadline).map_err(storage)?;
-        }
+        budget.bind(key, ordinal).map_err(storage)?;
         budget.check_admission().map_err(storage)?;
         let scratch = path.with_extension("work");
         std::fs::create_dir(&scratch).map_err(storage)?;
@@ -339,7 +263,19 @@ impl RouteBatch {
                             return Err(bad("Competitor build changed"));
                         }
                     } else if !configs.contains_key(arm) {
-                        let config = configuration(&c.files, &study, binary, pin)?;
+                        let config = c
+                            .files
+                            .iter()
+                            .filter(|name| name.ends_with(".study.toml"))
+                            .find_map(|name| {
+                                let id = study["inputs"][name].as_str()?;
+                                let combined =
+                                    format!("{:x}", Sha256::digest(format!("{binary}:{id}")));
+                                (combined == *pin).then_some(id)
+                            })
+                            .ok_or_else(|| {
+                                bad("Worker and allowed configuration do not match the frozen arm")
+                            })?;
                         configs.insert(arm.to_owned(), config.to_owned());
                     }
                 }
@@ -360,10 +296,11 @@ impl RouteBatch {
         let input = dir.0.join("input");
         let plan = dir.0.join("plan");
         let verdict = dir.0.join("verdict");
-
+        let artifacts = self.artifacts.clone();
+        let key = key.to_owned();
         Ok(Box::new(move |cancel| {
             let (_owner, _scratch) = (_guard, dir);
-            let study = &study;
+            let study = &source["frozen"]["study"];
             let b = &c.budget;
             let checker = || {
                 let mut command = std::process::Command::new(&pinned);
@@ -378,7 +315,12 @@ impl RouteBatch {
                 }
                 command
             };
-
+            let load = |id: &str| {
+                artifacts
+                    .get_verified(id)
+                    .map_err(storage)?
+                    .ok_or_else(stale)
+            };
             for ordinal in ordinal..=end {
                 if !budget.can_admit().map_err(storage)? {
                     break;

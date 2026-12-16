@@ -23,8 +23,20 @@ fn only_the_reviewed_matrix_survives_reopen() {
         args,
     };
     let sources = request("study.sources", json!({}));
+    let legacy = draft.clone();
+    draft.as_object_mut().unwrap().remove("custodian");
+    let limits = draft["budget"].as_object_mut().unwrap();
+    limits.remove("model_calls");
+    limits.remove("tool_calls");
     assert_eq!(service.dispatch(&sources)["draft"], draft);
     let preview = service.dispatch(&request("study.preview", json!({"contract":draft})));
+    let mut previous = legacy;
+    previous["budget"]["model_calls"] = json!(7);
+    previous["budget"]["tool_calls"] = json!(100);
+    assert_eq!(
+        service.dispatch(&request("study.preview", json!({"contract":previous}))),
+        preview
+    );
     let study = &preview["study"];
     assert_eq!(study["trials"], 45, "{preview}");
     assert_eq!(study["matrix"].as_array().unwrap().len(), 30);
@@ -63,7 +75,7 @@ fn only_the_reviewed_matrix_survives_reopen() {
         "invalid_study"
     );
     let mut args = json!({"contract":draft,"review":preview["review"]});
-    args["contract"]["budget"]["tool_calls"] = json!(1);
+    args["contract"]["budget"]["trial_ms"] = json!(4000);
     assert_eq!(
         service.dispatch(&request("study.freeze", args))["code"],
         "stale_preview"

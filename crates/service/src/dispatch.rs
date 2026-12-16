@@ -204,8 +204,6 @@ impl Service {
             }
             #[cfg(target_os = "linux")]
             "study.compare" => return self.investigate(cmd),
-            #[cfg(target_os = "linux")]
-            "study.handoff" => return self.study_handoff(cmd),
             "study.sources"
             | "study.preview"
             | "dispatch.current"
@@ -304,8 +302,6 @@ impl Service {
             "study.trial" | "study.run" | "study.cancel" => self.study_control(cmd),
             #[cfg(target_os = "linux")]
             "study.select" => self.investigate(cmd),
-            #[cfg(target_os = "linux")]
-            "study.import_holdout" => self.import_holdout(cmd),
             #[cfg(target_os = "linux")]
             "study.freeze" if self.studies.running_for(cmd) => Err(ServiceError::new(
                 "busy",
