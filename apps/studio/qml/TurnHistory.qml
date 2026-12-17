@@ -4,20 +4,14 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-Popup {
+WorkPage {
     id: panel
     required property Conversation chat
     property var entries: []
     property var target: null
     property string action: ""
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(720, parent.width - 64)
-    height: Math.min(520, parent.height - 64)
-    padding: 20
-    modal: true
-    focus: true
-    background: Rectangle { color: Theme.surface; border.color: Theme.separator; radius: Theme.radius }
+    origin: qsTr("Session")
+    destinationName: qsTr("Message history")
     onChatChanged: close()
     Connections {
         target: panel.chat
@@ -37,7 +31,7 @@ Popup {
         replacement.text = row.text
         if (verb === "edit") replacement.forceActiveFocus()
     }
-    contentItem: ColumnLayout {
+    body: ColumnLayout {
         spacing: 12
         Label {
             color: Theme.text

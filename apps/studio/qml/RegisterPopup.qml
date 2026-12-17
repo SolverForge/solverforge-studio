@@ -8,7 +8,7 @@ import ai.solverforge.studio
 // Register a solverforge-cli project as a model (PLAN §5, S05). Studio
 // reads the project, generates its engine and builds it with cargo; the
 // build's phase, crate count and last lines show while it runs.
-Popup {
+WorkPage {
     id: popup
 
     required property AppController app
@@ -45,6 +45,7 @@ Popup {
     }
 
     onOpened: {
+        if (locked) return
         review = null
         pathField.text = path
         idField.text = modelId
@@ -58,7 +59,7 @@ Popup {
     Connections {
         target: popup.app
         function onWorkbenchReply(tag: string, text: string) {
-            if (tag === "jobs:watch" && popup.visible && popup.running && !popup.reading) {
+            if (tag === "jobs:watch" && popup.running && !popup.reading) {
                 const update = JSON.parse(text)
                 const id = popup.build.id
                 if (!update.ok) return
@@ -109,16 +110,16 @@ Popup {
         onAccepted: pathField.text = popup.app.localPath(selectedFolder)
     }
 
-    focus: true
-    modal: true
-    closePolicy: popup.locked ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    padding: Theme.space(5)
-    width: 640
-    anchors.centerIn: Overlay.overlay
-    background: Rectangle { border.color: Theme.separator; border.width: 1; color: Theme.surface; radius: Theme.radius }
-    Overlay.modal: Rectangle { color: "#99000000" }
+    origin: qsTr("Models")
+    destinationName: popup.modelId ? qsTr("Rebuild model") : qsTr("Register project")
+    guarded: popup.locked
+    contextNote: qsTr("Build & verify")
+    facts: [[qsTr("Model"), idField.text || qsTr("From project")],
+            [qsTr("Version"), popup.review?.version ?? "—"],
+            [qsTr("Build"), popup.build?.status ?? qsTr("Not started")]]
+    guidance: qsTr("Choose the directory containing solverforge.app.toml. Review the project before building it. The build log and registration result appear here.")
 
-    contentItem: ColumnLayout {
+    body: ColumnLayout {
         spacing: Theme.space(3)
         Heading { text: qsTr("Register a project") }
         Caption {

@@ -4,7 +4,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-Popup {
+WorkPage {
     id: inspector
     required property AppController app
     required property var card
@@ -180,62 +180,21 @@ Popup {
             }
         }
     }
-    modal: saving
-    focus: true
-    closePolicy: saving || proposal ? Popup.NoAutoClose : Popup.CloseOnEscape
+    ownHeader: true
+    guarded: inspector.saving || !!inspector.proposal
     onClosed: { queuedPoint = null; pending = ""; discardMove() }
     Shortcut {
         sequence: "Escape"
-        enabled: inspector.opened && !!inspector.proposal && !inspector.saving
+        enabled: inspector.activePage && inspector.visible && !!inspector.proposal && !inspector.saving
         onActivated: inspector.discardMove()
     }
-    // Fill the workspace but keep navigation accessible while inspecting a plan.
-    x: 0
-    y: 0
-    margins: 0
-    width: parent.width
-    height: parent.height
-    padding: Theme.space(6)
-    topPadding: 0
-    background: Rectangle { color: Theme.surface }
-    Overlay.modal: Rectangle { color: "#ae000000" }
-    Popup {
-        id: runSettings
-        anchors.centerIn: parent
-        width: Math.min(700, inspector.width - 80)
-        height: Math.min(520, inspector.height - 80)
-        modal: true
-        focus: true
-        padding: 18
-        background: Rectangle { color: Theme.surface; border.color: Theme.separator }
-        contentItem: ColumnLayout {
-            RowLayout {
-                Heading { Layout.fillWidth: true; text: qsTr("Settings used for this run") }
-                StudioButton { text: qsTr("Close"); onClicked: runSettings.close() }
-            }
-            Caption { Layout.fillWidth: true; text: [inspector.observed?.profile, inspector.run].filter(x => !!x).join(" · "); wrapMode: Text.Wrap; elide: Text.ElideNone }
-            ScrollView {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                TextArea {
-                    id: recordedSettings
-                    readOnly: true
-                    selectByMouse: true
-                    textFormat: TextEdit.PlainText
-                    wrapMode: TextEdit.Wrap
-                    font.family: inspector.app.monoFamily
-                    Accessible.name: qsTr("Effective settings and run overrides")
-                    text: runSettings.visible ? JSON.stringify({effective: inspector.observed?.config, overrides: inspector.observed?.overrides}, null, 2) : ""
-                }
-            }
-        }
-        onOpened: recordedSettings.forceActiveFocus()
-    }
-    contentItem: ColumnLayout {
+    body: ColumnLayout {
         spacing: Theme.space(3)
         PageHeader {
-            Layout.leftMargin: -inspector.leftPadding
-            Layout.rightMargin: -inspector.rightPadding
+            Layout.leftMargin: -inspector.inset
+            Layout.rightMargin: -inspector.inset
+            Crumb { text: inspector.run ? qsTr("Run") : qsTr("Dataset"); current: inspector.guarded; onClicked: inspector.close() }
+            Meta { text: "›" }
             Crumb { text: qsTr("Plan") }
             Meta { text: "›" }
             Crumb { Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideMiddle; text: inspector.title }
@@ -290,7 +249,8 @@ Popup {
                 }
             }
             Meta { text: inspector.revision ? inspector.revision.slice(0, 10) + (inspector.redrawing ? qsTr("  ·  redrawing…") : "") : "" }
-            StudioButton { text: qsTr("Close"); enabled: !inspector.saving; onClicked: inspector.close() }
+            StudioButton { text: qsTr("Back"); enabled: !inspector.guarded; onClicked: inspector.close() }
+            InspectorToggle { visible: drawingArea.visible; subject: qsTr("plan inspector") }
         }
         RowLayout {
             enabled: !inspector.saving && !inspector.redrawing
@@ -352,11 +312,6 @@ Popup {
                     }
                     contentItem: Caption { text: conflictRow.modelData.title; wrapMode: Text.Wrap; elide: Text.ElideNone; color: conflictRow.highlighted ? Theme.mint : Theme.text }
                 }
-            }
-            StudioButton {
-                visible: inspector.mode === "view" && !!inspector.observed?.config
-                text: qsTr("Run settings")
-                onClicked: runSettings.open()
             }
         }
         Rule {}
@@ -436,26 +391,110 @@ Popup {
                 onClicked: inspector.request("move_apply", Object.assign({}, inspector.proposal, {review: inspector.reviewed.review}))
             }
         }
-        PlanDrawing {
-            id: plan
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+        InspectorSplit {
+            id: drawingArea
+            minimumCanvas: 700
             visible: inspector.mode === "view" && !!inspector.drawing
-            enabled: !inspector.pending && (!inspector.error || !!inspector.proposal)
-            editableRoster: inspector.drawing?.model === "employee-scheduling" && inspector.following && (!inspector.run || inspector.observed?.status === "completed")
-            proposedLane: inspector.proposal?.lane ?? ""
-            showOriginal: compare.pressed
-            onPickedChanged: if (inspector.proposal && String(picked?.id) !== inspector.proposal.item) inspector.discardMove()
-            onPropose: (item, lane) => {
-                inspector.reviewed = null
-                inspector.proposal = Object.assign({}, inspector.source, {item, lane, expected_revision: inspector.revision})
-                inspector.request("move_preview", inspector.proposal)
+            primary: PlanDrawing {
+                id: plan
+                enabled: !inspector.pending && (!inspector.error || !!inspector.proposal)
+                editableRoster: inspector.drawing?.model === "employee-scheduling" && inspector.following && (!inspector.run || inspector.observed?.status === "completed")
+                proposedLane: inspector.proposal?.lane ?? ""
+                showOriginal: compare.pressed
+                onPickedChanged: if (inspector.proposal && String(picked?.id) !== inspector.proposal.item) inspector.discardMove()
+                onPropose: (item, lane) => {
+                    inspector.reviewed = null
+                    inspector.proposal = Object.assign({}, inspector.source, {item, lane, expected_revision: inspector.revision})
+                    inspector.request("move_preview", inspector.proposal)
+                }
+                planData: inspector.drawing?.view ?? ({})
+                searchKeys: inspector.searchKeys
+                app: inspector.app
+                canRank: inspector.following
+                onRank: item => inspector.show("fill", item)
             }
-            planData: inspector.drawing?.view ?? ({})
-            searchKeys: inspector.searchKeys
-            app: inspector.app
-            canRank: inspector.following
-            onRank: item => inspector.show("fill", item)
+            details: ScrollView {
+                id: runSettings
+                rightPadding: Theme.space(3)
+                bottomPadding: 0
+                clip: true
+                contentWidth: availableWidth
+                ColumnLayout {
+                    width: runSettings.availableWidth
+                    spacing: Theme.space(3)
+                    Heading { text: qsTr("Selection") }
+                    Caption {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WrapAnywhere
+                        elide: Text.ElideNone
+                        textFormat: Text.PlainText
+                        text: plan.picked ? [plan.picked.id, plan.visibleLanes[plan.selectedLane]?.label].filter(x => x !== undefined).join(" · ") : inspector.title
+                    }
+                    Meta { text: inspector.observed?.score ?? ""; visible: !!text; Layout.fillWidth: true }
+                    Rule {}
+                    Heading { text: inspector.run ? qsTr("Run settings") : qsTr("Dataset") }
+                    Caption {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WrapAnywhere
+                        elide: Text.ElideNone
+                        text: [inspector.observed?.profile ?? inspector.profile, inspector.run || inspector.revision].filter(x => !!x).join(" · ")
+                    }
+                    Repeater {
+                        model: {
+                            const result = inspector.observed
+                            const groups = []
+                            for (const [label, config] of [[qsTr("Effective settings"), result?.config], [qsTr("Run overrides"), result?.overrides]]) {
+                                if (!config) continue
+                                const rows = []
+                                for (const group of Object.keys(config)) {
+                                    const values = config[group]
+                                    if (values && typeof values === "object" && !Array.isArray(values)) {
+                                        for (const key of Object.keys(values)) rows.push([group, key, values[key]])
+                                    } else rows.push(["", group, values])
+                                }
+                                groups.push({label, rows})
+                            }
+                            return groups
+                        }
+                        delegate: ColumnLayout {
+                            id: groupBlock
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: Theme.space(2)
+                            Rule {}
+                            Caption { text: groupBlock.modelData.label; color: Theme.mint }
+                            Meta { visible: !groupBlock.modelData.rows.length; text: qsTr("None") }
+                            Repeater {
+                                model: groupBlock.modelData.rows
+                                delegate: RowLayout {
+                                    id: setting
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        wrapMode: Text.WrapAnywhere
+                                        elide: Text.ElideNone
+                                        text: setting.modelData[1] === "seconds" ? qsTr("Time limit (s)")
+                                            : setting.modelData[1] === "unimproved_seconds" ? qsTr("No improvement (s)")
+                                            : setting.modelData.slice(0, 2).filter(Boolean).join(" · ")
+                                    }
+                                    TextEdit {
+                                        Layout.maximumWidth: runSettings.availableWidth * 0.48
+                                        readOnly: true
+                                        selectByMouse: true
+                                        wrapMode: TextEdit.WrapAnywhere
+                                        color: Theme.text
+                                        font.family: inspector.app.monoFamily
+                                        textFormat: TextEdit.PlainText
+                                        text: JSON.stringify(setting.modelData[2])
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         ColumnLayout {
             Layout.fillWidth: true
@@ -468,7 +507,7 @@ Popup {
                     id: fillFilter
                     Shortcut {
                         sequences: inspector.searchKeys
-                        enabled: inspector.opened && fillFilter.visible && fillFilter.enabled && !fillFilter.activeFocus
+                        enabled: inspector.activePage && inspector.visible && fillFilter.visible && fillFilter.enabled && !fillFilter.activeFocus
                         onActivated: fillFilter.forceActiveFocus()
                     }
                     Layout.fillWidth: true

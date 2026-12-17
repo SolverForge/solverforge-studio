@@ -8,7 +8,7 @@ import ai.solverforge.studio
 // The command palette (Ctrl+P): every destination, command, model, dataset,
 // constraint and run, found by the same fuzzy search as Workbench. Ranking
 // is Rust's (`AppController.search`); this file only draws and routes.
-Popup {
+WorkPage {
     id: palette
 
     required property AppController controller
@@ -63,33 +63,16 @@ Popup {
             ? "<font color=\"" + Theme.mint + "\"><b>" + escape(c) + "</b></font>" : escape(c)).join("")
     }
 
-    anchors.centerIn: undefined
-    x: Math.round((parent.width - width) / 2)
-    y: Math.round(parent.height * 0.14)
-    width: Math.min(680, parent.width - Theme.space(16))
-    height: Math.min(contentColumn.implicitHeight, parent.height * 0.72)
-    focus: true
-    modal: true
-    padding: 0
-
-    onAboutToShow: {
+    origin: qsTr("Studio")
+    destinationName: palette.localOnly ? qsTr("Projects") : qsTr("Search")
+    topInset: 0
+    onOpened: {
         field.text = ""
         if (!localOnly) reload()
         rank()
         field.forceActiveFocus()
     }
-    onCatalogChanged: if (opened) rank()
-
-    Overlay.modal: Rectangle { color: "#8C0A0C0E" }
-
-    background: Rectangle {
-        color: Qt.rgba(Theme.surface.r, Theme.surface.g, Theme.surface.b, 0.94)
-        border.color: Theme.separator
-        border.width: 1
-
-        // A mint rule across the top edge: the one accent.
-        Rectangle { width: parent.width; height: 2; color: Theme.mint }
-    }
+    onCatalogChanged: if (activePage) rank()
 
     Connections {
         target: palette.controller
@@ -130,7 +113,7 @@ Popup {
         }
     }
 
-    contentItem: ColumnLayout {
+    body: ColumnLayout {
         id: contentColumn
 
         spacing: 0
@@ -138,8 +121,8 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             Layout.preferredHeight: 56
-            Layout.leftMargin: Theme.space(5)
-            Layout.rightMargin: Theme.space(5)
+            Layout.leftMargin: Theme.space(3)
+            Layout.rightMargin: Theme.space(3)
             spacing: Theme.space(3)
 
             IconImage {
@@ -184,7 +167,8 @@ Popup {
             id: list
 
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(contentHeight, 9 * 48)
+            Layout.fillHeight: true
+            visible: palette.results.length > 0
             boundsBehavior: Flickable.StopAtBounds
             clip: true
             highlightMoveDuration: 0
@@ -217,8 +201,8 @@ Popup {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: Theme.space(5)
-                    anchors.rightMargin: Theme.space(5)
+                    anchors.leftMargin: Theme.space(3)
+                    anchors.rightMargin: Theme.space(3)
                     spacing: Theme.space(3)
 
                     IconImage {
@@ -266,11 +250,12 @@ Popup {
         }
 
         Text {
-            Layout.margins: Theme.space(5)
+            Layout.margins: Theme.space(3)
             color: Theme.muted
             font.pixelSize: Theme.sizeUi
             text: qsTr("Nothing matches every term.")
             visible: palette.results.length === 0
         }
+        Item { Layout.fillHeight: true; visible: !list.visible }
     }
 }

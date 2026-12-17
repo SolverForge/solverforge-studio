@@ -104,81 +104,6 @@ ScrollView {
     component Caption: Text { color: Theme.muted; font.pixelSize: Theme.sizeUi; textFormat: Text.PlainText }
     component Heading: Text { color: Theme.text; font.pixelSize: Theme.sizeTitle; font.weight: Font.DemiBold }
     component Rule: Rectangle { Layout.fillWidth: true; height: 1; color: Theme.separator }
-    Popup {
-        id: kit
-        property bool busy: false
-        property string result: ""
-        property string failure: ""
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(620, view.width - 24)
-        modal: true
-        focus: true
-        padding: 20
-        closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
-        background: Rectangle { color: Theme.surface; border.color: Theme.separator; radius: Theme.radius }
-        onOpened: if (!result) destination.forceActiveFocus()
-        Connections {
-            target: view.app
-            function onWorkbenchReply(tag: string, text: string) {
-                if (tag !== "dispatch:export" || !kit.busy) return
-                const reply = JSON.parse(text)
-                kit.busy = false
-                if (reply.ok) kit.result = reply.path
-                else kit.failure = reply.error
-            }
-        }
-        FolderDialog {
-            id: parentFolder
-            title: qsTr("Choose where to create dispatch-kit")
-            onAccepted: destination.text = view.app.localPath(selectedFolder).replace(/[\\/]$/, "") + "/dispatch-kit"
-        }
-        contentItem: ColumnLayout {
-            spacing: 14
-            Heading { text: qsTr("Export dispatch optimizer") }
-            Caption {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: qsTr("The two-crate example includes SolverForge source, locked dependencies, an independent checker and test plans. It excludes your edits, project files and chats.")
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                visible: !kit.result
-                enabled: !kit.busy
-                TextField {
-                    id: destination
-                    Layout.fillWidth: true
-                    placeholderText: qsTr("Full path to a new folder")
-                    Accessible.name: placeholderText
-                    onTextChanged: kit.failure = ""
-                    onAccepted: if (exportButton.enabled) exportButton.click()
-                }
-                StudioButton { text: qsTr("Browse…"); onClicked: parentFolder.open() }
-            }
-            Caption {
-                Layout.fillWidth: true
-                visible: !!kit.failure || !!kit.result
-                wrapMode: Text.Wrap
-                color: kit.failure ? Theme.amber : Theme.mint
-                text: kit.failure || qsTr("Source exported to %1. Follow MODEL.md there to build and verify it.").arg(kit.result)
-            }
-            RowLayout {
-                Item { Layout.fillWidth: true }
-                StudioButton { text: kit.result ? qsTr("Done") : qsTr("Cancel"); enabled: !kit.busy; onClicked: kit.close() }
-                StudioButton {
-                    id: exportButton
-                    visible: !kit.result
-                    enabled: !kit.busy && !!destination.text.trim()
-                    text: kit.busy ? qsTr("Exporting…") : qsTr("Export source")
-                    kind: "primary"
-                    onClicked: {
-                        kit.failure = ""
-                        kit.busy = true
-                        view.app.workbench("dispatch:export", "workbench.export_dispatch", JSON.stringify({path: destination.text.trim()}))
-                    }
-                }
-            }
-        }
-    }
     ColumnLayout {
         width: view.availableWidth
         spacing: 16
@@ -204,9 +129,78 @@ ScrollView {
                 }
                 StudioButton {
                     text: qsTr("Export optimizer…")
-                    enabled: view.ready && !kit.busy
-                    onClicked: { kit.result = ""; kit.failure = ""; destination.clear(); kit.open() }
+                    enabled: view.ready && !kit.visible
+                    onClicked: { kit.result = ""; kit.failure = ""; destination.clear(); kit.visible = true; destination.forceActiveFocus() }
                 }
+            }
+            ColumnLayout {
+                id: kit
+                Layout.fillWidth: true
+                visible: false
+                spacing: Theme.space(3)
+                property bool busy: false
+                property string result: ""
+                property string failure: ""
+                Connections {
+                    target: view.app
+                    function onWorkbenchReply(tag: string, text: string) {
+                        if (tag !== "dispatch:export" || !kit.busy) return
+                        const reply = JSON.parse(text)
+                        kit.busy = false
+                        if (reply.ok) kit.result = reply.path
+                        else kit.failure = reply.error
+                    }
+                }
+                FolderDialog {
+                    id: parentFolder
+                    title: qsTr("Choose where to create dispatch-kit")
+                    onAccepted: destination.text = view.app.localPath(selectedFolder).replace(/[\\/]$/, "") + "/dispatch-kit"
+                }
+                Rule {}
+                Heading { text: qsTr("Export dispatch optimizer") }
+                Caption {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("The two-crate example includes SolverForge source, locked dependencies, an independent checker and test plans. It excludes your edits, project files and chats.")
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: !kit.result
+                    enabled: !kit.busy
+                    TextField {
+                        id: destination
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Full path to a new folder")
+                        Accessible.name: placeholderText
+                        onTextChanged: kit.failure = ""
+                        onAccepted: if (exportButton.enabled) exportButton.click()
+                    }
+                    StudioButton { text: qsTr("Browse…"); onClicked: parentFolder.open() }
+                }
+                Caption {
+                    Layout.fillWidth: true
+                    visible: !!kit.failure || !!kit.result
+                    wrapMode: Text.Wrap
+                    color: kit.failure ? Theme.amber : Theme.mint
+                    text: kit.failure || qsTr("Source exported to %1. Follow MODEL.md there to build and verify it.").arg(kit.result)
+                }
+                RowLayout {
+                    Item { Layout.fillWidth: true }
+                    StudioButton { text: kit.result ? qsTr("Done") : qsTr("Cancel"); enabled: !kit.busy; onClicked: kit.visible = false }
+                    StudioButton {
+                        id: exportButton
+                        visible: !kit.result
+                        enabled: !kit.busy && !!destination.text.trim()
+                        text: kit.busy ? qsTr("Exporting…") : qsTr("Export source")
+                        kind: "primary"
+                        onClicked: {
+                            kit.failure = ""
+                            kit.busy = true
+                            view.app.workbench("dispatch:export", "workbench.export_dispatch", JSON.stringify({path: destination.text.trim()}))
+                        }
+                    }
+                }
+                Rule {}
             }
             RowLayout {
                 visible: !view.data

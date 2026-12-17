@@ -5,6 +5,7 @@ import QtQuick
 // Studio tokens (PLAN §8). Graphite surfaces, one accent, 4px spacing scale,
 // square structural panels, 5px radius on controls only.
 QtObject {
+    property var desktop: null
     readonly property color canvas: "#141619"
     readonly property color rail: "#101215"
     readonly property color surface: "#1B1E22"

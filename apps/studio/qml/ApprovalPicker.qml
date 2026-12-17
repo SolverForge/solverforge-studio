@@ -4,25 +4,19 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-Popup {
+WorkPage {
     id: picker
     required property Conversation chat
     property bool saving: false
     property string problem: ""
     property string original: ""
     property string choice: ""
-    parent: Overlay.overlay
-    width: Math.min(440, parent.width - 24)
-    padding: 16
-    modal: true
-    focus: true
-    closePolicy: saving ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    background: Rectangle { color: Theme.surface; border.color: Theme.separator; radius: Theme.radius }
-
-    function showAt(anchor: Item) {
-        const point = anchor.mapToItem(parent, 0, 0)
-        x = Math.max(12, Math.min(point.x, parent.width - width - 12))
-        y = Math.max(12, Math.min(point.y - implicitHeight - 8, parent.height - implicitHeight - 12))
+    origin: qsTr("Hermes")
+    destinationName: qsTr("Permissions")
+    contextNote: qsTr("Profile scope")
+    guidance: qsTr("This changes command approvals for every chat using the connected profile. Review the host and mode before applying.")
+    guarded: saving
+    function review() {
         original = chat.approvalMode
         choice = original
         problem = ""
@@ -42,7 +36,7 @@ Popup {
             else picker.problem = error
         }
     }
-    contentItem: ColumnLayout {
+    body: ColumnLayout {
         spacing: 8
         Heading { text: qsTr("Command approvals") }
         Text {

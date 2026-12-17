@@ -15,7 +15,7 @@ Item {
     required property AppController app
     required property Conversation conversation
     required property Conversation approvalChat
-    signal editApprovals(Item anchor)
+    signal editApprovals()
     required property AppController project
     signal retryHermes()
 
@@ -60,6 +60,8 @@ Item {
             row("density", "appearance", qsTr("Density"), qsTr("compact comfortable spacing")),
             row("reduce_motion", "appearance", qsTr("Reduce motion"), qsTr("animation transitions")),
             row("rail_collapsed", "appearance", qsTr("Collapsed sidebar"), qsTr("rail icons")),
+            row("inspector_collapsed", "appearance", qsTr("Collapsed inspector"), qsTr("right pane details")),
+            row("inspector_width", "appearance", qsTr("Inspector width"), qsTr("right pane resize")),
             row("network.offline", "network", qsTr("Offline"), qsTr("download internet")),
             row("network.openstreetmap", "network", qsTr("OpenStreetMap roads"), qsTr("overpass map download")),
             row("road_grants", "network", qsTr("Allowed road downloads"), qsTr("permission revoke grant")),
@@ -92,6 +94,7 @@ Item {
         return rows.some(r => r.section === section && matched.includes(r.key))
     }
     function show(section: string) {
+        tools.leave()
         query = ""
         current = section
         reload()
@@ -194,9 +197,11 @@ Item {
         }
     }
 
+    WorkDeck { id: tools }
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+        visible: !tools.current
 
         // Header: title, search and reset everything.
         PageHeader {
@@ -376,6 +381,35 @@ Item {
                             Accessible.name: qsTr("Collapsed sidebar")
                             checked: settings.app.railCollapsed
                             onToggled: settings.app.collapseRail(checked)
+                        }
+                    }
+
+                    SettingRow {
+                        detail: qsTr("Give the workspace the full width. Reopen details from the page header.")
+                        source: settings.app.userSettings.includes("inspector_collapsed") ? "user" : "default"
+                        title: qsTr("Collapsed inspector")
+                        visible: settings.sectionShown("appearance") && settings.shows("inspector_collapsed")
+                        onReset: settings.app.resetSetting("inspector_collapsed")
+
+                        Toggle {
+                            Accessible.name: qsTr("Collapsed inspector")
+                            checked: settings.app.inspectorCollapsed
+                            onToggled: settings.app.collapseInspector(checked)
+                        }
+                    }
+                    SettingRow {
+                        detail: qsTr("Drag the divider to resize. Double-click to reset.")
+                        source: settings.app.userSettings.includes("inspector_width") ? "user" : "default"
+                        title: qsTr("Inspector width")
+                        visible: settings.sectionShown("appearance") && settings.shows("inspector_width")
+                        onReset: settings.app.resetSetting("inspector_width")
+                        SpinBox {
+                            Accessible.name: qsTr("Inspector width in pixels")
+                            from: 300
+                            to: 800
+                            value: settings.app.inspectorWidth
+                            editable: true
+                            onValueModified: settings.app.resizeInspector(value)
                         }
                     }
 
@@ -668,7 +702,7 @@ Item {
                             id: approvalChoice
                             enabled: approvalRow.connected
                             text: enabled ? settings.approvalChat.approvalMode + " ▾" : qsTr("Not connected")
-                            onClicked: settings.editApprovals(approvalChoice)
+                            onClicked: settings.editApprovals()
                         }
                     }
 
@@ -832,8 +866,9 @@ Item {
 
     ImportPopup {
         id: importPopup
-
-        anchors.centerIn: parent
+        requestScope: "SettingsView"
+        deck: tools
+        origin: qsTr("Settings")
         app: settings.app
         onImported: settings.reload()
     }

@@ -9,7 +9,7 @@ import ai.solverforge.studio
 // counts what the plugin's database holds, what an earlier import already
 // brought, references that lead nowhere and jobs still running there; the
 // import itself only runs against the snapshot the preview saw.
-Popup {
+WorkPage {
     id: popup
 
     required property AppController app
@@ -19,10 +19,12 @@ Popup {
     property var result: null
     property string notice: ""
     property bool busy
+    required property string requestScope
+    readonly property string prefix: "import:" + requestScope + ":"
 
     function call(tag: string, op: string, args: var) {
         busy = true
-        app.workbench("import:" + tag, op, JSON.stringify(args))
+        app.workbench(prefix + tag, op, JSON.stringify(args))
     }
     function source(): var { return pathField.text.trim() === "" ? {} : {path: pathField.text.trim()} }
     function words(kind: string): string {
@@ -44,7 +46,7 @@ Popup {
     Connections {
         target: popup.app
         function onWorkbenchReply(tag: string, text: string) {
-            if (!tag.startsWith("import:"))
+            if (!tag.startsWith(popup.prefix))
                 return
             popup.busy = false
             const reply = JSON.parse(text)
@@ -53,7 +55,7 @@ Popup {
                 return
             }
             popup.notice = ""
-            if (tag === "import:preview") {
+            if (tag === popup.prefix + "preview") {
                 popup.preview = reply.preview
                 popup.result = null
                 if (pathField.text === "")
@@ -76,15 +78,13 @@ Popup {
         }
     }
 
-    focus: true
-    modal: true
-    padding: Theme.space(5)
-    width: 600
-    anchors.centerIn: Overlay.overlay
-    background: Rectangle { border.color: Theme.separator; border.width: 1; color: Theme.surface; radius: Theme.radius }
-    Overlay.modal: Rectangle { color: "#99000000" }
+    origin: qsTr("Models")
+    destinationName: qsTr("Import")
+    guarded: popup.busy
+    contextNote: qsTr("Before importing")
+    guidance: qsTr("Review the available records and any skipped items. The preview reads the source database without changing it.")
 
-    contentItem: ColumnLayout {
+    body: ColumnLayout {
         spacing: Theme.space(3)
         Heading { text: qsTr("Import earlier work") }
         Caption {

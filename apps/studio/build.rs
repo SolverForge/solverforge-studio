@@ -13,6 +13,10 @@ fn main() {
             .qml_files([
                 "qml/Main.qml",
                 "qml/PageHeader.qml",
+                "qml/WorkDeck.qml",
+                "qml/WorkPage.qml",
+                "qml/InspectorSplit.qml",
+                "qml/InspectorToggle.qml",
                 "qml/Crumb.qml",
                 "qml/ChatSurface.qml",
                 "qml/TranscriptView.qml",
@@ -22,6 +26,7 @@ fn main() {
                 "qml/TrendsPane.qml",
                 "qml/ExperimentPane.qml",
                 "qml/StudyEditor.qml",
+                "qml/StudyEvidence.qml",
                 "qml/DispatchView.qml",
                 "qml/LoadCheck.qml",
                 "qml/FormulationView.qml",

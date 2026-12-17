@@ -122,6 +122,7 @@ Item {
             call("run", "workbench.run", {run: runId, max_matches: 3})
     }
     function openModel(id: string) {
+        tools.leave()
         runs = []
         profileEditor.selected = Qt.binding(() => view.card?.default_profile ?? "")
         modelId = id
@@ -167,7 +168,7 @@ Item {
     }
     // A destination always opens its index, including a second click from a detail.
     function arrive() {
-        if (inspector.visible) inspector.close()
+        tools.leave()
         if (modelId) resetLimits()
         modelId = ""
         card = null
@@ -183,8 +184,10 @@ Item {
         allRunSearch.text = ""
         refreshCatalog()
     }
+    WorkDeck { id: tools }
     PlanInspector {
         id: inspector
+        deck: tools
         searchKeys: view.keymap["page.search"] ?? []
         app: view.app
         card: view.card
@@ -207,17 +210,17 @@ Item {
     readonly property var keymap: JSON.parse(app.keymap || "{}")
     Shortcut {
         sequences: view.keymap["page.search"] ?? []
-        enabled: view.visible && !view.typing && !inspector.visible
+        enabled: view.visible && !tools.current && !view.typing
         onActivated: view.focusSearch()
     }
-    Shortcut { sequences: view.keymap["page.import"] ?? []; enabled: view.visible && !view.typing && !inspector.visible && view.modelId !== ""; onActivated: uploadDialog.open() }
+    Shortcut { sequences: view.keymap["page.import"] ?? []; enabled: view.visible && !tools.current && !view.typing && view.modelId !== ""; onActivated: uploadDialog.open() }
     Shortcut {
         sequences: view.keymap["page.solve"] ?? []
-        enabled: view.visible && !view.typing && !inspector.visible && view.runId === "" && view.datasetId !== "" && !!view.roads && !view.roads.needs_permission
+        enabled: view.visible && !tools.current && !view.typing && view.runId === "" && view.datasetId !== "" && !!view.roads && !view.roads.needs_permission
         onActivated: view.start(true)
     }
-    Shortcut { sequences: view.keymap["page.replan"] ?? []; enabled: view.visible && !view.typing && planButton.enabled && planButton.visible && !inspector.visible; onActivated: view.inspect("edits") }
-    Shortcut { sequences: view.keymap["go.dataset"] ?? []; enabled: view.visible && !view.typing && view.modelId !== ""; onActivated: view.showDataset(view.datasetId) }
+    Shortcut { sequences: view.keymap["page.replan"] ?? []; enabled: view.visible && !tools.current && !view.typing && planButton.enabled && planButton.visible; onActivated: view.inspect("edits") }
+    Shortcut { sequences: view.keymap["go.dataset"] ?? []; enabled: view.visible && !tools.current && !view.typing && view.modelId !== ""; onActivated: view.showDataset(view.datasetId) }
 
     function resetLimits() {
         freeze.clear()
@@ -355,7 +358,7 @@ Item {
         onTriggered: view.call("allRuns", "workbench.runs", {})
     }
 
-    Popup {
+    WorkPage {
         id: uploadDialog
         readonly property var demos: view.card?.demo_info ?? []
         readonly property bool pasting: sourcePicker.currentIndex === 1
@@ -402,13 +405,15 @@ Item {
                 }
             }
         }
-        modal: true
-        focus: true
-        closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(680, view.width)
-        padding: Theme.space(5)
-        background: Rectangle { color: Theme.surface; border.color: Theme.separator }
+        deck: tools
+        origin: view.card?.name ?? qsTr("Datasets")
+        destinationName: qsTr("New dataset")
+        guarded: busy
+        contextNote: view.card?.name ?? qsTr("Check before saving")
+        facts: [[qsTr("Profile"), view.card?.default_profile ?? "—"],
+                [qsTr("Existing datasets"), view.card?.datasets?.length ?? 0],
+                [qsTr("Source"), sourcePicker.currentText]]
+        guidance: qsTr("Choose a file, paste JSON or start from a model example. Validation shows which fields need attention before you create the dataset.")
         onOpened: {
             sourcePicker.currentIndex = 0
             filePath.clear()
@@ -418,9 +423,9 @@ Item {
             problem = ""
             filePath.forceActiveFocus()
         }
-        contentItem: ColumnLayout {
+        body: ColumnLayout {
             spacing: Theme.space(3)
-            Heading { text: qsTr("New dataset · %1").arg(view.card?.name ?? view.modelId) }
+            Heading { text: qsTr("Source") }
             ComboBox {
                 id: sourcePicker
                 Layout.fillWidth: true
@@ -536,26 +541,30 @@ Item {
     }
     VariantEditor {
         id: variantEditor
+        deck: tools
         app: view.app
         onCreated: (folder, modelId) => {
             registerPopup.path = folder
             registerPopup.modelId = modelId
-            registerPopup.suggestedName = qsTr("%1 · Variant").arg(view.card.name)
+            registerPopup.suggestedName = qsTr("%1 · Variant").arg(variantEditor.original)
             registerPopup.open()
         }
     }
     RegisterPopup {
         id: registerPopup
+        deck: tools
         app: view.app
         onRegistered: view.refreshCatalog()
     }
     ImportPopup {
         id: importPopup
+        requestScope: "WorkbenchView"
+        deck: tools
         app: view.app
         onImported: view.refreshCatalog()
     }
 
-    Popup {
+    WorkPage {
         id: handoff
         property var saved: null
         property bool customModel: false
@@ -563,13 +572,14 @@ Item {
         property bool busy: false
         property string problem: ""
         property string result: ""
-        modal: true
-        focus: true
-        closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(620, view.width - 24)
-        padding: 20
-        background: Rectangle { color: Theme.surface; border.color: Theme.separator; radius: Theme.radius }
+        deck: tools
+        origin: qsTr("Runs")
+        destinationName: handoff.saved?.dataset_name ?? qsTr("Optimizer")
+        guarded: busy
+        contextNote: qsTr("Reproduce this run")
+        facts: [[qsTr("Run"), handoff.saved?.id ?? "—"], [qsTr("Score"), handoff.saved?.score ?? "—"],
+                [qsTr("Include plan"), sharePlan.checked ? qsTr("Yes") : qsTr("No")]]
+        guidance: qsTr("Use a new folder for the optimizer. Review included files before sharing the bundle, then follow the replay instructions on the target machine.")
         onOpened: kitPath.forceActiveFocus()
         Connections {
             target: view.app
@@ -587,7 +597,7 @@ Item {
             title: qsTr("Choose a parent folder")
             onAccepted: kitPath.text = view.app.localPath(selectedFolder).replace(/[\\/]$/, "") + "/" + handoff.saved.model + "-kit"
         }
-        contentItem: ColumnLayout {
+        body: ColumnLayout {
             spacing: 14
             Heading { text: qsTr("Export optimizer") }
             Text {
@@ -784,6 +794,7 @@ Item {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+        visible: !tools.current
 
         // Where the view is: Models › a model › a run.
         PageHeader {
@@ -835,12 +846,18 @@ Item {
                 text: qsTr("Import earlier work…")
                 onClicked: importPopup.open()
             }
+            StudioButton {
+                visible: variantEditor.changed.length > 0
+                text: qsTr("Resume edits")
+                onClicked: variantEditor.open()
+            }
             Meta {
                 Layout.maximumWidth: Math.max(0, view.width - 550)
                 text: view.status ? qsTr("Engine %1  ·  %2 solving  ·  %3 queued  ·  %4")
                                     .arg(view.status.engine.version).arg(view.app.activeJobs)
                                     .arg(view.app.queuedJobs).arg(view.count(view.status.parallel_solves, qsTr("slot"), qsTr("slots"))) : ""
             }
+            InspectorToggle { visible: !!view.modelId; subject: qsTr("model inspector") }
         }
 
         // The catalog: every model in one table.
@@ -1014,20 +1031,20 @@ Item {
             Item { Layout.fillHeight: true; visible: view.place === "models" }
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+        InspectorSplit {
             visible: view.modelId !== ""
-            spacing: 0
+            minimumSide: 380
+            minimumCanvas: 620
+            inset: 0
 
-            // Model, datasets and runs.
-            ScrollView {
-                Layout.fillHeight: true
-                Layout.preferredWidth: 380
+            details: ScrollView {
+                id: modelTools
+                rightPadding: Theme.space(3)
+                bottomPadding: 0
                 contentWidth: availableWidth
                 clip: true
                 ColumnLayout {
-                    width: parent.width
+                    width: modelTools.availableWidth
                     spacing: Theme.space(2)
                     Item { Layout.preferredHeight: Theme.space(2) }
                     Caption {
@@ -1263,13 +1280,10 @@ Item {
                     }
                 }
             }
-            Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.separator }
-
-            // The selected run.
-            ScrollView {
+            primary: ScrollView {
                 id: runScroll
-                Layout.fillHeight: true
-                Layout.fillWidth: true
+                rightPadding: Theme.space(3)
+                bottomPadding: Theme.space(3)
                 contentWidth: view.comparison ? Math.max(availableWidth, 300 + comparing.column * comparing.runs.length + Theme.space(12)) : availableWidth
                 clip: true
                 ColumnLayout {
@@ -1430,7 +1444,7 @@ Item {
                             visible: points.length > 0
                             points: view.run?.points ?? []
                             monoFamily: view.app.monoFamily
-                            interactive: planButton.enabled && planButton.visible && !inspector.visible
+                            interactive: planButton.enabled && planButton.visible
                             onInspect: point => {
                                 view.inspect("view")
                                 inspector.replay(point)

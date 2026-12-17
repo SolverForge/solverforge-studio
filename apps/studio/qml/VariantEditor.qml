@@ -5,7 +5,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-Popup {
+WorkPage {
     id: editor
     required property AppController app
     signal created(string folder, string modelId)
@@ -27,6 +27,11 @@ Popup {
         app.workbench(pending, "workbench." + op, JSON.stringify(args))
     }
     function begin(model: string, path: string) {
+        if (changed.length || pending) {
+            open()
+            if (original !== model) notice = qsTr("Finish or discard the edits to %1 before opening another variant.").arg(original)
+            return
+        }
         original = model
         selected = ""
         sources = ({})
@@ -63,6 +68,7 @@ Popup {
             if (!reply.ok) {
                 editor.notice = reply.error ?? qsTr("Could not open project")
             } else if (reply.path) {
+                editor.edits = ({})
                 editor.close()
                 editor.created(reply.path, editor.original.slice(0, 40) + "-variant")
             } else {
@@ -72,20 +78,15 @@ Popup {
             }
         }
     }
-    anchors.centerIn: Overlay.overlay
-    width: Math.min(1400, Overlay.overlay.width - 64)
-    height: Overlay.overlay.height - 80
-    padding: 20
-    modal: true
-    focus: true
-    closePolicy: pending || changed.length ? Popup.NoAutoClose : Popup.CloseOnEscape
-    background: Rectangle { color: Theme.surface; border.color: Theme.separator }
+    origin: qsTr("Models")
+    destinationName: editor.original
+    guarded: !!editor.pending || editor.changed.length > 0
     FolderDialog {
         id: destination
         title: qsTr("Choose the parent folder")
         onAccepted: folder.text = editor.app.localPath(selectedFolder).replace(/[\\/]$/, "") + "/" + editor.original + "-variant"
     }
-    contentItem: ColumnLayout {
+    body: ColumnLayout {
         spacing: 12
         RowLayout {
             Heading { Layout.fillWidth: true; text: qsTr("Model variant · %1").arg(editor.original) }
@@ -95,7 +96,7 @@ Popup {
                 text: editor.confirming ? qsTr("Discard edits") : qsTr("Close")
                 onClicked: {
                     if (editor.changed.length && !editor.confirming) editor.confirming = true
-                    else editor.close()
+                    else { editor.edits = ({}); editor.close() }
                 }
             }
             StudioButton { visible: editor.confirming; text: qsTr("Keep editing"); onClicked: editor.confirming = false }

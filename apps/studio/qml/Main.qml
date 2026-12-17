@@ -74,7 +74,7 @@ ApplicationWindow {
     readonly property var waitingChats: chats.filter(c => c.pendingApproval || c.question)
     readonly property var workingChats: chats.filter(c => c.busy)
     property string chatMode: "hidden"
-    TurnHistory { chat: root.activeChat }
+    TurnHistory { deck: globalPages; chat: root.activeChat }
     readonly property var pendingFiles: activeChat.files
     readonly property string chatTitle: activeChat.title || sessions.find(s => s.request_id === (activeChat.bindingId || activeChat.request))?.title || qsTr("Untitled conversation")
     readonly property string chatStatus: activeChat.pendingApproval || activeChat.question ? qsTr("Needs input")
@@ -86,11 +86,18 @@ ApplicationWindow {
         if (!state.proposal) space.investigate("dispatch.current", "{}")
     }
     function navigate(place: string) {
+        globalPages.leave()
         if (chatMode === "full" || chatMode === "beside") chatMode = "pill"
         const current = workbench.item as WorkbenchView
+        const wasCatalog = workbench.inCatalog
         if (section === place && records.visible) records.arrive()
+        const changed = workbench.destination !== place
+        if (["models", "datasets", "profiles", "runs"].includes(place)) workbench.destination = place
         section = place
-        if (current && workbench.active) current.arrive()
+        if (current && workbench.inCatalog) {
+            if (wasCatalog || changed) current.arrive()
+            else current.refreshCatalog()
+        }
         if (place === "dispatch") refreshLoad(focused)
         if (hasProject && place !== "settings") {
             focused.lastPage = place
@@ -98,7 +105,7 @@ ApplicationWindow {
         }
     }
     function openSession(s: var) {
-        switcher.close()
+        globalPages.leave()
         if (typeof s.host !== "string") {
             listError = qsTr("Cannot identify the gateway for this conversation.")
             return
@@ -116,7 +123,7 @@ ApplicationWindow {
     property var chats: []
     property AppController focused: controller
     property var activeChat: idleChat
-    ApprovalPicker { id: approvals; chat: root.activeChat }
+    ApprovalPicker { id: approvals; deck: globalPages; chat: root.activeChat }
     readonly property bool hasProject: focused !== controller
     property string listError: ""
     property int listGeneration: 0
@@ -161,6 +168,7 @@ ApplicationWindow {
         }
         chat.start()
         if (show) {
+            globalPages.leave()
             Qt.callLater(() => composer.forceActiveFocus())
             if (activeChat === chat) {
                 if (chatMode !== "hud") chatMode = "full"
@@ -428,7 +436,7 @@ ApplicationWindow {
     Shortcut { sequences: root.keys("projects.switch"); onActivated: root.findProjects() }
     CommandPalette {
         id: finder
-        parent: Overlay.overlay
+        deck: globalPages
         controller: controller
         prompt: qsTr("Switch project or type a command…")
         localOnly: true
@@ -440,7 +448,6 @@ ApplicationWindow {
                               group: live === root.focused ? qsTr("Active") : live ? qsTr("Open") : qsTr("Recent"),
                               action: {kind: "project", project: project}})
             }
-            entries.sort((a, b) => Number(b.group !== qsTr("Recent")) - Number(a.group !== qsTr("Recent")))
             entries.push({title: qsTr("New project"), detail: qsTr("Create a workspace"), icon: "folder", group: qsTr("Create"), action: {kind: "new"}},
                          {title: qsTr("Open folder"), detail: root.keyLabel("project.open"), icon: "hard-drive", group: qsTr("Open"), action: {kind: "open"}},
                          {title: qsTr("Explore van loading"), detail: qsTr("Two vans · 100 crates"), icon: "box", group: qsTr("Example"), action: {kind: "dispatch"}})
@@ -482,19 +489,17 @@ ApplicationWindow {
                     root.activeChat.files = root.pendingFiles.concat(path)
         }
     }
-    Popup {
+    WorkPage {
         id: remoteSession
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: 540
-        padding: 18
-        modal: true
-        focus: true
+        deck: globalPages
+        origin: qsTr("Sessions")
+        destinationName: qsTr("Remote session")
+        contextNote: remoteSession.host
+        guidance: qsTr("Commands and tools run on the selected host. Use a remote path that the gateway can access.")
         property string owner
         property string folder
         property string host
         property string brief
-        background: Rectangle { color: Theme.surface; radius: Theme.radius; border.color: Theme.separator }
         function begin(project: string, path: string, aliasName: string) {
             owner = project
             remoteSession.folder = path
@@ -513,7 +518,7 @@ ApplicationWindow {
                 composer.cursorPosition = composer.length
             }
         }
-        contentItem: ColumnLayout {
+        body: ColumnLayout {
             spacing: 12
             Heading { text: qsTr("New session on %1").arg(remoteSession.host); Layout.fillWidth: true; elide: Text.ElideRight }
             Text {
@@ -541,19 +546,19 @@ ApplicationWindow {
             }
         }
     }
-    Popup {
+    WorkPage {
         id: naming
         property var project: null
         property bool creatingModel: false
         property url base: ""
         property string error: ""
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: 540
-        padding: 18
-        modal: true
-        focus: true
-        background: Rectangle { color: Theme.surface; radius: Theme.radius; border.color: Theme.separator }
+        deck: globalPages
+        origin: creatingModel ? qsTr("Models") : qsTr("Projects")
+        destinationName: creatingModel ? qsTr("New model") : project ? qsTr("Rename project") : qsTr("New project")
+        contextNote: creatingModel ? qsTr("Planning brief") : qsTr("Project history")
+        facts: [[qsTr("Name"), nameField.text.trim() || qsTr("Untitled")],
+                [qsTr("Location"), project?.data_dir || naming.base.toString() || qsTr("Managed by Studio")]]
+        guidance: creatingModel ? qsTr("Describe the decisions, the rules that cannot be broken and the outcome to improve. Include one example of a good plan.") : qsTr("A project keeps source revisions, experiments and evidence together. Resume conversations separately from Sessions.")
         function begin(p: var, model = false) {
             project = p
             creatingModel = model
@@ -576,9 +581,9 @@ ApplicationWindow {
             }
             close()
         }
-        contentItem: ColumnLayout {
+        body: ColumnLayout {
             spacing: 10
-            Heading { visible: naming.creatingModel; text: qsTr("New model with Hermes") }
+            Heading { text: naming.creatingModel ? qsTr("New model with Hermes") : qsTr("Project name") }
             RowLayout {
                 TextField {
                     id: nameField
@@ -587,7 +592,6 @@ ApplicationWindow {
                     font.pixelSize: 18
                     placeholderText: qsTr("Project name")
                     Accessible.name: placeholderText
-                    background: null
                     onAccepted: if (naming.creatingModel) brief.forceActiveFocus(); else naming.accept()
                 }
                 StudioButton {
@@ -640,15 +644,13 @@ ApplicationWindow {
         view.openModel(model)
         if (run !== "") view.openRun(run)
     }
-    Popup {
+    WorkPage {
         id: engineInfo
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(620, root.width - 48)
-        padding: 20
-        modal: true
-        focus: true
-        background: Rectangle { color: Theme.surface; radius: Theme.radius; border.color: Theme.separator }
+        deck: globalPages
+        origin: qsTr("Studio")
+        destinationName: qsTr("Solver engine")
+        contextNote: qsTr("Local execution")
+        guidance: qsTr("Check the installed engine and available solve slots here. Follow individual jobs in Runs.")
         property string pending: ""
         property string message: ""
         property bool failed: false
@@ -689,7 +691,7 @@ ApplicationWindow {
                     + "\n" + s.engine.path + "\n\n" + s.engine.models.join("\n")
             }
         }
-        contentItem: ColumnLayout {
+        body: ColumnLayout {
             spacing: 14
             Heading { text: qsTr("SolverForge Workbench") }
             TextEdit {
@@ -764,6 +766,7 @@ ApplicationWindow {
         view.show(page)
     }
 
+    Binding { target: Theme; property: "desktop"; value: controller }
     Binding {
         target: Theme
         property: "density"
@@ -791,18 +794,13 @@ ApplicationWindow {
         sequences: root.keys("sessions.open")
         onActivated: root.showSessions()
     }
-    Popup {
+    WorkPage {
         id: switcher
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(640, root.width - 64)
-        height: Math.min(570, root.height - 80)
-        modal: true
-        focus: true
-        padding: 16
+        deck: globalPages
+        origin: qsTr("Studio")
+        destinationName: qsTr("Sessions")
         onOpened: historySearch.forceActiveFocus()
         onClosed: { historySearch.clear(); root.sessionFilter = "" }
-        background: Rectangle { color: Theme.surface; border.color: Theme.separator; radius: Theme.radius }
         function groupFor(s: var): string {
             if (controller.userSettings.includes("pin:" + s.request_id)) return qsTr("Pinned")
             const day = new Date()
@@ -814,10 +812,10 @@ ApplicationWindow {
             day.setDate(day.getDate() - 6)
             return time >= day.getTime() ? qsTr("Previous 7 days") : qsTr("Older")
         }
-        contentItem: ColumnLayout {
+        body: ColumnLayout {
             spacing: 10
             RowLayout {
-                Heading { text: qsTr("Sessions"); Layout.fillWidth: true }
+                Heading { text: qsTr("Conversation history"); Layout.fillWidth: true }
                 StudioButton {
                     text: qsTr("New session")
                     onClicked: {
@@ -950,7 +948,7 @@ ApplicationWindow {
         id: palette
 
         controller: controller
-        parent: Overlay.overlay
+        deck: globalPages
         commands: {
             const place = (key, title, icon) => ({title: title, group: qsTr("Go to"), detail: root.keyLabel("go." + key), icon: icon,
                                                   action: {kind: "section", section: key}})
@@ -1129,6 +1127,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             collapsed: rail.collapsed
                             detail: root.keyLabel("palette.open")
+                            selected: palette.visible
                             iconName: "search"
                             text: qsTr("Search")
                             onClicked: palette.open()
@@ -1146,7 +1145,7 @@ ApplicationWindow {
                             collapsed: rail.collapsed
                             iconName: "box"
                             visible: root.focused.dispatchCase
-                            selected: root.chatMode !== "full" && root.section === "dispatch"
+                            selected: !globalPages.current && root.chatMode !== "full" && root.section === "dispatch"
                             text: qsTr("Load analysis")
                             onClicked: root.navigate("dispatch")
                         }
@@ -1155,7 +1154,7 @@ ApplicationWindow {
                             collapsed: rail.collapsed
                             iconName: "sliders-horizontal"
                             visible: root.focused.projectFiles > 0
-                            selected: root.chatMode !== "full" && root.section === "formulation"
+                            selected: !globalPages.current && root.chatMode !== "full" && root.section === "formulation"
                             text: qsTr("Formulation")
                             onClicked: root.navigate("formulation")
                         }
@@ -1182,7 +1181,7 @@ ApplicationWindow {
                                     enabled: (workbench.visible || records.visible) && !(root.activeFocusItem instanceof TextInput) && !(root.activeFocusItem instanceof TextEdit)
                                     onActivated: destination.click()
                                 }
-                                selected: root.chatMode !== "full" && root.section === modelData.key
+                                selected: !globalPages.current && root.chatMode !== "full" && root.section === modelData.key
                                 text: modelData.label
                                 onClicked: root.navigate(modelData.key)
                             }
@@ -1202,7 +1201,7 @@ ApplicationWindow {
                             collapsed: rail.collapsed
                             text: qsTr("Sessions")
                             detail: root.keyLabel("sessions.open")
-                            selected: switcher.visible || (rail.collapsed && root.chatMode === "full")
+                            selected: switcher.visible || (!globalPages.current && rail.collapsed && root.chatMode === "full")
                             onClicked: root.showSessions()
                         }
                         Repeater {
@@ -1241,7 +1240,7 @@ ApplicationWindow {
                             collapsed: rail.collapsed
                             detail: root.keyLabel("settings.open")
                             iconName: "settings"
-                            selected: root.chatMode !== "full" && root.section === "settings"
+                            selected: !globalPages.current && root.chatMode !== "full" && root.section === "settings"
                             text: qsTr("Settings")
                             onClicked: root.openSettings("appearance")
                         }
@@ -1266,13 +1265,14 @@ ApplicationWindow {
 
             Item {
                 id: stage
+                WorkDeck { id: globalPages }
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.rightMargin: chatSurface.beside ? chatSurface.width : 0
-                    visible: root.chatMode !== "full"
+                    visible: !globalPages.current && root.chatMode !== "full"
                     spacing: 0
                     PageHeader {
                         visible: root.section === "home"
@@ -1355,14 +1355,11 @@ ApplicationWindow {
                         }
                         RecordHistory {
                             id: records
-                            anchors.leftMargin: Theme.space(6)
-                            anchors.rightMargin: Theme.space(6)
-                            anchors.bottomMargin: Theme.space(6)
                             workspace: root.focused
                             property int generation: 0
                             anchors.fill: parent
                             app: controller
-                            visible: ["artifacts", "experiments"].includes(root.section)
+                            selected: ["artifacts", "experiments"].includes(root.section)
                             artifacts: root.section === "artifacts"
                             onInspect: (modelId, runId) => {
                                 root.navigate("runs")
@@ -1413,7 +1410,10 @@ ApplicationWindow {
                                         font.pixelSize: 17
                                         onTextEdited: { palette.openWith(text); clear() }
                                         onAccepted: palette.open()
-                                        onVisibleChanged: if (visible) forceActiveFocus()
+                                        onVisibleChanged: {
+                                            if (visible) forceActiveFocus()
+                                            else focus = false
+                                        }
                                     }
                                     Meta { text: root.keyLabel("palette.open") }
                                 }
@@ -1456,7 +1456,7 @@ ApplicationWindow {
                                 app: controller
                                 project: root.focused
                                 approvalChat: root.activeChat
-                                onEditApprovals: anchor => approvals.showAt(anchor)
+                                onEditApprovals: approvals.review()
                                 conversation: root.chats.find(c => c.owner === root.focused.projectId) ?? idleChat
                                 onRetryHermes: root.resumeChat(root.focused.projectId, root.focused.projectPath, "", false, false)
                             }
@@ -1485,12 +1485,13 @@ ApplicationWindow {
                             id: workbench
 
                             anchors.fill: parent
-                            // Models, Datasets, Profiles and Runs are places in one view.
-                            active: ["models", "datasets", "profiles", "runs"].includes(root.section)
-                            visible: active
+                            property string destination: "models"
+                            readonly property bool inCatalog: root.section === destination
+                            active: inCatalog || item !== null
+                            visible: inCatalog
                             sourceComponent: WorkbenchView {
                                 app: controller
-                                place: root.section
+                                place: workbench.destination
                                 onCreateModel: naming.begin(null, true)
                                 onBrowseModels: root.navigate("models")
                                 onNetworkSettings: root.openSettings("network")
@@ -1512,7 +1513,7 @@ ApplicationWindow {
                 }
                 ChatSurface {
                     id: chatSurface
-                    mode: root.chatMode === "beside" && stage.width < 1440 ? "hud" : root.chatMode
+                    mode: globalPages.current ? "hidden" : root.chatMode === "beside" && stage.width < 1440 ? "hud" : root.chatMode
                     centerX: root.width / 2 - stage.x
                     title: root.chatTitle
                     running: root.activeChat.busy
@@ -1574,26 +1575,8 @@ ApplicationWindow {
                                 visible: !renaming.visible && root.activeChat.usage !== ""
                                 kind: "quiet"
                                 text: qsTr("%1 tokens").arg(stats.total ?? "—")
-                                onClicked: usagePanel.open()
-                                Popup {
-                                    id: usagePanel
-                                    y: usageButton.height
-                                    padding: 16
-                                    background: Rectangle { color: Theme.surface; border.color: Theme.separator; radius: Theme.radius }
-                                    contentItem: ColumnLayout {
-                                        Label { text: qsTr("Session usage"); color: Theme.text; font.bold: true }
-                                        Repeater {
-                                            model: [[qsTr("Input"), "input"], [qsTr("Output"), "output"], [qsTr("Reasoning"), "reasoning"],
-                                                    [qsTr("API calls"), "calls"], [qsTr("Context (%)"), "context_percent"],
-                                                    [qsTr("Cache hits (%)"), "cache_hit_pct"], [qsTr("Tokens/s"), "avg_tps"], [qsTr("Latency (s)"), "avg_latency_s"]]
-                                            delegate: Caption {
-                                                required property var modelData
-                                                visible: usageButton.stats[modelData[1]] !== undefined
-                                                text: modelData[0] + "   " + (usageButton.stats[modelData[1]] ?? "")
-                                            }
-                                        }
-                                    }
-                                }
+                                checkable: true
+                                onVisibleChanged: if (!visible) checked = false
                             }
                             // The model pick: the owner's catalog, session-scoped.
                             AbstractButton {
@@ -1655,6 +1638,22 @@ ApplicationWindow {
                             color: Theme.separator
                             height: 1
                             width: parent.width
+                        }
+                    }
+                    GridLayout {
+                        Layout.fillWidth: true
+                        Layout.margins: Theme.space(4)
+                        visible: usageButton.checked && usageButton.visible
+                        columns: chatSurface.width > 960 ? 4 : 2
+                        Repeater {
+                            model: [[qsTr("Input"), "input"], [qsTr("Output"), "output"], [qsTr("Reasoning"), "reasoning"],
+                                    [qsTr("API calls"), "calls"], [qsTr("Context (%)"), "context_percent"],
+                                    [qsTr("Cache hits (%)"), "cache_hit_pct"], [qsTr("Tokens/s"), "avg_tps"], [qsTr("Latency (s)"), "avg_latency_s"]]
+                            delegate: Caption {
+                                required property var modelData
+                                visible: usageButton.stats[modelData[1]] !== undefined
+                                text: modelData[0] + "   " + (usageButton.stats[modelData[1]] ?? "")
+                            }
                         }
                     }
                     RowLayout {
@@ -2347,7 +2346,7 @@ ApplicationWindow {
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     anchors.margins: 16
-                    visible: root.chatMode === "pill"
+                    visible: !globalPages.current && root.chatMode === "pill"
                     width: Math.min(330, label.implicitWidth + 34)
                     height: 40
                     hoverEnabled: true
@@ -2399,7 +2398,7 @@ ApplicationWindow {
                 StatusItem {
                     id: approvalStatus
                     link: true
-                    onClicked: approvals.showAt(approvalStatus)
+                    onClicked: approvals.review()
                     label: qsTr("Approvals")
                     tone: root.activeChat.approvalMode === "off" ? Theme.amber : Theme.faint
                     value: root.activeChat.approvalMode + " ▾"

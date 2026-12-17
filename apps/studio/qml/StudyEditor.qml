@@ -4,7 +4,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-Popup {
+WorkPage {
     id: editor
     required property AppController app
     property string pending
@@ -27,14 +27,19 @@ Popup {
     property var files: []
     property string revision
     readonly property bool busy: pending.length > 0
-    anchors.centerIn: Overlay.overlay
-    width: Math.min(1280, Overlay.overlay.width - 48)
-    height: Overlay.overlay.height - 64
-    padding: Theme.space(5)
-    modal: true
-    focus: true
-    closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
-    background: Rectangle { color: Theme.surface; border.color: Theme.separator }
+    origin: qsTr("Experiments")
+    destinationName: editor.app.projectName
+    guarded: editor.busy
+    showInspectorToggle: true
+    StudyEvidence {
+        id: evidence
+        deck: editor.nested
+        report: editor.report
+        busy: editor.busy
+        notice: editor.notice
+        onRequest: (op, args) => editor.send(op, args)
+    }
+    onOpened: hypothesis.forceActiveFocus()
     function begin() {
         revision = app.projectRevision
         refreshTag = ""
@@ -61,7 +66,7 @@ Popup {
         app.workbench(refreshTag, "study.sources", "{}")
     }
     Timer {
-        running: editor.visible && !!editor.artifact
+        running: editor.activePage && !!editor.artifact
         interval: editor.runningTrial ? 350 : 4000
         repeat: true
         onTriggered: editor.refresh()
@@ -136,14 +141,14 @@ Popup {
         } else if (index) update[roles[index - 1]].push(file)
         change(update)
     }
-    onAppChanged: if (visible) close()
+    onAppChanged: if (activePage) close()
     Connections {
         target: editor.app
         function onProjectRevisionChanged() {
-            if (editor.visible && editor.revision !== editor.app.projectRevision) editor.close()
+            if (editor.activePage && editor.revision !== editor.app.projectRevision) editor.close()
         }
         function onWorkbenchReply(tag: string, text: string) {
-            if (editor.visible && editor.refreshTag && tag === editor.refreshTag) {
+            if (editor.activePage && editor.refreshTag && tag === editor.refreshTag) {
                 editor.refreshTag = ""
                 const update = JSON.parse(text)
                 if (!update.ok || update.frozen?.review !== editor.artifact) {
@@ -163,7 +168,7 @@ Popup {
                 editor.execution = update.frozen.execution ?? null
                 return
             }
-            if (!editor.visible || tag !== editor.pending) return
+            if (!editor.activePage || tag !== editor.pending) return
             editor.pending = ""
             const reply = JSON.parse(text)
             if (!reply.ok) {
@@ -182,6 +187,14 @@ Popup {
                 editor.coverage = reply.frozen?.coverage ?? null
                 editor.execution = reply.frozen?.execution ?? null
                 hypothesis.forceActiveFocus()
+            } else if (tag.endsWith(":export")) {
+                evidence.savedPath = reply.path
+            } else if (tag.endsWith(":plan")) {
+                evidence.plan = reply
+            } else if (tag.endsWith(":findings")) {
+                evidence.history = reply.findings
+            } else if (tag.endsWith(":save_finding")) {
+                evidence.begin()
             } else if (tag.endsWith(":compare")) {
                 editor.exposed = reply.holdout_exposed === true
                 editor.report = reply
@@ -197,10 +210,10 @@ Popup {
             } else editor.preview = reply
         }
     }
-    contentItem: ColumnLayout {
+    body: ColumnLayout {
         spacing: Theme.space(3)
         RowLayout {
-            Heading { Layout.fillWidth: true; Layout.minimumWidth: 0; text: qsTr("Investigation · %1").arg(editor.app.projectName) }
+            Heading { Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight; text: editor.artifact ? qsTr("Trials") : editor.preview ? qsTr("Review matrix") : qsTr("Plan investigation") }
             StudioButton { text: qsTr("Edit inputs"); visible: !!editor.preview && !editor.artifact; enabled: !editor.busy; onClicked: editor.invalidate() }
             StudioButton { text: qsTr("Preview matrix"); kind: "primary"; visible: !editor.artifact && !editor.preview; enabled: !editor.busy; onClicked: editor.review(false) }
             StudioButton { text: qsTr("Freeze plan"); kind: "primary"; visible: !editor.artifact && !!editor.preview; enabled: !editor.busy && !!editor.preview; onClicked: editor.review(true) }
@@ -235,7 +248,6 @@ Popup {
                     hypothesis.forceActiveFocus()
                 }
             }
-            StudioButton { text: qsTr("Close"); kind: "secondary"; enabled: !editor.busy; onClicked: editor.close() }
         }
         TextField {
             id: hypothesis
@@ -280,13 +292,10 @@ Popup {
                     + (c.missing_cpu ? qsTr(" · %1 awaiting CPU accounting").arg(c.missing_cpu) : "")
             }
         }
-        RowLayout {
-            Layout.fillHeight: true
-            spacing: Theme.space(5)
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.preferredWidth: 560
-                Layout.minimumWidth: 0
+        InspectorSplit {
+            minimumSide: 480
+            minimumCanvas: 470
+            primary: ColumnLayout {
                 Heading { text: qsTr("Comparison") }
                 Caption {
                     Layout.fillWidth: true
@@ -350,6 +359,20 @@ Popup {
                             }
                             Rule {}
                             Heading { text: qsTr("Analysis") }
+                            RowLayout {
+                                Caption { Layout.fillWidth: true; text: qsTr("Pool baseline routes with HiGHS") }
+                                Toggle {
+                                    Accessible.name: qsTr("Pool baseline routes with HiGHS")
+                                    checked: editor.setup.hybrid === true
+                                    onToggled: editor.change({hybrid:checked})
+                                }
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                visible: editor.setup.hybrid === true
+                                text: qsTr("Run 2–32 baseline seeds per case. Each local-search variant starts from routes selected by HiGHS in up to one second. Reserved cases run only the baseline and frozen variant. Generation and checks share the budget; unequal branch times preclude promotion.")
+                            }
                             Caption { text: qsTr("Paired seeds") }
                             TextField { id: seedList; Accessible.name: qsTr("Paired seeds"); Layout.fillWidth: true; onTextEdited: editor.invalidate() }
                             Repeater {
@@ -398,10 +421,7 @@ Popup {
                     }
                 }
             }
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                Layout.preferredWidth: 520
+            details: ColumnLayout {
                 Heading {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
@@ -433,6 +453,11 @@ Popup {
                         onActivated: editor.report = null
                         model: editor.preview?.study.contract.variants ?? []
                         enabled: !editor.busy
+                    }
+                    StudioButton {
+                        visible: !!editor.report
+                        text: qsTr("Evidence")
+                        onClicked: evidence.begin()
                     }
                     StudioButton {
                         text: editor.report ? qsTr("Trial rows") : qsTr("Compare costs")
@@ -492,7 +517,10 @@ Popup {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     color: editor.report?.promotion === "rejected" ? Theme.coral : Theme.muted
-                    text: (editor.report?.promotion === "rejected" ? qsTr("Promotion rejected: worse protected median on %1.\n").arg(editor.report.protected_regressions.join(", ")) : "")
+                    text: (editor.report?.lost_plans?.length ? qsTr("Promotion rejected: %1 trials lost a valid baseline plan.\n").arg(editor.report.lost_plans.length) : "")
+                        + (editor.report?.protected_regressions?.length ? qsTr("Promotion rejected: worse protected median on %1.\n").arg(editor.report.protected_regressions.join(", ")) : "")
+                        + (editor.report?.promotion === "rejected" && !editor.report?.protected_regressions?.length && !editor.report?.lost_plans?.length ? qsTr("Promotion rejected: the family median did not improve.\n") : "")
+                        + (editor.report?.promotion_checks?.local_criteria_met ? qsTr("Local criteria met. Independent evaluation is unverified.\n") : (editor.report?.promotion === "inconclusive" ? qsTr("Promotion inconclusive. ") : ""))
                         + (editor.report?.scope === "open_and_reserved" ? qsTr("Open and reserved cases · Local evaluation. Negative changes favor the variant.") : qsTr("Open cases only · Negative changes favor the variant. Overall estimates use complete cases."))
                 }
                 ListView {

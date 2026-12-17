@@ -36,8 +36,11 @@ Rectangle {
         failure = ""
         app.investigate("formulation.source", JSON.stringify({file: source.currentText, digest: record?.digest, line, part, input: input ?? undefined}))
     }
+    function revealInspector() {
+        if (Theme.desktop.inspectorCollapsed) Theme.desktop.collapseInspector(false)
+    }
     function selectRow(i: int) {
-        inspector.visible = true
+        view.revealInspector()
         matrix.column = report.rows[i]?.terms?.[0]?.[0] ?? 0
         matrix.reveal(i)
         tab.currentIndex = 1
@@ -121,7 +124,7 @@ Rectangle {
                 if (result.source_page) {
                     if (view.record && view.record.digest !== result.digest) return
                     snapshot.show(result)
-                    inspector.visible = true
+                    view.revealInspector()
                     tab.currentIndex = 3
                 } else if (result.child_dataset) {
                     if (result.artifact === view.record?.artifact)
@@ -142,75 +145,74 @@ Rectangle {
         }
     }
     ColumnLayout {
-    anchors.left: parent.left
-    anchors.right: parent.right
-    anchors.top: parent.top
-    anchors.leftMargin: view.inset
-    anchors.rightMargin: view.inset
-    anchors.topMargin: Theme.space(3)
-    spacing: 3
-    RowLayout {
+        id: solveToolbar
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.leftMargin: view.inset
+        anchors.rightMargin: view.inset
+        anchors.topMargin: Theme.space(3)
         spacing: 3
-        ComboBox {
-            id: source
-            Layout.preferredWidth: view.width < 950 ? 130 : 212
-            Layout.preferredHeight: 32
+        RowLayout {
+            spacing: 3
+            ComboBox {
+                id: source
+                Layout.preferredWidth: view.width < 950 ? 130 : 212
+                Layout.preferredHeight: 32
+                enabled: !view.app.inspecting
+                Accessible.name: qsTr("Snapshot file")
+                model: JSON.parse(view.app.formulations || "[]")
+                onActivated: { view.record = null; matrix.column = 0; view.pins = {}; view.choices = []; tab.currentIndex = 0; claim.clear(); timeCap.clear(); workCap.clear(); relaxationCap.clear(); disablePresolve.checked = false; view.failure = ""; view.initial() }
+            }
+            StudioButton { text: qsTr("Solve original"); kind: "primary"; enabled: view.originalReady; onClicked: view.run("original") }
+            StudioButton { text: qsTr("Relax integers"); kind: "quiet"; enabled: view.ready && view.hasIntegers && (!relaxationCap.text || relaxationCap.acceptableInput); onClicked: view.run("relaxation") }
+            StudioButton { text: solveLimits.visible ? qsTr("Hide limits") : qsTr("Limits"); kind: "quiet"; onClicked: solveLimits.visible = !solveLimits.visible }
+            Item { Layout.fillWidth: true }
+            StudioButton { visible: view.checkedLoads; text: qsTr("3D"); kind: "quiet"; onClicked: { view.volume = !view.volume; view.showFlow = true } Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: view.volume } }
+            StudioButton { visible: view.mapped; text: qsTr("Flow"); kind: "quiet"; onClicked: { view.showFlow = view.volume || !view.showFlow; view.volume = false } Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: view.showFlow && !view.volume } }
+            InspectorToggle { subject: qsTr("formulation inspector") }
+            StudioButton { text: qsTr("Console"); kind: "quiet"; onClicked: consolePane.visible = !consolePane.visible; Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: consolePane.visible } }
+        }
+        GridLayout {
+            id: solveLimits
+            visible: false
+            Layout.fillWidth: true
+            columns: solveToolbar.width > 930 ? 8 : 4
             enabled: !view.app.inspecting
-            Accessible.name: qsTr("Snapshot file")
-            model: JSON.parse(view.app.formulations || "[]")
-            onActivated: { view.record = null; matrix.column = 0; view.pins = {}; view.choices = []; tab.currentIndex = 0; claim.clear(); timeCap.clear(); workCap.clear(); relaxationCap.clear(); disablePresolve.checked = false; view.failure = ""; view.initial() }
-        }
-        StudioButton { text: qsTr("Solve original"); kind: "primary"; enabled: view.originalReady; onClicked: view.run("original") }
-        StudioButton { text: qsTr("Relax integers"); kind: "quiet"; enabled: view.ready && view.hasIntegers && (!relaxationCap.text || relaxationCap.acceptableInput); onClicked: view.run("relaxation") }
-        StudioButton { text: qsTr("Limits…"); kind: "quiet"; onClicked: limitsPopup.open() }
-        Item { Layout.fillWidth: true }
-        StudioButton { visible: view.checkedLoads; text: qsTr("3D"); kind: "quiet"; onClicked: { view.volume = !view.volume; view.showFlow = true } Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: view.volume } }
-        StudioButton { visible: view.mapped; text: qsTr("Flow"); kind: "quiet"; onClicked: { view.showFlow = view.volume || !view.showFlow; view.volume = false } Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: view.showFlow && !view.volume } }
-        StudioButton { text: qsTr("Inspector"); kind: "quiet"; onClicked: inspector.visible = !inspector.visible; Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: inspector.visible } }
-        StudioButton { text: qsTr("Console"); kind: "quiet"; onClicked: consolePane.visible = !consolePane.visible; Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: consolePane.visible } }
-    }
-    }
-    Popup {
-        id: limitsPopup
-        anchors.centerIn: Overlay.overlay
-        background: Rectangle { color: Theme.raised; border.color: Theme.separator }
-        contentItem: GridLayout {
-        columns: 2
-        enabled: !view.app.inspecting
-        Caption { text: qsTr("Time (ms)") }
-        TextField {
-            id: timeCap
-            Layout.preferredWidth: 85
-            placeholderText: qsTr("0–1000 ms")
-            Accessible.name: qsTr("Time limit in milliseconds, default 1000")
-            validator: RegularExpressionValidator { regularExpression: /(?:[0-9]{1,3}|1000)/ }
-        }
-        Caption { text: view.hasIntegers ? qsTr("Nodes") : qsTr("Iterations") }
-        TextField {
-            id: workCap
-            Layout.preferredWidth: 100
-            placeholderText: qsTr("Unlimited")
-            Accessible.name: view.hasIntegers ? qsTr("Max nodes") : qsTr("Max iterations")
-            validator: RegularExpressionValidator { regularExpression: /[0-9]{1,9}/ }
-        }
-        Caption { visible: view.hasIntegers; text: qsTr("Relaxation iterations") }
-        TextField {
-            id: relaxationCap
-            visible: view.hasIntegers
-            Layout.preferredWidth: 100
-            placeholderText: qsTr("Unlimited")
-            Accessible.name: qsTr("Relaxation iterations")
-            validator: RegularExpressionValidator { regularExpression: /[0-9]{1,9}/ }
-        }
-        CheckBox { id: disablePresolve; text: qsTr("Disable presolve") }
-        StudioButton { text: qsTr("Done"); onClicked: limitsPopup.close() }
+            Caption { text: qsTr("Time (ms)") }
+            TextField {
+                id: timeCap
+                Layout.preferredWidth: 85
+                placeholderText: qsTr("0–1000 ms")
+                Accessible.name: qsTr("Time limit in milliseconds, default 1000")
+                validator: RegularExpressionValidator { regularExpression: /(?:[0-9]{1,3}|1000)/ }
+            }
+            Caption { text: view.hasIntegers ? qsTr("Nodes") : qsTr("Iterations") }
+            TextField {
+                id: workCap
+                Layout.preferredWidth: 100
+                placeholderText: qsTr("Unlimited")
+                Accessible.name: view.hasIntegers ? qsTr("Max nodes") : qsTr("Max iterations")
+                validator: RegularExpressionValidator { regularExpression: /[0-9]{1,9}/ }
+            }
+            Caption { visible: view.hasIntegers; text: qsTr("Relaxation iterations") }
+            TextField {
+                id: relaxationCap
+                visible: view.hasIntegers
+                Layout.preferredWidth: 100
+                placeholderText: qsTr("Unlimited")
+                Accessible.name: qsTr("Relaxation iterations")
+                validator: RegularExpressionValidator { regularExpression: /[0-9]{1,9}/ }
+            }
+            CheckBox { id: disablePresolve; text: qsTr("Disable presolve") }
+            StudioButton { text: qsTr("Done"); onClicked: solveLimits.visible = false }
         }
     }
     ColumnLayout {
         anchors.fill: parent
         anchors.leftMargin: view.inset
         anchors.rightMargin: view.inset
-        anchors.topMargin: 34 + Theme.space(6)
+        anchors.topMargin: solveToolbar.height + Theme.space(6)
         anchors.bottomMargin: Theme.space(3)
         spacing: 3
     RowLayout {
@@ -229,16 +231,13 @@ Rectangle {
         Layout.fillHeight: true
         orientation: Qt.Vertical
         handle: Divider {}
-        SplitView {
+        InspectorSplit {
             SplitView.fillHeight: true
             SplitView.minimumHeight: 230
-            orientation: width < 890 ? Qt.Vertical : Qt.Horizontal
-            handle: Divider {}
-            ColumnLayout {
-                SplitView.fillWidth: true
-                SplitView.fillHeight: true
-                SplitView.minimumHeight: 210
-                SplitView.minimumWidth: 390
+            minimumSide: 510
+            minimumCanvas: 400
+            inset: Theme.space(2)
+            primary: ColumnLayout {
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.topMargin: 10
@@ -381,16 +380,12 @@ Rectangle {
                     Layout.fillWidth: true
                     report: view.report
                     pins: view.pins
-                    onEditColumn: i => { inspector.visible = true; tab.currentIndex = 0; items.currentIndex = i; items.positionViewAtIndex(i, ListView.Contain) }
+                    onEditColumn: i => { view.revealInspector(); tab.currentIndex = 0; items.currentIndex = i; items.positionViewAtIndex(i, ListView.Contain) }
                     onRowIndexChanged: if (tab.currentIndex === 1 && rowIndex >= 0) items.currentIndex = rowIndex
                 }
             }
-            ColumnLayout {
+            details: ColumnLayout {
                 id: inspector
-                visible: false
-                SplitView.preferredWidth: Math.min(510, view.width * 0.37)
-                SplitView.preferredHeight: 190
-                SplitView.minimumWidth: 470
                 spacing: 3
             }
         }
@@ -432,7 +427,7 @@ Rectangle {
             view.choices = view.mapping.decisions.map(d => ({id:d.id, value:d.decoded}))
             view.pins = {}
             claim.clear()
-            inspector.visible = true
+            view.revealInspector()
             tab.currentIndex = -1
         }
         onCheck: (target, run) => {
@@ -449,7 +444,7 @@ Rectangle {
         }
         onLocate: (row, column) => { matrix.highlight(row); matrix.column = column }
         onInspectSource: (row, column, line) => {
-            inspector.visible = true
+            view.revealInspector()
             matrix.highlight(row)
             matrix.column = column
             view.readSource(line, 0)
@@ -571,7 +566,7 @@ Rectangle {
                         return name + "   " + String(peak.value) + (target ? "   ·   " + target : "")
                     }
                     onClicked: {
-                        inspector.visible = true
+                        view.revealInspector()
                         if (rowPeak) view.selectRow(peak.index)
                         else { matrix.column = peak.index; matrix.editColumn(peak.index) }
                     }
@@ -846,7 +841,7 @@ Rectangle {
             }
             onClicked: {
                 if (modelData.row !== undefined) { view.selectRow(modelData.row); return }
-                inspector.visible = true
+                view.revealInspector()
                 tab.currentIndex = 0
                 matrix.column = modelData.column ?? 0
                 items.currentIndex = modelData.row ?? modelData.column ?? 0

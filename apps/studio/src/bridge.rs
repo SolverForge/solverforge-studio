@@ -75,6 +75,8 @@ pub mod qobject {
         #[qproperty(QString, body_family, cxx_name = "bodyFamily")]
         #[qproperty(QString, mono_family, cxx_name = "monoFamily")]
         #[qproperty(QStringList, font_families, cxx_name = "fontFamilies")]
+        #[qproperty(bool, inspector_collapsed, cxx_name = "inspectorCollapsed")]
+        #[qproperty(i32, inspector_width, cxx_name = "inspectorWidth")]
         #[qproperty(bool, rail_collapsed, cxx_name = "railCollapsed")]
         #[qproperty(bool, reduce_motion, cxx_name = "reduceMotion")]
         #[qproperty(QString, density)]
@@ -130,6 +132,14 @@ pub mod qobject {
         #[cxx_name = "chooseFont"]
         fn choose_font(self: Pin<&mut Self>, family: &QString);
 
+        #[qinvokable]
+        #[cxx_name = "collapseInspector"]
+        fn collapse_inspector(self: Pin<&mut Self>, collapsed: bool);
+
+        #[qinvokable]
+        #[cxx_name = "resizeInspector"]
+        fn resize_inspector(self: Pin<&mut Self>, width: i32);
+
         /// Collapse the rail to its icons, or expand it; remembered per user.
         #[qinvokable]
         #[cxx_name = "collapseRail"]
@@ -149,8 +159,7 @@ pub mod qobject {
         #[cxx_name = "chooseDensity"]
         fn choose_density(self: Pin<&mut Self>, density: &QString);
 
-        /// Forgets one of the desktop's settings (font_family, density,
-        /// reduce_motion, rail_collapsed), or all of them when empty.
+        /// Forgets one desktop preference, or all appearance preferences when empty.
         #[qinvokable]
         #[cxx_name = "resetSetting"]
         fn reset_setting(self: Pin<&mut Self>, key: &QString);
@@ -236,6 +245,8 @@ pub struct AppControllerRust {
     body_family: QString,
     mono_family: QString,
     font_families: QStringList,
+    inspector_collapsed: bool,
+    inspector_width: i32,
     rail_collapsed: bool,
     reduce_motion: bool,
     density: QString,
@@ -390,6 +401,14 @@ impl qobject::AppController {
             set.append(QString::from(key.as_str()));
         }
         self.as_mut()
+            .set_inspector_collapsed(settings["inspector_collapsed"] == true);
+        self.as_mut().set_inspector_width(
+            settings["inspector_width"]
+                .as_i64()
+                .unwrap_or(420)
+                .clamp(300, 800) as i32,
+        );
+        self.as_mut()
             .set_rail_collapsed(settings["rail_collapsed"] == true);
         self.as_mut()
             .set_reduce_motion(settings["reduce_motion"] == true);
@@ -406,6 +425,7 @@ impl qobject::AppController {
     /// setting reads as default again.
     fn remember(mut self: Pin<&mut Self>, key: &str, value: serde_json::Value) {
         let default = match key {
+            "inspector_width" => serde_json::json!(420),
             "density" => serde_json::json!("comfortable"),
             _ => serde_json::json!(false),
         };
@@ -428,6 +448,14 @@ impl qobject::AppController {
         if !binding.is_empty() {
             self.remember(&format!("pin:{binding}"), pinned.into());
         }
+    }
+
+    pub fn collapse_inspector(self: Pin<&mut Self>, collapsed: bool) {
+        self.remember("inspector_collapsed", collapsed.into());
+    }
+
+    pub fn resize_inspector(self: Pin<&mut Self>, width: i32) {
+        self.remember("inspector_width", width.clamp(300, 800).into());
     }
 
     pub fn collapse_rail(self: Pin<&mut Self>, collapsed: bool) {
@@ -468,8 +496,20 @@ impl qobject::AppController {
         }
         let single = [key.as_str()];
         let keys: &[&str] = match key.as_str() {
-            "" => &["font_family", "density", "reduce_motion", "rail_collapsed"],
-            "font_family" | "density" | "reduce_motion" | "rail_collapsed" => &single,
+            "" => &[
+                "font_family",
+                "density",
+                "reduce_motion",
+                "rail_collapsed",
+                "inspector_width",
+                "inspector_collapsed",
+            ],
+            "font_family"
+            | "density"
+            | "reduce_motion"
+            | "rail_collapsed"
+            | "inspector_width"
+            | "inspector_collapsed" => &single,
             _ => &[],
         };
         for key in keys {
@@ -660,6 +700,10 @@ impl qobject::AppController {
                 | "study.freeze"
                 | "study.select"
                 | "study.compare"
+                | "study.plan"
+                | "study.findings"
+                | "study.save_finding"
+                | "study.export"
                 | "study.trial"
                 | "study.run"
                 | "study.evaluate"

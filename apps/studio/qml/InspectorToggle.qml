@@ -1,0 +1,33 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.impl
+import ai.solverforge.studio
+
+AbstractButton {
+    id: toggle
+    property string subject: qsTr("Inspector")
+    readonly property bool collapsed: Theme.desktop?.inspectorCollapsed ?? false
+    text: collapsed ? qsTr("Show %1").arg(subject) : qsTr("Hide %1").arg(subject)
+    Accessible.name: text
+    ToolTip.visible: hovered || visualFocus
+    ToolTip.text: text
+    hoverEnabled: true
+    implicitWidth: 34
+    implicitHeight: 34
+    onClicked: Theme.desktop.collapseInspector(!collapsed)
+    background: Rectangle {
+        radius: Theme.radius
+        color: toggle.hovered ? Theme.hover : "transparent"
+        border.color: toggle.visualFocus ? Theme.mint : "transparent"
+    }
+    contentItem: Item {
+        IconImage {
+            anchors.centerIn: parent
+            source: toggle.collapsed ? "../assets/icons/panel-left-open.svg" : "../assets/icons/panel-left-close.svg"
+            sourceSize: Qt.size(18, 18)
+            mirror: true
+            color: toggle.collapsed ? Theme.muted : Theme.mint
+        }
+    }
+}
