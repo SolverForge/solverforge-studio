@@ -9,6 +9,7 @@ pub mod journal;
 pub mod mcp;
 pub mod optimizer;
 pub mod preferences;
+mod process;
 pub mod server;
 pub mod store;
 #[cfg(target_os = "linux")]

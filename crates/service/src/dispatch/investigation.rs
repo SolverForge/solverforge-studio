@@ -78,7 +78,7 @@ impl Service {
                         .unwrap()
                         .with_file_name(format!("studio-dispatch{}", std::env::consts::EXE_SUFFIX))
                 });
-            let mut worker = std::process::Command::new(exe);
+            let mut worker = crate::process::background(exe);
             worker
                 .env_clear()
                 .arg(&snapshot)

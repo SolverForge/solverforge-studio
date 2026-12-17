@@ -114,7 +114,7 @@ fn invalid_argument(what: &str) -> ServiceError {
 
 fn spawn_engine(exe: &Path, args: &[&str]) -> Result<Child, ServiceError> {
     release::check_before_launch(exe)?;
-    let mut command = std::process::Command::new(exe);
+    let mut command = crate::process::background(exe);
     command
         .args(args)
         .stdin(std::process::Stdio::piped())

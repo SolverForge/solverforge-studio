@@ -193,7 +193,7 @@ pub fn ensure_service(data: &Path) -> io::Result<PathBuf> {
         if cfg!(windows) {
             exe.set_extension("exe");
         }
-        let mut command = std::process::Command::new(&exe);
+        let mut command = crate::process::background(&exe);
         // A service outlives the launching window and its working directory.
         command.current_dir(data);
         command.env_clear();

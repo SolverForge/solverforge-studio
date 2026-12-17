@@ -997,7 +997,7 @@ fn host_triple(dir: &Path, env: &[(String, std::ffi::OsString)]) -> Option<Strin
     } else {
         PathBuf::from("rustc")
     };
-    let output = std::process::Command::new(rustc)
+    let output = crate::process::background(rustc)
         .current_dir(dir)
         .arg("-vV")
         .env_clear()
@@ -1016,7 +1016,7 @@ fn crate_count(
     manifest: &Path,
     env: &[(String, std::ffi::OsString)],
 ) -> Result<usize, CustomError> {
-    let mut command = std::process::Command::new(cargo);
+    let mut command = crate::process::background(cargo);
     let dir = manifest
         .parent()
         .ok_or_else(|| refuse("build_failed", "Missing crate directory"))?;
@@ -1107,7 +1107,7 @@ fn build(
     );
     let total = crate_count(&cargo, &manifest, &env)?;
     progress.report(Some("Compiling"), Some(0), Some(total), None);
-    let mut child = std::process::Command::new(&cargo)
+    let mut child = crate::process::background(&cargo)
         .args([
             "build",
             "--release",
