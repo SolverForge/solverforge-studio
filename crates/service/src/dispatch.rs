@@ -138,7 +138,19 @@ impl Service {
     }
 
     fn transaction(&mut self, cmd: &Command) -> Result<Value> {
-        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        // Poll a consistent WAL snapshot without competing with workers for
+        // the writer slot. Mutations reserve it before checking receipts.
+        let begin = match cmd.op.as_str() {
+            "workbench.experiment"
+            | "workbench.experiments"
+            | "workbench.run"
+            | "workbench.runs"
+            | "workbench.watch"
+            | "workbench.status"
+            | "events.replay" => "BEGIN DEFERRED",
+            _ => "BEGIN IMMEDIATE",
+        };
+        self.conn.execute_batch(begin)?;
         let result = self.dispatch_inner(cmd).and_then(|v| {
             self.conn.execute_batch("COMMIT")?;
             Ok(v)

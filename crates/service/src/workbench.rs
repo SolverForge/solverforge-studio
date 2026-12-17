@@ -1145,7 +1145,15 @@ const PLAN_WRITE_INTERVAL: Duration = Duration::from_secs(2);
 /// connection (WAL keeps readers live); it never touches the service
 /// mutex. When the run ends the worker drops the run's job.
 fn run_worker(queue: Arc<Queue>, db_path: PathBuf, run_id: String, evaluate_only: bool) {
-    let conn = crate::store::open(&db_path).ok();
+    // A synchronous evaluation may own the writer for its entire engine
+    // deadline. Keep the computed result on this worker until it can commit;
+    // never rerun the engine or extend the desktop connection's timeout.
+    let conn = crate::store::open(&db_path)
+        .and_then(|conn| {
+            conn.busy_timeout(EVALUATE_TIMEOUT + Duration::from_secs(5))?;
+            Ok(conn)
+        })
+        .ok();
     let artifacts = crate::artifact::ArtifactStore::open(
         db_path.parent().unwrap_or(Path::new(".")).join("artifacts"),
     )
@@ -1304,20 +1312,23 @@ fn drive_run(work: &mut RunWork, store: &RunStore, queue: &Queue) -> Result<(), 
         work.request["termination"] = termination;
     }
     if !work.solving {
-        let _ = store.conn.execute(
-            "UPDATE wb_runs SET status='completed', initial_score=?1, score=?1, feasible=?2,
+        store
+            .conn
+            .execute(
+                "UPDATE wb_runs SET status='completed', initial_score=?1, score=?1, feasible=?2,
              analysis=?3, kpis=?4, issues=?5, plan_digest=?6, finished_at=?7 WHERE id=?8",
-            params![
-                evaluated["score"].as_str(),
-                evaluated["feasible"].as_bool(),
-                evaluated["analysis"].to_string(),
-                evaluated["kpis"].to_string(),
-                evaluated["issues"].to_string(),
-                work.plan_digest,
-                now(),
-                run_id
-            ],
-        );
+                params![
+                    evaluated["score"].as_str(),
+                    evaluated["feasible"].as_bool(),
+                    evaluated["analysis"].to_string(),
+                    evaluated["kpis"].to_string(),
+                    evaluated["issues"].to_string(),
+                    work.plan_digest,
+                    now(),
+                    run_id
+                ],
+            )
+            .map_err(|error| ("failed", error.into()))?;
         return Ok(());
     }
     let _ = store.conn.execute(
@@ -1396,21 +1407,24 @@ fn drive_run(work: &mut RunWork, store: &RunStore, queue: &Queue) -> Result<(), 
     if let Some(score) = outcome["score"].as_str() {
         add_point(store, run_id, &outcome, score, digest.as_deref());
     }
-    let _ = store.conn.execute(
-        "UPDATE wb_runs SET status=?1, score=?2, feasible=?3, telemetry=?4, analysis=?5,
+    store
+        .conn
+        .execute(
+            "UPDATE wb_runs SET status=?1, score=?2, feasible=?3, telemetry=?4, analysis=?5,
          kpis=?6, plan_digest=COALESCE(?7, plan_digest), finished_at=?8 WHERE id=?9",
-        params![
-            status,
-            outcome["score"].as_str(),
-            outcome["feasible"].as_bool(),
-            outcome["telemetry"].to_string(),
-            outcome["analysis"].to_string(),
-            outcome["kpis"].to_string(),
-            digest,
-            now(),
-            run_id
-        ],
-    );
+            params![
+                status,
+                outcome["score"].as_str(),
+                outcome["feasible"].as_bool(),
+                outcome["telemetry"].to_string(),
+                outcome["analysis"].to_string(),
+                outcome["kpis"].to_string(),
+                digest,
+                now(),
+                run_id
+            ],
+        )
+        .map_err(|error| ("failed", error.into()))?;
     Ok(())
 }
 

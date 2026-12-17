@@ -377,6 +377,16 @@ fn matrix_compares_two_profiles_on_two_datasets_with_repeats() {
         }
     }
     assert_eq!(seen.len(), 8);
+    let mut worker = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
+    let _writing = worker
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    let snapshot = f.call(
+        "watch",
+        "workbench.experiment",
+        json!({"experiment":created["experiment"]["id"]}),
+    );
+    assert_eq!(snapshot["experiment"], report);
 }
 
 #[test]
@@ -393,6 +403,7 @@ fn restart_recovers_evaluation_without_running_search_again() {
         let start = Instant::now();
         loop {
             let result = f.call("poll", "workbench.experiment", args.clone());
+            assert_eq!(result["experiment"]["judge_errors"], json!([]));
             if result["experiment"]["done"] == true {
                 return result;
             }
@@ -418,7 +429,13 @@ fn restart_recovers_evaluation_without_running_search_again() {
     assert_eq!(pending["experiment"]["awaiting_judge"], 1);
     assert_eq!(pending["experiment"]["done"], false);
     assert!(pending["experiment"]["cells"][0]["best"].is_null());
+    // A concurrent command can hold the writer beyond SQLite's default
+    // busy timeout. Its lock must not invalidate an independent verdict.
+    f.service.set_parallel_solves(1);
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
     f.service.resume_workbench();
+    std::thread::sleep(Duration::from_secs(6));
+    db.execute_batch("COMMIT").unwrap();
     assert_eq!(wait(&mut f), original);
     assert_eq!(f.call("run", "workbench.run", json!({"run":run})), before);
 }
