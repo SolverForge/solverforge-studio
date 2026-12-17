@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Keep Cargo outputs beside target/highs: isolated workers resolve HiGHS
+# via $ORIGIN/../highs/lib, and staging reads target/release.
+export CARGO_TARGET_DIR="$PWD/target"
 bash ci/highs.sh
 export HIGHS_LIB_DIR="$PWD/target/highs/lib"
 export LD_LIBRARY_PATH="$HIGHS_LIB_DIR:${LD_LIBRARY_PATH:-}"
