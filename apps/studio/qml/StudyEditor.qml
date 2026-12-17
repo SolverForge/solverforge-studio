@@ -43,7 +43,8 @@ Popup {
         files = []
         preview = null
         hypothesis.clear()
-        contract.clear()
+        report = null
+        setup = ({})
         open()
         send("sources", {})
     }
@@ -64,39 +65,75 @@ Popup {
         repeat: true
         onTriggered: editor.refresh()
     }
+    property var setup: ({})
+    function loadSetup(source: var) {
+        const configs = files.filter(f => f.endsWith(".study.toml"))
+        const names = configs.map(f => f.slice(0, -".study.toml".length))
+        const data = Object.assign({family: "routing", baseline: names[0] ?? "", competitor: "",
+            variants: names.slice(1, 2), judge: "judge", training: files.filter(f => f.endsWith(".study.vrp")),
+            protected: [], files: configs.slice(0, 2), seeds: [17],
+            budget: {trial_ms: 1000, watchdog_ms: 2000, wall_ms: 600000, cpu_ms: 600000, threads: 1, memory_mib: 2048, disk_mib: 512}}, source ?? {})
+        setup = data
+        hypothesis.text = data.hypothesis ?? ""
+        seedList.text = data.seeds.join(", ")
+        reserved.text = (data.holdout ?? []).join(", ")
+    }
+    function change(fields: var) {
+        setup = Object.assign({}, setup, fields)
+        invalidate()
+    }
     function review(freeze: bool) {
-        try {
-            const draft = JSON.parse(contract.text)
-            if (!draft || typeof draft !== "object" || Array.isArray(draft) || "hypothesis" in draft)
-                throw new Error(qsTr("Use an object and enter the hypothesis above it."))
-            draft.hypothesis = hypothesis.text
-            send(freeze ? "freeze" : "preview", {contract: draft, review: preview?.review ?? ""})
-        } catch (e) { notice = String(e) }
+        const seeds = seedList.text.trim().split(/[,\s]+/)
+        if (seeds.some(s => !/^\d+$/.test(s))) {
+            notice = qsTr("Enter seed numbers separated by commas.")
+            return
+        }
+        if (!setup.baseline || !setup.variants?.length || !setup.training?.length) {
+            notice = qsTr("Choose a baseline, a variant and at least one training case.")
+            return
+        }
+        if (!Number.isInteger(setup.budget.trial_ms / 1000) || setup.budget.trial_ms <= 0) {
+            notice = qsTr("Use whole seconds per trial.")
+            return
+        }
+        const draft = Object.assign({}, setup, {seeds: seeds.map(s => Number(s)), hypothesis: hypothesis.text,
+            holdout: reserved.text.trim() ? reserved.text.trim().split(/[,\s]+/) : []})
+        send(freeze ? "freeze" : "preview", {contract: draft, review: preview?.review ?? ""})
     }
     function invalidate() {
+        report = null
         preview = null
         notice = ""
     }
     readonly property var roles: ["training", "protected", "files"]
-    readonly property var sourceRoles: {
-        const result = new Map()
-        try {
-            const draft = JSON.parse(contract.text)
-            for (const role of roles) {
-                if (!Array.isArray(draft[role])) return null
-                for (const file of draft[role]) result.set(file, role)
-            }
-        } catch (e) { return null }
-        return result
+    function choices(file: string): var {
+        return file.endsWith(".study.toml") ? [qsTr("Excluded"), qsTr("Baseline"), qsTr("Variant"), qsTr("Allowed file")]
+             : [qsTr("Excluded"), qsTr("Training"), qsTr("Protected"), qsTr("Allowed file")]
     }
-    function assignSource(file: string, role: string) {
-        if (busy || preview || !sourceRoles || artifact) return
-        const draft = JSON.parse(contract.text)
-        for (const group of roles) {
-            draft[group] = draft[group].filter(name => name !== file)
-            if (group === role) draft[group].push(file)
+    function roleIndex(file: string): int {
+        if (file.endsWith(".study.toml")) {
+            const name = file.slice(0, -".study.toml".length)
+            if (setup.baseline === name) return 1
+            if (setup.variants?.includes(name)) return 2
         }
-        contract.text = JSON.stringify(draft, null, 2)
+        return roles.findIndex(r => setup[r]?.includes(file)) + 1
+    }
+    function assignSource(file: string, index: int) {
+        if (busy || preview || artifact) return
+        const update = {}
+        for (const role of roles) update[role] = setup[role].filter(f => f !== file)
+        if (file.endsWith(".study.toml")) {
+            const name = file.slice(0, -".study.toml".length)
+            update.variants = setup.variants.filter(v => v !== name)
+            if (setup.baseline === name) update.baseline = ""
+            if (index === 1) {
+                if (setup.baseline && setup.baseline !== name) update.variants.push(setup.baseline)
+                update.baseline = name
+            } else if (index === 2) update.variants.push(name)
+            if (index) update.files.push(file)
+            update.versions = {}
+        } else if (index) update[roles[index - 1]].push(file)
+        change(update)
     }
     onAppChanged: if (visible) close()
     Connections {
@@ -132,12 +169,7 @@ Popup {
                 editor.notice = reply.error
             } else if (tag.endsWith(":sources")) {
                 editor.files = reply.files.filter(name => name !== "experiment.study.json")
-                const draft = Object.assign({}, reply.editable ?? reply.draft ?? {family: "", baseline: "", competitor: "", variants: [], judge: "", versions: {}, training: [], protected: [], seeds: [17,29,43,61,83], files: [], budget: {trial_ms: 5000, wall_ms: 600000, cpu_ms: 600000, threads: 1, memory_mib: 2048, disk_mib: 512}})
-                hypothesis.text = draft.hypothesis ?? ""
-                delete draft.hypothesis
-                if (!draft.holdout?.length) delete draft.holdout
-                contract.text = JSON.stringify(draft, null, 2)
-                contract.cursorPosition = 0
+                editor.loadSetup(reply.editable ?? reply.draft)
                 editor.preview = reply.frozen
                 editor.artifact = reply.frozen?.review ?? ""
                 editor.exposed = reply.frozen?.holdout_exposed === true
@@ -165,8 +197,9 @@ Popup {
         spacing: Theme.space(3)
         RowLayout {
             Heading { Layout.fillWidth: true; Layout.minimumWidth: 0; text: qsTr("Investigation · %1").arg(editor.app.projectName) }
-            StudioButton { text: qsTr("Preview matrix"); visible: !editor.artifact; enabled: !editor.busy; onClicked: editor.review(false) }
-            StudioButton { text: qsTr("Freeze plan"); visible: !editor.artifact; enabled: !editor.busy && !!editor.preview; onClicked: editor.review(true) }
+            StudioButton { text: qsTr("Edit inputs"); visible: !!editor.preview && !editor.artifact; enabled: !editor.busy; onClicked: editor.invalidate() }
+            StudioButton { text: qsTr("Preview matrix"); kind: "primary"; visible: !editor.artifact && !editor.preview; enabled: !editor.busy; onClicked: editor.review(false) }
+            StudioButton { text: qsTr("Freeze plan"); kind: "primary"; visible: !editor.artifact && !!editor.preview; enabled: !editor.busy && !!editor.preview; onClicked: editor.review(true) }
             StudioButton {
                 id: singleTrial
                 visible: !!editor.coverage && !editor.runningTrial
@@ -204,7 +237,7 @@ Popup {
             id: hypothesis
             Layout.fillWidth: true
             Accessible.name: qsTr("Hypothesis")
-            placeholderText: qsTr("What change should improve which cases, and by what measure?")
+            placeholderText: qsTr("Optional hypothesis · What should improve?")
             readOnly: editor.busy || !!editor.artifact
             onTextChanged: editor.invalidate()
         }
@@ -250,26 +283,114 @@ Popup {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 560
                 Layout.minimumWidth: 0
-                Heading { text: qsTr("Trial contract") }
+                Heading { text: qsTr("Comparison") }
                 Caption {
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 0
                     wrapMode: Text.Wrap
-                    text: qsTr("Map each build and judge name to its SHA-256 in versions. Use snapshot paths for training and protected cases.")
+                    text: editor.setup.baseline && editor.setup.variants?.length
+                        ? qsTr("%1 vs %2").arg(editor.setup.baseline).arg(editor.setup.variants.join(", "))
+                        : qsTr("Choose a baseline and variant from .study.toml files, then select .study.vrp cases.")
                 }
                 ScrollView {
+                    id: formScroll
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumWidth: 0
-                    TextArea {
-                        id: contract
-                        Accessible.name: qsTr("Trial contract JSON")
-                        readOnly: editor.busy || !!editor.artifact
-                        font.family: editor.app.monoFamily
-                        color: Theme.text
-                        wrapMode: TextEdit.WrapAnywhere
-                        onTextChanged: editor.invalidate()
-                        background: Rectangle { color: Theme.canvas }
+                    clip: true
+                    contentWidth: availableWidth
+                    ColumnLayout {
+                        width: formScroll.availableWidth - Theme.space(4)
+                        spacing: Theme.space(3)
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            enabled: !editor.busy && !editor.artifact
+                            spacing: Theme.space(2)
+                            RowLayout {
+                                Caption { Layout.fillWidth: true; text: qsTr("Include HGS") }
+                                Toggle {
+                                    Accessible.name: qsTr("Include HGS")
+                                    checked: !!editor.setup.competitor
+                                    onToggled: editor.change({competitor: checked ? "hgs" : "", versions: {}})
+                                }
+                            }
+                            Rule {}
+                            Heading { text: qsTr("Budget") }
+                            Repeater {
+                                model: [["trial_ms", qsTr("Per trial · s"), 1000], ["wall_ms", qsTr("Elapsed time · s"), 1000],
+                                    ["cpu_ms", qsTr("Total CPU · s"), 1000], ["memory_mib", qsTr("Memory · MiB"), 1],
+                                    ["disk_mib", qsTr("Disk · MiB"), 1], ["watchdog_ms", qsTr("Watchdog · ms (0 = trial)"), 1]]
+                                delegate: RowLayout {
+                                    id: limit
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    Caption { Layout.fillWidth: true; text: limit.modelData[1] }
+                                    TextField {
+                                        Layout.preferredWidth: 132
+                                        validator: IntValidator { bottom: 0 }
+                                        horizontalAlignment: TextInput.AlignRight
+                                        font.family: editor.app.monoFamily
+                                        Accessible.name: limit.modelData[1]
+                                        text: String((editor.setup.budget?.[limit.modelData[0]] ?? 0) / limit.modelData[2])
+                                        onTextEdited: {
+                                            const b = Object.assign({}, editor.setup.budget)
+                                            const field = limit.modelData[0]
+                                            const old = b.trial_ms
+                                            b[field] = Number(text) * limit.modelData[2]
+                                            if (field === "trial_ms" && b.watchdog_ms === old + 1000)
+                                                b.watchdog_ms = b.trial_ms + 1000
+                                            if (field === "watchdog_ms" && b[field] === 0) delete b[field]
+                                            editor.change({budget: b})
+                                        }
+                                    }
+                                }
+                            }
+                            Rule {}
+                            Heading { text: qsTr("Analysis") }
+                            Caption { text: qsTr("Paired seeds") }
+                            TextField { id: seedList; Accessible.name: qsTr("Paired seeds"); Layout.fillWidth: true; onTextEdited: editor.invalidate() }
+                            Repeater {
+                                model: [["interval", qsTr("95% interval across cases")], ["guard_median", qsTr("Reject worse protected medians")]]
+                                delegate: RowLayout {
+                                    id: policy
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    Caption { Layout.fillWidth: true; text: policy.modelData[1] }
+                                    Toggle {
+                                        Accessible.name: policy.modelData[1]
+                                        checked: editor.setup[policy.modelData[0]] !== false
+                                        onToggled: {
+                                            const update = {}
+                                            update[policy.modelData[0]] = checked
+                                            editor.change(update)
+                                        }
+                                    }
+                                }
+                            }
+                            TextField {
+                                id: reserved
+                                Layout.fillWidth: true
+                                Accessible.name: qsTr("Reserved case digests")
+                                placeholderText: qsTr("Optional reserved cases · SHA-256, comma-separated")
+                                onTextEdited: editor.invalidate()
+                            }
+                        }
+                        Rule {}
+                        Heading { text: qsTr("Builds") }
+                        Caption {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WrapAnywhere
+                            text: {
+                                const versions = editor.preview?.study.contract.versions ?? editor.setup.versions ?? {}
+                                return Object.keys(versions).map(k => k + "   " + versions[k]).join("\n") || qsTr("Preview records the installed builds and selected configurations.")
+                            }
+                            font.family: editor.app.monoFamily
+                        }
+                        StudioButton {
+                            visible: !editor.artifact && Object.keys(editor.setup.versions ?? {}).length > 0
+                            text: qsTr("Use installed builds")
+                            enabled: !editor.busy
+                            onClicked: editor.change({versions: {}})
+                        }
                     }
                 }
             }
@@ -387,7 +508,7 @@ Popup {
                                 const c = effect.modelData
                                 const ci = c.instance_bootstrap_95
                                 return qsTr("%1 · %2 vs %3 · %4").arg(c.split).arg(c.candidate).arg(c.baseline).arg(effect.pct(c.median_percent))
-                                    + (ci ? qsTr(" · 95% interval %1 to %2").arg(effect.pct(ci[0])).arg(effect.pct(ci[1])) : qsTr(" · Too few cases for an interval"))
+                                    + (editor.setup.interval === false ? "" : ci ? qsTr(" · 95% interval %1 to %2").arg(effect.pct(ci[0])).arg(effect.pct(ci[1])) : qsTr(" · Too few cases for an interval"))
                             }
                         }
                         Caption {
@@ -458,11 +579,11 @@ Popup {
                         }
                         ComboBox {
                             visible: entry.source
-                            enabled: !editor.busy && !!editor.sourceRoles && !editor.preview
+                            enabled: !editor.busy && !editor.preview
                             Accessible.name: entry.source ? qsTr("Role for %1").arg(entry.modelData) : ""
-                            model: [qsTr("Excluded"), qsTr("Training"), qsTr("Protected"), qsTr("Allowed file")]
-                            currentIndex: editor.sourceRoles ? editor.roles.indexOf(editor.sourceRoles.get(entry.modelData)) + 1 : -1
-                            onActivated: i => editor.assignSource(entry.modelData, editor.roles[i-1] ?? "")
+                            model: entry.source ? editor.choices(entry.modelData) : []
+                            currentIndex: entry.source ? editor.roleIndex(entry.modelData) : -1
+                            onActivated: i => editor.assignSource(entry.modelData, i)
                         }
                     }
                 }

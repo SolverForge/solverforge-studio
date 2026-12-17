@@ -62,7 +62,8 @@ impl Service {
         if reused {
             return Err(bad("A sealed case is already committed to another review"));
         }
-        let arms = [c.baseline.as_str(), c.competitor.as_str(), selected];
+        let mut arms: Vec<_> = c.references().map(String::as_str).collect();
+        arms.push(selected);
         let mut matrix = Vec::new();
         for (case, digest) in c.holdout.iter().enumerate() {
             for (i, seed) in c.seeds.iter().enumerate() {

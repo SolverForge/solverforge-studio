@@ -13,19 +13,65 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Contract {
-    hypothesis: String,
-    family: String,
+    #[serde(default, rename = "hypothesis")]
+    _hypothesis: String,
+    #[serde(default, rename = "family")]
+    _family: String,
+    interval: Option<bool>,
+    guard_median: Option<bool>,
     baseline: String,
+    #[serde(default)]
     competitor: String,
     variants: Vec<String>,
     judge: String,
+    #[serde(default)]
     versions: BTreeMap<String, String>,
     training: Vec<String>,
+    #[serde(default)]
     protected: Vec<String>,
     holdout: Vec<String>,
     seeds: Vec<u32>,
     files: Vec<String>,
     budget: Budget,
+}
+
+impl Contract {
+    fn references(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.baseline)
+            .chain((!self.competitor.is_empty()).then_some(&self.competitor))
+    }
+
+    // Only installed siblings and the reviewed project snapshots can identify a build.
+    fn capture(&mut self, manifest: &Value) -> Result<()> {
+        let host = std::env::current_exe().map_err(storage)?;
+        let installed = |name: &str| -> Result<String> {
+            let path = host.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            let mut file = std::fs::File::open(path)
+                .map_err(|e| bad(format!("Cannot open installed {name}: {e}")))?;
+            let mut hash = Sha256::new();
+            std::io::copy(&mut file, &mut hash).map_err(storage)?;
+            Ok(format!("{:x}", hash.finalize()))
+        };
+        let worker = installed("route-trial")?;
+        self.versions
+            .insert(self.judge.clone(), installed("studio-dispatch")?);
+        if !self.competitor.is_empty() {
+            self.versions
+                .insert(self.competitor.clone(), installed("hgs")?);
+        }
+        for name in std::iter::once(&self.baseline).chain(&self.variants) {
+            let file = format!("{name}.study.toml");
+            let digest = manifest[&file]
+                .as_str()
+                .filter(|_| self.files.contains(&file))
+                .ok_or_else(|| bad(format!("Select {file} as an algorithm")))?;
+            self.versions.insert(
+                name.clone(),
+                format!("{:x}", Sha256::digest(format!("{worker}:{digest}"))),
+            );
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -217,21 +263,28 @@ impl Service {
                 json!({"ok":true,"editable":editable,"revision":cmd.expected_revision,"files":files.keys().collect::<Vec<_>>(),"draft":draft,"frozen":frozen}),
             );
         }
-        let input = &solver_contract(cmd.args["contract"].clone());
-        let c: Contract = serde_json::from_value(input.clone()).map_err(|e| bad(e.to_string()))?;
-        if [&c.hypothesis, &c.family]
-            .iter()
-            .any(|s| s.trim().is_empty())
-            || c.training.is_empty()
-            || c.protected.is_empty()
-            || c.variants.is_empty()
+        let mut input = solver_contract(cmd.args["contract"].clone());
+        let mut c: Contract =
+            serde_json::from_value(input.clone()).map_err(|e| bad(e.to_string()))?;
+        if c.training.is_empty() || c.variants.is_empty() {
+            return Err(bad("Select at least one case and a variant to compare"));
+        }
+        if c.seeds.is_empty() || c.seeds.iter().collect::<BTreeSet<_>>().len() != c.seeds.len() {
+            return Err(bad("Use one or more distinct paired seeds"));
+        }
+        if !c.holdout.is_empty()
+            && (c.guard_median == Some(false)
+                || c.interval == Some(false)
+                || c.protected.is_empty()
+                || c.seeds.len() < 5)
         {
             return Err(bad(
-                "Name the hypothesis and family; include training and protected cases and at least one variant",
+                "Reserved evaluations require protected cases, median checks, intervals and at least five seeds",
             ));
         }
-        if c.seeds.iter().collect::<BTreeSet<_>>().len() != 5 || c.seeds.len() != 5 {
-            return Err(bad("Use five distinct paired seeds"));
+        if c.versions.is_empty() {
+            c.capture(manifest)?;
+            input["versions"] = json!(c.versions);
         }
         let b = &c.budget;
         if b.threads != 1
@@ -246,7 +299,7 @@ impl Service {
                 "Specify positive limits, one worker and at most seven days per investigation",
             ));
         }
-        let mut arms = vec![&c.baseline, &c.competitor];
+        let mut arms: Vec<_> = c.references().collect();
         arms.extend(&c.variants);
         let mut identities = BTreeSet::new();
         for name in arms.iter().copied().chain([&c.judge]) {
@@ -263,7 +316,8 @@ impl Service {
         if identities.len() != c.versions.len() {
             return Err(bad("Unexpected build identity"));
         }
-        let rows = (c.training.len() + c.protected.len()) * arms.len() * 5 + c.holdout.len() * 15;
+        let sealed = c.holdout.len() * (c.references().count() + 1) * c.seeds.len();
+        let rows = (c.training.len() + c.protected.len()) * arms.len() * c.seeds.len() + sealed;
         if rows > 10000 {
             return Err(bad("The investigation exceeds 10,000 trials"));
         }
@@ -297,7 +351,7 @@ impl Service {
                 ));
             }
         }
-        if self.holdout_exposed(input)? {
+        if self.holdout_exposed(&input)? {
             return Err(bad(
                 "A holdout was already imported into Studio. Use a new sealed case.",
             ));
@@ -314,7 +368,7 @@ impl Service {
             }
         }
         let nominal_ms = rows as u64 * b.trial_ms;
-        let record = json!({"schema":"studio-study/1","project":cmd.project,"revision":cmd.expected_revision,"contract":input,"inputs":inputs,"matrix":matrix,"sealed_trials":c.holdout.len()*15,"trials":rows,"nominal_ms":nominal_ms,"fits_before_overhead":nominal_ms<=b.wall_ms.min(b.cpu_ms),"promotion":{"paired_seeds":5,"no_feasibility_loss":true,"no_protected_median_loss":true,"positive_family_median":true,"held_out_instance_bootstrap":0.95}});
+        let record = json!({"schema":"studio-study/1","project":cmd.project,"revision":cmd.expected_revision,"contract":input,"inputs":inputs,"matrix":matrix,"sealed_trials":sealed,"trials":rows,"nominal_ms":nominal_ms,"fits_before_overhead":nominal_ms<=b.wall_ms.min(b.cpu_ms),"promotion":{"paired_seeds":c.seeds.len(),"no_feasibility_loss":true,"no_protected_median_loss":c.guard_median.unwrap_or(true),"positive_family_median":true,"held_out_instance_bootstrap":c.interval.unwrap_or(true).then_some(0.95)}});
         let capacity = self.study_capacity(&record)?;
         let review = format!(
             "{:x}",

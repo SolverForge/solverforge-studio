@@ -55,6 +55,18 @@ fn only_the_reviewed_matrix_survives_reopen() {
             100 << 20
         );
     }
+    let mut quick = draft.clone();
+    for key in ["protected", "holdout", "competitor", "hypothesis", "family"] {
+        quick.as_object_mut().unwrap().remove(key);
+    }
+    quick["versions"].as_object_mut().unwrap().remove("other");
+    quick["seeds"] = json!([17]);
+    quick["interval"] = json!(false);
+    let small = service.dispatch(&request("study.preview", json!({"contract":quick})));
+    assert_eq!(small["study"]["trials"], 2, "{small}");
+    assert_eq!(small["study"]["sealed_trials"], 0);
+    assert_eq!(small["study"]["promotion"]["paired_seeds"], 1);
+    assert!(small["study"]["promotion"]["held_out_instance_bootstrap"].is_null());
     let mut guarded = draft.clone();
     guarded["budget"]["watchdog_ms"] = json!(8000);
     guarded["budget"]["cpu_ms"] = json!(11999);

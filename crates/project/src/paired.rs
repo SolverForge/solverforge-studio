@@ -48,12 +48,24 @@ fn bootstrap(effects: &[f64]) -> Option<[f64; 2]> {
 }
 
 /// The caller checks the full matrix against its frozen receipt first. The
-/// resampling unit is a case with its five paired seeds, never a trace point.
+/// resampling unit is a case with all its paired seeds, never a trace point.
 pub fn contrast(
     rows: &[Observation],
     split: &str,
     baseline: &str,
     candidate: &str,
+) -> Result<Value, String> {
+    summarize(rows, split, baseline, candidate, 5, true)
+}
+
+/// Require every scheduled pair, including explicit failed attempts.
+pub fn summarize(
+    rows: &[Observation],
+    split: &str,
+    baseline: &str,
+    candidate: &str,
+    seed_count: usize,
+    interval: bool,
 ) -> Result<Value, String> {
     let mut cases = BTreeMap::new();
     let mut seeds = BTreeSet::new();
@@ -85,15 +97,15 @@ pub fn contrast(
             faults.push(json!({"case":r.case,"seed":r.seed,"arm":r.arm,"state":r.state,"elapsed_s":r.elapsed_s}));
         }
     }
-    if seeds.len() != 5 {
-        return Err("expected five distinct seeds".into());
+    if seed_count == 0 || seeds.len() != seed_count {
+        return Err(format!("expected {seed_count} distinct seeds"));
     }
     let mut effects = Vec::new();
     let mut instances = Vec::new();
     let mut worse = Vec::new();
     let mut counts = [0usize; 3];
     for (name, pairs) in cases {
-        if pairs.len() != 5 {
+        if pairs.len() != seed_count {
             return Err(format!("missing seeds for {name}"));
         }
         let mut deltas = Vec::new();
@@ -128,7 +140,7 @@ pub fn contrast(
             }
             values.push(json!({"seed":seed,"baseline":x,"candidate":y,"difference":difference,"seconds":[left.elapsed_s,right.elapsed_s]}));
         }
-        let complete = deltas.len() == 5;
+        let complete = deltas.len() == seed_count;
         let spread = deltas
             .iter()
             .copied()
@@ -145,8 +157,8 @@ pub fn contrast(
         }
         instances.push(json!({"case":name,"pairs":values,"baseline_median":original,"candidate_median":changed,"paired_percent":delta,"range_percent":spread,"complete":complete}));
     }
-    let interval = bootstrap(&effects);
+    let interval = if interval { bootstrap(&effects) } else { None };
     Ok(
-        json!({"split":split,"baseline":baseline,"candidate":candidate,"planned_pairs":instances.len()*5,"wins":counts[0],"ties":counts[1],"losses":counts[2],"lost_eligible":lost,"exceptions":faults,"worse_medians":worse,"complete_instances":effects.len(),"instances":instances,"median_percent":median(effects),"instance_bootstrap_95":interval}),
+        json!({"split":split,"baseline":baseline,"candidate":candidate,"planned_pairs":instances.len()*seed_count,"wins":counts[0],"ties":counts[1],"losses":counts[2],"lost_eligible":lost,"exceptions":faults,"worse_medians":worse,"complete_instances":effects.len(),"instances":instances,"median_percent":median(effects),"instance_bootstrap_95":interval}),
     )
 }

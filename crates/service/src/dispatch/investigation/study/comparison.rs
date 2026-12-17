@@ -1,6 +1,6 @@
 //! Compare only open observations, including the unattempted tail of a study.
 use super::*;
-use studio_project::paired::{Observation, contrast};
+use studio_project::paired::{Observation, summarize};
 
 pub(super) fn compare(cmd: &Command, frozen: &Value) -> Result<Value> {
     let review = frozen["review"].as_str().ok_or_else(stale)?;
@@ -45,9 +45,23 @@ pub(super) fn compare(cmd: &Command, frozen: &Value) -> Result<Value> {
     let mut comparisons = Vec::new();
     let mut regressions = Vec::new();
     for split in ["training", "protected"] {
-        for baseline in [&contract.baseline, &contract.competitor] {
-            let effect = contrast(&rows, split, baseline, candidate).map_err(bad)?;
-            if split == "protected" && baseline == &contract.baseline {
+        if split == "protected" && contract.protected.is_empty() {
+            continue;
+        }
+        for baseline in contract.references() {
+            let effect = summarize(
+                &rows,
+                split,
+                baseline,
+                candidate,
+                contract.seeds.len(),
+                contract.interval.unwrap_or(true),
+            )
+            .map_err(bad)?;
+            if contract.guard_median.unwrap_or(true)
+                && split == "protected"
+                && baseline == &contract.baseline
+            {
                 regressions = effect["worse_medians"]
                     .as_array()
                     .ok_or_else(stale)?
