@@ -1,4 +1,6 @@
 #![cfg(target_os = "linux")]
+#[path = "support/worker.rs"]
+mod worker;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{fs, path::PathBuf, sync::atomic::AtomicBool};
@@ -40,15 +42,20 @@ fn exercise(interrupt: bool, ipc: bool) {
         let result = service.run_route_trial(&cmd, &worker, &judge, core, &AtomicBool::new(false));
         panic!("expected interruption: {result:?}");
     }
-    assert!(
-        std::process::Command::new("strip")
-            .arg("-o")
-            .arg(&judge)
-            .arg(work.join("../debug/studio-dispatch"))
-            .status()
-            .unwrap()
-            .success()
-    );
+    if cfg!(debug_assertions) {
+        // Debug symbols alone exceed the fixture's disk allowance.
+        assert!(
+            std::process::Command::new("strip")
+                .arg("-o")
+                .arg(&judge)
+                .arg(worker::dispatch())
+                .status()
+                .unwrap()
+                .success()
+        );
+    } else {
+        fs::copy(worker::dispatch(), &judge).unwrap();
+    }
     let hash = |data: &[u8]| format!("{:x}", Sha256::digest(data));
     let binary = hash(&fs::read(&worker).unwrap());
     let config = fs::read_to_string(work.join("baseline.toml")).unwrap();

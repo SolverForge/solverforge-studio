@@ -1,4 +1,6 @@
 #![cfg(target_os = "linux")]
+#[path = "support/worker.rs"]
+mod worker;
 use std::{
     fs::File,
     path::PathBuf,
@@ -13,7 +15,7 @@ fn bounded_generated_worker() {
     let work = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/studio-bc");
     let core = std::env::var("STUDIO_TEST_CPU").unwrap().parse().unwrap();
     let cancel = AtomicBool::new(false);
-    let judge = work.join("../debug/studio-dispatch");
+    let judge = worker::dispatch();
     let case = work.join("../../../solverforge-bench/list-variable/cvrp/data/X/X-n101-k25.vrp");
     let input = work.join(studio_project::RequestId::generate().as_str());
     let prepared = std::process::Command::new(&judge)

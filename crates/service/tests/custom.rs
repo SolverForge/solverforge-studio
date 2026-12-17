@@ -5,6 +5,8 @@
 //! them. Builds share one cargo target directory and are incremental after
 //! the first.
 
+#[path = "support/worker.rs"]
+mod worker;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -46,14 +48,7 @@ fn bench(name: &str) -> Bench {
     unsafe {
         std::env::set_var("STUDIO_WORKBENCH_ENGINE", TESTKIT);
         std::env::set_var("STUDIO_CUSTOM_TARGET", &shared);
-        std::env::set_var(
-            "STUDIO_DISPATCH_WORKER",
-            shared
-                .parent()
-                .unwrap()
-                .join("debug")
-                .join(format!("studio-dispatch{}", std::env::consts::EXE_SUFFIX)),
-        );
+        std::env::set_var("STUDIO_DISPATCH_WORKER", worker::dispatch());
     }
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("studio-custom-{name}-{}", std::process::id()));

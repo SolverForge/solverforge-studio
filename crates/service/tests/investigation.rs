@@ -6,17 +6,8 @@ use studio_project::id::ProjectId;
 use studio_service::dispatch::{Command, Service};
 
 const LP: &[u8] = include_bytes!("../../../docs/studio/case/load.lp");
-const WORKER: &str = if cfg!(windows) {
-    concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../target/debug/studio-dispatch.exe"
-    )
-} else {
-    concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../target/debug/studio-dispatch"
-    )
-};
+#[path = "support/worker.rs"]
+mod worker;
 
 struct Fixture {
     dir: std::path::PathBuf,
@@ -35,7 +26,7 @@ impl Drop for Fixture {
 fn fixture(name: &str) -> Fixture {
     // SAFETY: single-threaded test setup; the variable is only read by the
     // service's worker lookup.
-    unsafe { std::env::set_var("STUDIO_DISPATCH_WORKER", WORKER) };
+    unsafe { std::env::set_var("STUDIO_DISPATCH_WORKER", worker::dispatch()) };
     let dir = std::env::temp_dir().join(format!(
         "studio-investigation-{name}-{}",
         std::process::id()

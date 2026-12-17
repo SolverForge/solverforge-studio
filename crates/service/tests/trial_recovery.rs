@@ -1,4 +1,6 @@
 #![cfg(target_os = "linux")]
+#[path = "support/worker.rs"]
+mod worker;
 use std::{
     fs::File,
     path::PathBuf,
@@ -48,7 +50,7 @@ fn recover_active_worker() {
     }
     std::fs::create_dir(&root).unwrap();
     assert!(
-        Command::new(work.join("../debug/studio-dispatch"))
+        Command::new(worker::dispatch())
             .arg(work.join("../../../solverforge-bench/list-variable/cvrp/data/X/X-n101-k25.vrp"))
             .args(["routes", "input"])
             .stdout(File::create_new(&input).unwrap())
