@@ -1466,12 +1466,14 @@ fn dispatch_source_export_is_guarded_and_retries_do_not_overwrite() {
         "already_exists"
     );
     assert_eq!(std::fs::read_to_string(source).unwrap(), "local changes");
-    let mut protected = vec![f.dir.join("kit"), root.join(".hidden")];
     #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&f.dir, root.join("alias")).unwrap();
-        protected.push(root.join("alias/kit"));
-    }
+    std::os::unix::fs::symlink(&f.dir, root.join("alias")).unwrap();
+    let protected = [
+        f.dir.join("kit"),
+        root.join(".hidden"),
+        #[cfg(unix)]
+        root.join("alias/kit"),
+    ];
     for (index, target) in protected.iter().enumerate() {
         let denied = f
             .service
