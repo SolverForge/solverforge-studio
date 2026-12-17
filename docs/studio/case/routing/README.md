@@ -6,6 +6,12 @@ Hermes owns agent isolation, path access, approvals and model and tool budgets. 
 
 Studio captures installed worker and judge identities when `versions` is empty. Each SolverForge arm uses its configuration filename without `.study.toml`. For planning with external builds, supply distinct SHA-256 identities in `versions`. Set `files` to the permitted extra input names, excluding cases. Use one or more distinct integer seeds. Reserved evaluations require at least five, protected cases and both statistical checks. `budget` uses milliseconds for each trial, total wall time and aggregate CPU; memory and disk are in MiB. The matrix rotates the first arm across cases and seeds. Preview separately counts sealed trials; it does not fetch private data. Freeze stores the reviewed matrix against the current project revision without launching any jobs. Reopening the editor restores the latest frozen plan for that revision. Edit a copy to compare another hypothesis.
 
+## Evaluate reserved cases on Linux
+
+Keep each reserved VRP file under `reserved/<lowercase-sha256>.vrp` in the Studio data directory, outside the project. Finish the open trials, choose the variant, then **Freeze candidate**. Only **Evaluate reserved cases** starts the second phase. The service streams each case into the trial scratch directory and checks its digest before decoding. It uses the original deadline, CPU allowance, disk allocation and journal. A failed trial stays in the matrix. Correcting a file rejected before launch does not repeat completed trials.
+
+For MCP, call `solverforge_studio_study_evaluate` with `revision`, `review`, `selection` (the selection artifact digest), `ordinal` (`frozen.reserved.next`) and a unique `request_id`. Poll `study_sources`. `frozen.coverage` remains the frozen open evidence; `frozen.reserved` records the rotated evaluation. Compare costs shows the reserved split only for the frozen candidate. These are local results. No claim of external secrecy or automatic promotion follows from a digest match.
+
 ## Install the optional Linux routing workers
 
 Use the two trusted executables from the preparation step below. From the extracted Linux bundle, run `./install.sh install --routing /absolute/path/to/route-trial /absolute/path/to/hgs`. The installer copies them beside the service before activating the build. Repeat this option on upgrade. Rollback restores the previous build with its own workers. A standard install supports planning without these optional executables.

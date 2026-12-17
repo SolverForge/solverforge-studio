@@ -235,12 +235,40 @@ impl Service {
                 #[cfg(target_os = "linux")]
                 {
                     frozen["execution"] = self.studies.status(&key);
-                    let (coverage, remaining) = self.study_coverage(&key, &record)?;
+                    frozen["selection"] = self.selection(&key)?;
+                    let mut scheduled = record.clone();
+                    let selected = frozen["selection"]["artifact"]
+                        .as_str()
+                        .map(|id| self.record(id))
+                        .transpose()?;
+                    if let Some(plan) = &selected {
+                        if plan["review"] != key {
+                            return Err(stale());
+                        }
+                        scheduled["matrix"]
+                            .as_array_mut()
+                            .ok_or_else(stale)?
+                            .extend(plan["matrix"].as_array().ok_or_else(stale)?.iter().cloned());
+                    }
+                    let (mut coverage, remaining) = self.study_coverage(&key, &scheduled)?;
+                    if let Some(plan) = selected {
+                        let open = self.record(plan["evidence"].as_str().ok_or_else(stale)?)?;
+                        let count = record["matrix"].as_array().ok_or_else(stale)?.len();
+                        let all = coverage["rows"].as_array_mut().ok_or_else(stale)?;
+                        if all.get(..count) != open["rows"].as_array().map(Vec::as_slice) {
+                            return Err(stale());
+                        }
+                        let rows = all.split_off(count);
+                        let valid = rows.iter().filter(|r| r["state"] == "valid").count();
+                        frozen["reserved"] = json!({"matrix":plan["matrix"],"next":count+rows.len()+1,
+                            "attempted":rows.len(),"valid":valid,"remaining":coverage["remaining_open"],
+                            "rows":rows,"closed":coverage["closed"],"exhausted":coverage["exhausted"]});
+                        coverage = open;
+                    }
                     frozen["coverage"] = coverage;
                     if record["sealed_trials"] != 0 {
                         frozen["holdout_budget"] = remaining;
                     }
-                    frozen["selection"] = self.selection(&key)?;
                     if let Some(id) = frozen["selection"]["artifact"].as_str()
                         && let Some(report) = self.returned(id)?
                     {

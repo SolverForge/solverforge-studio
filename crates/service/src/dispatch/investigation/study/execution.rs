@@ -76,14 +76,22 @@ fn pin(
         io::{Read, Write},
         os::unix::fs::OpenOptionsExt,
     };
-    let mut input = File::open(source).map_err(storage)?;
+    let mut input = File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(source)
+        .map_err(storage)?;
     if !input.metadata().map_err(storage)?.is_file() {
-        return Err(bad("Expected a regular study executable"));
+        return Err(bad("Expected a regular study file"));
     }
     let mut output = File::options()
         .create_new(true)
         .write(true)
-        .mode(0o700)
+        .mode(if target.ends_with("case.vrp") {
+            0o600
+        } else {
+            0o700
+        })
         .open(target)
         .map_err(storage)?;
     let mut hash = Sha256::new();
@@ -174,7 +182,12 @@ impl Service {
         core: u32,
         resolve: impl Fn(bool) -> Result<(PathBuf, PathBuf)>,
     ) -> Result<PreparedTrial> {
-        if request.v != 1 || !matches!(request.op.as_str(), "study.trial" | "study.run") {
+        if request.v != 1
+            || !matches!(
+                request.op.as_str(),
+                "study.trial" | "study.run" | "study.evaluate"
+            )
+        {
             return Err(bad("Expected a study execution command"));
         }
         let key = request.args["review"]
@@ -187,14 +200,36 @@ impl Service {
             .ok_or_else(stale)? as usize;
         let mut sources = request.clone();
         sources.op = "study.sources".into();
-        let source = self.investigate(&sources)?;
+        let mut source = self.investigate(&sources)?;
         let frozen = &source["frozen"];
-        if frozen["review"] != key || frozen["coverage"]["attempted"] != ordinal - 1 {
+        if frozen["review"] != key {
             return Err(stale());
         }
-        let study = &frozen["study"];
+        let reserved = request.op == "study.evaluate";
+        if reserved {
+            let phase = &frozen["reserved"];
+            if frozen["holdout_exposed"] != false
+                || !frozen["holdout_result"].is_null()
+                || phase["next"] != ordinal
+                || phase["closed"] != false
+                || phase["remaining"] == 0
+                || frozen["selection"]["artifact"] != request.args["selection"]
+            {
+                return Err(bad(
+                    "Expected the frozen selection and next unused reserved trial",
+                ));
+            }
+            let slots = phase["matrix"].as_array().ok_or_else(stale)?.clone();
+            source["frozen"]["study"]["matrix"]
+                .as_array_mut()
+                .ok_or_else(stale)?
+                .extend(slots);
+        } else if frozen["coverage"]["attempted"] != ordinal - 1 {
+            return Err(stale());
+        }
+        let study = &source["frozen"]["study"];
         let matrix = study["matrix"].as_array().ok_or_else(stale)?;
-        let end = if request.op == "study.run" {
+        let end = if request.op == "study.run" || reserved {
             matrix.len()
         } else {
             ordinal
@@ -332,12 +367,32 @@ impl Service {
                 let case = row["case"].as_str().ok_or_else(stale)?;
                 let mut left = budget.disk_left();
                 budget
-                    .stage(ordinal, "inputs", |_| -> Result<()> {
-                        write_scratch(
-                            &instance,
-                            &load(study["inputs"][case].as_str().ok_or_else(stale)?)?,
-                            &mut left,
-                        )?;
+                    .stage(ordinal, "inputs", |check| -> Result<()> {
+                        if reserved {
+                            if !sha(case) || !c.holdout.iter().any(|id| id == case) {
+                                return Err(stale());
+                            }
+                            let file = path
+                                .parent()
+                                .and_then(Path::parent)
+                                .ok_or_else(stale)?
+                                .join("reserved")
+                                .join(format!("{case}.vrp"));
+                            if !file.is_file() {
+                                return Err(bad(format!(
+                                    "Missing reserved/{case}.vrp in the Studio data directory"
+                                )));
+                            }
+                            if pin(&file, &instance, &mut left, check)? != case {
+                                return Err(bad("Reserved case differs from the frozen digest"));
+                            }
+                        } else {
+                            write_scratch(
+                                &instance,
+                                &load(study["inputs"][case].as_str().ok_or_else(stale)?)?,
+                                &mut left,
+                            )?;
+                        }
                         if !hgs {
                             write_scratch(
                                 &toml,

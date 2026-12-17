@@ -662,6 +662,7 @@ impl qobject::AppController {
                 | "study.compare"
                 | "study.trial"
                 | "study.run"
+                | "study.evaluate"
                 | "study.cancel"
         );
         let revision = self.project_revision.to_string();

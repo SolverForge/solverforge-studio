@@ -1,4 +1,4 @@
-//! Compare only open observations, including the unattempted tail of a study.
+//! Only the frozen candidate can be compared on reserved cases.
 use super::*;
 use studio_project::paired::{Observation, summarize};
 
@@ -15,36 +15,48 @@ pub(super) fn compare(cmd: &Command, frozen: &Value) -> Result<Value> {
         return Err(bad("Choose a variant from the frozen matrix"));
     }
     let coverage = &frozen["coverage"];
-    let receipts = coverage["rows"].as_array().ok_or_else(stale)?;
+    let reserved = &frozen["reserved"];
+    let include = frozen["selection"]["candidate"] == candidate
+        && reserved["attempted"].as_u64().unwrap_or(0) > 0;
     let mut rows = Vec::new();
-    for (index, slot) in study["matrix"]
-        .as_array()
-        .ok_or_else(stale)?
-        .iter()
-        .enumerate()
-    {
-        let arm = slot["arm"].as_str().ok_or_else(stale)?;
-        if arm != candidate && arm != contract.baseline && arm != contract.competitor {
-            continue;
+    let mut phases = vec![(study, coverage)];
+    if include {
+        phases.push((reserved, reserved));
+    }
+    for (schedule, results) in phases {
+        let receipts = results["rows"].as_array().ok_or_else(stale)?;
+        for (index, slot) in schedule["matrix"]
+            .as_array()
+            .ok_or_else(stale)?
+            .iter()
+            .enumerate()
+        {
+            let arm = slot["arm"].as_str().ok_or_else(stale)?;
+            if arm != candidate && arm != contract.baseline && arm != contract.competitor {
+                continue;
+            }
+            let receipt = receipts.get(index).unwrap_or(&Value::Null);
+            let state = receipt["state"].as_str().unwrap_or("not_run");
+            let seconds = |key: &str| receipt[key].as_u64().map(|us| us as f64 / 1_000_000.);
+            rows.push(Observation {
+                split: slot["split"].as_str().unwrap_or("reserved").into(),
+                case: slot["case"].as_str().ok_or_else(stale)?.into(),
+                seed: serde_json::from_value(slot["seed"].clone()).map_err(storage)?,
+                arm: arm.into(),
+                state: state.into(),
+                elapsed_s: seconds("elapsed_us"),
+                cpu_s: seconds("cpu_us"),
+                cost: receipt["cost"].as_i64(),
+                credit: state == "valid",
+            });
         }
-        let receipt = receipts.get(index).unwrap_or(&Value::Null);
-        let state = receipt["state"].as_str().unwrap_or("not_run");
-        let seconds = |key: &str| receipt[key].as_u64().map(|us| us as f64 / 1_000_000.);
-        rows.push(Observation {
-            split: slot["split"].as_str().ok_or_else(stale)?.into(),
-            case: slot["case"].as_str().ok_or_else(stale)?.into(),
-            seed: serde_json::from_value(slot["seed"].clone()).map_err(storage)?,
-            arm: arm.into(),
-            state: state.into(),
-            elapsed_s: seconds("elapsed_us"),
-            cpu_s: seconds("cpu_us"),
-            cost: receipt["cost"].as_i64(),
-            credit: state == "valid",
-        });
     }
     let mut comparisons = Vec::new();
     let mut regressions = Vec::new();
-    for split in ["training", "protected"] {
+    for split in ["training", "protected", "reserved"] {
+        if split == "reserved" && !include {
+            continue;
+        }
         if split == "protected" && contract.protected.is_empty() {
             continue;
         }
@@ -76,7 +88,7 @@ pub(super) fn compare(cmd: &Command, frozen: &Value) -> Result<Value> {
         "rejected"
     };
     Ok(
-        json!({"ok":true,"review":review,"candidate":candidate,"scope":"open","holdout_exposed":frozen["holdout_exposed"],
+        json!({"ok":true,"review":review,"candidate":candidate,"scope":if include {"open_and_reserved"} else {"open"},"holdout_exposed":frozen["holdout_exposed"],
         "attempted":coverage["attempted"],"remaining_open":coverage["remaining_open"],
         "sealed":coverage["sealed"],"comparisons":comparisons,"promotion":promotion,"protected_regressions":regressions}),
     )

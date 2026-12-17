@@ -120,11 +120,18 @@ impl TrialBudget {
                 ));
                 let payload = (available - disk.reserve).saturating_sub(used);
                 let trial = serde_json::from_value(limits["trial"].clone())?;
-                if rows.len() == matrix.len() {
+                if rows.len()
+                    >= study["trials"]
+                        .as_u64()
+                        .ok_or_else(mismatch)?
+                        .saturating_sub(study["sealed_trials"].as_u64().ok_or_else(mismatch)?)
+                        as usize
+                {
                     // Wall time keeps ticking after selection. Never hash it into evidence.
                     remaining = json!({"wall_us":wall.as_micros(),"cpu_us":cpu.as_micros(),
                         "payload_bytes":payload,"exhausted":Self::exhausted(wall,cpu,payload,trial)});
-                } else {
+                }
+                if rows.len() < matrix.len() {
                     exhausted = Self::exhausted(wall, cpu, payload.min(disk.room(&db)?), trial);
                     closed = exhausted.is_some();
                 }

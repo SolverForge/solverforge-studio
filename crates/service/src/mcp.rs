@@ -66,6 +66,7 @@ pub(crate) fn operation(op: &str) -> bool {
             | "study.compare"
             | "study.trial"
             | "study.run"
+            | "study.evaluate"
             | "study.cancel"
     ) || catalog().iter().any(|tool| tool["op"] == op)
 }
@@ -88,11 +89,13 @@ fn project_tools() -> impl Iterator<Item = Tool> {
         Tool {suffix:"study_preview",description:"Check a complete edited investigation contract against the revision from study_sources. Review the matrix and capacity before freezing.",fields:&[("revision","string"),("contract","object")],required:&["revision","contract"]},
         Tool {suffix:"study_freeze",description:"Freeze the exact previewed contract using its review digest. This does not start workers.",fields:&[("revision","string"),("contract","object"),("review","string"),("request_id","string")],required:&["revision","contract","review","request_id"]},
         #[cfg(target_os = "linux")]
-        Tool {suffix:"study_compare",description:"Compare one reviewed variant with the baseline and competitor on open cases. Unattempted seeds and failures remain in the denominator. Negative cost changes favor the variant. No held-out claim.",fields:&[("revision","string"),("review","string"),("candidate","string")],required:&["revision","review","candidate"]},
+        Tool {suffix:"study_compare",description:"Compare a reviewed variant with the baseline and optional competitor. Only the frozen candidate includes local reserved observations. Failures remain in the denominator. Negative cost changes favor the variant.",fields:&[("revision","string"),("review","string"),("candidate","string")],required:&["revision","review","candidate"]},
         #[cfg(target_os = "linux")]
         Tool {suffix:"study_select",description:"Irreversibly freeze one reviewed variant after open trials. Commits the sealed case digests to this selection without opening them or promoting the build.",fields:&[("revision","string"),("review","string"),("candidate","string"),("request_id","string")],required:&["revision","review","candidate","request_id"]},
         #[cfg(target_os = "linux")]
         Tool {suffix:"study_trial",description:"Start one open trial using frozen.review and ordinal = coverage.attempted + 1. Poll study_sources.",fields:control,required:&["revision","review","ordinal","request_id"]},
+        #[cfg(target_os = "linux")]
+        Tool {suffix:"study_evaluate",description:"Run the frozen candidate and references on local reserved cases using the original budget. Pass selection.artifact and reserved.next. Poll study_sources. This does not certify external secrecy.",fields:&[("revision","string"),("review","string"),("ordinal","integer"),("selection","string"),("request_id","string")],required:&["revision","review","ordinal","selection","request_id"]},
         #[cfg(target_os = "linux")]
         Tool {suffix:"study_run",description:"Start the remaining open trials using frozen.review and ordinal = coverage.attempted + 1. Poll study_sources. Never opens sealed cases.",fields:control,required:&["revision","review","ordinal","request_id"]},
         #[cfg(target_os = "linux")]
@@ -178,6 +181,7 @@ impl Adapter<'_> {
             "study_select" => "study.select",
             "study_trial" => "study.trial",
             "study_run" => "study.run",
+            "study_evaluate" => "study.evaluate",
             "study_cancel" => "study.cancel",
             "load_inspect" => "dispatch.inspect",
             "load_focus" => "dispatch.focus",

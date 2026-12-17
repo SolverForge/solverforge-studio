@@ -75,7 +75,10 @@ fn invalid() -> ServiceError {
 impl Service {
     pub(super) fn study_control(&mut self, cmd: &Command) -> Result<Value> {
         if cmd.id.is_empty()
-            || cmd.args.as_object().is_none_or(|a| a.len() != 2)
+            || cmd
+                .args
+                .as_object()
+                .is_none_or(|a| a.len() != if cmd.op == "study.evaluate" { 3 } else { 2 })
             || cmd.args["review"].as_str().is_none()
             || cmd.args["ordinal"].as_u64().is_none()
         {
@@ -88,7 +91,8 @@ impl Service {
             let job = active.ok_or_else(invalid)?;
             if job.request.project != cmd.project
                 || job.request.expected_revision != cmd.expected_revision
-                || job.request.args != cmd.args
+                || job.request.args["review"] != cmd.args["review"]
+                || job.request.args["ordinal"] != *ordinal
             {
                 return Err(invalid());
             }
@@ -126,7 +130,7 @@ impl Service {
         })?;
         let cancel = Arc::new(AtomicBool::new(false));
         let status = Arc::new(Mutex::new(
-            json!({"state":"running","ordinal":ordinal,"batch":cmd.op=="study.run"}),
+            json!({"state":"running","ordinal":ordinal,"batch":cmd.op!="study.trial","reserved":cmd.op=="study.evaluate"}),
         ));
         let job = Job {
             request: cmd.clone(),

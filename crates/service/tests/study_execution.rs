@@ -64,11 +64,12 @@ fn exercise(interrupt: bool, ipc: bool) {
     let hgs = work.join("hgs/hgs");
     let lean = fs::read_to_string(work.join("lean.toml")).unwrap();
     let variant = hash(format!("{binary}:{}", hash(lean.as_bytes())).as_bytes());
+    let reserved = fs::read_to_string(x.join("X-n106-k14.vrp")).unwrap();
     let draft = json!({"hypothesis":"Measure removing ruin","family":"X","baseline":"stock","competitor":"HGS","judge":"check","variants":["lean"],
         "versions":{"stock":pin,"HGS":hash(&fs::read(&hgs).unwrap()),"check":hash(&fs::read(&judge).unwrap()),"lean":variant},
         "seeds":[17,29,43,61,83],"training":["train.study.vrp"],"protected":["guard.study.vrp"],"files":["stock.study.toml","lean.study.toml"],
-        "holdout":[hash(b"sealed fixture identity")],
-        "budget":{"wall_ms":90000,"cpu_ms":45000,"trial_ms":1000,"watchdog_ms":2000,"threads":1,"memory_mib":512,"disk_mib":100}});
+        "holdout":[hash(reserved.as_bytes())],
+        "budget":{"wall_ms":90000,"cpu_ms":65000,"trial_ms":1000,"watchdog_ms":2000,"threads":1,"memory_mib":512,"disk_mib":100}});
     let opened=service.dispatch(&Command{v:1,id:"open".into(),actor:"ui".into(),op:"project.open".into(),project:None,expected_revision:None,args:json!({"path":root.join("routing"),"files":{"stock.study.toml":config,"lean.study.toml":lean,"train.study.vrp":fs::read_to_string(x.join("X-n101-k25.vrp")).unwrap(),"guard.study.vrp":fs::read_to_string(x.join("X-n167-k10.vrp")).unwrap()}})});
     let request = |op: &str, args: Value| Command {
         v: 1,
@@ -156,7 +157,7 @@ fn exercise(interrupt: bool, ipc: bool) {
     assert_eq!(setup["pending_stage"], false);
     if ipc {
         drop(service);
-        run_ipc(&root, &work, &source, &trial(1));
+        run_ipc(&root, &work, &source, &trial(1), None);
         fs::remove_dir_all(root).unwrap();
         return;
     }
@@ -250,7 +251,7 @@ fn exercise(interrupt: bool, ipc: bool) {
         .iter()
         .map(|field| last[*field].as_u64().unwrap())
         .sum();
-    assert_eq!(remaining["cpu_us"], 45_000_000u64.saturating_sub(spent));
+    assert_eq!(remaining["cpu_us"], 65_000_000u64.saturating_sub(spent));
     assert!(remaining["wall_us"].as_u64().unwrap() < 90_000_000);
     assert!(
         remaining["payload_bytes"].as_u64().unwrap()
@@ -317,6 +318,26 @@ fn exercise(interrupt: bool, ipc: bool) {
             .run_route_trial(&trial(31), &worker, &judge, core, &cancel)
             .is_err()
     );
+    drop(reopened);
+    let evaluate = request(
+        "study.evaluate",
+        json!({"review":preview["review"],"selection":selection["artifact"],"ordinal":31}),
+    );
+    run_ipc(&root, &work, &source, &evaluate, Some(&reserved));
+    let mut reopened = Service::open(&root).unwrap();
+    let state = reopened.dispatch(&source);
+    assert_eq!(state["frozen"]["coverage"], last);
+    assert_eq!(state["frozen"]["reserved"]["valid"], 15);
+    assert!(
+        state["frozen"]["holdout_budget"]["cpu_us"]
+            .as_u64()
+            .unwrap()
+            < remaining["cpu_us"].as_u64().unwrap()
+    );
+    let report = reopened.dispatch(&compare);
+    assert_eq!(report["scope"], "open_and_reserved");
+    assert_eq!(report["comparisons"][4]["complete_instances"], 1);
+    assert_eq!(report["comparisons"][5]["baseline"], "HGS");
     // Expiry after selection must not change its evidence or renew the clock.
     rusqlite::Connection::open(&db)
         .unwrap()
@@ -326,10 +347,7 @@ fn exercise(interrupt: bool, ipc: bool) {
     assert_eq!(expired["frozen"]["holdout_budget"]["wall_us"], 0);
     assert_eq!(expired["frozen"]["holdout_budget"]["exhausted"], "wall");
     assert_eq!(expired["frozen"]["selection"], selection);
-    let exposed = reopened.dispatch(&request(
-        "artifact.put",
-        json!({"bytes":"sealed fixture identity"}),
-    ));
+    let exposed = reopened.dispatch(&request("artifact.put", json!({"bytes":reserved})));
     assert_eq!(exposed["sha256"], draft["holdout"][0]);
     assert_eq!(reopened.dispatch(&compare)["holdout_exposed"], true);
     assert_eq!(reopened.dispatch(&select("lean"))["code"], "invalid_study");
@@ -444,7 +462,13 @@ fn recover(root: &std::path::Path, trial: &Command, source: &Command) {
     assert_eq!(read(), coverage);
 }
 
-fn run_ipc(root: &std::path::Path, work: &std::path::Path, source: &Command, trial: &Command) {
+fn run_ipc(
+    root: &std::path::Path,
+    work: &std::path::Path,
+    source: &Command,
+    trial: &Command,
+    evaluation: Option<&str>,
+) {
     use std::time::{Duration, Instant};
     use studio_service::{client, ipc, server};
     let bin = root.join("bin");
@@ -484,6 +508,44 @@ fn run_ipc(root: &std::path::Path, work: &std::path::Path, source: &Command, tri
             std::thread::sleep(Duration::from_millis(25));
         }
         let mut start = json!(trial);
+        if let Some(data) = evaluation {
+            let folder = root.join("reserved");
+            fs::create_dir(&folder).unwrap();
+            let file = folder.join(format!("{:x}.vrp", Sha256::digest(data.as_bytes())));
+            let mut wrong = start.clone();
+            wrong["args"]["selection"] = json!("stale");
+            wrong["id"] = json!(RequestId::generate().0);
+            assert_eq!(call(&wrong)["code"], "invalid_study");
+            for (bytes, expected) in [("wrong bytes", "failed"), (data, "complete")] {
+                fs::write(&file, bytes).unwrap();
+                start["id"] = json!(RequestId::generate().0);
+                let ack = call(&start);
+                assert_eq!(ack["state"], "accepted", "{ack}");
+                let deadline = Instant::now() + Duration::from_secs(40);
+                loop {
+                    std::thread::sleep(Duration::from_millis(100));
+                    let reply = call(&json!(source));
+                    let frozen = &reply["frozen"];
+                    if frozen["execution"]["state"] != "running" {
+                        assert_eq!(
+                            frozen["execution"]["state"], expected,
+                            "{}",
+                            frozen["execution"]
+                        );
+                        assert_eq!(
+                            frozen["reserved"]["attempted"],
+                            if expected == "failed" { 0 } else { 15 }
+                        );
+                        assert_eq!(call(&start), ack);
+                        break;
+                    }
+                    assert!(Instant::now() < deadline);
+                }
+            }
+            start["id"] = json!(RequestId::generate().0);
+            assert_eq!(call(&start)["ok"], false);
+            return call(&json!(source))["frozen"]["coverage"].clone();
+        }
         start["args"]["worker"] = json!("/bin/true");
         assert_eq!(call(&start)["code"], "invalid_study");
         start = json!(trial);

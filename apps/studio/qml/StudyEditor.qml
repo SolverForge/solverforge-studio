@@ -13,11 +13,12 @@ Popup {
     property string artifact
     property var coverage: null
     property var holdoutBudget: null
+    property var evaluation: null
     property var selection: null
     property var returnedCoverage: null
     property var report: null
     property bool exposed: false
-    onArtifactChanged: { returnedCoverage = null; selection = null; report = null; exposed = false; holdoutBudget = null }
+    onArtifactChanged: { evaluation = null; returnedCoverage = null; selection = null; report = null; exposed = false; holdoutBudget = null }
     onRunningTrialChanged: if (runningTrial) report = null
     property var execution: null
     property string refreshTag
@@ -155,6 +156,7 @@ Popup {
                 if (editor.report && (editor.report.attempted !== update.frozen.coverage?.attempted || editor.coverage?.valid !== update.frozen.coverage?.valid)) editor.report = null
                 editor.exposed = update.frozen.holdout_exposed === true
                 editor.selection = update.frozen.selection ?? null
+                editor.evaluation = update.frozen.reserved ?? null
                 editor.returnedCoverage = update.frozen.holdout_result?.report?.coverage ?? null
                 editor.holdoutBudget = update.frozen.holdout_budget ?? null
                 editor.coverage = update.frozen.coverage ?? null
@@ -174,6 +176,7 @@ Popup {
                 editor.artifact = reply.frozen?.review ?? ""
                 editor.exposed = reply.frozen?.holdout_exposed === true
                 editor.selection = reply.frozen?.selection ?? null
+                editor.evaluation = reply.frozen?.reserved ?? null
                 editor.returnedCoverage = reply.frozen?.holdout_result?.report?.coverage ?? null
                 editor.holdoutBudget = reply.frozen?.holdout_budget ?? null
                 editor.coverage = reply.frozen?.coverage ?? null
@@ -184,10 +187,11 @@ Popup {
                 editor.report = reply
             } else if (reply.state === "candidate_frozen") {
                 editor.selection = reply
+                editor.refresh()
             } else if (reply.state === "frozen") {
                 editor.artifact = reply.artifact
                 editor.refresh()
-            } else if (tag.endsWith(":trial") || tag.endsWith(":run") || tag.endsWith(":cancel")) {
+            } else if (tag.endsWith(":evaluate") || tag.endsWith(":trial") || tag.endsWith(":run") || tag.endsWith(":cancel")) {
                 editor.execution = {state: "running", ordinal: reply.ordinal, batch: tag.endsWith(":run") || (tag.endsWith(":cancel") && editor.execution?.batch)}
                 editor.refresh()
             } else editor.preview = reply
@@ -261,7 +265,7 @@ Popup {
             text: {
                 const c = editor.coverage
                 if (!c) return ""
-                const active = editor.execution?.batch ? qsTr("Running open trials") : qsTr("Running trial %1").arg(editor.execution?.ordinal ?? "")
+                const active = editor.execution?.reserved ? qsTr("Evaluating reserved cases") : editor.execution?.batch ? qsTr("Running open trials") : qsTr("Running trial %1").arg(editor.execution?.ordinal ?? "")
                 const reason = c.pending_stage ? qsTr("Preparation CPU unknown")
                     : c.pending_check ? qsTr("Judge usage pending")
                     : c.failed_check ? qsTr("Judge stopped without a verdict")
@@ -444,6 +448,12 @@ Popup {
                         enabled: !editor.busy && variant.currentIndex >= 0
                         onClicked: editor.send("select", {review: editor.artifact, candidate: variant.currentText})
                     }
+                    StudioButton {
+                        visible: !!editor.evaluation && !editor.exposed && !editor.returnedCoverage && editor.evaluation.remaining > 0 && !editor.runningTrial
+                        text: qsTr("Evaluate reserved cases")
+                        enabled: !editor.busy && !editor.evaluation?.closed && !!editor.holdoutBudget && !editor.holdoutBudget.exhausted
+                        onClicked: editor.send("evaluate", {review: editor.artifact, selection: editor.selection.artifact, ordinal: editor.evaluation.next})
+                    }
                 }
                 Caption {
                     Layout.fillWidth: true
@@ -465,6 +475,8 @@ Popup {
                     Accessible.role: Accessible.StaticText
                     Accessible.name: text
                     text: {
+                        const phase = editor.evaluation
+                        if (phase?.attempted) return qsTr("Reserved cases · %1 valid · %2 attempted · %3 remaining · %4").arg(phase.valid).arg(phase.attempted).arg(phase.remaining).arg(phase.closed ? qsTr("Closed") : qsTr("Local evaluation"))
                         const result = editor.returnedCoverage
                         if (result) return qsTr("Exploratory result · %1 valid · %2 of %3 attempted. Sender unverified. No promotion.").arg(result.valid).arg(result.attempted).arg(result.planned)
                         const b = editor.holdoutBudget
@@ -481,7 +493,7 @@ Popup {
                     wrapMode: Text.Wrap
                     color: editor.report?.promotion === "rejected" ? Theme.coral : Theme.muted
                     text: (editor.report?.promotion === "rejected" ? qsTr("Promotion rejected: worse protected median on %1.\n").arg(editor.report.protected_regressions.join(", ")) : "")
-                        + qsTr("Open cases only · Negative changes favor the variant. Overall estimates use complete cases.")
+                        + (editor.report?.scope === "open_and_reserved" ? qsTr("Open and reserved cases · Local evaluation. Negative changes favor the variant.") : qsTr("Open cases only · Negative changes favor the variant. Overall estimates use complete cases."))
                 }
                 ListView {
                     id: contrasts
@@ -545,14 +557,14 @@ Popup {
                     Layout.fillHeight: true
                     clip: true
                     activeFocusOnTab: true
-                    model: editor.preview?.study.matrix ?? editor.files
+                    model: editor.preview ? editor.preview.study.matrix.concat(editor.evaluation?.matrix ?? []) : editor.files
                     ScrollBar.vertical: ScrollBar {}
                     delegate: RowLayout {
                         required property var modelData
                         required property int index
                         id: entry
                         readonly property bool source: typeof modelData === "string"
-                        readonly property var result: editor.coverage?.rows[index] ?? null
+                        readonly property var result: editor.coverage?.rows[index] ?? editor.evaluation?.rows[index - (editor.preview?.study.matrix.length ?? 0)] ?? null
                         width: rows.width - Theme.space(4)
                         Caption {
                             Accessible.role: Accessible.StaticText
@@ -563,7 +575,7 @@ Popup {
                             bottomPadding: Theme.space(2)
                             wrapMode: Text.WrapAnywhere
                             color: entry.ListView.isCurrentItem ? Theme.mint : Theme.text
-                            text: entry.source ? entry.modelData : qsTr("%1 · %2 · %3 · seed %4 · %5").arg(entry.index+1).arg(entry.modelData.split).arg(entry.modelData.case).arg(entry.modelData.seed).arg(entry.modelData.arm)
+                            text: entry.source ? entry.modelData : qsTr("%1 · %2 · %3 · seed %4 · %5").arg(entry.index+1).arg(entry.modelData.split ?? qsTr("reserved")).arg(entry.modelData.case).arg(entry.modelData.seed).arg(entry.modelData.arm)
                         }
                         Caption {
                             id: outcome

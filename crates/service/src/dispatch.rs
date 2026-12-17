@@ -299,7 +299,9 @@ impl Service {
             })),
             "project.create" => self.project_create(cmd),
             #[cfg(target_os = "linux")]
-            "study.trial" | "study.run" | "study.cancel" => self.study_control(cmd),
+            "study.trial" | "study.run" | "study.evaluate" | "study.cancel" => {
+                self.study_control(cmd)
+            }
             #[cfg(target_os = "linux")]
             "study.select" => self.investigate(cmd),
             #[cfg(target_os = "linux")]
