@@ -4,6 +4,7 @@
 
 #include <QGuiApplication>
 #include <QJSValue>
+#include <QJsonDocument>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -12,6 +13,15 @@
 #include <QTest>
 
 #include <algorithm>
+
+// Match the desktop's JSON.parse boundary. A QVariantList property can make
+// Qt copy the entire sequence on indexed reads in the trace and schedule.
+static QVariant desktopData(QQmlEngine *engine, const QVariant &value) {
+    const auto json = QJsonDocument::fromVariant(value).toJson(QJsonDocument::Compact);
+    auto parsed = engine->globalObject().property("JSON").property("parse").call({QString::fromUtf8(json)});
+    if (parsed.isError()) qFatal("%s", qPrintable(parsed.toString()));
+    return QVariant::fromValue(parsed);
+}
 
 static void exerciseTrace(QQmlEngine *engine) {
     QQmlComponent component(engine, "ai.solverforge.studio", "SearchTrace");
@@ -23,7 +33,7 @@ static void exerciseTrace(QQmlEngine *engine) {
     QQuickWindow window;
     window.resize(1024, 140);
     auto *trace = qobject_cast<QQuickItem *>(component.createWithInitialProperties(
-        {{"points", reports}, {"interactive", true}, {"monoFamily", "monospace"}}));
+        {{"points", desktopData(engine, reports)}, {"interactive", true}, {"monoFamily", "monospace"}}));
     if (!trace) qFatal("%s", qPrintable(component.errorString()));
     trace->setParent(&window);
     trace->setParentItem(window.contentItem());
@@ -77,7 +87,7 @@ void exerciseSchedule(QQuickWindow *desktop) {
     QQuickWindow window;
     const int width = qEnvironmentVariableIntValue("STUDIO_TEST_WIDTH");
     window.resize(width, width == 1920 ? 1080 : width == 1280 ? 800 : 900);
-    auto *drawing = qobject_cast<QQuickItem *>(component.createWithInitialProperties({{"planData", data}, {"searchKeys", QStringList{}}}));
+    auto *drawing = qobject_cast<QQuickItem *>(component.createWithInitialProperties({{"planData", desktopData(engine, data)}, {"searchKeys", QStringList{}}}));
     if (!drawing) qFatal("%s", qPrintable(component.errorString()));
     drawing->setParent(&window);
     drawing->setParentItem(window.contentItem());

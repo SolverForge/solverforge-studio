@@ -80,8 +80,13 @@ void exercise() {
     if (!view->property("modelQuery").toString().isEmpty() || shown() != 4) qFatal("Escape did not restore the catalog");
     key(Qt::Key_Tab);
     auto *row = window->activeFocusItem();
-    const auto id = row ? row->property("modelData").value<QJSValue>().property("id").toString() : QString();
-    if (id.isEmpty() || id == "undefined") qFatal("Tab did not focus a model row: %s", row ? row->metaObject()->className() : "no focus");
+    // Qt can expose a Repeater delegate's modelData as a JS object or a native map.
+    auto data = row ? row->property("modelData") : QVariant();
+    if (data.isValid() && data.metaType() == QMetaType::fromType<QJSValue>())
+        data = data.value<QJSValue>().toVariant();
+    const auto id = data.toMap().value("id").toString();
+    const auto first = view->property("shownModels").value<QJSValue>().property(0).property("id").toString();
+    if (id.isEmpty() || id != first) qFatal("Tab did not focus the first model row: %s", row ? row->metaObject()->className() : "no focus");
     const auto button = qEnvironmentVariable("STUDIO_TEST_KEY");
     key(button == "Space" ? Qt::Key_Space : button == "Enter" ? Qt::Key_Enter : Qt::Key_Return);
     if (!QTest::qWaitFor([&] { return view->property("modelId").toString() == id && view->property("card").value<QJSValue>().isObject(); }, 10000))
