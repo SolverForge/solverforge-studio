@@ -4,7 +4,7 @@ bash ci/highs.sh
 export HIGHS_LIB_DIR="$PWD/target/highs/lib"
 export LD_LIBRARY_PATH="$HIGHS_LIB_DIR:${LD_LIBRARY_PATH:-}"
 export QMAKE="${QMAKE:-$(command -v qmake6 || command -v qmake)}"
-test "$("$QMAKE" -query QT_VERSION)" = 6.9.1
+test "$("$QMAKE" -query QT_VERSION)" = 6.9.3
 qt_bins=$("$QMAKE" -query QT_HOST_BINS)
 make check HIGHS_LIB="$HIGHS_LIB_DIR" QMLLINT="$qt_bins/qmllint" QMLTESTRUNNER="$qt_bins/qmltestrunner"
 make package

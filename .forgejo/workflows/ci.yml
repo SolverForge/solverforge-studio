@@ -22,8 +22,8 @@ jobs:
           . "$HOME/.cargo/env"
           python3 -m venv /opt/aqt
           /opt/aqt/bin/pip install aqtinstall
-          /opt/aqt/bin/aqt install-qt linux desktop 6.9.1 linux_gcc_64 -O /opt/Qt
-          export PATH="/opt/Qt/6.9.1/gcc_64/bin:$PATH"
-          export LD_LIBRARY_PATH=/opt/Qt/6.9.1/gcc_64/lib
+          /opt/aqt/bin/aqt install-qt linux desktop 6.9.3 linux_gcc_64 -O /opt/Qt
+          export PATH="/opt/Qt/6.9.3/gcc_64/bin:$PATH"
+          export LD_LIBRARY_PATH=/opt/Qt/6.9.3/gcc_64/lib
           qmake6 -query QT_VERSION
           bash ci/linux.sh

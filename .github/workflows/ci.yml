@@ -17,7 +17,7 @@ jobs:
           components: rustfmt, clippy
       - uses: jurplel/install-qt-action@v4
         with:
-          version: '6.9.1'
+          version: '6.9.3'
           arch: linux_gcc_64
       - run: bash ci/linux.sh
       - uses: actions/upload-artifact@v4
@@ -48,7 +48,7 @@ jobs:
         if: runner.os == 'Windows'
       - uses: jurplel/install-qt-action@v4
         with:
-          version: '6.9.1'
+          version: ${{ runner.os == 'Windows' && '6.9.3' || '6.9.1' }}
           arch: ${{ matrix.arch }}
       - name: Install pkg-config for native bindings
         if: runner.os == 'Windows'
