@@ -146,7 +146,9 @@ ColumnLayout {
         const keyed = items.map((item, i) => ({title: item.label ?? String(item.id), group: item.meta ?? "", detail: String(item.id), i: i}))
         return JSON.parse(app.search(filter, JSON.stringify(keyed))).map(hit => items[hit.item.i])
     }
-    function spans(lane: var): var {
+    // Keep this JS array transformation in the JS engine. Qt 6.9.3 can stall
+    // marking the AOT binding's QVariant arguments during delegate creation.
+    function spans(lane) {
         if (board)
             return filtered(lane.items ?? [])
         const tracks = []
