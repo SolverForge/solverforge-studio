@@ -127,7 +127,7 @@ jobs:
         with:
           name: windows-runtime
           path: target/deployed
-      - run: sudo apt-get update && sudo apt-get install -y wixl msitools zip
+      - run: sudo apt-get update && sudo apt-get install -y wixl msitools icoutils zip
       - run: make msi WIN_STAGE=target/deployed
       - uses: actions/upload-artifact@v4
         with:
