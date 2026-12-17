@@ -342,6 +342,7 @@ impl Service {
             | "preview_move"
             | "apply"
             | "discard"
+            | "dispatch.focus"
             | "dispatch.capture" => self.investigate(cmd),
             "revision.commit" => self.revision_commit(cmd),
             "artifact.put" => self.artifact_put(cmd),

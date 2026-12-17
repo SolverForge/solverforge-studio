@@ -24,12 +24,11 @@ AbstractButton {
     hoverEnabled: true
 
     ToolTip.delay: 400
-    ToolTip.text: text
+    ToolTip.text: detail ? text + "   " + detail : text
     ToolTip.visible: collapsed && hovered
 
     background: Rectangle {
         color: control.selected ? Theme.raised : control.hovered ? Theme.hover : "transparent"
-        radius: Theme.radius
 
         Rectangle {
             anchors.left: parent.left
@@ -45,7 +44,6 @@ AbstractButton {
             border.color: Theme.mint
             border.width: 1
             color: "transparent"
-            radius: Theme.radius
             visible: control.visualFocus
         }
     }

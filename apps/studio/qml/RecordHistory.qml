@@ -72,6 +72,41 @@ ColumnLayout {
             if (tag === view.pending) view.receive(text)
         }
     }
+    PageHeader {
+        Layout.leftMargin: -Theme.space(6)
+        Layout.rightMargin: -Theme.space(6)
+        Crumb {
+            id: rootTitle
+            text: view.artifacts ? qsTr("Artifacts") : qsTr("Experiments")
+            current: !trial.visible && !view.digest
+            onClicked: view.arrive()
+        }
+        Meta { visible: !rootTitle.current; text: "›" }
+        Crumb {
+            visible: !rootTitle.current
+            Layout.maximumWidth: view.width * 0.5
+            elide: Text.ElideMiddle
+            text: view.digest || trial.report?.name || qsTr("New experiment")
+        }
+        Item { Layout.fillWidth: true }
+        RowLayout {
+            visible: !trial.visible && !view.digest
+            StudioButton { visible: !view.artifacts; kind: "primary"; text: qsTr("New experiment"); onClicked: view.openTrial("") }
+            StudioButton {
+                visible: !view.artifacts
+                enabled: !!view.workspace.projectRevision
+                text: qsTr("Plan investigation")
+                ToolTip.visible: hovered && !enabled
+                ToolTip.text: qsTr("Open a project with source files first")
+                onClicked: study.begin()
+            }
+            StudioButton {
+                kind: "secondary"
+                text: qsTr("Refresh")
+                onClicked: view.load(0)
+            }
+        }
+    }
     ExperimentPane {
         id: trial
         Layout.fillWidth: true
@@ -81,7 +116,6 @@ ColumnLayout {
         onClosed: { view.detail = false; view.load(0) }
         onInspect: (modelId, runId) => view.inspect(modelId,runId)
     }
-    Heading { visible: !trial.visible; text: view.artifacts ? qsTr("Artifacts") : qsTr("Experiments") }
     RowLayout {
         visible: !trial.visible && !view.digest
         TextField {
@@ -90,20 +124,6 @@ ColumnLayout {
             placeholderText: Theme.searchHint(Accessible.name, view.searchKeys)
             Accessible.name: view.artifacts ? qsTr("Filter by SHA-256") : qsTr("Filter by name, model or ID")
             onTextEdited: if (view.artifacts && view.visible) view.load(0)
-        }
-        StudioButton { visible: !view.artifacts; text: qsTr("New experiment"); onClicked: view.openTrial("") }
-        StudioButton {
-            visible: !view.artifacts
-            enabled: !!view.workspace.projectRevision
-            text: qsTr("Plan investigation")
-            ToolTip.visible: hovered && !enabled
-            ToolTip.text: qsTr("Open a project with source files first")
-            onClicked: study.begin()
-        }
-        StudioButton {
-            kind: "secondary"
-            text: qsTr("Refresh")
-            onClicked: view.load(0)
         }
     }
     Caption {

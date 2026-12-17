@@ -7,7 +7,7 @@ import ai.solverforge.studio
 
 ScrollView {
     id: view
-    background: Rectangle { color: Theme.canvas }
+    background: null
     required property AppController app
     readonly property var state: app.investigation ? JSON.parse(app.investigation) : ({})
     readonly property var data: state.dossier
@@ -29,15 +29,68 @@ ScrollView {
     readonly property var plan: applied ? applied.plan : data?.parent
     property string selection: "Van 3 capacity"
     readonly property var contributors: selection === "Van 3 capacity" ? plan?.report.violations[0]?.implicated ?? [] : []
+    property int lastFocus: 0
+    readonly property var request: state.focus
+    onRequestChanged: Qt.callLater(acceptFocus)
+    function acceptFocus() {
+        if (!request || request.sequence <= lastFocus || request.revision !== app.projectRevision) return
+        if (request.plan !== plan?.digest || !data?.mapping.some(m => m.business_id === request.entity)) return
+        lastFocus = request.sequence
+        choose(request.entity)
+    }
+    property var backKeys: []
+    property var trail: []
+    readonly property string subject: app.projectRevision + ":" + (plan?.digest ?? "")
+    onSubjectChanged: trail = []
+    function remember() {
+        trail = trail.slice(-63).concat([{id: selection, scroll: (contentItem as Flickable).contentY,
+            yaw: volume.yaw, pitch: volume.pitch, zoom: volume.zoom, pan: volume.pan,
+            exploded: volume.exploded, isolated: volume.isolated, section: volume.section,
+            table: volume.tabular, comparing: reviewing}])
+    }
+    function choose(id: string) {
+        if (id === selection) return
+        remember()
+        selection = id
+    }
+    function back() {
+        if (!trail.length) return
+        const last = trail[trail.length - 1]
+        trail = trail.slice(0, -1)
+        selection = last.id
+        reviewing = last.comparing && !!transfer
+        volume.tabular = last.table
+        volume.yaw = last.yaw
+        volume.pitch = last.pitch
+        volume.zoom = last.zoom
+        volume.pan = last.pan
+        volume.exploded = last.exploded
+        volume.isolated = last.isolated
+        volume.section = last.section
+        contentItem.contentY = last.scroll
+    }
+    Shortcut { sequences: view.backKeys; enabled: view.visible && view.trail.length > 0; onActivated: view.back() }
     property bool locked: true
     readonly property bool ready: !!data && !app.inspecting
     readonly property var mapping: data?.mapping.find(entry => entry.business_id === selection)
+    function sourceContext(): string {
+        const rows = data.source.split("\n")
+        const selected = mapping.spans.map(span => span.line_start)
+        const context = [mapping.entity + " · " + mapping.domain_assignment]
+        for (let i = 0; i < rows.length; ++i) {
+            const tokens = rows[i].split(/[^A-Za-z0-9_]+/)
+            const direct = selected.includes(i + 1)
+            if (direct || (/[<>]=/.test(rows[i]) && mapping.source_variables.some(v => tokens.includes(v))))
+                context.push((direct ? qsTr("Selected") : qsTr("Related")) + " · load.lp:" + (i + 1) + " · " + rows[i].trim())
+        }
+        return context.join("\n")
+    }
     clip: true
     contentWidth: availableWidth
     onDataChanged: if (!data) { selection = "Van 3 capacity"; locked = true; originalPlan = false }
     function act(op: string, args: var) { app.investigate(op, JSON.stringify(args)) }
     function move(id: string) {
-        selection = id
+        choose(id)
         act("preview_move", {parent: state.active, entity: id, destination: "van-2", pins: locked ? ["C-100"] : []})
     }
     function finish(op: string) {
@@ -48,8 +101,8 @@ ScrollView {
         const before = data.parent.report[field]
         return transfer ? before + " → " + transfer.plan.report[field] : before
     }
-    component Caption: Text { color: Theme.muted; font.pixelSize: 13; textFormat: Text.PlainText }
-    component Heading: Text { color: Theme.text; font.pixelSize: 19; font.weight: Font.DemiBold }
+    component Caption: Text { color: Theme.muted; font.pixelSize: Theme.sizeUi; textFormat: Text.PlainText }
+    component Heading: Text { color: Theme.text; font.pixelSize: Theme.sizeTitle; font.weight: Font.DemiBold }
     component Rule: Rectangle { Layout.fillWidth: true; height: 1; color: Theme.separator }
     Popup {
         id: kit
@@ -131,11 +184,14 @@ ScrollView {
         spacing: 16
         ColumnLayout {
             Layout.fillWidth: true
-            Layout.margins: 24
-            spacing: 16
+            Layout.leftMargin: Theme.space(6)
+            Layout.rightMargin: Theme.space(6)
+            Layout.topMargin: Theme.space(3)
+            Layout.bottomMargin: Theme.space(6)
+            spacing: Theme.space(3)
             RowLayout {
                 Layout.fillWidth: true
-                Heading { text: qsTr("Van loading  /  Capacity check"); font.pixelSize: 23 }
+                Heading { text: qsTr("Capacity check"); font.pixelSize: Theme.sizeTitle }
                 Item { Layout.fillWidth: true }
                 Caption { visible: view.width > 1100; text: view.data ? "HiGHS " + view.data.highs + "   ·   SolverForge   ·   Independent count" : "" }
                 StudioButton {
@@ -216,7 +272,7 @@ ScrollView {
                 RowLayout {
                     Layout.fillWidth: true
                     Heading { color: view.applied ? Theme.mint : Theme.coral; text: view.applied ? qsTr("Validated child plan") : qsTr("Over capacity  ·  Van 3") }
-                    StudioButton { visible: !view.applied; text: "101 > 100"; onClicked: view.selection = "Van 3 capacity" }
+                    StudioButton { visible: !view.applied; text: "101 > 100"; onClicked: view.choose("Van 3 capacity") }
                     Caption { text: view.applied ? view.plan.minutes + qsTr(" additional minutes") : "99 + 1 + 1   ·   C-100, C-101" }
                     Item { Layout.fillWidth: true }
                     StudioButton {
@@ -232,7 +288,29 @@ ScrollView {
                     StudioButton { text: view.state.regression ? qsTr("Regression saved") : qsTr("Save regression"); enabled: view.ready && !view.state.regression && !view.preview; onClicked: view.act("dispatch.capture", {}) }
                 }
                 Rule {}
+                RowLayout {
+                    Layout.fillWidth: true
+                    StudioButton {
+                        visible: !!view.request && view.request.plan !== view.plan?.digest && view.data?.mapping.some(m => m.business_id === view.request.entity)
+                        text: qsTr("Locate %1 on this plan").arg(view.request?.entity ?? "")
+                        onClicked: view.choose(view.request.entity)
+                    }
+                    Caption { Layout.fillWidth: true; text: view.selection; color: Theme.mint; elide: Text.ElideRight }
+                    StudioButton {
+                        readonly property int lineNumber: view.mapping?.spans.find(span => view.data.mapping.every(other => other === view.mapping || !other.spans.some(s => s.line_start === span.line_start)))?.line_start ?? 0
+                        visible: lineNumber > 0
+                        text: qsTr("load.lp:%1").arg(lineNumber)
+                        onClicked: {
+                            const row = sourceLines.itemAt(lineNumber - 1)
+                            if (!row) return
+                            view.remember()
+                            row.forceActiveFocus()
+                            view.contentItem.contentY = Math.max(0, view.contentHeight - view.availableHeight)
+                        }
+                    }
+                }
                 CapacityVolume {
+                    id: volume
                     visible: !view.comparing
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(380, view.height * 0.4)
@@ -248,7 +326,7 @@ ScrollView {
                             items: Object.keys(assigned).filter(k => assigned[k].normalized === id).map(k => ({id:k, quantity:1}))
                         }))
                     }
-                    onPicked: (bin,entity) => view.selection = entity || (bin === "van-2" ? "Van 2 capacity" : "Van 3 capacity")
+                    onPicked: (bin,entity) => view.choose(entity || (bin === "van-2" ? "Van 2 capacity" : "Van 3 capacity"))
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -265,7 +343,7 @@ ScrollView {
                         }
                     }
                     RowLayout {
-                        StudioButton { text: view.transfer?.entity ?? ""; onClicked: view.selection = text }
+                        StudioButton { text: view.transfer?.entity ?? ""; onClicked: view.choose(text) }
                         Repeater {
                             model: view.transfer?.changes?.columns ?? []
                             delegate: Caption {
@@ -296,7 +374,7 @@ ScrollView {
                             implicitHeight: 40
                             hoverEnabled: true
                             Accessible.name: qsTr("%1, %2 to %3 assigned crates, load.lp line %4").arg(modelData.id).arg(modelData.before).arg(modelData.after).arg(modelData.line)
-                            onClicked: view.selection = modelData.id
+                            onClicked: view.choose(modelData.id)
                             Keys.onReturnPressed: click()
                             background: Rectangle {
                                 color: change.hovered || view.selection === change.modelData.id ? Theme.hover : Theme.surface
@@ -320,7 +398,7 @@ ScrollView {
                         required property int index
                         Layout.fillWidth: true
                         spacing: 12
-                        StudioButton { text: lane.index ? "Van 3" : "Van 2"; onClicked: view.selection = text + " capacity" }
+                        StudioButton { text: lane.index ? "Van 3" : "Van 2"; onClicked: view.choose(text + " capacity") }
                         Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: 60
@@ -347,7 +425,7 @@ ScrollView {
                                             color: !block.original ? "transparent" : view.selection === block.modelData ? "#254B48" : Theme.raised
                                             border.color: block.moving || view.selection === block.modelData ? Theme.mint : view.contributors.includes(block.modelData) ? Theme.coral : Theme.separator
                                         }
-                                        onClicked: view.selection = modelData
+                                        onClicked: view.choose(modelData)
                                     }
                                 }
                             }
@@ -391,12 +469,14 @@ ScrollView {
                         Layout.preferredWidth: 380
                         Heading { text: "load.lp" }
                         Repeater {
-                            model: view.data ? view.data.source.trim().split("\n") : []
+                            id: sourceLines
+                            model: view.data ? view.data.source.replace(/\s+$/, "").split("\n") : []
                             delegate: Rectangle {
                                 id: line
                                 required property int index
                                 required property string modelData
-                                readonly property var entry: view.data?.mapping.find(m => m.spans.some(span => span.line_start === index + 1))
+                                readonly property var matches: view.data?.mapping.filter(m => m.spans.some(span => span.line_start === index + 1)) ?? []
+                                readonly property var entry: matches.find(m => m.business_id === view.selection) ?? (matches.length === 1 ? matches[0] : null)
                                 Layout.fillWidth: true
                                 implicitHeight: 23
                                 color: view.mapping?.spans.some(span => span.line_start === index + 1) ? "#213C47" : Theme.canvas
@@ -405,8 +485,8 @@ ScrollView {
                                 Accessible.role: entry ? Accessible.Button : Accessible.StaticText
                                 Accessible.name: modelData
                                 border.color: activeFocus ? Theme.blue : "transparent"
-                                Keys.onReturnPressed: if (entry) view.selection = entry.business_id
-                                TapHandler { enabled: !!line.entry; onTapped: view.selection = line.entry.business_id }
+                                Keys.onReturnPressed: if (entry) view.choose(entry.business_id)
+                                TapHandler { enabled: !!line.entry; onTapped: view.choose(line.entry.business_id) }
                             }
                         }
                     }

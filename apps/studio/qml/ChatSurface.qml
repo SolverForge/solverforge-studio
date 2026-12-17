@@ -43,10 +43,10 @@ Rectangle {
         spacing: 0
         RowLayout {
             Layout.fillWidth: true
-            Layout.leftMargin: 14
-            Layout.rightMargin: 8
-            Layout.preferredHeight: 48
-            Layout.maximumHeight: 48
+            Layout.leftMargin: hud.floating ? 14 : Theme.space(6)
+            Layout.rightMargin: hud.floating ? 8 : Theme.space(6)
+            Layout.preferredHeight: hud.floating ? 48 : Theme.headerHeight
+            Layout.maximumHeight: Layout.preferredHeight
             spacing: 4
             Image {
                 source: "../assets/brand/symbol-dark.svg"
@@ -87,6 +87,7 @@ Rectangle {
             }
             NavItem { collapsed: true; iconName: "minus"; text: qsTr("Minimize"); onClicked: hud.changeMode("pill") }
         }
+        Rule { visible: !hud.floating }
     }
     MouseArea {
         visible: hud.floating

@@ -38,6 +38,12 @@ void exerciseLoad(QQuickWindow *window) {
     select(Qt::Key_Right, "C-100");
     select(Qt::Key_Right, "C-101");
     select(Qt::Key_Left, "C-100");
+    const double yaw = scene->property("yaw").toDouble();
+    key(Qt::Key_Right);
+    scene->setProperty("yaw", yaw + 0.4);
+    QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
+    if (scene->property("selection").toString() != "C-100" || scene->property("yaw").toDouble() != yaw)
+        qFatal("Back did not restore both load selection and camera");
     qInfo() << "Tab and arrows selected C-100, C-101, C-100 in 3D";
     QCoreApplication::quit();
 }

@@ -195,8 +195,9 @@ Popup {
     margins: 0
     width: parent.width
     height: parent.height
-    padding: 24
-    background: Rectangle { color: Theme.surface; border.color: Theme.separator }
+    padding: Theme.space(6)
+    topPadding: 0
+    background: Rectangle { color: Theme.surface }
     Overlay.modal: Rectangle { color: "#ae000000" }
     Popup {
         id: runSettings
@@ -231,9 +232,13 @@ Popup {
         onOpened: recordedSettings.forceActiveFocus()
     }
     contentItem: ColumnLayout {
-        spacing: 12
-        RowLayout {
-            Heading { Layout.fillWidth: true; text: inspector.title }
+        spacing: Theme.space(3)
+        PageHeader {
+            Layout.leftMargin: -inspector.leftPadding
+            Layout.rightMargin: -inspector.rightPadding
+            Crumb { text: qsTr("Plan") }
+            Meta { text: "›" }
+            Crumb { Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideMiddle; text: inspector.title }
             Meta {
                 visible: !!inspector.observed && inspector.mode === "view"
                 color: inspector.snapshotMs >= 0 ? Theme.blue : inspector.observed?.status === "solving" ? Theme.mint : inspector.observed?.feasible === false ? Theme.coral : Theme.muted

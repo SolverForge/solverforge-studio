@@ -199,16 +199,8 @@ Item {
         spacing: 0
 
         // Header: title, search and reset everything.
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.leftMargin: Theme.space(6)
-            Layout.preferredHeight: Theme.headerHeight
-            Layout.rightMargin: Theme.space(6)
-            spacing: Theme.space(3)
-
-            Heading {
-                text: qsTr("Settings")
-            }
+        PageHeader {
+            Crumb { text: qsTr("Settings") }
 
             Item {
                 Layout.fillWidth: true
@@ -248,7 +240,6 @@ Item {
             }
         }
 
-        Rule {}
 
         Text {
             Layout.fillWidth: true

@@ -54,6 +54,7 @@ pub(crate) fn operation(op: &str) -> bool {
         op,
         "project.context"
             | "dispatch.inspect"
+            | "dispatch.focus"
             | "preview_move"
             | "apply"
             | "discard"
@@ -97,6 +98,7 @@ fn project_tools() -> impl Iterator<Item = Tool> {
         #[cfg(target_os = "linux")]
         Tool {suffix:"study_cancel",description:"Stop the active investigation using frozen.review and execution.ordinal (the starting ordinal). Cancellation closes the budget.",fields:control,required:&["revision","review","ordinal","request_id"]},
         Tool {suffix:"load_inspect",description:"Inspect load.lp, active plan, independent violations with all contributors, SolverForge score, source mapping and checked repair costs. Use child.plan when present, otherwise dossier.parent.",fields:&[],required:&[]},
+        Tool {suffix:"load_focus",description:"Select a mapped business_id in the load inspector. Use the revision and active digest from load_inspect. Does not change the plan.",fields:&[("revision","string"),("entity","string"),("parent","string"),("request_id","string")],required:&["revision","entity","parent","request_id"]},
         Tool {suffix:"load_preview",description:"Preview one crate moving to Van 2. Supply active digest as parent and explicitly name every pinned crate (empty array for none). Return changed source rows and checks without applying.",fields:&[("revision","string"),("entity","string"),("parent","string"),("pins","array"),("request_id","string")],required:&["revision","entity","parent","pins","request_id"]},
         Tool {suffix:"load_discard",description:"Discard this exact transfer preview without changing the parent.",fields:receipt,required:&["revision","preview","digest","request_id"]},
         Tool {suffix:"load_apply",description:"Apply this exact preview as a validated child. Reuse request_id only for identical retries.",fields:receipt,required:&["revision","preview","digest","request_id"]},
@@ -178,6 +180,7 @@ impl Adapter<'_> {
             "study_run" => "study.run",
             "study_cancel" => "study.cancel",
             "load_inspect" => "dispatch.inspect",
+            "load_focus" => "dispatch.focus",
             "load_preview" => {
                 args["destination"] = json!("van-2");
                 "preview_move"

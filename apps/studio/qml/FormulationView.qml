@@ -6,7 +6,7 @@ import ai.solverforge.studio
 
 Rectangle {
     id: view
-    color: Theme.canvas
+    color: "transparent"
     readonly property bool mapped: !!mapping?.capacity && !countResult?.reason && !!mapping.capacity.resources?.length && !!mapping.decisions.length
     readonly property var overload: countResult?.resources?.find(r => r.load > r.capacity)
     property bool showFlow: true

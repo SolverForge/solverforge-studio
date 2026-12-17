@@ -70,8 +70,8 @@ ColumnLayout {
             unit: scene.unit
             lengthUnit: scene.lengthUnit
             onPicked: (bin,entity) => {
-                scene.fit()
                 scene.picked(bin,entity)
+                scene.fit()
             }
         }
     }

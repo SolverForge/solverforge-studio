@@ -13,7 +13,7 @@ QtObject {
     readonly property color separator: "#30353B"
     readonly property color text: "#E9EDF1"
     readonly property color muted: "#A6B0BB"
-    readonly property color faint: "#6F7883"
+    readonly property color faint: "#929DAA"
     readonly property color mint: "#71DFBE"
     readonly property color mintInk: "#0E1A16"
     readonly property color amber: "#FFBC64"
@@ -21,7 +21,7 @@ QtObject {
     readonly property color blue: "#8FB7FF"
     // The Serio falls wallpaper shows through a graphite veil; the rail is
     // frosted glass over the same picture.
-    readonly property real veil: 0.9
+    readonly property real veil: 0.93
     readonly property real glass: 0.78
     readonly property int radius: 5
     readonly property int headerHeight: 56

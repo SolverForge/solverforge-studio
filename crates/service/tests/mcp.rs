@@ -295,6 +295,25 @@ fn load_tools_apply_the_exact_checked_preview_without_a_second_approval() {
     let mut mcp = bench.mcp();
     let parent = &inspected["active"];
     assert_eq!(&mcp.call("load_inspect", json!({}))["active"], parent);
+    let focus = |entity: &str, plan: &Value, id: &str| json!({"request_id":id,"revision":rev,"parent":plan,"entity":entity});
+    let selected = mcp.call("load_focus", focus("C-101", parent, "focus"));
+    assert_eq!(selected["focus"]["entity"], "C-101", "{selected}");
+    assert_eq!(
+        mcp.call("load_focus", focus("C-101", parent, "focus")),
+        selected
+    );
+    assert_eq!(
+        mcp.call("load_focus", focus("C-101", &json!("other"), "wrong-plan"))["ok"],
+        false
+    );
+    assert_eq!(
+        mcp.call("load_focus", focus("apply", parent, "wrong-id"))["code"],
+        "unmapped"
+    );
+    assert_eq!(
+        mcp.call("load_inspect", json!({}))["focus"]["sequence"],
+        selected["sequence"]
+    );
     assert_eq!(
         mcp.call("load_capture", json!({"request_id":"save","revision":rev}))["ok"],
         true
@@ -345,7 +364,8 @@ fn catalog_uses_project_relative_paths_and_shared_file_checks() {
         .filter_map(|t| t["name"].as_str())
         .collect();
     let study_tools = if cfg!(target_os = "linux") { 8 } else { 3 };
-    assert_eq!(names.len(), 47 + study_tools);
+    assert!(names.contains(&"solverforge_studio_load_focus"));
+    assert_eq!(names.len(), 48 + study_tools);
     assert_eq!(
         names
             .iter()

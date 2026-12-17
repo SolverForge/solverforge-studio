@@ -831,6 +831,26 @@ impl Service {
         }
         let counterexample = || json!({"revision":rev,"formulation":key,"counterexample":parent,"mapping":dossier["mapping"]});
         match cmd.op.as_str() {
+            "dispatch.focus" => {
+                if cmd.args["parent"] != active {
+                    return Err(stale());
+                }
+                let entity = cmd.args["entity"].as_str().ok_or_else(invalid)?;
+                if !dossier["mapping"]
+                    .as_array()
+                    .ok_or_else(invalid)?
+                    .iter()
+                    .any(|entry| entry["business_id"] == entity)
+                {
+                    return Err(ServiceError::new("unmapped", "Choose a mapped business ID"));
+                }
+                let focus = json!({"revision":rev,"plan":active,"entity":entity});
+                let digest = self.save_record(&focus)?;
+                let sequence = crate::journal::Journal::new(&self.conn)
+                    .append(&format!("snapshot-{rev}"), 1, "load.focus", Some(&digest))
+                    .map_err(storage)?;
+                Ok(json!({"ok":true, "focus":focus,"sequence":sequence}))
+            }
             "dispatch.inspect" | "dispatch.current" => {
                 if let Some(sha) = &regression
                     && self.record(sha)? != counterexample()
@@ -859,8 +879,16 @@ impl Service {
                         "Imported result belongs to another revision",
                     ));
                 }
+                let latest: Option<(i64,String)> = self.conn.query_row(
+                    "SELECT sequence,payload_ref FROM events WHERE job_id=?1 AND attempt=1 AND kind='load.focus' ORDER BY sequence DESC LIMIT 1",
+                    [format!("snapshot-{rev}")], |row| Ok((row.get(0)?,row.get(1)?))).optional()?;
+                let mut focus = Value::Null;
+                if let Some((sequence, digest)) = latest {
+                    focus = self.record(&digest)?;
+                    focus["sequence"] = json!(sequence);
+                }
                 Ok(
-                    json!({"ok":true,"revision":rev,"active":active,"child":applied,"regression":regression,"dossier":dossier,"imported":imported}),
+                    json!({"ok":true,"revision":rev,"active":active,"child":applied,"regression":regression,"dossier":dossier,"imported":imported,"focus":focus}),
                 )
             }
             "dispatch.import" => {

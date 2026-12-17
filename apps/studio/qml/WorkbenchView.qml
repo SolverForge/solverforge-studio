@@ -74,6 +74,7 @@ Item {
     }
     signal networkSettings()
     signal createModel()
+    signal browseModels()
 
     /// `items` that match every term of `query`, best first; all of them,
     /// in order, when it is empty (the desktop search's rules).
@@ -745,18 +746,6 @@ Item {
     function count(n: int, one: string, many: string): string { return n + " " + (n === 1 ? one : many) }
     function seconds(ms: var): string { return ms === null || ms === undefined ? "" : (ms / 1000).toFixed(1) + " s" }
 
-    component Crumb: Text {
-        id: crumb
-        signal clicked
-        property bool current
-        color: current ? Theme.text : crumbHover.hovered ? Theme.mint : Theme.muted
-        font.pixelSize: Theme.sizeUi
-        textFormat: Text.PlainText
-        Accessible.role: current ? Accessible.StaticText : Accessible.Link
-        Accessible.name: text
-        HoverHandler { id: crumbHover; enabled: !crumb.current; cursorShape: Qt.PointingHandCursor }
-        TapHandler { enabled: !crumb.current; onTapped: crumb.clicked() }
-    }
     /// A search over a list: "N of M" while searching, Escape clears.
     component ListSearch: RowLayout {
         id: search
@@ -797,19 +786,16 @@ Item {
         spacing: 0
 
         // Where the view is: Models › a model › a run.
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.preferredHeight: Theme.headerHeight
-            Layout.leftMargin: Theme.space(6)
-            Layout.rightMargin: Theme.space(6)
-            spacing: Theme.space(2)
+        PageHeader {
             Crumb {
-                text: view.place === "runs" ? qsTr("Runs") : view.profiles ? qsTr("Profiles") : view.listing ? qsTr("Datasets") : qsTr("Models")
+                text: view.place === "runs" ? qsTr("Runs") : view.place === "profiles" ? qsTr("Profiles") : view.place === "datasets" ? qsTr("Datasets") : qsTr("Models")
                 current: view.modelId === ""
                 onClicked: view.arrive()
             }
             Meta { text: "›"; visible: view.modelId !== "" }
             Crumb {
+                Layout.minimumWidth: 0
+                elide: Text.ElideRight
                 text: view.card?.name ?? ""
                 visible: view.modelId !== ""
                 current: view.runId === "" && !view.comparison
@@ -817,6 +803,8 @@ Item {
             }
             Meta { text: "›"; visible: view.runId !== "" || !!view.comparison }
             Crumb {
+                Layout.minimumWidth: 0
+                elide: Text.ElideRight
                 text: view.comparison ? qsTr("Comparison")
                       : view.run ? (view.run.label ?? qsTr("Run of %1").arg(Theme.when(view.run.created_at))) : ""
                 visible: view.runId !== "" || !!view.comparison
@@ -854,7 +842,6 @@ Item {
                                     .arg(view.app.queuedJobs).arg(view.count(view.status.parallel_solves, qsTr("slot"), qsTr("slots"))) : ""
             }
         }
-        Rule {}
 
         // The catalog: every model in one table.
         ColumnLayout {
@@ -922,10 +909,13 @@ Item {
                 total: view.allRuns.length
                 onTextChanged: view.allRunQuery = text
             }
-            Caption {
-                Layout.topMargin: Theme.space(3)
+            ColumnLayout {
+                Layout.topMargin: Theme.space(6)
+                spacing: Theme.space(3)
                 visible: view.everyRun && view.allRuns.length === 0
-                text: qsTr("No runs yet. Solve a dataset from a model.")
+                Heading { text: qsTr("No runs yet") }
+                Caption { text: qsTr("Choose a model and solve a dataset. The run and its history will appear here.") }
+                StudioButton { text: qsTr("Browse models"); kind: "primary"; onClicked: view.browseModels() }
             }
             Caption {
                 Layout.topMargin: Theme.space(3)
@@ -1047,8 +1037,8 @@ Item {
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        Layout.leftMargin: Theme.space(4)
-                        Layout.rightMargin: Theme.space(4)
+                        Layout.leftMargin: Theme.space(6)
+                        Layout.rightMargin: Theme.space(6)
                         visible: !!view.card
                         spacing: Theme.space(2)
                         Heading { Layout.fillWidth: true; text: view.card?.name ?? "" }

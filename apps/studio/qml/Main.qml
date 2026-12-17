@@ -45,15 +45,16 @@ ApplicationWindow {
         color: Theme.canvas
         font: root.font
         onClosing: root.detachedAnalysis = null
-        header: RowLayout {
-            Caption {
-                Layout.leftMargin: Theme.space(4)
-                Layout.fillWidth: true
-                textFormat: Text.PlainText
-                text: analysisWindow.title
+        header: PageHeader {
+            Crumb { Layout.fillWidth: true; text: analysisWindow.title; elide: Text.ElideMiddle }
+            StudioButton {
+                readonly property DispatchView panel: root.detachedAnalysis as DispatchView
+                visible: !!panel
+                enabled: !!panel?.trail.length
+                text: qsTr("Back")
+                onClicked: panel.back()
             }
             StudioButton {
-                Layout.margins: Theme.space(2)
                 text: qsTr("Dock analysis")
                 onClicked: {
                     const item = root.detachedAnalysis
@@ -82,7 +83,7 @@ ApplicationWindow {
     function refreshLoad(space: var) {
         if (!space?.dispatchCase || space.inspecting || !space.investigation) return
         const state = JSON.parse(space.investigation)
-        if (!state.proposal && !state.child) space.investigate("dispatch.current", "{}")
+        if (!state.proposal) space.investigate("dispatch.current", "{}")
     }
     function navigate(place: string) {
         if (chatMode === "full" || chatMode === "beside") chatMode = "pill"
@@ -730,6 +731,7 @@ ApplicationWindow {
         case "session": root.openSession(action.session); break
         case "dispatch": (workspaceFactory.createObject(root) as AppController).tryDispatch(); break
         case "settings": root.openSettings(action.section ?? "appearance"); break
+        case "loadBack": root.navigate("dispatch"); root.currentSpace.analysis.back(); break
         case "rail": controller.collapseRail(!controller.railCollapsed); break
         case "model":
         case "dataset":
@@ -958,8 +960,11 @@ ApplicationWindow {
                                                      action: {kind: "settings", section: page}})
             let entries = [place("sessions", qsTr("Sessions"), "messages-square"),
                            place("projects", qsTr("Projects"), "folder")]
-            if (root.focused.dispatchCase)
+            if (root.focused.dispatchCase) {
                 entries.push(place("dispatch", qsTr("Load analysis"), "box"))
+                if (root.currentSpace?.analysis?.trail.length)
+                    entries.push(command("loadBack", qsTr("Back to previous load selection"), "box", root.keyLabel("analysis.back")))
+            }
             if (root.focused.projectFiles) entries.push(place("formulation", qsTr("Formulation"), "sliders-horizontal"))
             entries = entries.concat([place("models", qsTr("Models"), "shapes"),
                                           place("datasets", qsTr("Datasets"), "database"),
@@ -1269,81 +1274,69 @@ ApplicationWindow {
                     anchors.rightMargin: chatSurface.beside ? chatSurface.width : 0
                     visible: root.chatMode !== "full"
                     spacing: 0
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Theme.headerHeight
-                        color: "transparent"
-                        visible: root.hasProject && ["dispatch", "formulation", "settings"].includes(root.section)
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: Theme.space(6)
-                            anchors.rightMargin: Theme.space(6)
-                            spacing: Theme.space(3)
-
-                            Caption { Layout.maximumWidth: 300; text: root.workspaceName }
-
-                            Rectangle {
-                                Layout.preferredHeight: 22
-                                Layout.preferredWidth: revision.implicitWidth + Theme.space(4)
-                                border.color: Theme.separator
-                                border.width: 1
-                                color: Theme.surface
-                                radius: Theme.radius
-                                visible: root.focused.projectRevision !== ""
-
-                                Text {
-                                    id: revision
-
-                                    Accessible.name: qsTr("Revision %1").arg(root.focused.projectRevision)
-                                    anchors.centerIn: parent
-                                    color: Theme.muted
-                                    font.family: controller.monoFamily
-                                    font.pixelSize: Theme.sizeMeta
-                                    text: root.focused.projectRevision.slice(0, 12)
-                                }
-                            }
-
-                            Text {
-                                color: Theme.faint
-                                font.pixelSize: Theme.sizeMeta
-                                text: root.focused.projectFiles === 1 ? qsTr("1 formulation file")
-                                                                    : qsTr("%1 formulation files").arg(root.focused.projectFiles)
-                            }
-
-                            Item {
-                                Layout.fillWidth: true
-                            }
-                            StudioButton {
-                                visible: !!root.currentAnalysis
-                                text: root.detachedAnalysis === root.currentAnalysis ? qsTr("Dock analysis") : qsTr("Detach analysis")
-                                onClicked: {
-                                    if (root.detachedAnalysis === root.currentAnalysis) {
-                                        root.detachedAnalysis = null
-                                    } else {
-                                        analysisWindow.title = (root.section === "dispatch" ? qsTr("Load analysis") : qsTr("Formulation")) + " — " + root.workspaceName
-                                        root.detachedAnalysis = root.currentAnalysis
-                                        analysisWindow.raise()
-                                        analysisWindow.requestActivate()
-                                    }
-                                }
-                            }
-                            StudioButton {
-                                visible: root.section === "dispatch" && !chatSurface.beside
-                                text: qsTr("Discuss load")
-                                onClicked: {
-                                    root.resumeChat(root.focused.projectId, root.focused.projectPath, "", false, true)
-                                    root.chatMode = "full"
-                                }
-                            }
-
+                    PageHeader {
+                        visible: root.section === "home"
+                        Crumb { text: qsTr("Projects") }
+                        Item { Layout.fillWidth: true }
+                    }
+                    PageHeader {
+                        visible: root.hasProject && ["dispatch", "formulation"].includes(root.section)
+                        Crumb { text: root.section === "dispatch" ? qsTr("Load analysis") : qsTr("Formulation") }
+                        Meta { text: "›"; visible: projectTitle.visible }
+                        Crumb {
+                            id: projectTitle
+                            visible: contentArea.width > 680
+                            Layout.minimumWidth: 0
+                            Layout.maximumWidth: Math.min(360, contentArea.width * 0.24)
+                            text: root.workspaceName
+                            elide: Text.ElideMiddle
                         }
-
-                        Rectangle {
-                            anchors.bottom: parent.bottom
-                            color: Theme.separator
-                            height: 1
-                            width: parent.width
+                        Meta {
+                            visible: contentArea.width > 840
+                            font.family: controller.monoFamily
+                            text: root.focused.projectRevision.slice(0, 12)
+                            Accessible.name: qsTr("Revision %1").arg(root.focused.projectRevision)
+                        }
+                        Item { Layout.fillWidth: true }
+                        StudioButton {
+                            visible: root.section === "dispatch" && root.detachedAnalysis !== root.currentAnalysis
+                            enabled: !!root.currentSpace?.analysis?.trail.length
+                            text: qsTr("Back")
+                            kind: "quiet"
+                            ToolTip.text: root.keyLabel("analysis.back")
+                            ToolTip.visible: hovered && !!ToolTip.text
+                            onClicked: root.currentSpace.analysis.back()
+                        }
+                        StudioButton {
+                            visible: !!root.currentAnalysis
+                            text: root.detachedAnalysis === root.currentAnalysis ? qsTr("Dock analysis") : qsTr("Detach analysis")
+                            onClicked: {
+                                if (root.detachedAnalysis === root.currentAnalysis) {
+                                    root.detachedAnalysis = null
+                                } else {
+                                    analysisWindow.title = (root.section === "dispatch" ? qsTr("Load analysis") : qsTr("Formulation")) + " — " + root.workspaceName
+                                    root.detachedAnalysis = root.currentAnalysis
+                                    analysisWindow.raise()
+                                    analysisWindow.requestActivate()
+                                }
+                            }
+                        }
+                        StudioButton {
+                            visible: root.section === "dispatch" && !chatSurface.beside
+                            text: qsTr("Ask about %1").arg(root.currentSpace?.analysis?.selection ?? qsTr("load"))
+                            onClicked: {
+                                const panel = root.currentSpace.analysis
+                                const scope = panel?.mapping ? qsTr("%1 · %2 · %3 · load.lp:%4 · plan %5 · project %6")
+                                    .arg(root.workspaceName).arg(root.focused.projectRevision).arg(panel.selection)
+                                    .arg(panel.mapping.spans.map(s => s.line_start).join(", ")).arg(panel.plan.digest).arg(root.focused.projectId)
+                                    + "\n" + panel.sourceContext() : ""
+                                root.resumeChat(root.focused.projectId, root.focused.projectPath, "", false, true)
+                                root.chatMode = "full"
+                                if (scope && !composer.text.includes(scope)) {
+                                    composer.insert(composer.length, (composer.length ? "\n" : "") + scope + "\n")
+                                    composer.cursorPosition = composer.length
+                                }
+                            }
                         }
                     }
                     Item {
@@ -1362,10 +1355,12 @@ ApplicationWindow {
                         }
                         RecordHistory {
                             id: records
+                            anchors.leftMargin: Theme.space(6)
+                            anchors.rightMargin: Theme.space(6)
+                            anchors.bottomMargin: Theme.space(6)
                             workspace: root.focused
                             property int generation: 0
                             anchors.fill: parent
-                            anchors.margins: Theme.space(6)
                             app: controller
                             visible: ["artifacts", "experiments"].includes(root.section)
                             artifacts: root.section === "artifacts"
@@ -1480,6 +1475,7 @@ ApplicationWindow {
                             id: analysisFactory
                             DispatchView {
                                 id: loadPanel
+                                backKeys: root.keys("analysis.back")
                                 parent: root.detachedAnalysis === loadPanel ? analysisWindow.contentItem : contentArea
                                 anchors.fill: parent
                                 visible: root.detachedAnalysis === loadPanel || root.currentAnalysis === loadPanel
@@ -1496,6 +1492,7 @@ ApplicationWindow {
                                 app: controller
                                 place: root.section
                                 onCreateModel: naming.begin(null, true)
+                                onBrowseModels: root.navigate("models")
                                 onNetworkSettings: root.openSettings("network")
                             }
                         }
