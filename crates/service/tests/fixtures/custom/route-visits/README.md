@@ -5,7 +5,7 @@ A SolverForge constraint optimization project (scaffold: `neutral CLI scaffold`)
 ## Versioning
 
 - CLI version used to scaffold this project: `4.0.4`
-- Runtime: `solverforge 0.32.1` from crates.io
+- Runtime: `solverforge 0.32.2` from crates.io
 - Scaffold shell: `cli`
 
 Studio tests this CLI project against the same runtime as the packaged host.

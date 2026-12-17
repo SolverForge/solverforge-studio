@@ -28,10 +28,10 @@ you're ready. For example:
 > two people free. Check which SolverForge CLI the host accepts, generate the
 > project in this folder, register it, then show me the first feasible plan.
 
-Studio runs SolverForge 0.32.1, the scaffold target of SolverForge CLI 4.3.0.
-The host accepts both the generated `0.32.1` requirement and an exact `=0.32.1`
+Studio runs SolverForge 0.32.2, the scaffold target of SolverForge CLI 4.3.1.
+The host accepts both the generated `0.32.2` requirement and an exact `=0.32.2`
 pin. To use the same release outside Studio, run `cargo update -p solverforge
---precise 0.32.1` in your project and keep its `Cargo.lock`.
+--precise 0.32.2` in your project and keep its `Cargo.lock`.
 
 ## Give another engineer the optimizer
 

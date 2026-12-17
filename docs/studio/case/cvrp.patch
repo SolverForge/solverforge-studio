@@ -5,7 +5,7 @@
 
  [dependencies]
 -solverforge = { version = "=0.31.1", features = ["serde", "console", "verbose-logging"] }
-+solverforge = { version = "=0.32.1", default-features = false, features = ["serde"] }
++solverforge = { version = "=0.32.2", default-features = false, features = ["serde"] }
 
  # Command-line shell
  clap = { version = "4.6.1", features = ["derive"] }
@@ -23,8 +23,8 @@
  [runtime]
 -target = "solverforge 0.31.2"
 -runtime_source = "crates.io: solverforge 0.31.2"
-+target = "solverforge 0.32.1"
-+runtime_source = "crates.io: solverforge 0.32.1"
++target = "solverforge 0.32.2"
++runtime_source = "crates.io: solverforge 0.32.2"
 
  [demo]
  default_size = "standard"

@@ -5,11 +5,11 @@ conflict_repairs = []
 name = "dispatch"
 starter = "neutral-shell"
 shell = "cli"
-cli_version = "4.3.0"
+cli_version = "4.3.1"
 
 [runtime]
-target = "solverforge 0.32.1"
-runtime_source = "crates.io: solverforge 0.32.1"
+target = "solverforge 0.32.2"
+runtime_source = "crates.io: solverforge 0.32.2"
 
 [demo]
 default_size = "standard"

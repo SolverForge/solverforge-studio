@@ -126,7 +126,7 @@
   <rect x="950" y="780" width="240" height="110" rx="6" fill="#0f172a"/>
   <rect x="950" y="780" width="240" height="110" rx="6" fill="rgba(23,98,75,0.22)" stroke="#17624B" stroke-width="1.5"/>
   <text x="1070" y="806" fill="#EFEAE0" font-size="12" font-weight="bold" text-anchor="middle">workers/solverforge/dispatch</text>
-  <text x="1070" y="830" fill="#8FA79C" font-size="9" text-anchor="middle">CLI-generated model · solverforge 0.32.1</text>
+  <text x="1070" y="830" fill="#8FA79C" font-size="9" text-anchor="middle">CLI-generated model · solverforge 0.32.2</text>
   <text x="1070" y="846" fill="#8FA79C" font-size="9" text-anchor="middle">construction + search via SolverManager</text>
   <text x="1070" y="862" fill="#8FA79C" font-size="9" text-anchor="middle">incremental scoring</text>
 

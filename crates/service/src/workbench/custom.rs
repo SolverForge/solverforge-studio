@@ -176,7 +176,7 @@ pub(super) fn host_solverforge(sources: &Path) -> Result<String, CustomError> {
 pub(super) fn compatibility() -> Value {
     match sources().and_then(|root| host_solverforge(&root)) {
         Ok(version) => {
-            let cli = (version == "0.32.1").then_some("4.3.0");
+            let cli = (version == "0.32.2").then_some("4.3.1");
             json!({"solverforge":version,"cli":cli})
         }
         Err(error) => json!({"code":error.code,"error":error.message}),
@@ -1759,10 +1759,11 @@ mod tests {
         let text = std::fs::read_to_string(&cargo).unwrap();
         let dep = format!("version = \"{}\"", release());
         for (requirement, accepted) in [
+            ("0.32.2", true),
+            ("=0.32.2", true),
             ("0.32.1", true),
-            ("=0.32.1", true),
-            ("0.32.2", false),
-            ("=0.32.2", false),
+            ("=0.32.1", false),
+            ("0.32.3", false),
         ] {
             let manifest = text.replace(&dep, &format!("version = \"{requirement}\""));
             std::fs::write(&cargo, manifest).unwrap();
