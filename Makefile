@@ -227,7 +227,9 @@ stage: banner $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
 	install -m 0644 apps/studio/assets/brand/icon-256.png dist/$(BUNDLE)/share/ai.solverforge.studio.png
 	install -m 0644 apps/studio/fonts/licenses/*.txt dist/$(BUNDLE)/licenses/fonts/
 	install -m 0644 LICENSE NOTICE dist/$(BUNDLE)/licenses/
-	env -u LD_LIBRARY_PATH -u STUDIO_WORKBENCH_ENGINE bash ci/launch.sh "$(CURDIR)/dist/$(BUNDLE)/bin/studio"
+	# Qt is a runtime prerequisite. Keep its SDK visible without exposing build-tree HiGHS.
+	qt_libs=$$("$${QMAKE:-qmake6}" -query QT_INSTALL_LIBS)
+	env -u STUDIO_WORKBENCH_ENGINE LD_LIBRARY_PATH="$$qt_libs" bash ci/launch.sh "$(CURDIR)/dist/$(BUNDLE)/bin/studio"
 	@echo "dist/$(BUNDLE)/bin/studio"
 
 package: stage
