@@ -11,8 +11,7 @@ generated SolverForge model with a native HiGHS worker and an independent judge.
 nisaba --quiet docs/agents/drift-guard.nisaba scan drift-guard/
 ```
 
-Treat the returned records as binding. `docs/studio/parity/ledger.toml` rows gain
-evidence only from their owning slice and are never deleted silently.
+Treat the returned records as binding. Studio’s own product plan governs development and acceptance.
 
 ## Build & test
 
@@ -45,8 +44,7 @@ then `export QMAKE=/usr/bin/qmake6`.
   function; a validator error is `Unknown`, never `Pass`.
 - Rust owns logic and persistence; QML owns presentation; C++ is confined to
   `apps/studio/cpp/` bridges. No Python, no PyO3, no WebEngine.
-- The four Workbench stock models and the pinned host are reused unchanged — never
-  recreated. No dependency on the Workbench plugin.
+- Reuse the four stock models and pinned host unchanged. Never recreate them.
 
 ## Layout
 

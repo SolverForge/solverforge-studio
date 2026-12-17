@@ -120,20 +120,12 @@ Press Ctrl+P (⌘P on macOS) anywhere to search everything: models, datasets,
 constraints, runs and commands. The search forgives missing letters, so "rst
 btwn" finds "Rest between shifts".
 
-Search for **Workbench engine status** to see the running version, executable,
-stock models and queue. In chat, type `/solverforge-workbench status`.
-Replace `status` with `models` or `runs` to open that catalog. Studio handles
-these commands locally, even when Hermes is offline.
+Search for **engine status** to see the running version, executable, stock models and queue.
 
-Studio ships with the stock engine. If you need a separate copy, choose
-**Install Workbench engine** or type `/solverforge-workbench install`.
+Studio ships with the stock engine. Search for **Install** to add a separate copy.
 Studio downloads the release from GitHub, checks its SHA-256 against the
 reviewed value for your platform and uses the verified copy in your Studio
-data folder. Repeat the command to repair a damaged copy. An explicit
-`STUDIO_WORKBENCH_ENGINE` path takes precedence; unset it before installing.
-From a terminal, `studio-service workbench status` returns JSON. The same
-four commands work there. Put `--data-dir DIR` before `workbench` to select
-a different Studio data folder.
+data folder. Repeat the command to repair a damaged copy.
 
 Choose a profile, time limits and priority for the next solve beside the dataset.
 Use Profiles to change the default for one model.
@@ -410,7 +402,7 @@ next to the worker and never reads solver output.
 - `workers/highs`: a safe Rust wrapper over HiGHS 1.12.0.
 - `workers/solverforge/dispatch`: the dispatch model, generated with the
   SolverForge CLI. SolverForge does all construction and search.
-- `workers/workbench`: the engine behind the four ready models.
+- The bundled Rust engine runs the four ready models.
 - `crates/agent`: the Hermes client, with sessions, approvals and recovery.
 
 Contributors and coding agents start with [AGENTS.md](AGENTS.md) for the
@@ -450,8 +442,6 @@ the last verified import beside the active plan without replacing it.
 For worked examples, see the
 [packing check](docs/studio/case/packing.md) and [model export notes](docs/studio/case/export.md).
 
-The four ready models come from
-[hermes-solverforge-workbench](https://github.com/blackopsrepl/hermes-solverforge-workbench).
 
 ## License
 
