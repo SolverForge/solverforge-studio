@@ -234,7 +234,16 @@ ColumnLayout {
         StudioButton {
             visible: drawing.planData.kind === "routes"
             text: drawing.mapMode ? qsTr("Timeline") : qsTr("Map")
-            onClicked: drawing.mapMode = !drawing.mapMode
+            onClicked: {
+                if (drawing.mapShown) {
+                    const key = routeMap.stopId
+                    if (!key || !drawing.revealAssignment(key)) drawing.mapMode = false
+                } else {
+                    const item = drawing.picked
+                    drawing.mapMode = true
+                    if (item) routeMap.revealStop(String(item.id))
+                }
+            }
         }
         ComboBox {
             visible: drawing.days.length > 0 && (!drawing.mapShown || drawing.days.length > 1)
@@ -246,6 +255,7 @@ ColumnLayout {
     }
     Caption { Layout.fillWidth: true; text: drawing.planData.subtitle ?? "" }
     RouteDrawing {
+        id: routeMap
         app: drawing.app
         canRank: drawing.canRank
         firstMinute: drawing.days.length > 1 ? drawing.dayStart : -1

@@ -76,10 +76,18 @@ ColumnLayout {
     property bool online: false
     property string stopId: ""
     readonly property int activeStop: stopId ? stops.model.findIndex(p => p.id === stopId) : -1
+    function revealStop(key: string) {
+        const route = vehicles.find(v => v.stops.some(p => String(p.id) === key))
+        routeId = route?.id ?? ""
+        const index = stops.model.findIndex(p => String(p.id) === key)
+        stopId = ""
+        if (index >= 0) locate(index)
+    }
     function locate(index: int) {
         const p = stops.model[index]
         if (!p) return
         stopId = p.id
+        stops.positionViewAtIndex(index, ListView.Contain)
         cx = mx(p.lon); cy = my(p.lat)
         surface.requestPaint()
     }
