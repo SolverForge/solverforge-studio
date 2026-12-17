@@ -11,22 +11,18 @@ jobs:
         with:
           persist-credentials: false
       - name: Build Studio with the native MSVC toolchain
-        shell: powershell
+        shell: cmd
         run: |
-          $ErrorActionPreference = 'Stop'
-          Write-Host "Runner: $env:RUNNER_NAME on $env:COMPUTERNAME"
-          $gitRoot = Split-Path (Split-Path (Get-Command git.exe).Source)
-          $bash = Join-Path $gitRoot 'bin\bash.exe'
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (!$vs) { throw 'MSVC x64 build tools are required' }
-          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-          & cmd.exe /d /c "call `"$vcvars`" >nul && set" | ForEach-Object {
-            if ($_ -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
-          }
-          if ($LASTEXITCODE) { throw 'MSVC environment setup failed' }
-          & $bash ci/native-windows.sh
-          exit $LASTEXITCODE
+          @echo off
+          echo Runner: %RUNNER_NAME% on %COMPUTERNAME%
+          where git cargo rustc cmake python bash clang
+          for %%i in (git.exe) do set "GITBIN=%%~dp$PATH:i"
+          set "VSROOT="
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT (echo MSVC x64 build tools are required & exit /b 1)
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          "%GITBIN%..\bin\bash.exe" ci/native-windows.sh
+          exit /b %ERRORLEVEL%
       - uses: https://data.forgejo.org/forgejo/upload-artifact@v4
         with:
           name: studio-windows-${{ github.sha }}
