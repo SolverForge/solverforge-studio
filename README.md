@@ -1,5 +1,13 @@
 # SolverForge Studio
 
+<div align="center">
+
+<img src="assets/studio-hero.png" alt="Cordelia optimizing at her desk, helped by the Studio mascots" width="720">
+
+[![CI](https://github.com/SolverForge/solverforge-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/SolverForge/solverforge-studio/actions/workflows/ci.yml)
+
+</div>
+
 **Build a specialized optimizer and check its decisions against the mathematical model you already trust.**
 
 Your mixed-integer program takes hours to solve. Dispatch needs a plan in five minutes. You try a heuristic and it comes back with a lower cost. Did it find a better plan, or did it miss a constraint?
@@ -155,12 +163,6 @@ make run   # Builds and opens Studio
 Contributors and coding agents: start with [AGENTS.md](AGENTS.md), the
 [crate API map](WIREFRAME.md) and the [product plan](docs/studio/PLAN.md).
 Run `make check` for formatting, lint, tests and the capacity example.
-
-[![CI](https://github.com/SolverForge/solverforge-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/SolverForge/solverforge-studio/actions/workflows/ci.yml)
-
-<p align="center">
-  <img src="assets/studio-hero.png" width="440" alt="Cordelia at her desk with the Studio mascots">
-</p>
 
 ## License
 
