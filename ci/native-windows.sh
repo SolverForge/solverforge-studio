@@ -23,11 +23,11 @@ if ! command -v jq >/dev/null; then
     curl -fsSL --retry 3 https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-windows-amd64.exe -o target/tools/jq.exe
     printf '%s  target/tools/jq.exe\n' 23cb60a1354eed6bcc8d9b9735e8c7b388cd1fdcb75726b93bc299ef22dd9334 | sha256sum -c -
 fi
-if ! command -v qmake.exe >/dev/null || [[ $(qmake.exe -query QT_VERSION) != 6.9.1 ]]; then
+if ! command -v qmake.exe >/dev/null || [[ $(qmake.exe -query QT_VERSION) != 6.9.3 ]]; then
     python -m venv target/aqt
     target/aqt/Scripts/python -m pip install -q aqtinstall
-    target/aqt/Scripts/aqt install-qt windows desktop 6.9.1 win64_msvc2022_64 -O target/Qt
-    export PATH="$PWD/target/Qt/6.9.1/msvc2022_64/bin:$PATH"
+    target/aqt/Scripts/aqt install-qt windows desktop 6.9.3 win64_msvc2022_64 -O target/Qt
+    export PATH="$PWD/target/Qt/6.9.3/msvc2022_64/bin:$PATH"
 fi
 QMAKE=$(cygpath -m "$(command -v qmake.exe)")
 export QMAKE
