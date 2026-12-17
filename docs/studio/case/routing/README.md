@@ -12,7 +12,8 @@ Use a construction profile such as `lean.toml` as `baseline.study.toml`,
 `improve.toml` as `improve.study.toml` and a CVRPLIB X case as `x.study.vrp`.
 In Plan investigation choose **Pool baseline routes with HiGHS**, enter seeds
 `1,2,3,4,5`, preview, freeze and run. The equivalent contract sets `hybrid: true`
-with one variant, 2–32 seeds and no competitor or reserved cases. Each case runs
+with one or more variants, 2–32 seeds and no external competitor.
+You can reserve cases to evaluate the selected variant later. Each case runs
 all parents before improvement. Each improvement uses a one-second restricted
 master within the same investigation budget. A missing checked parent stops
 pooling. The best feasible parent remains available if repair fails.
@@ -20,7 +21,8 @@ pooling. The best feasible parent remains available if repair fails.
 Choose **Compare costs → Evidence**. Branch times include staging, validation
 and all parent generation for a pooled start. Branches share parents, so use
 the aggregate CPU figure rather than summing branches. Reported target times
-are relative to the start of the worker. Only final worker plans are judged.
+are relative to the start of the worker. The judge checks final plans and saved route
+snapshots. A score update alone does not establish a checked plan.
 The pool gap applies to the starting solution over the available routes. It
 does not bound the full instance or the subsequent local search.
 

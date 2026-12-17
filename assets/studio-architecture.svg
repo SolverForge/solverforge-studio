@@ -46,7 +46,6 @@
   <!-- worker → solverforge model -->
   <path d="M 1330 720 L 1330 758 L 1060 758 L 1060 776" fill="none" stroke="#17624B" stroke-width="1.5" marker-end="url(#arr-jade)"/>
   <text x="1200" y="770" fill="#17624B" font-size="9" text-anchor="middle">analyze · four assignments</text>
-  <!-- workbench parity: noted in the box itself; no stub edge -->
 
   <!-- ============ studio boundary ============ -->
   <rect x="380" y="110" width="1140" height="800" rx="12" fill="none" stroke="#8FA79C" stroke-width="1" stroke-dasharray="8,4" opacity="0.55"/>
@@ -67,9 +66,9 @@
 
   <rect x="50" y="620" width="270" height="120" rx="6" fill="#0f172a"/>
   <rect x="50" y="620" width="270" height="120" rx="6" fill="rgba(143,167,156,0.07)" stroke="#8FA79C" stroke-width="1.5"/>
-  <text x="185" y="646" fill="#EFEAE0" font-size="12" font-weight="bold" text-anchor="middle">Pinned Workbench host</text>
-  <text x="185" y="670" fill="#8FA79C" font-size="9" text-anchor="middle">e8510a2 · four stock models</text>
-  <text x="185" y="686" fill="#8FA79C" font-size="9" text-anchor="middle">consumed unchanged · parity port in S04</text>
+  <text x="185" y="646" fill="#EFEAE0" font-size="12" font-weight="bold" text-anchor="middle">SolverForge model host</text>
+  <text x="185" y="670" fill="#8FA79C" font-size="9" text-anchor="middle">four built-in models</text>
+  <text x="185" y="686" fill="#8FA79C" font-size="9" text-anchor="middle">scheduling and routing</text>
 
   <!-- ============ apps/studio ============ -->
   <rect x="560" y="170" width="700" height="160" rx="6" fill="#0f172a"/>
@@ -90,7 +89,7 @@
   <rect x="700" y="430" width="430" height="170" rx="6" fill="#0f172a"/>
   <rect x="700" y="430" width="430" height="170" rx="6" fill="rgba(61,187,138,0.10)" stroke="#3DBB8A" stroke-width="1.5"/>
   <text x="915" y="456" fill="#EFEAE0" font-size="12" font-weight="bold" text-anchor="middle">crates/service · project truth</text>
-  <text x="915" y="480" fill="#8FA79C" font-size="9" text-anchor="middle">SQLite schema v3 · content-addressed artifacts · event journal</text>
+  <text x="915" y="480" fill="#8FA79C" font-size="9" text-anchor="middle">SQLite history · content-addressed artifacts · event journal</text>
   <text x="915" y="496" fill="#8FA79C" font-size="9" text-anchor="middle">idempotent writes · revision graph · proposals with expiry</text>
   <text x="915" y="512" fill="#8FA79C" font-size="9" text-anchor="middle">owner-only IPC: Unix socket / Windows named pipe</text>
   <text x="915" y="528" fill="#8FA79C" font-size="9" text-anchor="middle">reads answer current state, never a stored receipt</text>
@@ -104,15 +103,15 @@
   <rect x="1258" y="470" width="224" height="96" rx="6" fill="rgba(220,79,66,0.07)" stroke="#DC4F42" stroke-width="1.2" stroke-dasharray="4,4"/>
   <text x="1370" y="492" fill="#EFEAE0" font-size="11" font-weight="bold" text-anchor="middle">independent judge</text>
   <text x="1370" y="513" fill="#8FA79C" font-size="9" text-anchor="middle">recounts the business rules</text>
-  <text x="1370" y="529" fill="#DC4F42" font-size="9" text-anchor="middle">never reads solver output</text>
+  <text x="1370" y="529" fill="#DC4F42" font-size="9" text-anchor="middle">checks the assignments directly</text>
   <text x="1370" y="545" fill="#8FA79C" font-size="9" text-anchor="middle">verdict layers kept apart</text>
 
   <rect x="1258" y="590" width="224" height="118" rx="6" fill="#0f172a"/>
   <rect x="1258" y="590" width="224" height="118" rx="6" fill="rgba(74,155,209,0.10)" stroke="#4A9BD1" stroke-width="1.2"/>
   <text x="1370" y="612" fill="#EFEAE0" font-size="11" font-weight="bold" text-anchor="middle">studio-dispatch worker</text>
   <text x="1370" y="633" fill="#8FA79C" font-size="9" text-anchor="middle">spawned by the service</text>
-  <text x="1370" y="649" fill="#8FA79C" font-size="9" text-anchor="middle">env-cleared · 3 s wall clock</text>
-  <text x="1370" y="665" fill="#8FA79C" font-size="9" text-anchor="middle">LP snapshot in · JSON dossier out</text>
+  <text x="1370" y="649" fill="#8FA79C" font-size="9" text-anchor="middle">time-limited checks</text>
+  <text x="1370" y="665" fill="#8FA79C" font-size="9" text-anchor="middle">LP or MPS in · JSON report out</text>
   <text x="1370" y="681" fill="#8FA79C" font-size="9" text-anchor="middle">refuses a seeded build</text>
 
   <!-- ============ workers/highs ============ -->
@@ -129,7 +128,7 @@
   <text x="1070" y="806" fill="#EFEAE0" font-size="12" font-weight="bold" text-anchor="middle">workers/solverforge/dispatch</text>
   <text x="1070" y="830" fill="#8FA79C" font-size="9" text-anchor="middle">CLI-generated model · solverforge 0.32.1</text>
   <text x="1070" y="846" fill="#8FA79C" font-size="9" text-anchor="middle">construction + search via SolverManager</text>
-  <text x="1070" y="862" fill="#8FA79C" font-size="9" text-anchor="middle">no hand-rolled solver loops, ever</text>
+  <text x="1070" y="862" fill="#8FA79C" font-size="9" text-anchor="middle">incremental scoring</text>
 
   <!-- ============ legend (outside every boundary) ============ -->
   <text x="380" y="962" fill="#EFEAE0" font-size="10">legend</text>

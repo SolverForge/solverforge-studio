@@ -1,0 +1,135 @@
+# Inspect a schedule or a route
+
+Start with a dataset that ships with [Studio](../../README.md). You can inspect a
+plan as it changes, compare it with a previous version and see which decisions
+cost the most. To use your own model, see [Projects](projects.md).
+
+<p align="center">
+  <img src="../../assets/screens/models.webp" alt="The Models view listing pick-up and delivery routing, field service routing, task scheduling and employee scheduling, with constraint counts by level" width="800">
+</p>
+
+## Solve a scheduling or routing problem
+
+Studio comes with four ready models: employee scheduling, task scheduling,
+field service routing, and pick-up and delivery routing. Each one carries demo
+datasets, so you can pick a model, choose a dataset and press Solve.
+
+## Replay a roster
+
+Open **Datasets → A month of shifts**, set a time limit and press **Solve**.
+Choose **Inspect plan** while the solver runs. Collapse the right inspector to
+make room for more days, or drag its divider to resize it.
+
+The roster changes as the solver finds better assignments. Choose **Hold view**
+to keep the roster, its score and the time marker together while the curve
+continues to grow. Click a saved point to revisit an earlier plan, then
+**Follow latest** to catch up. If a saved plan is temporarily unavailable,
+Studio keeps the previous drawing on screen. **Retry snapshot** asks for
+the same instant again.
+**Reached by** shows the first time SolverForge reported that score or better.
+That can be earlier than the saved plan. Studio keeps score updates between
+snapshots, so it can show when a run reached a target even if you can't open
+a plan at that exact instant.
+
+To see who changed shifts, select a saved point in **Inspect plan**, click
+**Pin snapshot**, then move to another point and click **Compare snapshots**.
+Filter the changes by shift, employee or change type. Click a row or use
+the arrow keys and Enter to find the shift on the roster. Studio opens
+the second snapshot unless the shift was removed. In that case it opens
+the first snapshot and pins the second. **Back to replay** leaves the
+original pin in place.
+
+<p align="center">
+  <img src="../../assets/screens/roster.webp" alt="A roster held at 8.622 seconds. Search continued past the white marker. Two early shifts are flagged and two support shifts remain open on Monday." width="960">
+</p>
+
+Choose **Find a flagged shift** to jump to a rule violation on the roster.
+**Run settings** shows the settings SolverForge used, including overrides
+for this run, even if you've since edited the profile.
+
+Above the roster, each three-hour block shows the number of open shifts and
+the number of people with overlapping shifts. Someone with three overlapping
+shifts counts once in that block. Select a block to see half-hour marks.
+Press Escape in the schedule to return to the full day.
+
+Press Tab to reach the schedule. Up and Down move between occupied lanes.
+Left and Right step through tasks. On an open shift, press Enter to rank
+the people who could cover it.
+
+When SolverForge finishes, the run shows the score, feasibility and elapsed
+time. Click a constraint cost to see which shifts or visits contributed to it.
+Type `Ada North` in the explain field to see the rules that affected her roster.
+
+<p align="center">
+  <img src="../../assets/screens/run.webp" alt="A finished employee scheduling solve: score, feasibility, elapsed time, the score history chart and the cost of each constraint" width="800">
+</p>
+
+## Compare two runs
+
+Use **Evaluate** to score a schedule somebody made by hand without changing
+any assignments. Select two or more runs and press **Compare**
+to see their scores, indicators and constraint costs in one table, with the
+values that differ from the first run in amber.
+
+<p align="center">
+  <img src="../../assets/screens/compare.webp" alt="Two runs compared: a 60 second solve against the untouched demo plan, with assigned shifts, hours, cost and fairness side by side" width="800">
+</p>
+
+You can rename a run, cancel one mid-solve and keep the best plan found so
+far, or export a solved plan as JSON. Solves wait in a queue, so you can start
+several and keep working.
+
+In **Experiments**, choose datasets, profiles and a repeat count. Studio
+evaluates each result under the same comparison profile. Click **Run 2**
+to open the second repeat. The delta compares it with the second repeat of
+the first profile on that dataset. Click the delta to open that baseline.
+Repeats follow queue order. They do not imply matching random seeds.
+
+Choose **Observed frontier only** to keep feasible runs where no other
+measured run on that dataset was faster with an equal or better score, or
+scored better in the same time. This describes the runs you tried. It
+doesn't establish the best possible result.
+
+## Follow a delivery across Milan
+
+Open **Datasets → Milan, two days**. If the travel times aren't cached,
+Studio shows the download size and the road data source. If you're offline,
+**Open network settings** takes you to the switch. Return to the dataset,
+allow the download and start a solve.
+
+<p align="center">
+  <img src="../../assets/screens/milan.webp" alt="Routes through Milan with pickup and delivery stops and the search history above the map" width="960">
+</p>
+
+In **Inspect plan**, choose a day and zoom in on a route. Switch to
+**Timeline** to see how the stops fit into each driver's shift. **Map**
+takes you back to the same day's routes.
+
+<p align="center">
+  <img src="../../assets/screens/timeline.webp" alt="Milan delivery shifts with stops placed by time of day" width="960">
+</p>
+
+## Find a run or rule
+
+Press Ctrl+P anywhere to search everything: models, datasets,
+constraints, runs and commands. The search forgives missing letters, so "rst
+btwn" finds "Rest between shifts".
+
+Search for **engine status** to see the running version, executable, stock models and queue.
+
+Studio ships with the stock engine. Search for **Install** to add a separate copy.
+Studio downloads the release from GitHub, checks its SHA-256 against the
+reviewed value for your platform and uses the verified copy in your Studio
+data folder. Repeat the command to repair a damaged copy.
+
+Choose a profile, time limits and priority for the next solve beside the dataset.
+Use Profiles to change the default for one model.
+
+Settings (Ctrl+,) covers the interface font and
+density, every keyboard shortcut, whether Studio may download road maps,
+where your data sits and how much room it takes. Each setting shows whether you changed it and resets on
+its own.
+
+<p align="center">
+  <img src="../../assets/screens/palette.webp" alt="The command palette searching for 'rest shift', listing matching constraints from employee scheduling with the matched letters highlighted" width="800">
+</p>

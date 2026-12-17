@@ -1,0 +1,92 @@
+# Install and update Studio
+
+[Studio](../../README.md) runs locally. Choose a development build below or
+[build from source](#build-from-source). Back up your projects before switching versions.
+
+## Install
+
+For a build from `master`, sign in to GitHub, open a successful
+[CI run](https://github.com/SolverForge/solverforge-studio/actions/workflows/ci.yml)
+and download the artifact for your platform.
+
+- Windows: `windows` holds an MSI installer and a portable ZIP. The MSI adds a
+  Start menu entry and uninstalls cleanly, leaving your projects in place.
+
+- Linux: unpack the `linux` tarball and run `./install.sh` inside the extracted
+  folder. Open **SolverForge Studio** from your applications menu. For a
+  portable launch, run `bin/studio` instead. Both use your distribution's
+  Qt 6.9 or newer.
+
+## Back up and roll back on Linux
+
+Before an upgrade, back up the entire Studio data folder. On Linux the
+default is `$XDG_DATA_HOME/solverforge-studio` or, if `XDG_DATA_HOME` is
+unset, `~/.local/share/solverforge-studio`. Wait for jobs to finish and
+stop the project service before copying it. The database refers to files
+in that folder, so copying `service.db` alone loses the saved plans.
+
+To update on Linux, close Studio and run `./install.sh` from the new bundle.
+To switch back, close Studio and run
+`~/.local/opt/solverforge-studio/current/install.sh rollback`. This switches
+the application binaries only. It leaves projects and the database in place.
+
+If the older build refuses the database version, reopen it with the newer
+build. To inspect your backup with the older build, make a working copy and
+start `bin/studio --data-dir /path/to/copy`. Keep the original folder intact.
+
+On Linux, keep the `bin` and `share` folders together. The service uses the
+host sources under `share` to build custom models. To check a download before
+unpacking it, run `sha256sum -c *.tar.gz.sha256` in the download folder.
+
+## Build from source
+
+On Linux, install a current stable Rust toolchain with rustfmt and Clippy,
+Qt 6.9 with Qt Quick and its development tools, CMake, a C++ compiler,
+libclang, pkg-config, Make, Git, Bash, curl, jq and SQLite. The
+[CI workflow](../../.github/workflows/ci.yml) lists the system packages.
+Use `QMAKE=/usr/bin/qmake6` if your default qmake points at another Qt installation.
+
+```bash
+git clone https://github.com/SolverForge/solverforge-studio.git
+cd solverforge-studio
+bash ci/highs.sh      # builds HiGHS 1.12.0 into target/highs
+make check            # formatting, lints and tests
+make run              # builds and starts Studio
+```
+
+On builds with `make stage`, that command prints the path to the runnable
+Linux app. To add Studio to your applications menu, run `install.sh` from
+the same folder as `bin`.
+
+`make msi WIN_STAGE=<dir>` builds the Windows installer from a deployed
+Windows tree. The experimental macOS packaging script, `bash packaging/macos.sh`,
+creates an app and DMG. The `macOS` CI artifact is not notarized. On systems
+that allow it, right-click the app and choose Open on first launch.
+
+## How it fits together
+
+<p align="center">
+  <img src="../../assets/studio-architecture.svg" alt="Studio architecture: the Qt Quick desktop and gateway client above the project service, which owns the SQLite history and artifact store and spawns the studio-dispatch worker; the worker drives pinned HiGHS and the generated SolverForge model while the independent judge recounts the business rules from the assignments" width="800">
+</p>
+
+A small per-user service owns every project. It keeps an immutable history of
+revisions over content-addressed files, and the desktop and the agent both go
+through it. Checking runs in a separate worker process with a time limit: it
+gets the exact stored formulation and answers with a report. The judge lives
+next to the worker and checks the decisions without calling either solver's score function.
+
+- `apps/studio`: the desktop app, Qt Quick over a CXX-Qt bridge.
+- `crates/service`: the project service, with SQLite history, stored
+  artifacts, replayable events and per-user IPC (a Unix socket, or a named pipe
+  limited to the current user on Windows).
+- `crates/validation`: the judge, the mapping from business IDs to LP
+  variables and rows, and the `studio-dispatch` worker.
+- `workers/highs`: a safe Rust wrapper over HiGHS 1.12.0.
+- `workers/solverforge/dispatch`: the dispatch model, generated with the
+  SolverForge CLI. SolverForge does all construction and search.
+- The bundled Rust engine runs the four ready models.
+- `crates/agent`: the Hermes client, with sessions, approvals and recovery.
+
+Contributors and coding agents start with [AGENTS.md](../../AGENTS.md) for the
+engineering rules and [WIREFRAME.md](../../WIREFRAME.md) for the public API of each
+crate. [`docs/studio/PLAN.md`](PLAN.md) describes the whole product.

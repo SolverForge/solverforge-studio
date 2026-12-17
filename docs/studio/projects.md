@@ -1,0 +1,116 @@
+# Build and share an optimizer
+
+Use a project folder for your source, then register a build to run it in
+[Studio](../../README.md). You can write the model yourself or ask a connected
+agent to generate it. For LP and MPS files, start with the [formulation guide](formulations.md).
+
+## Bring your own scheduling or routing model
+
+Choose **Models → Register a project** and point Studio at the folder that
+contains `solverforge.app.toml` and `Cargo.toml`. Choose **Review project**,
+check the resolved folder and warnings, then choose **Build and register**.
+This runs project code on your machine, so use a project you trust.
+You need Cargo and a working Rust toolchain. The first build downloads dependencies unless you already have them.
+
+The [crew assignment](../../crates/service/tests/fixtures/custom/crew-tasks) and
+[route planning](../../crates/service/tests/fixtures/custom/route-visits) examples
+show the project layout. Edit a rule in the source, then register the folder
+again to rebuild. Your source stays in that folder. New runs use the new
+build. Runs already queued keep the executable they started with, even if
+you rebuild before they start solving.
+
+To start from a description, connect the tools below, then choose **Models →
+New model**. Name the project and describe the decisions and rules. **Create
+and review** opens an editable draft in the new project's chat. Send it when
+you're ready. For example:
+
+> I have twelve stewards and ten gates. Give each gate one steward and keep
+> two people free. Check which SolverForge CLI the host accepts, generate the
+> project in this folder, register it, then show me the first feasible plan.
+
+Studio runs SolverForge 0.32.1, the scaffold target of SolverForge CLI 4.3.0.
+The host accepts both the generated `0.32.1` requirement and an exact `=0.32.1`
+pin. To use the same release outside Studio, run `cargo update -p solverforge
+--precise 0.32.1` in your project and keep its `Cargo.lock`.
+
+## Give another engineer the optimizer
+
+If your colleague only needs the plan, export it as JSON. To let them solve
+another instance without Studio, open a completed run and choose **Export
+optimizer**. You can export any of the four built-in models or a registered,
+self-contained SolverForge CLI project that uses crates.io dependencies.
+For a registered project, review the listed Rust files, manifests, solver settings and licenses before including them.
+Check for private data embedded in the code. Studio refuses symlinks in the
+source tree, build scripts and local dependencies. If the code changed or
+the run predates source tracking, register the project and run it again.
+
+The default export includes the source and a Cargo lockfile. It leaves out
+your dataset. To reproduce a particular run, select **Include private dataset,
+saved plan and effective settings**. Check who can read the folder before
+you share it. On Linux, run
+`sh replay.sh` in the folder to check the saved score and feasibility, reject
+malformed input and start a fresh solve. See `MODEL.md` for prerequisites.
+
+For the built-in two-crate example, open **Load analysis → Export optimizer**
+and choose a new folder. The CLI equivalent is `studio-service export-dispatch dispatch-kit`.
+The folder contains the SolverForge source, locked dependencies and an
+independent checker. Follow `MODEL.md` in that folder to build without Studio,
+reproduce the six-minute plan and check why Van 3 rejects both crates together.
+This command exports only the fixed example. It does not read your projects or chats.
+To bring `fresh.json` back, choose **Load analysis → Import plan**. Select the
+pin option only for a run made with `--pin-c101`. Studio checks the assignments
+against the original LP, SolverForge and the independent crate count. It saves
+the last verified import beside the active plan without replacing it.
+
+For worked examples, see the
+[packing check](case/packing.md) and [model export notes](case/export.md).
+
+## Find project records
+
+The sidebar works with or without a project open. **Datasets** and **Profiles**
+list records from all models. Search for a model name to narrow the list.
+Click the same sidebar icon again to return from a detail view. **Runs**
+includes jobs started in chat.
+
+Under **Artifacts**, paste part of a SHA-256 digest and click
+**Inspect**. Studio verifies the whole file before showing the first 32 KiB.
+
+## Connect Hermes
+
+Under **Settings → Connections → SolverForge tools**, connect the open project
+to your local Hermes profile. Every conversation in that profile can use the
+full catalog. The project identifies the investigation and resolves relative
+paths. Runs appear in Studio whether started in chat or from the workspace.
+
+Hermes owns tool enablement and agent policy. The switch changes the connection
+in Hermes; it does not cancel existing jobs. Manage remote connections on the
+remote host. With command approvals off, Studio adds no separate agent prompts.
+Every caller still needs a current revision for edits and a matching digest
+to apply a checked preview.
+
+Old registrations that passed a Studio grant stop working on upgrade. Remove
+those entries in Hermes and reconnect the project explicitly.
+
+Studio works fully without an agent. Solving, checking and history never need
+one.
+
+## Manage conversations
+
+Projects lists the folders you've added. Open as many as you like; each keeps
+its formulation, revision history and conversations while you work in another.
+Switch projects at the top of the sidebar. The three most recent Studio chats
+stay within reach. Open **Sessions** (`Ctrl+J`) to search all your Studio
+conversations, pin a favorite or filter by project. Other [Hermes](https://hermes-agent.nousresearch.com)
+conversations stay out of the list.
+
+Choose **HUD** to keep chatting while you work. Drag the title to move the chat
+or the bottom-right corner to resize it. **Minimize** leaves a status pill you
+can click to restore the chat. **Full chat** expands the same conversation.
+
+**New session** uses the filtered project. With **All projects** or **No project**
+selected, it starts a conversation without a project. Turn on automatic resume in
+**Settings → Connections** for each project where you want it. When Hermes asks
+for approval or asks you a question, answer in the conversation. Type `/` to run
+one of your Hermes skills or read-only commands such as `/help`. **Stop** ends
+the running turn, and **Rename** changes the conversation's title in Hermes and
+in the list. Closing a conversation leaves the project and its runs intact.
