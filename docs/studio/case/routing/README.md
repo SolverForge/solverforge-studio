@@ -6,6 +6,40 @@ Hermes owns agent isolation, path access, approvals and model and tool budgets. 
 
 Studio captures installed worker and judge identities when `versions` is empty. Each SolverForge arm uses its configuration filename without `.study.toml`. For planning with external builds, supply distinct SHA-256 identities in `versions`. Set `files` to the permitted extra input names, excluding cases. Use one or more distinct integer seeds. Reserved evaluations require at least five, protected cases and both statistical checks. `budget` uses milliseconds for each trial, total wall time and aggregate CPU; memory and disk are in MiB. The matrix rotates the first arm across cases and seeds. Preview separately counts sealed trials; it does not fetch private data. Freeze stores the reviewed matrix against the current project revision without launching any jobs. Reopening the editor restores the latest frozen plan for that revision. Edit a copy to compare another hypothesis.
 
+## Pool routes in an installed Linux study
+
+Use a construction profile such as `lean.toml` as `baseline.study.toml`,
+`improve.toml` as `improve.study.toml` and a CVRPLIB X case as `x.study.vrp`.
+In Plan investigation choose **Pool baseline routes with HiGHS**, enter seeds
+`1,2,3,4,5`, preview, freeze and run. The equivalent contract sets `hybrid: true`
+with one variant, 2–32 seeds and no competitor or reserved cases. Each case runs
+all parents before improvement. Each improvement uses a one-second restricted
+master within the same investigation budget. A missing checked parent stops
+pooling. The best feasible parent remains available if repair fails.
+
+Choose **Compare costs → Evidence**. Branch times include staging, validation
+and all parent generation for a pooled start. Branches share parents, so use
+the aggregate CPU figure rather than summing branches. Reported target times
+are relative to the start of the worker. Only final worker plans are judged.
+The pool gap applies to the starting solution over the available routes. It
+does not bound the full instance or the subsequent local search.
+
+**Export report** saves the matrix, hashes, configurations, comparison and
+replay arguments under `reports/<sha256>.json` in Studio's data directory.
+`solverforge_studio_study_export` returns the same file and checksum.
+Pass `replay.arguments` to `solverforge_studio_study_compare`
+in the original project. For a checked plan replace `candidate` with its
+`ordinal` and call `solverforge_studio_study_plan`. The `master` record links
+route origins to parent ordinals, seeds and builds. Save findings with their
+conditions and contrary evidence. Superseding a finding retains its report.
+
+For explicit resource limits use `studio-dispatch CASE routes pool-limited
+LIMITS LP SECONDS PLAN...` and `studio-dispatch CASE routes verify-pool-limited
+LIMITS RECORD PLAN...` with the same ordered parents. `LIMITS` contains `fleet`
+and `occupancy`, an array of `{slot, available, tours}`. Each listed ordered
+tour uses one unit in that slot. Use the same customer numbering as the plans.
+The native CVRP study uses interchangeable vehicles without extra slots.
+
 ## Evaluate reserved cases on Linux
 
 Keep each reserved VRP file under `reserved/<lowercase-sha256>.vrp` in the Studio data directory, outside the project. Finish the open trials, choose the variant, then **Freeze candidate**. Only **Evaluate reserved cases** starts the second phase. The service streams each case into the trial scratch directory and checks its digest before decoding. It uses the original deadline, CPU allowance, disk allocation and journal. A failed trial stays in the matrix. Correcting a file rejected before launch does not repeat completed trials.

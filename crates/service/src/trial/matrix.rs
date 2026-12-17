@@ -10,6 +10,16 @@ fn mismatch() -> io::Error {
 }
 
 impl TrialBudget {
+    pub(crate) fn record_master(&self, ordinal: usize, master: &Value) -> io::Result<()> {
+        let changed = self.journal.db.execute(
+            "UPDATE attempts SET receipt=json_set(receipt,'$.master',json(?2)) WHERE ordinal=?1 AND json_type(receipt,'$.master') IS NULL AND json_extract(receipt,'$.state')='unjudged'",
+            params![ordinal,master.to_string()]).map_err(io::Error::other)?;
+        if changed != 1 {
+            return Err(mismatch());
+        }
+        Ok(())
+    }
+
     pub(crate) fn bind(&self, review: &str, ordinal: usize) -> io::Result<()> {
         let db = &self.journal.db;
         db.execute_batch("CREATE TABLE IF NOT EXISTS study(id INTEGER PRIMARY KEY CHECK(id=1), review TEXT NOT NULL);
@@ -97,6 +107,43 @@ impl TrialBudget {
                     missing += 1;
                 }
                 rows.push(json!({"ordinal":ordinal,"state":status,"elapsed_us":elapsed,"cpu_us":cpu,"cost":cost}));
+            }
+            if study["contract"]["hybrid"] == true {
+                let mut phases = db.prepare("SELECT ordinal,phase,sum(elapsed_us),sum(cpu_us) FROM (SELECT * FROM staging UNION ALL SELECT id,ordinal,phase,cpu_us,elapsed_us FROM checks) GROUP BY ordinal,phase").map_err(io::Error::other)?;
+                let mut results = phases.query([]).map_err(io::Error::other)?;
+                while let Some(phase) = results.next().map_err(io::Error::other)? {
+                    let ordinal: usize = phase.get(0).map_err(io::Error::other)?;
+                    if let Some(row) = rows.get_mut(ordinal.checked_sub(1).ok_or_else(mismatch)?) {
+                        let name: String = phase.get(1).map_err(io::Error::other)?;
+                        row["phases"][name] = json!({"elapsed_us":phase.get::<_,Option<u64>>(2).map_err(io::Error::other)?,"cpu_us":phase.get::<_,Option<u64>>(3).map_err(io::Error::other)?});
+                    }
+                }
+                let mut generation = std::collections::BTreeMap::new();
+                for (slot, row) in matrix.iter().zip(&mut rows) {
+                    if row["state"] != "valid" {
+                        continue;
+                    }
+                    let elapsed = row["phases"]
+                        .as_object()
+                        .ok_or_else(mismatch)?
+                        .values()
+                        .try_fold(
+                            row["elapsed_us"].as_u64().ok_or_else(mismatch)?,
+                            |t, phase| {
+                                t.checked_add(phase["elapsed_us"].as_u64().ok_or_else(mismatch)?)
+                                    .ok_or_else(mismatch)
+                            },
+                        )?;
+                    let case = slot["case"].as_str().ok_or_else(mismatch)?;
+                    let total = generation.entry(case).or_insert(0_u64);
+                    if slot["pool_start"] == true {
+                        row["generation_us"] = json!(*total);
+                        row["branch_us"] = json!(total.checked_add(elapsed).ok_or_else(mismatch)?);
+                    } else {
+                        *total = total.checked_add(elapsed).ok_or_else(mismatch)?;
+                        row["branch_us"] = json!(elapsed);
+                    }
+                }
             }
             (judge_cpu, pending_check, failed_check) = super::checker::usage(&db)?;
             (staging_cpu, pending_stage) = super::staging::usage(&db)?;

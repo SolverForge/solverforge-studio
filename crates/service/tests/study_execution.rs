@@ -10,22 +10,28 @@ use studio_service::dispatch::{Command, Service};
 #[test]
 #[ignore = "requires ci/prepare-routing.sh, STUDIO_TEST_CPU, systemd user manager and bwrap"]
 fn frozen_open_matrix_is_checked_once() {
-    exercise(false, false);
+    exercise(false, false, false);
 }
 
 #[test]
 #[ignore = "requires ci/prepare-routing.sh, STUDIO_TEST_CPU, systemd user manager and bwrap"]
 fn daemon_recovers_frozen_trial_before_first_read() {
-    exercise(true, false);
+    exercise(true, false, false);
 }
 
 #[test]
 #[ignore = "requires ci/prepare-routing.sh, STUDIO_TEST_CPU, systemd user manager and bwrap"]
 fn daemon_runs_and_cancels_frozen_trials() {
-    exercise(false, true);
+    exercise(false, true, false);
 }
 
-fn exercise(interrupt: bool, ipc: bool) {
+#[test]
+#[ignore = "requires ci/prepare-routing.sh, STUDIO_TEST_CPU, systemd user manager and bwrap"]
+fn checked_parents_are_charged_and_reinjected_after_reopen() {
+    exercise(false, false, true);
+}
+
+fn exercise(interrupt: bool, ipc: bool, hybrid: bool) {
     let work = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/studio-bc");
     let child_root = std::env::var_os("STUDIO_TEST_STUDY_ROOT");
     let root = child_root
@@ -58,11 +64,16 @@ fn exercise(interrupt: bool, ipc: bool) {
     }
     let hash = |data: &[u8]| format!("{:x}", Sha256::digest(data));
     let binary = hash(&fs::read(&worker).unwrap());
-    let config = fs::read_to_string(work.join("baseline.toml")).unwrap();
+    let config =
+        fs::read_to_string(work.join(if hybrid { "lean.toml" } else { "baseline.toml" })).unwrap();
     let pin = hash(format!("{binary}:{}", hash(config.as_bytes())).as_bytes());
     let x = work.join("../../../solverforge-bench/list-variable/cvrp/data/X");
     let hgs = work.join("hgs/hgs");
-    let lean = fs::read_to_string(work.join("lean.toml")).unwrap();
+    let lean = if hybrid {
+        include_str!("../../../docs/studio/case/routing/improve.toml").to_owned()
+    } else {
+        fs::read_to_string(work.join("lean.toml")).unwrap()
+    };
     let variant = hash(format!("{binary}:{}", hash(lean.as_bytes())).as_bytes());
     let reserved = fs::read_to_string(x.join("X-n106-k14.vrp")).unwrap();
     let draft = json!({"hypothesis":"Measure removing ruin","family":"X","baseline":"stock","competitor":"HGS","judge":"check","variants":["lean"],
@@ -70,7 +81,20 @@ fn exercise(interrupt: bool, ipc: bool) {
         "seeds":[17,29,43,61,83],"training":["train.study.vrp"],"protected":["guard.study.vrp"],"files":["stock.study.toml","lean.study.toml"],
         "holdout":[hash(reserved.as_bytes())],
         "budget":{"wall_ms":90000,"cpu_ms":65000,"trial_ms":1000,"watchdog_ms":2000,"threads":1,"memory_mib":512,"disk_mib":100}});
-    let opened=service.dispatch(&Command{v:1,id:"open".into(),actor:"ui".into(),op:"project.open".into(),project:None,expected_revision:None,args:json!({"path":root.join("routing"),"files":{"stock.study.toml":config,"lean.study.toml":lean,"train.study.vrp":fs::read_to_string(x.join("X-n101-k25.vrp")).unwrap(),"guard.study.vrp":fs::read_to_string(x.join("X-n167-k10.vrp")).unwrap()}})});
+    let short = lean.replace("late_acceptance_size = 200", "late_acceptance_size = 50");
+    let mut files = json!({"stock.study.toml":config,"lean.study.toml":lean,"train.study.vrp":fs::read_to_string(x.join("X-n101-k25.vrp")).unwrap(),"guard.study.vrp":fs::read_to_string(x.join("X-n167-k10.vrp")).unwrap()});
+    if hybrid {
+        files["short.study.toml"] = json!(short);
+    }
+    let opened = service.dispatch(&Command {
+        v: 1,
+        id: "open".into(),
+        actor: "ui".into(),
+        op: "project.open".into(),
+        project: None,
+        expected_revision: None,
+        args: json!({"path":root.join("routing"),"files":files}),
+    });
     let request = |op: &str, args: Value| Command {
         v: 1,
         id: RequestId::generate().0,
@@ -83,6 +107,22 @@ fn exercise(interrupt: bool, ipc: bool) {
         args,
     };
     let mut draft = draft;
+    if hybrid {
+        draft["hybrid"] = json!(true);
+        draft["versions"].as_object_mut().unwrap().remove("HGS");
+        draft.as_object_mut().unwrap().remove("competitor");
+        draft["seeds"] = json!([1, 2, 3, 4, 5]);
+        draft["versions"]["short"] = json!(hash(
+            format!("{binary}:{}", hash(short.as_bytes())).as_bytes()
+        ));
+        draft["variants"] = json!(["lean", "short"]);
+        draft["files"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("short.study.toml"));
+        draft["budget"]["wall_ms"] = json!(180000);
+        draft["budget"]["cpu_ms"] = json!(120000);
+    }
     if interrupt {
         draft["budget"]["trial_ms"] = json!(7_000);
         draft["budget"]["watchdog_ms"] = json!(8_000);
@@ -96,6 +136,88 @@ fn exercise(interrupt: bool, ipc: bool) {
         )
     };
     let cancel = AtomicBool::new(false);
+    if hybrid {
+        assert_eq!(preview["study"]["nominal_ms"], 65000);
+        let review = &preview["review"];
+        let frozen = service.dispatch(&request(
+            "study.freeze",
+            json!({"contract":draft,"review":review}),
+        ));
+        assert_eq!(frozen["ok"], true, "{frozen}");
+        for i in 1..=5 {
+            let result = service
+                .run_route_trial(&trial(i), &worker, &judge, core, &cancel)
+                .unwrap();
+            assert_eq!(result["valid"], i);
+        }
+        drop(service);
+        let mut service = Service::open(&root).unwrap();
+        let result = service
+            .run_route_trial(&trial(6), &worker, &judge, core, &cancel)
+            .unwrap();
+        assert_eq!(result["valid"], 6, "{result}");
+        let rows = result["rows"].as_array().unwrap();
+        let generation = rows[..5]
+            .iter()
+            .map(|r| r["branch_us"].as_u64().unwrap())
+            .sum::<u64>();
+        assert_eq!(rows[5]["generation_us"], generation);
+        assert!(rows[5]["phases"]["master"]["elapsed_us"].as_u64().unwrap() > 0);
+        assert!(
+            rows[5]["branch_us"].as_u64().unwrap()
+                > generation + rows[5]["elapsed_us"].as_u64().unwrap()
+        );
+        let plan = service.dispatch(&request("study.plan", json!({"review":review,"ordinal":6})));
+        assert_eq!(plan["master"]["scope"], "restricted_pool");
+        assert_eq!(plan["master"]["sources"].as_array().unwrap().len(), 5);
+        assert_eq!(plan["master"]["plan"], plan["output"]["initial"]);
+        let replay = service.dispatch(&request(
+            "study.plan",
+            json!({"review":review,"ordinal":1,"target":100000}),
+        ));
+        let saved = replay["output"]["snapshots"].as_array().unwrap();
+        assert!(!saved.is_empty());
+        assert_eq!(replay["checked_snapshots"], saved.len());
+        assert_eq!(replay["verified"], "final_and_saved_plans");
+        assert_eq!(
+            replay["checked_target_reported_ms"],
+            replay["output"]["trace"][saved[0][0].as_u64().unwrap() as usize][0]
+        );
+        assert_eq!(
+            plan["output"]["trace"][0][2],
+            plan["master"]["plan"]["cost"]
+        );
+        for i in 7..=30 {
+            let open = service
+                .run_route_trial(&trial(i), &worker, &judge, core, &cancel)
+                .unwrap();
+            assert_eq!(open["valid"], i);
+        }
+        let choice = service.dispatch(&request(
+            "study.select",
+            json!({"review":review,"candidate":"short"}),
+        ));
+        assert_eq!(choice["trials"], 10, "{choice}");
+        drop(service);
+        let evaluate = request(
+            "study.evaluate",
+            json!({"review":review,"selection":choice["artifact"],"ordinal":31}),
+        );
+        let source = request("study.sources", json!({}));
+        run_ipc(&root, &work, &source, &evaluate, Some(&reserved));
+        let mut service = Service::open(&root).unwrap();
+        assert_eq!(service.dispatch(&source)["frozen"]["reserved"]["valid"], 10);
+        let held = service.dispatch(&request(
+            "study.plan",
+            json!({"review":review,"ordinal":36}),
+        ));
+        assert_eq!(held["trial"]["arm"], "short");
+        assert_eq!(held["master"]["sources"][0]["ordinal"], 31);
+        assert_eq!(held["master"]["plan"], held["output"]["initial"]);
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+        return;
+    }
     assert!(
         service
             .run_route_trial(&trial(1), &worker, &judge, core, &cancel)
@@ -338,6 +460,61 @@ fn exercise(interrupt: bool, ipc: bool) {
     assert_eq!(report["scope"], "open_and_reserved");
     assert_eq!(report["comparisons"][4]["complete_instances"], 1);
     assert_eq!(report["comparisons"][5]["baseline"], "HGS");
+    let winner = &report["observed_frontier"][0];
+    let inspect = request(
+        "study.plan",
+        json!({"review":preview["review"],"ordinal":winner["ordinal"],"target":winner["cost"]}),
+    );
+    let checked = reopened.dispatch(&inspect);
+    assert_eq!(checked["result"]["cost"], winner["cost"]);
+    assert!(checked["output"].is_object() || checked["output"].is_string());
+    assert_eq!(report["usage"]["valid"], 45);
+    let checks = &report["promotion_checks"];
+    assert_eq!(
+        checks["family_median_percent"],
+        report["comparisons"][0]["median_percent"]
+    );
+    assert_eq!(checks["protected_complete"], true);
+    assert_eq!(checks["local_criteria_met"], false);
+    assert_eq!(checks["independence_verified"], false);
+    assert!(checks["reserved_upper_95_percent"].is_null());
+    let export = |digest: &Value| {
+        request(
+            "study.export",
+            json!({"review":preview["review"],"candidate":"lean","evidence":digest}),
+        )
+    };
+    assert_eq!(reopened.dispatch(&export(&json!("stale")))["ok"], false);
+    let saved = reopened.dispatch(&export(&report["evidence"]));
+    assert_eq!(saved["state"], "report_exported", "{saved}");
+    let bytes = fs::read(saved["path"].as_str().unwrap()).unwrap();
+    assert_eq!(format!("{:x}", Sha256::digest(&bytes)), saved["sha256"]);
+    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), report);
+    let mut args = json!({"review":preview["review"],"candidate":"lean","claim":"Measured local result","conditions":"X routing, one second","counterevidence":"One reserved case cannot establish a family effect","evidence":"stale"});
+    assert_eq!(
+        reopened.dispatch(&request("study.save_finding", args.clone()))["ok"],
+        false
+    );
+    args["evidence"] = report["evidence"].clone();
+    let save = request("study.save_finding", args.clone());
+    let first = reopened.dispatch(&save);
+    assert_eq!(first["state"], "finding_saved", "{first}");
+    assert_eq!(reopened.dispatch(&save), first);
+    assert_eq!(read(&first["report"]), report);
+    args["supersedes"] = first["artifact"].clone();
+    args["claim"] = json!("Public rehearsal only");
+    let next = reopened.dispatch(&request("study.save_finding", args.clone()));
+    assert_eq!(next["supersedes"], first["artifact"]);
+    assert_eq!(
+        reopened.dispatch(&request("study.save_finding", args))["ok"],
+        false
+    );
+    drop(reopened);
+    let mut reopened = Service::open(&root).unwrap();
+    assert_eq!(
+        reopened.dispatch(&request("study.findings", json!({})))["findings"],
+        json!([next, first])
+    );
     // Expiry after selection must not change its evidence or renew the clock.
     rusqlite::Connection::open(&db)
         .unwrap()
@@ -534,7 +711,11 @@ fn run_ipc(
                         );
                         assert_eq!(
                             frozen["reserved"]["attempted"],
-                            if expected == "failed" { 0 } else { 15 }
+                            if expected == "failed" {
+                                json!(0)
+                            } else {
+                                frozen["study"]["sealed_trials"].clone()
+                            }
                         );
                         assert_eq!(call(&start), ack);
                         break;

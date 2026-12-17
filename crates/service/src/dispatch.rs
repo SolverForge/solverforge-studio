@@ -215,7 +215,7 @@ impl Service {
                     .ok_or_else(|| ServiceError::new("not_found", "Unknown Studio project"));
             }
             #[cfg(target_os = "linux")]
-            "study.compare" => return self.investigate(cmd),
+            "study.compare" | "study.plan" | "study.findings" => return self.investigate(cmd),
             "study.sources"
             | "study.preview"
             | "dispatch.current"
@@ -315,7 +315,7 @@ impl Service {
                 self.study_control(cmd)
             }
             #[cfg(target_os = "linux")]
-            "study.select" => self.investigate(cmd),
+            "study.select" | "study.save_finding" | "study.export" => self.investigate(cmd),
             #[cfg(target_os = "linux")]
             "study.freeze" if self.studies.running_for(cmd) => Err(ServiceError::new(
                 "busy",

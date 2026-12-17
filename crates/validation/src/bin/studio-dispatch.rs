@@ -147,6 +147,21 @@ fn main() -> Result<()> {
         let op = args
             .next()
             .ok_or("expected input, check, decode, verify-pool, full or pool")?;
+        let mut fleet = instance.nodes.len() - 1;
+        let mut occupancy = Vec::new();
+        if matches!(op.to_str(), Some("pool-limited" | "verify-pool-limited")) {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Resources {
+                fleet: usize,
+                occupancy: Vec<pool::Occupancy>,
+            }
+            let limits: Resources = serde_json::from_slice(&std::fs::read(
+                args.next().ok_or("missing resource schedule")?,
+            )?)?;
+            fleet = limits.fleet;
+            occupancy = limits.occupancy;
+        }
         let result = match op.to_str() {
             Some("input") => {
                 let mut data = json!(instance);
@@ -159,8 +174,11 @@ fn main() -> Result<()> {
                 };
                 data
             }
-            Some("check" | "decode") => {
+            Some("check" | "check-trace" | "decode") => {
                 let text = std::fs::read_to_string(args.next().ok_or("missing solution")?)?;
+                if op == "check-trace" {
+                    instance.verify_snapshots(&text)?;
+                }
                 let plan: Tours = if op == "decode" {
                     Tours::from_solution(&text)?
                 } else {
@@ -169,7 +187,7 @@ fn main() -> Result<()> {
                 instance.verify(&plan)?;
                 json!(plan)
             }
-            Some("verify-pool") => {
+            Some("verify-pool" | "verify-pool-limited") => {
                 let record: Value = serde_json::from_slice(&std::fs::read(
                     args.next().ok_or("missing pool receipt")?,
                 )?)?;
@@ -177,14 +195,11 @@ fn main() -> Result<()> {
                 for source in args {
                     plans.push(serde_json::from_slice(&std::fs::read(source)?)?);
                 }
-                json!(pool::verify_selection(
-                    &instance,
-                    &plans,
-                    instance.nodes.len() - 1,
-                    &record
+                json!(pool::verify_with_slots(
+                    &instance, &plans, fleet, &occupancy, &record
                 )?)
             }
-            Some("full" | "pool") => {
+            Some("full" | "pool" | "pool-limited" | "pool-input") => {
                 let lp = args.next().ok_or("missing output model")?;
                 let seconds: f64 = args
                     .next()
@@ -204,13 +219,23 @@ fn main() -> Result<()> {
                     }
                     full::solve(&instance, Path::new(&lp), seconds)?
                 } else {
-                    pool::select(
+                    let record = pool::select_with_slots(
                         &instance,
                         &plans,
-                        instance.nodes.len() - 1,
+                        fleet,
+                        &occupancy,
                         Path::new(&lp),
                         seconds,
-                    )?
+                    )?;
+                    if op == "pool-input" {
+                        let start = pool::verify_selection(&instance, &plans, fleet, &record)?;
+                        let mut data = json!(instance);
+                        data["routes"] = json!(start.routes);
+                        data["master"] = record;
+                        data
+                    } else {
+                        record
+                    }
                 }
             }
             _ => return Err("unknown route operation".into()),

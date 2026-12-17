@@ -3,6 +3,8 @@ use super::*;
 #[cfg(target_os = "linux")]
 mod comparison;
 #[cfg(target_os = "linux")]
+mod evidence;
+#[cfg(target_os = "linux")]
 mod execution;
 #[cfg(target_os = "linux")]
 mod selection;
@@ -19,6 +21,8 @@ struct Contract {
     _family: String,
     interval: Option<bool>,
     guard_median: Option<bool>,
+    #[serde(default)]
+    hybrid: bool,
     baseline: String,
     #[serde(default)]
     competitor: String,
@@ -169,12 +173,30 @@ impl Service {
         #[cfg(not(target_os = "linux"))]
         let reserve = 0u64;
         let total = record["trials"].as_u64().ok_or_else(stale)?;
-        let count = b
+        let mut count = b
             .wall_ms
             .min(b.cpu_ms)
             .checked_div(b.watchdog_ms.unwrap_or(b.trial_ms))
             .ok_or_else(stale)?
             .min(total);
+        if record["contract"]["hybrid"] == true {
+            let mut remaining_ms = b.wall_ms.min(b.cpu_ms);
+            count = 0;
+            let contract = &record["contract"];
+            let seeds = contract["seeds"].as_array().ok_or_else(stale)?.len();
+            let open = record["matrix"].as_array().ok_or_else(stale)?;
+            let pooled = open.iter().map(|slot| slot["pool_start"] == true);
+            let reserved = (0..record["sealed_trials"].as_u64().unwrap_or(0) as usize)
+                .map(|i| i % (2 * seeds) >= seeds);
+            for pool_start in pooled.chain(reserved) {
+                let cost = b.watchdog_ms.unwrap_or(b.trial_ms) + if pool_start { 1000 } else { 0 };
+                let Some(next) = remaining_ms.checked_sub(cost) else {
+                    break;
+                };
+                remaining_ms = next;
+                count += 1;
+            }
+        }
         let limiting = if count == total {
             None
         } else {
@@ -191,9 +213,19 @@ impl Service {
     }
 
     pub(super) fn study(&self, cmd: &Command, manifest: &Value) -> Result<Value> {
+        #[cfg(target_os = "linux")]
+        if cmd.op == "study.findings" {
+            return self.findings(cmd);
+        }
         if matches!(
             cmd.op.as_str(),
-            "study.sources" | "study.select" | "study.compare"
+            "study.sources"
+                | "study.select"
+                | "study.compare"
+                | "study.plan"
+                | "study.findings"
+                | "study.save_finding"
+                | "study.export"
         ) {
             let files = manifest.as_object().ok_or_else(stale)?;
             let mut draft = Value::Null;
@@ -251,6 +283,9 @@ impl Service {
                             .extend(plan["matrix"].as_array().ok_or_else(stale)?.iter().cloned());
                     }
                     let (mut coverage, remaining) = self.study_coverage(&key, &scheduled)?;
+                    frozen["usage"] = json!({"valid":coverage["valid"],"attempted":coverage["attempted"],
+                        "cpu_us":(["measured_cpu_us","staging_cpu_us","judge_cpu_us"].iter().filter_map(|field|coverage[*field].as_u64()).sum::<u64>()),
+                        "missing_cpu":coverage["missing_cpu"],"pending_stage":coverage["pending_stage"],"pending_check":coverage["pending_check"]});
                     if let Some(plan) = selected {
                         let open = self.record(plan["evidence"].as_str().ok_or_else(stale)?)?;
                         let count = record["matrix"].as_array().ok_or_else(stale)?.len();
@@ -278,7 +313,19 @@ impl Service {
             }
             #[cfg(target_os = "linux")]
             if cmd.op == "study.compare" {
-                return comparison::compare(cmd, &frozen);
+                return self.report(cmd, &frozen);
+            }
+            #[cfg(target_os = "linux")]
+            if cmd.op == "study.plan" {
+                return self.study_plan(cmd, &frozen);
+            }
+            #[cfg(target_os = "linux")]
+            if cmd.op == "study.export" {
+                return self.export_report(cmd, &frozen);
+            }
+            #[cfg(target_os = "linux")]
+            if cmd.op == "study.save_finding" {
+                return self.save_finding(cmd, &frozen);
             }
             #[cfg(target_os = "linux")]
             if cmd.op == "study.select" {
@@ -296,6 +343,11 @@ impl Service {
             serde_json::from_value(input.clone()).map_err(|e| bad(e.to_string()))?;
         if c.training.is_empty() || c.variants.is_empty() {
             return Err(bad("Select at least one case and a variant to compare"));
+        }
+        if c.hybrid && (!c.competitor.is_empty() || !(2..=32).contains(&c.seeds.len())) {
+            return Err(bad(
+                "Route pooling requires a construction baseline, 2–32 seeds and no external competitor",
+            ));
         }
         if c.seeds.is_empty() || c.seeds.iter().collect::<BTreeSet<_>>().len() != c.seeds.len() {
             return Err(bad("Use one or more distinct paired seeds"));
@@ -387,6 +439,14 @@ impl Service {
         let mut matrix = Vec::with_capacity(rows);
         for (split, group) in [("training", &c.training), ("protected", &c.protected)] {
             for (case_index, case) in group.iter().enumerate() {
+                if c.hybrid {
+                    for arm in std::iter::once(&c.baseline).chain(&c.variants) {
+                        for seed in &c.seeds {
+                            matrix.push(json!({"split":split,"case":case,"seed":seed,"arm":arm,"pool_start":arm!=&c.baseline}));
+                        }
+                    }
+                    continue;
+                }
                 for (i, seed) in c.seeds.iter().enumerate() {
                     for j in 0..arms.len() {
                         let arm = arms[(i + j + case_index) % arms.len()];
@@ -395,7 +455,16 @@ impl Service {
                 }
             }
         }
-        let nominal_ms = rows as u64 * b.trial_ms;
+        let master_ms = if c.hybrid {
+            let improvements = matrix
+                .iter()
+                .filter(|slot| slot["pool_start"] == true)
+                .count();
+            (improvements + sealed / 2) as u64 * 1000
+        } else {
+            0
+        };
+        let nominal_ms = rows as u64 * b.trial_ms + master_ms;
         let record = json!({"schema":"studio-study/1","project":cmd.project,"revision":cmd.expected_revision,"contract":input,"inputs":inputs,"matrix":matrix,"sealed_trials":sealed,"trials":rows,"nominal_ms":nominal_ms,"fits_before_overhead":nominal_ms<=b.wall_ms.min(b.cpu_ms),"promotion":{"paired_seeds":c.seeds.len(),"no_feasibility_loss":true,"no_protected_median_loss":c.guard_median.unwrap_or(true),"positive_family_median":true,"held_out_instance_bootstrap":c.interval.unwrap_or(true).then_some(0.95)}});
         let capacity = self.study_capacity(&record)?;
         let review = format!(

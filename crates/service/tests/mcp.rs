@@ -363,7 +363,7 @@ fn catalog_uses_project_relative_paths_and_shared_file_checks() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    let study_tools = if cfg!(target_os = "linux") { 9 } else { 3 };
+    let study_tools = if cfg!(target_os = "linux") { 13 } else { 3 };
     assert!(names.contains(&"solverforge_studio_load_focus"));
     assert_eq!(names.len(), 48 + study_tools);
     assert_eq!(
@@ -492,6 +492,16 @@ fn study_tools_freeze_the_reviewed_revision_and_refuse_stale_execution() {
             json!({"revision":revision,"review":frozen["artifact"],"candidate":"lean"}),
         );
         assert_eq!(empty["attempted"], 0, "{empty}");
+        let export = json!({"revision":revision,"review":frozen["artifact"],"candidate":"lean","evidence":empty["evidence"],"request_id":"empty-export"});
+        let saved = mcp.call("study_export", export.clone());
+        assert_eq!(saved["state"], "report_exported", "{saved}");
+        assert_eq!(mcp.call("study_export", export), saved);
+        let path = Path::new(saved["path"].as_str().unwrap());
+        assert!(path.starts_with(bench.data.join("reports")));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap(),
+            empty
+        );
         assert_eq!(
             empty["comparisons"][0]["exceptions"]
                 .as_array()

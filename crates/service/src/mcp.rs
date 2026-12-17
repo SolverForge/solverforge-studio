@@ -64,6 +64,10 @@ pub(crate) fn operation(op: &str) -> bool {
             | "study.freeze"
             | "study.select"
             | "study.compare"
+            | "study.plan"
+            | "study.findings"
+            | "study.save_finding"
+            | "study.export"
             | "study.trial"
             | "study.run"
             | "study.evaluate"
@@ -88,6 +92,14 @@ fn project_tools() -> impl Iterator<Item = Tool> {
         Tool {suffix:"study_sources",description:"Read the current project revision, investigation draft, available files, frozen matrix and execution coverage. Sealed inputs are excluded.",fields:&[],required:&[]},
         Tool {suffix:"study_preview",description:"Check a complete edited investigation contract against the revision from study_sources. Review the matrix and capacity before freezing.",fields:&[("revision","string"),("contract","object")],required:&["revision","contract"]},
         Tool {suffix:"study_freeze",description:"Freeze the exact previewed contract using its review digest. This does not start workers.",fields:&[("revision","string"),("contract","object"),("review","string"),("request_id","string")],required:&["revision","contract","review","request_id"]},
+        #[cfg(target_os = "linux")]
+        Tool {suffix:"study_plan",description:"Inspect an independently judged final plan by ordinal. Optional target cost returns first reported attainment in milliseconds, not a certificate of intermediate feasibility.",fields:&[("revision","string"),("review","string"),("ordinal","integer"),("target","integer")],required:&["revision","review","ordinal"]},
+        #[cfg(target_os = "linux")]
+        Tool {suffix:"study_export",description:"Export the exact reviewed comparison to a SHA-256 named JSON file in Studio's reports directory. Returns the path and checksum.",fields:&[("revision","string"),("review","string"),("candidate","string"),("evidence","string"),("request_id","string")],required:&["revision","review","candidate","evidence","request_id"]},
+        #[cfg(target_os = "linux")]
+        Tool {suffix:"study_findings",description:"List project findings newest first, including superseded evidence.",fields:&[("revision","string")],required:&["revision"]},
+        #[cfg(target_os = "linux")]
+        Tool {suffix:"study_save_finding",description:"Save a conditional finding against the evidence digest returned by study_compare. Supersede by prior finding artifact, never overwrite.",fields:&[("revision","string"),("review","string"),("candidate","string"),("evidence","string"),("claim","string"),("conditions","string"),("counterevidence","string"),("supersedes","string"),("request_id","string")],required:&["revision","review","candidate","evidence","claim","conditions","counterevidence","request_id"]},
         #[cfg(target_os = "linux")]
         Tool {suffix:"study_compare",description:"Compare a reviewed variant with the baseline and optional competitor. Only the frozen candidate includes local reserved observations. Failures remain in the denominator. Negative cost changes favor the variant.",fields:&[("revision","string"),("review","string"),("candidate","string")],required:&["revision","review","candidate"]},
         #[cfg(target_os = "linux")]
@@ -178,6 +190,11 @@ impl Adapter<'_> {
             "study_preview" => "study.preview",
             "study_freeze" => "study.freeze",
             "study_compare" => "study.compare",
+            "study_plan" => "study.plan",
+            "study_findings" => "study.findings",
+            "study_save_finding" => "study.save_finding",
+            "study_export" => "study.export",
+
             "study_select" => "study.select",
             "study_trial" => "study.trial",
             "study_run" => "study.run",

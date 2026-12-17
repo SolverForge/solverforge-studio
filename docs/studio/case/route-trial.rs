@@ -14,14 +14,17 @@ struct Input {
     routes: Vec<Vec<usize>>,
 }
 
-fn report(plan: &Plan) -> serde_json::Value {
-    let score = solverforge::analyze(plan).score;
-    let routes: Vec<Vec<_>> = plan
-        .vehicles
+fn routes(plan: &Plan) -> Vec<Vec<usize>> {
+    plan.vehicles
         .iter()
         .filter(|v| !v.visits.is_empty())
         .map(|v| v.visits.iter().map(|&i| plan.customers[i].id).collect())
-        .collect();
+        .collect()
+}
+
+fn report(plan: &Plan) -> serde_json::Value {
+    let score = solverforge::analyze(plan).score;
+    let routes = routes(plan);
     json!({"cost":-score.soft_scaled(),"hard":score.hard_scaled(),"routes":routes})
 }
 
@@ -60,21 +63,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let (_, mut receiver) = MANAGER.solve(plan)?;
     let mut trace = Vec::new();
+    let mut snapshots = Vec::new();
+    let mut remaining = 8_usize << 20;
     while let Some(event) = receiver.recv().await {
         match event {
             SolverEvent::BestSolution { solution, .. } => {
                 if let Some(score) = solution.score {
-                    trace.push((
-                        start.elapsed().as_millis(),
-                        score.hard_scaled(),
-                        -score.soft_scaled(),
-                    ));
+                    let elapsed = start.elapsed().as_millis();
+                    if score.hard_scaled() == 0 && remaining > 0 {
+                        let point = (trace.len(), routes(&solution));
+                        let bytes = serde_json::to_vec(&point)?.len() + 1;
+                        if bytes <= remaining {
+                            snapshots.push(point);
+                        }
+                        remaining = remaining.saturating_sub(bytes);
+                    }
+                    trace.push((elapsed, score.hard_scaled(), -score.soft_scaled()));
                 }
             }
             SolverEvent::Completed { solution, .. } => {
                 let mut out = report(&solution);
                 out["initial"] = json!(initial);
                 out["trace"] = json!(trace);
+                out["snapshots"] = json!(snapshots);
                 println!("{out}");
                 return Ok(());
             }

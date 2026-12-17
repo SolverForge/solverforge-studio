@@ -1,5 +1,6 @@
-//! Local cold-start execution. Executable paths come from the trusted host,
+//! Local trial execution. Executable paths come from the trusted host,
 //! never from a project file, model response or investigation command.
+mod master;
 use super::*;
 use crate::trial::TrialBudget;
 use std::{
@@ -144,7 +145,7 @@ impl Service {
         Ok(())
     }
 
-    fn trial_path(&self, key: &str) -> Result<PathBuf> {
+    pub(super) fn trial_path(&self, key: &str) -> Result<PathBuf> {
         if !sha(key) {
             return Err(stale());
         }
@@ -408,11 +409,25 @@ impl Service {
                 if !budget.can_admit().map_err(storage)? {
                     break;
                 }
+                let mut prepare = checker();
+                prepare.arg(&instance);
+                let pool = if row["pool_start"] == true {
+                    Some(master::Pool::prepare(
+                        &mut budget,
+                        ordinal,
+                        study,
+                        &path,
+                        &mut prepare,
+                    )?)
+                } else {
+                    prepare.args(["routes", "input"]);
+                    None
+                };
                 let prepared = budget
                     .check_case(
                         ordinal,
-                        "input",
-                        checker().arg(&instance).args(["routes", "input"]),
+                        if pool.is_some() { "master" } else { "input" },
+                        &mut prepare,
                         File::create(&input).map_err(storage)?,
                         cancel,
                     )
@@ -421,8 +436,16 @@ impl Service {
                     break;
                 }
                 if !prepared {
+                    if pool.is_some() {
+                        return Err(bad(
+                            "Restricted master failed; checked baseline plans are preserved",
+                        ));
+                    }
                     return Err(bad("Judge could not decode the frozen case"));
                 }
+                let master = pool
+                    .map(|pool| pool.finish(&mut budget, ordinal, &input))
+                    .transpose()?;
                 if !budget.can_admit().map_err(storage)? {
                     break;
                 }
@@ -462,6 +485,15 @@ impl Service {
                 let case_bytes = instance.metadata().map_err(storage)?.len();
                 budget.release_scratch(temporary - case_bytes);
                 if let Some(output) = attempt.output {
+                    if let Some(record) = master {
+                        budget.record_master(ordinal, &record).map_err(storage)?;
+                        if !master::consumed(&record, &output) {
+                            budget.judged(ordinal, None).map_err(storage)?;
+                            return Err(bad(
+                                "Improvement did not consume or preserve the checked pool solution",
+                            ));
+                        }
+                    }
                     let mut left = budget.disk_left();
                     let op = budget
                         .stage(ordinal, "plan", |_| -> Result<_> {
@@ -478,7 +510,11 @@ impl Service {
                                     &serde_json::to_vec(&output).map_err(storage)?,
                                     &mut left,
                                 )?;
-                                "check"
+                                if output.get("snapshots").is_some() {
+                                    "check-trace"
+                                } else {
+                                    "check"
+                                }
                             };
                             Ok(op)
                         })

@@ -4,6 +4,26 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, fmt::Write, path::Path, time::Instant};
 use worker_highs::{HighsJob, Outcome};
 
+/// Each listed ordered tour occupies one unit of a shared resource in a time slot.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Occupancy {
+    pub slot: String,
+    pub available: u32,
+    pub tours: Vec<Vec<usize>>,
+}
+
+fn fits(plan: &Tours, fleet: usize, slots: &[Occupancy]) -> bool {
+    plan.routes.len() <= fleet
+        && slots.iter().all(|slot| {
+            plan.routes
+                .iter()
+                .filter(|route| slot.tours.contains(route))
+                .count()
+                <= slot.available as usize
+        })
+}
+
 /// A restricted bound cannot certify a claim about all feasible routes.
 /// Recheck the ordered customer lists against their cited source incumbents.
 pub fn verify_selection(
@@ -12,6 +32,25 @@ pub fn verify_selection(
     fleet: usize,
     record: &Value,
 ) -> Result<Tours> {
+    verify_with_slots(instance, plans, fleet, &[], record)
+}
+
+pub fn verify_with_slots(
+    instance: &Instance,
+    plans: &[Tours],
+    fleet: usize,
+    slots: &[Occupancy],
+    record: &Value,
+) -> Result<Tours> {
+    if record
+        .get("fleet")
+        .map_or(fleet != instance.nodes.len() - 1, |saved| saved != fleet)
+        || record
+            .get("occupancy")
+            .map_or(!slots.is_empty(), |saved| saved != &json!(slots))
+    {
+        return Err("resource schedule differs from the reviewed pool".into());
+    }
     if record["scope"] != "restricted_pool"
         || record.get("bound").is_some()
         || record.get("global_bound").is_some()
@@ -30,11 +69,11 @@ pub fn verify_selection(
     let (parent, best) = plans
         .iter()
         .enumerate()
-        .filter(|(_, p)| p.routes.len() <= fleet)
+        .filter(|(_, p)| fits(p, fleet, slots))
         .min_by_key(|(_, p)| p.cost)
         .ok_or("no fleet-compatible start")?;
     let bound = record["restricted_bound"].as_f64();
-    if selected.routes.len() > fleet
+    if !fits(&selected, fleet, slots)
         || selected.cost > best.cost
         || record["fallback"] != parent
         || record["fallback_cost"] != best.cost
@@ -75,12 +114,23 @@ pub fn select(
     path: &Path,
     seconds: f64,
 ) -> Result<Value> {
+    select_with_slots(instance, plans, fleet, &[], path, seconds)
+}
+
+pub fn select_with_slots(
+    instance: &Instance,
+    plans: &[Tours],
+    fleet: usize,
+    slots: &[Occupancy],
+    path: &Path,
+    seconds: f64,
+) -> Result<Value> {
     let started = Instant::now();
     let mut pool = BTreeMap::new();
     let mut fallback = None;
     for (source, plan) in plans.iter().enumerate() {
         let costs = instance.verify(plan)?;
-        if plan.routes.len() <= fleet && fallback.is_none_or(|(cost, _)| plan.cost < cost) {
+        if fits(plan, fleet, slots) && fallback.is_none_or(|(cost, _)| plan.cost < cost) {
             fallback = Some((plan.cost, source));
         }
         for (route, cost) in plan.routes.iter().zip(costs) {
@@ -102,6 +152,25 @@ pub fn select(
         }
     }
     writeln!(lp, "\nSubject To\n fleet:{fleet_row} <= {fleet}")?;
+    let mut names = std::collections::BTreeSet::new();
+    for (index, slot) in slots.iter().enumerate() {
+        let routes: std::collections::BTreeSet<_> = slot.tours.iter().collect();
+        if slot.slot.trim().is_empty()
+            || !names.insert(&slot.slot)
+            || routes.is_empty()
+            || routes.len() != slot.tours.len()
+            || routes.iter().any(|r| !pool.contains_key(*r))
+        {
+            return Err(format!("invalid resource slot or unknown tour: {}", slot.slot).into());
+        }
+        write!(lp, " resource{index}:")?;
+        for (i, route) in pool.keys().enumerate() {
+            if routes.contains(*route) {
+                write!(lp, " + y{i}")?;
+            }
+        }
+        writeln!(lp, " <= {}", slot.available)?;
+    }
     for (id, row) in cover.iter().enumerate().skip(1) {
         if row.is_empty() {
             return Err(format!("pool lacks customer {id}").into());
@@ -172,7 +241,7 @@ pub fn select(
     };
     instance.verify(&selected)?;
     if !cost.is_finite()
-        || selected.routes.len() > fleet
+        || !fits(&selected, fleet, slots)
         || selected.cost > best
         || (cost - selected.cost as f64).abs() > 1e-6
         || bound.is_some_and(|b| b > cost + 1e-6)
@@ -181,6 +250,6 @@ pub fn select(
     }
     let mixed = !(0..plans.len()).any(|i| origins.iter().all(|sources| sources.contains(&i)));
     Ok(
-        json!({"scope":"restricted_pool","plan":selected,"origins":origins,"mixed":mixed,"routes_available":pool.len(),"fallback":parent,"fallback_cost":best,"restricted_bound":bound,"status":status,"master_ms":started.elapsed().as_millis(),"build_us":(solve_start-started).as_micros(),"solve_us":(decode_start-solve_start).as_micros(),"decode_us":decode_start.elapsed().as_micros()}),
+        json!({"scope":"restricted_pool","fleet":fleet,"occupancy":slots,"plan":selected,"origins":origins,"mixed":mixed,"routes_available":pool.len(),"fallback":parent,"fallback_cost":best,"restricted_bound":bound,"status":status,"master_ms":started.elapsed().as_millis(),"build_us":(solve_start-started).as_micros(),"solve_us":(decode_start-solve_start).as_micros(),"decode_us":decode_start.elapsed().as_micros()}),
     )
 }

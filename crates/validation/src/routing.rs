@@ -19,6 +19,31 @@ pub struct Tours {
 }
 
 impl Instance {
+    /// Validate a bounded prefix of feasible reports. The worker's clock is
+    /// checked for ordering only; elapsed times remain worker observations.
+    pub fn verify_snapshots(&self, text: &str) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Replay {
+            trace: Vec<(u64, i64, i64)>,
+            snapshots: Vec<(usize, Vec<Vec<usize>>)>,
+        }
+        let replay: Replay = serde_json::from_str(text)?;
+        if replay.trace.windows(2).any(|p| p[0].0 > p[1].0) {
+            return Err("trajectory time moved backwards".into());
+        }
+        let mut feasible = replay.trace.iter().enumerate().filter(|(_, s)| s.1 == 0);
+        for (index, routes) in replay.snapshots {
+            let Some((expected, &(_, hard, cost))) = feasible.next() else {
+                return Err("snapshot has no feasible report".into());
+            };
+            if expected != index {
+                return Err("snapshot does not match the next feasible report".into());
+            }
+            self.verify(&Tours { routes, cost, hard })?;
+        }
+        Ok(())
+    }
+
     pub fn read(path: &Path) -> Result<Self> {
         let input = std::fs::read_to_string(path)?;
         let mut lines = input.lines().map(str::trim).filter(|s| !s.is_empty());

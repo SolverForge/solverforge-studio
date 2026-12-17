@@ -66,6 +66,15 @@ impl Service {
         arms.push(selected);
         let mut matrix = Vec::new();
         for (case, digest) in c.holdout.iter().enumerate() {
+            if c.hybrid {
+                for arm in [&c.baseline[..], selected] {
+                    for seed in &c.seeds {
+                        matrix.push(json!({"case":digest,"seed":seed,"arm":arm,
+                            "build":c.versions[arm],"pool_start":arm==selected}));
+                    }
+                }
+                continue;
+            }
             for (i, seed) in c.seeds.iter().enumerate() {
                 for j in 0..arms.len() {
                     let arm = arms[(case + i + j) % arms.len()];
