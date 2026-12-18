@@ -244,7 +244,19 @@ impl Adapter<'_> {
             else {
                 return json!({"ok":false,"code":"invalid_path","error":"Project has no local folder"});
             };
-            args["path"] = json!(Path::new(folder).join(path));
+            // Joining against a Windows verbatim folder would resolve `..`
+            // before the guards judge the path, silently rewriting an escape
+            // attempt into a permitted one. Join against the plain form so
+            // the caller's components reach the guards unchanged.
+            let folder = if let Some(rest) = folder.strip_prefix(r"\\?\UNC\") {
+                format!(r"\\{rest}")
+            } else {
+                folder
+                    .strip_prefix(r"\\?\")
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| folder.to_owned())
+            };
+            args["path"] = json!(Path::new(&folder).join(path));
         }
         self.request(tool["op"].as_str().unwrap_or_default(), id, args)
     }
