@@ -48,7 +48,7 @@ jobs:
         if: runner.os == 'Windows'
       - uses: jurplel/install-qt-action@v4
         with:
-          version: ${{ runner.os == 'Windows' && '6.9.3' || '6.9.1' }}
+          version: '6.9.3'
           arch: ${{ matrix.arch }}
       - name: Install pkg-config for native bindings
         if: runner.os == 'Windows'
@@ -76,10 +76,11 @@ jobs:
             vc="$(cygpath -m "$VCToolsInstallDir")"
             export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="${vc%/}/bin/Hostx64/x64/link.exe"
           else
-            # Qt 6.9.1's qyieldcpu.h calls __yield without <arm_acle.h>;
-            # current Apple clang refuses the implicit declaration.
+            # Qt 6.9.1 needed these; keeping them is harmless on 6.9.3.
+            # qyieldcpu.h called __yield without <arm_acle.h>, which
+            # current Apple clang refuses as an implicit declaration.
             export CXXFLAGS="-include arm_acle.h"
-            # Qt 6.9.1's .prl files still name the AGL framework, which the
+            # .prl files used to name the AGL framework, which the
             # macOS 26 SDK no longer ships and nothing in Qt 6 calls.
             find "$("$QMAKE" -query QT_INSTALL_LIBS)" -name '*.prl' \
               -exec perl -pi -e 's/\s*-framework AGL\b//g' {} +
