@@ -41,7 +41,7 @@ talks to it over IPC only.
 | Item | Kind | Notes |
 |---|---|---|
 | `store::open(path)` | fn | Opens/creates `service.db`, WAL, `synchronous=FULL`, applies pending migrations |
-| `store::SCHEMA_VERSION` / `migrations()` | const / fn | Schema v3; migrations apply once inside one transaction |
+| `store::SCHEMA_VERSION` / `migrations()` | const / fn | Schema v23; migrations apply once inside one transaction |
 | `ArtifactStore::open(root)` / `put(&[u8])` | fn / method | Content-addressed files under `<data>/artifacts/<sha256>`; `put` re-verifies existing files before returning |
 | `ArtifactStore::get(sha)` / `get_verified(sha)` | method | `get_verified` re-hashes and returns `None` on mismatch |
 | `journal::Journal::new(&Connection)` / `append(...)` / `read_since(cursor, max)` | struct | Per-job event sequences `(job, attempt)`; replay starts at sequence 1 |
@@ -76,8 +76,46 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `events.replay` | no | Journal replay from `(attempt, cursor)` |
 | `dispatch.inspect` / `dispatch.current` | yes / no | Run the `studio-dispatch` worker on the exact stored formulation; cached dossier per revision |
 | `dispatch.capture` | yes | Store the counterexample as a regression artifact |
+| `dispatch.focus` / `dispatch.import` | no / yes | Select a mapped business ID in the dossier; import an assignment as the checked plan |
 | `preview_move` | yes | Restricted repair bound to actor + revision + parent digest + expiry; returns a proposal id + digest |
 | `apply` / `discard` | yes | Consume a proposal; apply moves to a child plan, discard keeps the parent digest unchanged |
+| `formulation.review` / `save_candidate` / `capture` / `replay` / `compare` / `current` / `source` | yes / yes / yes / no / no / no / no | Inspect a formulation against its mapping, save a candidate, store a regression, replay a stored report, compare two plans, read the active dossier or the exact source snapshot |
+| `study.plan` / `select` / `sources` / `preview` / `freeze` / `run` / `trial` / `cancel` / `evaluate` / `compare` / `findings` / `save_finding` / `export` | mostly yes | The old routing-benchmark comparison (see `study*` below). `study.evaluate` and `study.run` execute; the rest read, save or seal |
+| `workbench.edits` / `changes` / `dataset_check` / `dataset_delete` | yes | Editable fields, lineage, check-without-saving, deletion with token |
+| `workbench.move_preview` / `move_apply` | yes | Proposal and child application for any dataset, same receipt shape as `preview_move` |
+| `workbench.variant_source` / `variant_create` | yes | Read and branch a registered model's source without touching the practitioner's checkout |
+| `workbench.optimizer_preview` / `export` / `export_optimizer` / `export_dispatch` | yes / yes / yes / yes | Preview and write the self-contained source handoff |
+| `workbench.model_preview` | no | Dry-run of a registration |
+| `workbench.import` / `import_preview` | yes / no | Import a previous plugin database through a read-only snapshot |
+| `workbench.watch` | no | Per-desktop cursor: polling one window never consumes another's events |
+| `workbench.cancel` / `run_update` | yes / yes | Stop a run keeping its best plan; rename a run |
+| `workbench.roads` / `roads_allow` / `tile` | mixed | Road status/measure/download grant and one visible map tile per request |
+| `workbench.trends` | no | Finished-solve score history for one model |
+| `settings.get` / `settings.set_*` | no / yes | Network preferences, road grants, parallel-solve slots, local cache management |
+
+### workbench modules — the model engine surface
+
+| Module | Purpose |
+|---|---|
+| `workbench.rs` (`Queue`, `engine_path`) | The engine (`workers/workbench/engine`, pinned at `e8510a2`): process launch, run queue with parallel slots, solve/evaluate/view plumbing |
+| `custom.rs` | Custom models: register a solverforge-cli project, build it into `custom/<model>/<build>/`, record identity, never replace a build |
+| `datasets.rs` | Datasets from a demo, an inline plan or a `.lp`; lineage; one source of truth per dataset |
+| `profiles.rs` / `settings.rs` | Settings profiles (read-only Standard per model) and effective run settings with precedence |
+| `experiments.rs` | Experiments: model × datasets × profiles × repeats; the pinned host alone evaluates candidate plans |
+| `ranking.rs` | Order host-reported results; no plan evaluation here |
+| `insight.rs` | A plan drawn for people; what a replan changed (`view`, `compare`) |
+| `geometry.rs` | The pinned host flattens failed legs into endpoint pairs; this recovers the actual road spans and gaps per route |
+| `tables.rs` / `patching.rs` / `projection.rs` | The dataset editor's reading of a plan; JSON Patch by record id; execute a complete one-hot assignment against a CLI model |
+| `guards.rs` | Path guards: JSON only, canonicalized, no hidden directories; same rules for every caller |
+| `import.rs` | Import a previous plugin database through a read-only snapshot; idempotent, rolls back on mismatch |
+| `handoff.rs` / `handoff/variant.rs` | Export the pinned stock workspace or a model's reviewed inputs; branch a registered model into a variant folder with before/after hashes |
+| `optimizer.rs` | Self-contained source handoff for the built-in dispatch case (`export_dispatch`) |
+| `streets.rs` / `tiles.rs` / `release.rs` | Cached cartography; one visible OpenStreetMap tile per request; explicit per-user engine installation, never a download on discovery |
+| `trends.rs` / `watch.rs` / `preferences.rs` | Score history; per-desktop cursors; network preferences and local cache management |
+| `trial*` / `dispatch/study_job.rs` | Serial Linux investigation worker: budget (`TrialBudget`, `Attempt`), journal reservations, ordinal matrix, pinned judge outside the solver unit, staging and disk reservations, address-space limits, seccomp via `systemd-run --user` |
+| `dispatch/investigation.rs` | Proposals bound to actor + revision + plan digest; the capacity recount from the mapping and its reduction; the study commands |
+| `mcp.rs` / `mcp_catalog.json` | One stdio MCP adapter exposing the catalog to Hermes (`serve`, `operation`); `studio-service --data-dir DIR --mcp PROJECT` |
+| `process.rs` | `background(program)`: launch a long-lived child with a cleared environment |
 
 ### ipc / server / client
 
@@ -139,11 +177,13 @@ CLI-generated (`solverforge new dispatch --shell cli`). Managed
 |---|---|---|
 | `attach::locate_hermes(explicit)` / `attach(&Path)` | fn | Finds a local Hermes install and reads its gateway endpoint |
 | `Attach` / `Endpoint` | struct | Resolved socket/HTTP endpoint for the gateway |
-| `Connection::open(attach)` / `call(method, params)` / `next_frame(timeout)` / `reply` | struct | JSON-RPC framing over the gateway socket |
-| `Gateway::connect(hermes)` / `has_capability` / `create_session` / `resume` / `submit` / `respond_approval` / `interrupt` / `call` / `next_event` / `close` | struct | Session lifecycle: capabilities checked before use; approvals answered through `respond_approval`; reservation-before-session lives in the service |
-| `SessionEvent` | struct | Gateway event delivered to the conversation model |
-| `Ticket` | struct | Opaque gateway credential holder; never logged |
-| `AgentError` | enum + `code()` | Stable codes for the UI |
+| `connection::Connection` | struct | One authenticated WebSocket to the gateway, JSON-RPC 2.0 frames; `loopback_authority` currently restricts addresses to `127.0.0.1`, `::1`, `localhost` |
+| `protocol` | module | Client half of the canonical session wire (`hermes-gateway-v1`) |
+| `gateway::Gateway` | struct | Session operations over one connection: connect, capabilities, create/resume/submit/approvals/interrupt/close |
+| `ssh` (removed in #5) | module | OpenSSH forwards one loopback WebSocket; OpenSSH owns authentication and known hosts |
+| `secret` | module | The WebSocket ticket is the connection's only credential; OS credential storage, never logged |
+| `fake` | module | A scripted fake Hermes gateway for tests and the desktop dev loop |
+| `error::AgentError` | enum + `code()` | Stable codes for the UI; messages never include secrets |
 
 ## apps/studio — the desktop shell (CXX-Qt)
 
@@ -164,10 +204,14 @@ bindings open the same destinations. `WorkbenchView.qml` requests indexes and
 opens a specific model, dataset, profile or run. `AppController::workbench`
 returns tagged replies off the GUI thread. `RecordHistory.qml` owns the
 experiment and artifact lists. `SettingsView.qml` owns user preferences.
+`StudyEditor.qml` and `StudyEvidence.qml` present the routing-benchmark
+comparison. `VariantEditor.qml` edits and reviews a model variant;
+`RegisterPopup.qml` registers and builds one.
 
 `PlanInspector.qml` follows solver updates, holds a drawing for inspection and
 replays saved snapshots. `PlanDrawing.qml`, `RouteDrawing.qml` and
-`SearchTrace.qml` present the plan and its history. `DispatchView.qml` links
+`SearchTrace.qml` present the plan and its history. `StreetTiles.qml` fetches
+the visible map tiles. `DispatchView.qml` links
 load transfers to source rows. `FormulationView.qml` connects source snapshots,
 `CoefficientMatrix.qml`, `CandidateCheck.qml` and `CapacityVolume.qml`.
 `Theme.qml` provides the shared typography, spacing and colors.
