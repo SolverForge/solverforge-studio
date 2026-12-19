@@ -405,7 +405,7 @@ impl Service {
             }
         }
         request["plan"] = plan;
-        let mut revision = if command == "edits" {
+        let revision = if command == "edits" {
             digest
         } else {
             hex_digest(request.to_string().as_bytes())

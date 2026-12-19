@@ -8,6 +8,8 @@
 
 void exerciseSchedule(QQuickWindow *desktop);
 void exerciseVolume(QQuickWindow *desktop);
+void exerciseRouteGaps(QQuickWindow *desktop);
+void exerciseMapStyles(QQuickWindow *desktop);
 
 namespace {
 QQuickItem *volume(QQuickItem *item) {
@@ -62,6 +64,8 @@ void exercise() {
     if (!window) qFatal("Desktop has no active window");
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Schedule") return exerciseSchedule(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Volume") return exerciseVolume(window);
+    if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Routes") return exerciseRouteGaps(window);
+    if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Map") return exerciseMapStyles(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Load") return exerciseLoad(window);
     auto key = [window](Qt::Key k) { QTest::keyClick(window, k); };
     QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);

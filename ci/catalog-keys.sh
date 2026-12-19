@@ -19,6 +19,14 @@ socket="$sandbox/data/ipc/service.sock"
 pid=$!
 for _ in {1..100}; do [[ -S $socket ]] && break; sleep .05; done
 test -S "$socket"
+timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
+    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Routes LD_PRELOAD="$sandbox/keys.so" \
+    "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
+grep -q 'Route gaps ok' "$sandbox/result"
+timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
+    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Map LD_PRELOAD="$sandbox/keys.so" \
+    "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
+grep -q 'Map styles ok' "$sandbox/result"
 for key in Return Enter Space; do
     timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
         HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY="$key" LD_PRELOAD="$sandbox/keys.so" \

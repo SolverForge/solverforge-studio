@@ -1,5 +1,6 @@
 // Exercise the compiled desktop component with a deterministic 10,000-item schedule.
 #include <QElapsedTimer>
+#include <functional>
 #include <QtCore/qtenvironmentvariables.h>
 
 #include <QGuiApplication>
@@ -13,6 +14,7 @@
 #include <QTest>
 
 #include <algorithm>
+#include <cmath>
 
 // Match the desktop's JSON.parse boundary. A QVariantList property can make
 // Qt copy the entire sequence on indexed reads in the trace and schedule.
@@ -21,6 +23,32 @@ static QVariant desktopData(QQmlEngine *engine, const QVariant &value) {
     auto parsed = engine->globalObject().property("JSON").property("parse").call({QString::fromUtf8(json)});
     if (parsed.isError()) qFatal("%s", qPrintable(parsed.toString()));
     return QVariant::fromValue(parsed);
+}
+
+// Google polyline encoding, the exact inverse of RouteDrawing's decoder, so a
+// span's decoded points are known without trusting either side to agree by
+// accident.
+static QString encodeSpan(const QList<QPointF> &points) {
+    auto chunk = [](qint64 value) {
+        value = value < 0 ? ~(value << 1) : (value << 1);
+        QString out;
+        while (value >= 0x20) {
+            out += QChar(static_cast<char>((0x20 | (value & 0x1f)) + 63));
+            value >>= 5;
+        }
+        out += QChar(static_cast<char>(value + 63));
+        return out;
+    };
+    QString out;
+    qint64 previousLat = 0, previousLon = 0;
+    for (const auto &point : points) {
+        const qint64 lat = qRound(point.x() * 1e5), lon = qRound(point.y() * 1e5);
+        out += chunk(lat - previousLat);
+        out += chunk(lon - previousLon);
+        previousLat = lat;
+        previousLon = lon;
+    }
+    return out;
 }
 
 static void exerciseTrace(QQmlEngine *engine) {
@@ -182,5 +210,175 @@ void exerciseSchedule(QQuickWindow *desktop) {
     QTest::keyClick(&window, Qt::Key_Return);
     if (ranked.size() != 1 || ranked.first().first().toString() != "open-task") qFatal("Wrong Fill request");
     qInfo() << "Schedule arrows and board Fill passed";
+    QCoreApplication::quit();
+}
+// The map draws what the engine reports and nothing else: vehicle A has one
+// routed leg and one legless gap, vehicle B is routed end to end. The gaps
+// shown follow the focused route, and the spans decode to their stretches.
+void exerciseRouteGaps(QQuickWindow *desktop) {
+    auto *engine = qmlEngine(desktop);
+    QQmlComponent component(engine, "ai.solverforge.studio", "RouteDrawing");
+    if (!component.isReady()) qFatal("%s", qPrintable(component.errorString()));
+    // Main exposes the live controller as `focused`; wait for the shell to
+    // have built it before borrowing it for the standalone map.
+    std::function<QVariant(QObject *)> controller = [&](QObject *item) -> QVariant {
+        if (!item) return QVariant();
+        const QVariant app = item->property("focused");
+        if (app.isValid() && !app.isNull()) return app;
+        if (auto *quick = qobject_cast<QQuickItem *>(item)) {
+            for (auto *child : quick->childItems())
+                if (auto found = controller(child); found.isValid() && !found.isNull()) return found;
+        }
+        return QVariant();
+    };
+    QVariant app;
+    if (!QTest::qWaitFor([&] {
+            app = controller(desktop);
+            if (!app.isValid() || app.isNull()) app = controller(desktop->contentItem());
+            return app.isValid() && !app.isNull();
+        }, 20000))
+        qFatal("The desktop never exposed its controller: %s",
+               qPrintable(desktop->property("focused").isValid()
+                              ? QStringLiteral("window property invalid or null")
+                              : QStringLiteral("window has no focused property")));
+
+    const QPointF depot{45.0, 7.6}, stop{45.01, 7.61}, far{45.2, 7.9}, end{45.21, 7.91};
+    const QString routed = encodeSpan({depot, stop});
+    const QString second = encodeSpan({stop, far});
+    const QString whole = encodeSpan({depot, stop, end});
+    const QVariantMap gapFrom{{"kind", "stop"}, {"id", "S1"}, {"label", "S1"},
+                              {"lat", stop.x()}, {"lon", stop.y()}};
+    const QVariantMap gapTo{{"kind", "end"}, {"label", "A end"}, {"lat", end.x()}, {"lon", end.y()}};
+    const QVariantMap vehicleA{
+        {"id", "A"}, {"label", "Van A"}, {"color", "#71DFBE"}, {"stats", QVariantList{}},
+        {"start", QVariantMap{{"label", "A depot"}, {"lat", depot.x()}, {"lon", depot.y()}}},
+        {"end", QVariantMap{{"label", "A end"}, {"lat", end.x()}, {"lon", end.y()}}},
+        {"stops", QVariantList{QVariantMap{{"id", "S1"}, {"label", "S1"}, {"lat", stop.x()},
+                                           {"lon", stop.y()}, {"broken", QVariantList{}}}}},
+        {"path", QString("")}, {"spans", QVariantList{routed, second}},
+        {"gaps", QVariantList{QVariantMap{{"leg", 1}, {"reason", "unreachable"},
+                                          {"from", gapFrom}, {"to", gapTo}}}},
+        {"access", QVariantList{QVariantMap{{"lat", depot.x()}, {"lon", depot.y()}, {"meters", 12.0}},
+                                QVariantMap{{"lat", stop.x()}, {"lon", stop.y()}, {"meters", 3.0}},
+                                QVariantMap{{"lat", end.x()}, {"lon", end.y()}, {"meters", 4.0}}}}};
+    const QVariantMap vehicleB{
+        {"id", "B"}, {"label", "Van B"}, {"color", "#8FB7FF"}, {"stats", QVariantList{}},
+        {"start", QVariantMap{{"label", "B depot"}, {"lat", depot.x()}, {"lon", depot.y()}}},
+        {"end", QVariantMap{{"label", "B end"}, {"lat", end.x()}, {"lon", end.y()}}},
+        {"stops", QVariantList{}}, {"path", whole}, {"spans", QVariantList{whole}},
+        {"gaps", QVariantList{}}, {"access", QVariantList{}}};
+    const QVariantMap routes{{"vehicles", QVariantList{vehicleA, vehicleB}},
+                             {"unassigned", QVariantList{}},
+                             {"timeline", QVariantMap{{"model", QVariantMap{{"lanes", QVariantList{}}}}}},
+                             {"title", "Routes"}, {"subtitle", QString("")}};
+    QQuickWindow window;
+    window.resize(1024, 640);
+    auto *map = qobject_cast<QQuickItem *>(component.createWithInitialProperties(
+        {{"routes", desktopData(engine, routes)}, {"canRank", false}, {"app", app}}));
+    if (!map) qFatal("%s", qPrintable(component.errorString()));
+    map->setParent(&window);
+    map->setParentItem(window.contentItem());
+    map->setSize(window.size());
+    window.show();
+    if (!QTest::qWaitForWindowExposed(&window)) qFatal("Route map not exposed");
+    QTest::qWait(150);
+
+    const auto gapsValue = map->property("gaps").value<QJSValue>();
+    if (gapsValue.property("length").toInt() != 1) qFatal("Expected one gap across routes");
+    if (gapsValue.property(0).property("route").toInt() != 0) qFatal("The gap is on the wrong route");
+    if (gapsValue.property(0).property("gap").property("reason").toString() != "unreachable")
+        qFatal("The gap lost its reason");
+    const auto paths = map->property("paths").value<QJSValue>();
+    if (paths.property("length").toInt() != 2) qFatal("Expected two vehicles");
+    if (paths.property(0).property("length").toInt() != 2) qFatal("Van A must draw two spans");
+    if (paths.property(1).property("length").toInt() != 1) qFatal("Van B must draw one span");
+
+    map->setProperty("routeId", "B");
+    if (map->property("gaps").value<QJSValue>().property("length").toInt() != 0)
+        qFatal("A routed route must show no gap");
+    map->setProperty("routeId", "A");
+    const auto vanGaps = map->property("gaps").value<QJSValue>();
+    if (vanGaps.property("length").toInt() != 1) qFatal("Van A must show exactly one gap");
+    if (vanGaps.property(0).property("gap").property("leg").toInt() != 1)
+        qFatal("The gap is on the wrong leg");
+    if (vanGaps.property(0).property("gap").property("from").property("id").toString() != "S1")
+        qFatal("The gap lost its stop");
+    qInfo() << "Route gaps ok";
+    QCoreApplication::quit();
+}
+
+// The four styles change drawing only: the same routes view keeps its
+// vehicles, spans and gaps, and only the basemap layer reacts.
+void exerciseMapStyles(QQuickWindow *desktop) {
+    auto *engine = qmlEngine(desktop);
+    QQmlComponent component(engine, "ai.solverforge.studio", "RouteDrawing");
+    if (!component.isReady()) qFatal("%s", qPrintable(component.errorString()));
+    std::function<QVariant(QObject *)> controller = [&](QObject *item) -> QVariant {
+        if (!item) return QVariant();
+        const QVariant app = item->property("focused");
+        if (app.isValid() && !app.isNull()) return app;
+        if (auto *quick = qobject_cast<QQuickItem *>(item)) {
+            for (auto *child : quick->childItems())
+                if (auto found = controller(child); found.isValid() && !found.isNull()) return found;
+        }
+        return QVariant();
+    };
+    QVariant app;
+    if (!QTest::qWaitFor([&] {
+            app = controller(desktop);
+            if (!app.isValid() || app.isNull()) app = controller(desktop->contentItem());
+            return app.isValid() && !app.isNull();
+        }, 20000))
+        qFatal("The desktop never exposed its controller");
+
+    const QPointF depot{45.0, 7.6}, stop{45.01, 7.61};
+    const QString span = encodeSpan({depot, stop});
+    const QVariantMap vehicle{
+        {"id", "A"}, {"label", "Van A"}, {"color", "#71DFBE"}, {"stats", QVariantList{}},
+        {"start", QVariantMap{{"label", "Depot"}, {"lat", depot.x()}, {"lon", depot.y()}}},
+        {"end", QVariantMap{{"label", "End"}, {"lat", stop.x()}, {"lon", stop.y()}}},
+        {"stops", QVariantList{}}, {"path", span}, {"spans", QVariantList{span}},
+        {"gaps", QVariantList{}}, {"access", QVariantList{}}};
+    const QVariantMap routes{{"vehicles", QVariantList{vehicle}},
+                             {"unassigned", QVariantList{}},
+                             {"timeline", QVariantMap{{"model", QVariantMap{{"lanes", QVariantList{}}}}}},
+                             {"title", "Routes"}, {"subtitle", QString("")}};
+    QQuickWindow window;
+    window.resize(1024, 640);
+    auto *map = qobject_cast<QQuickItem *>(component.createWithInitialProperties(
+        {{"routes", desktopData(engine, routes)}, {"canRank", false}, {"app", app}}));
+    if (!map) qFatal("%s", qPrintable(component.errorString()));
+    map->setParent(&window);
+    map->setParentItem(window.contentItem());
+    map->setSize(window.size());
+    window.show();
+    if (!QTest::qWaitForWindowExposed(&window)) qFatal("Route map not exposed");
+    QTest::qWait(150);
+    const QVariantMap before{
+        {"vehicles", map->property("gaps").value<QJSValue>().property("length").toInt()},
+        {"spans", map->property("paths").value<QJSValue>().property(0).property("length").toInt()}};
+
+    auto *tiles = map->findChild<QQuickItem *>("streetTiles");
+    if (!tiles) qFatal("Missing street tile layer");
+    const auto style = [&](int index, const char *name) {
+        map->setProperty("styleIndex", index);
+        QTest::qWait(80);
+        if (map->property("styleIndex").toInt() != index) qFatal("Style %s rejected", name);
+        const auto gapsNow = map->property("gaps").value<QJSValue>();
+        if (gapsNow.property("length").toInt() != before["vehicles"].toInt())
+            qFatal("Style %s changed the gaps", name);
+        const auto pathsNow = map->property("paths").value<QJSValue>();
+        if (pathsNow.property(0).property("length").toInt() != before["spans"].toInt())
+            qFatal("Style %s changed the spans", name);
+        return tiles->isVisible();
+    };
+    if (map->property("original").toBool() != false) qFatal("Schematic must be the default style");
+    if (!style(0, "original")) qFatal("Original must draw the street tiles");
+    if (style(1, "schematic")) qFatal("Schematic must hide the street tiles");
+    if (style(2, "hacker")) qFatal("Hacker must hide the street tiles");
+    if (!map->property("mono").toBool()) qFatal("Hacker style not active");
+    if (style(3, "grid")) qFatal("Synthwave must hide the street tiles");
+    if (!map->property("synth").toBool()) qFatal("Synthwave style not active");
+    qInfo() << "Map styles ok";
     QCoreApplication::quit();
 }

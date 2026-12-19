@@ -1007,6 +1007,20 @@ fn every_stock_model_runs_the_full_matrix() {
                 .is_some_and(|a| !a.is_empty())
         );
         assert_eq!(finished["kind"], "solve");
+        // The done telemetry explains the search, not just the score.
+        assert!(
+            finished["telemetry"]["phases"]
+                .as_array()
+                .is_some_and(|p| !p.is_empty()),
+            "{model}: no phases"
+        );
+        assert!(
+            finished["telemetry"]["selectors"]
+                .as_array()
+                .is_some_and(|s| !s.is_empty()),
+            "{model}: no selectors"
+        );
+        assert!(finished["telemetry"]["telemetry_ms"].is_u64(), "{model}");
         let kit = f.exports().join("optimizer");
         f.call(
             "handoff",
@@ -1836,4 +1850,41 @@ fn solve_limits_are_one_off_and_network_preferences_persist() {
             .all(|p| p["source"] == "default"),
         "{all}"
     );
+}
+
+#[test]
+fn map_style_round_trips_and_rejects_other_values() {
+    let mut f = fixture("style");
+    let set = |f: &mut Fixture, id: &str, style: &str| {
+        f.service.dispatch(&cmd(
+            id,
+            "settings.set_map_style",
+            json!({"project": "prj-abc", "style": style}),
+        ))
+    };
+    let refused = set(&mut f, "bad", "neon");
+    assert_eq!(code(&refused), "invalid_setting", "{refused}");
+    let hacker = set(&mut f, "hacker", "hacker");
+    assert_eq!(hacker["ok"], true, "{hacker}");
+    let stored = f.service.dispatch(&cmd(
+        "get",
+        "settings.map_style",
+        json!({"project": "prj-abc"}),
+    ));
+    assert_eq!(stored["style"], "hacker", "{stored}");
+    // Another project still has the default, and the default is the schematic.
+    let other = f.service.dispatch(&cmd(
+        "get2",
+        "settings.map_style",
+        json!({"project": "prj-other"}),
+    ));
+    assert_eq!(other["style"], "schematic", "{other}");
+    let back = set(&mut f, "back", "original");
+    assert_eq!(back["ok"], true, "{back}");
+    let reset = f.service.dispatch(&cmd(
+        "get3",
+        "settings.map_style",
+        json!({"project": "prj-abc"}),
+    ));
+    assert_eq!(reset["style"], "original", "{reset}");
 }

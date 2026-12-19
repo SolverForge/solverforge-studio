@@ -200,6 +200,22 @@ fn solve_finishes_feasible_and_keeps_pinned_assignments() {
     assert_eq!(done["score"], "0hard/-1soft");
     assert_eq!(done["plan"]["shifts"][0]["nurse_idx"], 0);
     assert_eq!(done["kpis"][0]["value"], 6.0);
+
+    // The done event explains the search: totals, at least one phase and one
+    // labelled selector, and the time building the object itself.
+    let report = &done["telemetry"];
+    assert!(report["elapsed_ms"].as_u64().unwrap_or(0) > 0, "{report}");
+    assert!(report["moves_generated"].as_u64().unwrap_or(0) >= report["moves_evaluated"].as_u64().unwrap_or(1));
+    assert!(report["telemetry_ms"].is_u64(), "no telemetry_ms: {report}");
+    let phases = report["phases"].as_array().expect("no phases");
+    assert!(!phases.is_empty(), "{report}");
+    assert!(phases[0]["phase_type"].as_str().is_some());
+    assert!(phases[0]["elapsed_ms"].is_u64());
+    let selectors = report["selectors"].as_array().expect("no selectors");
+    assert!(!selectors.is_empty(), "{report}");
+    assert!(selectors[0]["label"].as_str().is_some_and(|l| !l.is_empty()));
+    assert!(selectors[0]["moves_generated"].is_u64());
+    assert!(selectors[0]["evaluation_ms"].is_u64());
 }
 
 #[test]

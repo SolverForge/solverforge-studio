@@ -72,7 +72,35 @@ ColumnLayout {
         return line
     }
     required property AppController app
+    // The map opens with the style the project saved, and saves every change.
     property int styleIndex: 1
+    property string styleProject: app?.projectId ?? ""
+    onStyleProjectChanged: loadStyle()
+    function loadStyle() {
+        if (!app || !styleProject) return
+        styleTag = "map-style"
+        app.workbench(styleTag, "settings.map_style", JSON.stringify({project: styleProject}))
+    }
+    property string styleTag: ""
+    function saveStyle() {
+        if (!app || !styleProject) return
+        const names = ["original", "schematic", "hacker", "grid"]
+        const style = names[styleIndex] ?? "schematic"
+        app.workbench("map-style-set", "settings.set_map_style",
+                      JSON.stringify({project: styleProject, style: style}))
+    }
+    Component.onCompleted: loadStyle()
+    Connections {
+        target: map.app
+        function onWorkbenchReply(tag: string, text: string) {
+            if (tag !== map.styleTag) return
+            map.styleTag = ""
+            const reply = JSON.parse(text)
+            if (!reply.ok) return
+            const index = ["original", "schematic", "hacker", "grid"].indexOf(reply.style)
+            if (index >= 0) map.styleIndex = index
+        }
+    }
     property bool online: false
     property string stopId: ""
     readonly property int activeStop: stopId ? stops.model.findIndex(p => p.id === stopId) : -1
@@ -191,7 +219,7 @@ ColumnLayout {
     onWorldChanged: surface.requestPaint()
     onCxChanged: surface.requestPaint()
     onCyChanged: surface.requestPaint()
-    onStyleIndexChanged: surface.requestPaint()
+    onStyleIndexChanged: { saveStyle(); surface.requestPaint() }
     RowLayout {
         Layout.fillWidth: true
         ComboBox {
@@ -206,7 +234,7 @@ ColumnLayout {
         ComboBox {
             Layout.preferredWidth: 154
             Accessible.name: qsTr("Map theme")
-            model: [qsTr("OpenStreetMap"), qsTr("Dispatch"), qsTr("Mono"), qsTr("Synthwave")]
+            model: [qsTr("Original"), qsTr("Schematic"), qsTr("Mono"), qsTr("Synthwave")]
             currentIndex: map.styleIndex
             onActivated: index => map.styleIndex = index
         }
@@ -268,6 +296,7 @@ ColumnLayout {
         }
         StreetTiles {
             id: tiles
+            objectName: "streetTiles"
             anchors.fill: parent
             visible: map.original
             app: map.app

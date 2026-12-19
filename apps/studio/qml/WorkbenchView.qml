@@ -1436,6 +1436,61 @@ Item {
                                 inspector.replay(point)
                             }
                         }
+
+                        // What the search did, exactly as the engine reported it.
+                        GridLayout {
+                            Layout.fillWidth: true
+                            visible: (view.run?.telemetry?.moves_evaluated ?? 0) > 0
+                            columns: 2
+                            columnSpacing: Theme.space(6)
+                            rowSpacing: Theme.space(1)
+                            Meta { text: qsTr("Moves generated") }
+                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.telemetry?.moves_generated?.toLocaleString() ?? "not measured" }
+                            Meta { text: qsTr("Moves evaluated") }
+                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.telemetry?.moves_evaluated?.toLocaleString() ?? "not measured" }
+                            Meta { text: qsTr("Accepted") }
+                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.telemetry?.moves_accepted?.toLocaleString() ?? "not measured" }
+                            Meta { text: qsTr("Applied") }
+                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.telemetry?.moves_applied?.toLocaleString() ?? "not measured" }
+                            Meta { text: qsTr("Not doable") }
+                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.telemetry?.moves_not_doable?.toLocaleString() ?? "not measured" }
+                            Meta { text: qsTr("Acceptor rejected") }
+                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.telemetry?.moves_acceptor_rejected?.toLocaleString() ?? "not measured" }
+                            Meta { text: qsTr("Forager ignored") }
+                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.telemetry?.moves_forager_ignored?.toLocaleString() ?? "not measured" }
+                            Meta { text: qsTr("Moves per second") }
+                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.telemetry?.moves_per_second?.toLocaleString() ?? "not measured" }
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            visible: (view.run?.telemetry?.moves_evaluated ?? 0) > 0
+                            text: {
+                                const rows = view.run?.telemetry?.selectors ?? []
+                                if (!rows.length) return ""
+                                return rows.map(s =>
+                                    qsTr("%1: %2 tried · %3 accepted · %4 not doable · %5 rejected · %6 ignored")
+                                        .arg(s.label)
+                                        .arg(s.moves_generated.toLocaleString())
+                                        .arg(s.moves_accepted.toLocaleString())
+                                        .arg(s.moves_not_doable.toLocaleString())
+                                        .arg(s.moves_acceptor_rejected.toLocaleString())
+                                        .arg(s.moves_forager_ignored.toLocaleString())
+                                ).join("\n")
+                            }
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            visible: (view.run?.telemetry?.phases ?? []).length > 0
+                            text: {
+                                const rows = view.run?.telemetry?.phases ?? []
+                                return rows.map(p =>
+                                    qsTr("%1 · %2 · %3")
+                                        .arg(p.phase_type)
+                                        .arg(p.steps.toLocaleString())
+                                        .arg(view.seconds(p.elapsed_ms) || qsTr("not measured"))
+                                ).join("\n")
+                            }
+                        }
                         Rule {}
                         RowLayout {
                             Layout.fillWidth: true
