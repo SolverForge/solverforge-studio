@@ -275,6 +275,15 @@ Targets are a native CLI, a library or a service. Credentials, private data and 
 | Formulation and source | Indexed equations expanded to rows, sparse matrix, residuals, mapped source side by side |
 | Experiments | Trajectories, time to target, distributions, paired differences, per-seed drill-down; clicking a point opens its plan |
 
+**Map styles.** The route map always shows real geographic context (street tiles, real road geometry), in one of four styles chosen on the map itself and remembered per project:
+
+1. **Original** — the street map as mapped;
+2. **Schematic** — no basemap, stop points and route lines only (what Studio shows before any area is measured);
+3. **Monochrome hacker** — dark monochrome basemap, bright outlines, terminal-green accents;
+4. **Synthwave grid** — dark basemap over a neon perspective grid, coral and blue accents.
+
+All four styles use the same stops, routes, gaps, selection and source links; only the background changes. A style is drawing only: it never changes what is solved, measured or checked.
+
 Drawing uses the Qt scene graph with native RHI buffers, with picking on the same transform and an accessible table beside it. If accelerated rendering fails, interaction still works with a visible diagnosis. A static image is never a fallback.
 
 **Speed:** at 1440×900 with 1,000 crates or 10,000 scheduled items, p95 frame time ≤ 33 ms while manipulating and p95 selection feedback ≤ 100 ms, with no solving or blocking disk work on the UI thread. Also tested at 1280×800 and 1920×1080 at 100, 150 and 200% scale, keyboard-only, with reduced motion and long labels.
@@ -298,7 +307,7 @@ Never drive the user's own project. Check names, clipping, focus, fonts and the 
 | Order | Issue | What the user gets |
 |---|---|---|
 | 1 | #7 Clear the ground | Less code, nothing visible breaks: retracted parity checklist, benchmark scripts, orphaned scripts and old permission tables removed |
-| 2 | #1 Studio owns its engine | Road gaps drawn correctly at the source; full search telemetry from every model |
+| 2 | #1 Studio owns its engine | Road gaps drawn correctly at the source; full search telemetry from every model; four map drawing styles |
 | 3 | #5 Any gateway; Hermes owns permissions | Connect by address with the gateway's sign-in; SSH and Studio's own permission rules gone |
 | 4 | #8 Check any formulation | The Check screen works on any LP or MPS with a mapping; the van case becomes the sample project |
 | 5 | #2 One comparison: Experiments | Compare optimizer versions on the user's datasets, in parallel, inside one budget, on Linux and Windows; Studies removed |
