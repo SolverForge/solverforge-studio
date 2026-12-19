@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 pub use solverforge_maps::TravelMode;
 use solverforge_maps::{
-    BoundingBox, ConnectivityPolicy, Coord, NetworkConfig, NetworkRef, RoadNetwork, SnapAccess,
-    SnappedCoord, TravelTimeMatrix, UNREACHABLE,
+    BoundingBox, ConnectivityPolicy, Coord, NetworkConfig, NetworkRef, RoadNetwork, RoutingError,
+    SnapAccess, SnappedCoord, TravelTimeMatrix, UNREACHABLE, encode_polyline,
 };
 
 use crate::model::Issue;
@@ -267,37 +267,108 @@ impl Roads {
         (seconds, meters, table)
     }
 
-    /// The road geometry through `points` in order, as `[lat, lng]` pairs. A hop
-    /// no road connects keeps its two ends, so the gap stays visible.
-    pub fn path(&self, points: &[[f64; 2]]) -> Result<Vec<[f64; 2]>, EngineError> {
-        let mut snaps: Vec<SnappedCoord> = Vec::with_capacity(points.len());
-        for &point in points {
-            let snapped = self
-                .network
-                .snap_road_index_with_access(coord(point)?, SnapAccess::Both)
-                .map_err(|error| EngineError::new("roads_failed", error.to_string()))?;
-            snaps.push(snapped);
-        }
-        let mut path: Vec<[f64; 2]> = Vec::new();
-        for (hop, pair) in snaps.windows(2).enumerate() {
-            let leg: Vec<[f64; 2]> = match self.network.route_snapped(&pair[0], &pair[1]) {
-                Ok(route) => std::iter::once(points[hop])
-                    .chain(route.geometry.iter().map(|c| [c.lat, c.lng]))
-                    .chain(std::iter::once(points[hop + 1]))
-                    .collect(),
-                Err(_) => vec![points[hop], points[hop + 1]],
-            };
-            for point in leg {
-                if path.last() != Some(&point) {
-                    path.push(point);
-                }
+    /// The drawn shape of one route through `points` in order: the unbroken
+    /// stretches of road, the legs no road connects, and where each point
+    /// meets the road. A leg whose ends cannot snap, or whose routing fails
+    /// for any other reason than having no path, is `geometry_unavailable`;
+    /// a leg the roads answer with no path is `unreachable`. A failed leg is
+    /// never drawn as a straight line between its ends.
+    pub fn route_geometry(&self, points: &[[f64; 2]]) -> RouteGeometry {
+        let snaps: Vec<Option<SnappedCoord>> = points
+            .iter()
+            .map(|&point| {
+                coord(point)
+                    .ok()
+                    .and_then(|c| self.network.snap_road_index_with_access(c, SnapAccess::Both).ok())
+            })
+            .collect();
+        let mut spans: Vec<String> = Vec::new();
+        let mut gaps: Vec<LegGap> = Vec::new();
+        let mut line: Vec<Coord> = Vec::new();
+        let mut flush = |line: &mut Vec<Coord>, spans: &mut Vec<String>| {
+            if !line.is_empty() {
+                spans.push(encode_polyline(line));
+                line.clear();
             }
+        };
+        for (leg, pair) in snaps.windows(2).enumerate() {
+            let reason = match (pair[0], pair[1]) {
+                (Some(from), Some(to)) => match self.network.route_snapped(&from, &to) {
+                    Ok(route) => {
+                        for point in route.geometry {
+                            if line.last() != Some(&point) {
+                                line.push(point);
+                            }
+                        }
+                        continue;
+                    }
+                    Err(RoutingError::NoPath { .. }) => GapReason::Unreachable,
+                    Err(_) => GapReason::GeometryUnavailable,
+                },
+                _ => GapReason::GeometryUnavailable,
+            };
+            flush(&mut line, &mut spans);
+            gaps.push(LegGap { leg, reason });
         }
-        if path.is_empty() {
-            path.extend(points.first());
+        flush(&mut line, &mut spans);
+        let access = snaps
+            .into_iter()
+            .map(|snap| {
+                snap.map(
+                    |s| SnapPoint {
+                        lat: s.snapped.lat,
+                        lon: s.snapped.lng,
+                        meters: s.snap_distance_m,
+                    },
+                )
+            })
+            .collect();
+        RouteGeometry {
+            spans,
+            gaps,
+            access,
         }
-        Ok(path)
     }
+}
+
+/// The drawn shape of one route along the roads.
+#[derive(Debug, Clone, Serialize)]
+pub struct RouteGeometry {
+    /// Encoded polylines, one per unbroken stretch of road.
+    pub spans: Vec<String>,
+    /// Legs no road connects, in order.
+    pub gaps: Vec<LegGap>,
+    /// Per point, in the order given: where it meets the road and how far
+    /// away that is, or `None` when it has no road at all.
+    pub access: Vec<Option<SnapPoint>>,
+}
+
+/// A leg no road connects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LegGap {
+    /// Zero-based hop: the leg from this point to the next.
+    pub leg: usize,
+    pub reason: GapReason,
+}
+
+/// Why a leg has no road.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GapReason {
+    /// The roads answer with no path between the snapped ends.
+    Unreachable,
+    /// The leg could not be measured at all: an end with no road to snap to,
+    /// or a routing failure of any other kind.
+    GeometryUnavailable,
+}
+
+/// Where a place meets the road.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SnapPoint {
+    pub lat: f64,
+    pub lon: f64,
+    /// Straight-line distance from the place to the snapped point, in meters.
+    pub meters: f64,
 }
 
 /// Whether two `[lat, lng]` places are the same, up to the last bits a JSON
@@ -494,9 +565,11 @@ mod tests {
                 .any(|m| m.starts_with("Visit F is ") && m.ends_with(" from the nearest road")),
             "{messages:?}"
         );
-        let path = roads.path(&[b, a]).unwrap();
-        assert_eq!((path.first(), path.last()), (Some(&b), Some(&a)));
-        assert!(path.contains(&c), "b to a drives through c: {path:?}");
+        let drawn = roads.route_geometry(&[b, a]);
+        assert!(drawn.gaps.is_empty(), "{:?}", drawn.gaps);
+        let path = solverforge_maps::decode_polyline(drawn.spans.first().map(String::as_str).unwrap());
+        assert_eq!((path.first(), path.last()), (Some(&Coord::new(b[0], b[1])), Some(&Coord::new(a[0], a[1]))));
+        assert!(path.contains(&Coord::new(c[0], c[1])), "b to a drives through c: {path:?}");
     }
 
     #[test]
@@ -557,5 +630,98 @@ mod tests {
     fn a_request_without_a_cache_says_roads_are_unavailable() {
         let error = Roads::load(None, &[[12.5, 3.25]]).err().unwrap();
         assert_eq!(error.code, "roads_unavailable");
+    }
+
+    #[test]
+    fn disconnected_legs_never_join_their_neighbors() {
+        let coords = [[45., 7.6], [45.01, 7.61], [45.02, 7.6], [45.2, 7.9], [45.21, 7.9], [45.21, 7.91]];
+        let nodes: Vec<(f64, f64)> = coords.iter().map(|p| (p[0], p[1])).collect();
+        let edges = [
+            (0, 1),
+            (1, 2),
+            (2, 0),
+            (3, 4),
+            (4, 5),
+            (5, 3),
+            (4, 3),
+            (5, 4),
+            (3, 5),
+        ]
+        .map(|(i, j)| (i, j, 100., 1000.));
+        provide(&coords, RoadNetwork::from_test_data(&nodes, &edges));
+        let roads = Roads::load(None, &coords).unwrap();
+        let at = |i: usize| coords[i];
+        let offset = roads.route_geometry(&[at(0), [45.011, 7.61], at(2)]);
+        assert!(offset.gaps.is_empty(), "{:?}", offset.gaps);
+        assert_eq!(
+            solverforge_maps::decode_polyline(offset.spans.first().map(String::as_str).unwrap()),
+            vec![
+                Coord::new(45., 7.6),
+                Coord::new(45.01, 7.61),
+                Coord::new(45.02, 7.6)
+            ]
+        );
+        assert!(offset.access[1].as_ref().unwrap().meters > 100.);
+        let mixed = roads.route_geometry(&[at(1), at(0), at(3), at(4)]);
+        assert_eq!(mixed.spans.len(), 2, "{:?}", mixed);
+        assert_eq!(mixed.gaps, vec![LegGap { leg: 1, reason: GapReason::Unreachable }]);
+        let all = roads.route_geometry(&[at(0), at(3), at(0)]);
+        assert_eq!(all.spans, Vec::<String>::new());
+        assert_eq!(
+            all.gaps,
+            vec![
+                LegGap { leg: 0, reason: GapReason::Unreachable },
+                LegGap { leg: 1, reason: GapReason::Unreachable },
+            ]
+        );
+        for ids in [[0usize, 3, 4], [3, 4, 0]] {
+            let pairs: Vec<[f64; 2]> = ids.iter().map(|i| at(*i)).collect();
+            let partial = roads.route_geometry(&pairs);
+            assert_eq!(partial.spans.len(), 1, "{:?}", partial);
+            assert_eq!(partial.gaps.len(), 1);
+        }
+        let good = roads.route_geometry(&[at(0), at(0), at(1)]);
+        assert!(good.gaps.is_empty(), "{:?}", good.gaps);
+        assert_eq!(good.spans.len(), 1);
+        assert_eq!(
+            solverforge_maps::decode_polyline(&good.spans[0]),
+            vec![Coord::new(45., 7.6), Coord::new(45.01, 7.61)]
+        );
+    }
+
+    /// A place that cannot snap at all must say so, not invent a straight
+    /// line: a coordinate no map has joins both of its legs as unavailable.
+    #[test]
+    fn a_stop_that_cannot_snap_is_geometry_unavailable() {
+        let coords = [[45.0, 7.6], [45.01, 7.61]];
+        let nodes: Vec<(f64, f64)> = coords.iter().map(|p| (p[0], p[1])).collect();
+        let edges = [(0usize, 1usize)].map(|(i, j)| (i, j, 100., 1000.));
+        provide(&coords, RoadNetwork::from_test_data(&nodes, &edges));
+        let roads = Roads::load(None, &coords).unwrap();
+        let drawn = roads.route_geometry(&[[45.0, 7.6], [95.0, 200.0], [45.01, 7.61]]);
+        assert_eq!(drawn.spans, Vec::<String>::new());
+        assert_eq!(drawn.gaps.len(), 2);
+        assert!(
+            drawn
+                .gaps
+                .iter()
+                .all(|g| g.reason == GapReason::GeometryUnavailable),
+            "{drawn:?}"
+        );
+        assert_eq!(drawn.access[1], None);
+    }
+
+    /// A leg whose ends snap but have no path is never drawn as a straight
+    /// line between its ends.
+    #[test]
+    fn a_failed_leg_is_never_a_straight_line() {
+        let coords = [[45.0, 7.6], [45.01, 7.61], [45.02, 7.6], [45.2, 7.9]];
+        let nodes: Vec<(f64, f64)> = coords.iter().map(|p| (p[0], p[1])).collect();
+        let edges = [(0usize, 1usize), (1, 2), (2, 0)].map(|(i, j)| (i, j, 100., 1000.));
+        provide(&coords, RoadNetwork::from_test_data(&nodes, &edges));
+        let roads = Roads::load(None, &coords).unwrap();
+        let drawn = roads.route_geometry(&[[45.0, 7.6], [45.2, 7.9]]);
+        assert_eq!(drawn.spans, Vec::<String>::new());
+        assert_eq!(drawn.gaps, vec![LegGap { leg: 0, reason: GapReason::Unreachable }]);
     }
 }

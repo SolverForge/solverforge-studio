@@ -6,7 +6,6 @@
 mod custom;
 mod datasets;
 mod experiments;
-mod geometry;
 pub(crate) mod guards;
 mod handoff;
 mod insight;

@@ -1057,6 +1057,14 @@ fn every_stock_model_runs_the_full_matrix() {
                     "{model}"
                 );
             }
+            // Drawing the roads must not change the run: the same view twice
+            // draws the same vehicles, and the run keeps its digests and score.
+            let replayed = f.call("drawing_again", "workbench.view", json!({"run":run}));
+            assert_eq!(replayed["view"]["vehicles"], view["vehicles"], "{model}");
+            let record = f.call("record", "workbench.run", json!({"run":run}))["run"].clone();
+            assert_eq!(record["plan_digest"], finished["plan_digest"], "{model}");
+            assert_eq!(record["score"], finished["score"], "{model}");
+            assert_eq!(record["feasible"], finished["feasible"], "{model}");
             assert!(view["unassigned"].is_array());
             // Every stop is on one vehicle or left unplanned, never both
             // or twice, and every point is a place on Earth.

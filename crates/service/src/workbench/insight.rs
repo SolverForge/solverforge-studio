@@ -429,9 +429,6 @@ impl Service {
         if command == "view" && answer["view"]["kind"] == "routes" {
             let places = tables::plan_places(&desc, &request["plan"]);
             let cache = self.roads_cache();
-            geometry::check(&mut answer["view"], cache.as_deref(), &places);
-            // A recovered leg must replace the drawing even if the plan did not change.
-            revision = hex_digest(format!("{revision}:{}", answer["view"]["vehicles"]).as_bytes());
             if let Some(cache) = cache {
                 answer["view"]["streets"] = streets::layer(
                     &cache,

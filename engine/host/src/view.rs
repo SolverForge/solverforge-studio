@@ -107,11 +107,72 @@ pub struct Route {
     pub end: Point,
     pub stops: Vec<Stop>,
     /// Road geometry from start to end as an encoded polyline, drawn by the
-    /// host along the roads; empty until it is.
+    /// host along the roads; drawn only when every leg has a road.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub path: String,
+    /// The same geometry as separate unbroken stretches, each an encoded
+    /// polyline: with these, a route with a legless gap still draws its
+    /// driven parts. Empty until the roads are drawn.
+    pub spans: Vec<String>,
+    /// The legs no road connects, in order.
+    pub gaps: Vec<Gap>,
+    /// Per point, from the start through the stops to the end: where it
+    /// meets the road, or `None` when it has none. Empty until the roads
+    /// are drawn.
+    pub access: Vec<Option<SnapPoint>>,
     /// Short facts shown with the route, for example `6 stops · 41 km`.
     pub stats: Vec<String>,
+}
+
+/// A leg no road connects.
+#[derive(Debug, Clone, Serialize)]
+pub struct Gap {
+    /// Zero-based hop: the leg from this point to the next.
+    pub leg: usize,
+    /// `unreachable`: the roads answer with no path between the snapped
+    /// ends. `geometry_unavailable`: the leg could not be measured at all.
+    pub reason: GapReason,
+    pub from: GapEnd,
+    pub to: GapEnd,
+}
+
+/// Why a leg has no road.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GapReason {
+    Unreachable,
+    GeometryUnavailable,
+}
+
+/// One end of a gap, named the way the plan names it.
+#[derive(Debug, Clone, Serialize)]
+pub struct GapEnd {
+    /// `start`, `stop` or `end`.
+    pub kind: GapEndKind,
+    /// The record's id in the model's wire format; a start or an end has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub label: String,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+/// Which place of the route a gap end is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GapEndKind {
+    Start,
+    Stop,
+    End,
+}
+
+/// Where a place meets the road.
+#[derive(Debug, Clone, Serialize)]
+pub struct SnapPoint {
+    pub lat: f64,
+    pub lon: f64,
+    /// Straight-line distance from the place to the snapped point, in meters.
+    pub meters: f64,
 }
 
 /// A named place.

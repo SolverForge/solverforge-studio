@@ -13,7 +13,7 @@ use crate::plan::{apply_weights, measured, parse};
 use crate::protocol::{EngineError, Request};
 use solverforge_maps::{encode_polyline, Coord};
 
-use crate::roads::{unique, Roads, RoadsConfig};
+use crate::roads::{unique, GapReason as RoadsGapReason, Roads, RoadsConfig, SnapPoint as RoadsSnap};
 use crate::view::{Route, Routes, View};
 
 pub fn describe<M: Model, W: Write>(out: &mut Output<W>) {
@@ -142,16 +142,80 @@ fn along_roads(
     if places.is_empty() || routes.vehicles.is_empty() {
         return Ok(());
     }
-    let roads = Roads::load(config, &unique(places))?;
-    for route in &mut routes.vehicles {
-        let path: Vec<Coord> = roads
-            .path(&hops(route))?
+    let drawn = Roads::load(config, &unique(places))
+        .map(|roads| {
+            routes
+                .vehicles
+                .iter()
+                .map(|route| roads.route_geometry(&hops(route)))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_else(|_| routes.vehicles.iter().map(|route| failed(&hops(route))).collect());
+    for (route, geometry) in routes.vehicles.iter_mut().zip(drawn) {
+        let hops = hops(route);
+        route.spans = geometry.spans;
+        route.access = geometry
+            .access
             .into_iter()
-            .map(|[lat, lng]| Coord::new(lat, lng))
+            .map(|snap| {
+                snap.map(|RoadsSnap { lat, lon, meters }| crate::view::SnapPoint { lat, lon, meters })
+            })
             .collect();
-        route.path = encode_polyline(&path);
+        let end = |j: usize| crate::view::GapEnd {
+            kind: if j == 0 {
+                crate::view::GapEndKind::Start
+            } else if j + 1 == hops.len() {
+                crate::view::GapEndKind::End
+            } else {
+                crate::view::GapEndKind::Stop
+            },
+            id: if j == 0 || j + 1 == hops.len() {
+                None
+            } else {
+                Some(route.stops[j - 1].id.clone())
+            },
+            label: if j == 0 {
+                route.start.label.clone()
+            } else if j + 1 == hops.len() {
+                route.end.label.clone()
+            } else {
+                route.stops[j - 1].label.clone()
+            },
+            lat: hops[j][0],
+            lon: hops[j][1],
+        };
+        for gap in geometry.gaps {
+            route.gaps.push(crate::view::Gap {
+                leg: gap.leg,
+                reason: match gap.reason {
+                    RoadsGapReason::Unreachable => crate::view::GapReason::Unreachable,
+                    RoadsGapReason::GeometryUnavailable => {
+                        crate::view::GapReason::GeometryUnavailable
+                    }
+                },
+                from: end(gap.leg),
+                to: end(gap.leg + 1),
+            });
+        }
+        if route.gaps.is_empty() {
+            route.path = route.spans.first().cloned().unwrap_or_default();
+        }
     }
     Ok(())
+}
+
+/// Every leg of a route the roads cannot draw at all.
+fn failed(hops: &[[f64; 2]]) -> crate::roads::RouteGeometry {
+    crate::roads::RouteGeometry {
+        spans: Vec::new(),
+        gaps: (0..hops.len().saturating_sub(1))
+            .map(|leg| crate::roads::LegGap {
+                leg,
+                reason: RoadsGapReason::GeometryUnavailable,
+            })
+            .collect(),
+        access: vec![None; hops.len()],
+    }
 }
 
 /// The plan with its travel measured along the roads, for the caller to keep,

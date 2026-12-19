@@ -255,6 +255,9 @@ pub fn view(plan: &Plan, analysis: &Analysis) -> Option<View> {
                 },
                 stops,
                 path: String::new(),
+                spans: Vec::new(),
+                gaps: Vec::new(),
+                access: Vec::new(),
                 stats: vec![
                     format!("{served} stops"),
                     format!("{:.1} km", route.distance as f64 / 1000.0),
