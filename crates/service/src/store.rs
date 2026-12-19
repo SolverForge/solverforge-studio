@@ -473,10 +473,7 @@ mod tests {
 
     #[test]
     fn migration_drops_the_retired_permission_tables() {
-        let dir = std::env::temp_dir().join(format!(
-            "studio-legacy-drop-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("studio-legacy-drop-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("service.db");

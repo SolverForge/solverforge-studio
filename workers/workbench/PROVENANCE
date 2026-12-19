@@ -6,4 +6,5 @@ Pinned:        solverforge =0.31.1 via the vendored workspace's own Cargo.lock
 Rule:          PLAN §3 — port behavior, never fork the engine or reformulate
                the models. Upstream changes are adopted deliberately, by
                re-vendoring at a new pinned revision and re-running the
-               parity fixtures.
+               acceptance suite. (#1 adopts this tree as Studio source and
+               replaces this note with engine/ORIGIN.md.)

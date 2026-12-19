@@ -84,6 +84,9 @@ then `export QMAKE=/usr/bin/qmake6`.
 
 - After changing bridge qproperties, an incremental CXX-Qt build can crash at launch
   (`QMetaObject::methodOffset`): `cargo clean -p studio` and rebuild.
+- `qmltest` cannot start on a displayless host here (the system Qt's offscreen QPA
+  dies with a Gtk "cannot open display"): run `make check` under
+  `xvfb-run -a -s "-screen 0 1280x900x24"`.
 - `current_exe().with_file_name(x)` drops `.exe` on Windows — use `set_extension`.
 - The Windows Qt has no zstd: rcc runs with `--no-zstd` (see `make windows` wrapper).
 - Wine is a launch/IPC check only: canvas repaints stall under Wine's D3D→GL while the

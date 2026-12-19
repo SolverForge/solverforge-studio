@@ -91,7 +91,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `workbench.cancel` / `run_update` | yes / yes | Stop a run keeping its best plan; rename a run |
 | `workbench.roads` / `roads_allow` / `tile` | mixed | Road status/measure/download grant and one visible map tile per request |
 | `workbench.trends` | no | Finished-solve score history for one model |
-| `settings.get` / `settings.set_*` | no / yes | Network preferences, road grants, parallel-solve slots, local cache management |
+| `settings.get` / `settings.set` / `settings.reset` / `settings.road_revoke` / `settings.roads_clear` | no / yes / yes / yes / yes | Network preferences, road grants, parallel-solve slots, local cache management |
 
 ### workbench modules — the model engine surface
 
