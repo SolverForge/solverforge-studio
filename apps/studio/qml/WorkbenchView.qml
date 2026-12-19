@@ -5,7 +5,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-// Workbench models (PLAN §5, S04): the vendored engine's stock models, their
+// Workbench models (PLAN §5): the engine's stock models, their
 // demo datasets, background solves with live score history, cancel, rename,
 // explain and export. Every state change comes from a service reply.
 Item {
@@ -556,14 +556,6 @@ Item {
         app: view.app
         onRegistered: view.refreshCatalog()
     }
-    ImportPopup {
-        id: importPopup
-        requestScope: "WorkbenchView"
-        deck: tools
-        app: view.app
-        onImported: view.refreshCatalog()
-    }
-
     WorkPage {
         id: handoff
         property var saved: null
@@ -839,12 +831,6 @@ Item {
                 kind: "quiet"
                 text: qsTr("Register a project…")
                 onClicked: { registerPopup.path = ""; registerPopup.modelId = ""; registerPopup.open() }
-            }
-            StudioButton {
-                visible: view.modelId === "" && view.place === "models"
-                kind: "quiet"
-                text: qsTr("Import earlier work…")
-                onClicked: importPopup.open()
             }
             StudioButton {
                 visible: variantEditor.changed.length > 0

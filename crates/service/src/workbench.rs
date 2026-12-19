@@ -1,5 +1,4 @@
-//! The vendored Workbench engine (`workers/workbench/engine`, pinned at
-//! `e8510a2`): one JSON request on stdin, JSON Lines events on stdout, exit
+//! The model engine (`engine/`): one JSON request on stdin, JSON Lines events on stdout, exit
 //! code 0 on success. This module drives that process and keeps the run
 //! state the S04 operations answer from. Engine semantics are upstream's;
 //! nothing here reformulates a model or re-scores a plan (PLAN §3).
@@ -10,14 +9,11 @@ mod experiments;
 mod geometry;
 pub(crate) mod guards;
 mod handoff;
-mod import;
 mod insight;
 mod patching;
 mod profiles;
 mod projection;
 mod ranking;
-mod release;
-pub use release::install;
 mod settings;
 mod streets;
 mod tables;
@@ -35,7 +31,7 @@ use std::process::{Child, ChildStdin, ChildStdout};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The vendored engine's version (workers/workbench/PROVENANCE).
+/// The engine's version (engine/ORIGIN.md).
 const ENGINE_VERSION: &str = "0.3.0";
 const DESCRIBE_TIMEOUT: Duration = Duration::from_secs(60);
 const EVALUATE_TIMEOUT: Duration = Duration::from_secs(300);
@@ -80,15 +76,10 @@ impl Queue {
     }
 }
 
-fn engine_path(conn: &rusqlite::Connection) -> Result<PathBuf, ServiceError> {
+fn engine_path(_conn: &rusqlite::Connection) -> Result<PathBuf, ServiceError> {
     if let Some(path) = std::env::var_os("STUDIO_WORKBENCH_ENGINE") {
         let path = PathBuf::from(path);
         return path.is_file().then_some(path).ok_or_else(engine_missing);
-    }
-    if let Some(dir) = conn.path().and_then(|p| Path::new(p).parent())
-        && let Some(path) = release::installed(dir)?
-    {
-        return Ok(path);
     }
     let exe = std::env::current_exe().map_err(|_| engine_missing())?;
     let sibling = exe.with_file_name(format!(
@@ -104,7 +95,7 @@ fn engine_path(conn: &rusqlite::Connection) -> Result<PathBuf, ServiceError> {
 fn engine_missing() -> ServiceError {
     ServiceError::new(
         "engine_missing",
-        "Check STUDIO_WORKBENCH_ENGINE or run studio-service workbench install",
+        "The model engine is missing from this installation. Reinstall Studio or set STUDIO_WORKBENCH_ENGINE",
     )
 }
 
@@ -113,7 +104,6 @@ fn invalid_argument(what: &str) -> ServiceError {
 }
 
 fn spawn_engine(exe: &Path, args: &[&str]) -> Result<Child, ServiceError> {
-    release::check_before_launch(exe)?;
     let mut command = crate::process::background(exe);
     command
         .args(args)
@@ -455,8 +445,6 @@ fn ensure_demo_datasets(service: &mut Service, model: &str) -> Result<(), Servic
         }
         if !made {
             match service.dataset_from_demo(model, Some(&demo), "", &[], &json!({})) {
-                // A model brought over without its engine (an import) makes
-                // its demos once its project is registered again.
                 Err(error) if error.code == "engine_missing" => return Ok(()),
                 other => {
                     other?;
@@ -482,10 +470,9 @@ fn title_case(text: &str) -> String {
     out
 }
 
-/// A demo dataset made before demos were datasets from the start (an
-/// earlier Workbench, or one imported from it) carries no demo: it is that
-/// demo's dataset by the name it was given then, the demo's own or
-/// "Demo Large_Month". It is adopted rather than made twice.
+/// A demo dataset carries no demo id: it is that demo's dataset by the
+/// name it was given, the demo's own or "Demo Large_Month". It is adopted
+/// rather than made twice.
 fn adopt_demo(
     service: &mut Service,
     model: &str,
@@ -772,8 +759,8 @@ impl Job {
     }
 }
 
-/// A stock routing demo's pinned road network, published with the vendored
-/// engine's release. The file name is the engine's cache key: the area's
+/// A stock routing demo's pinned road network, published as a data asset of
+/// this repository. The file name is the engine's cache key: the area's
 /// bounding box, south_west_north_east.
 struct DemoRoads {
     demo: &'static str,
@@ -805,7 +792,7 @@ fn demo_roads(model: &str, demo: Option<&str>) -> Option<&'static DemoRoads> {
     DEMO_ROADS.iter().find(|d| d.demo == key)
 }
 const RELEASE_URL: &str =
-    "https://github.com/blackopsrepl/hermes-solverforge-workbench/releases/download/engine-v0.3.0";
+    "https://github.com/SolverForge/solverforge-studio/releases/download/demo-roads";
 const MAX_ROADS_BYTES: u64 = 512 * 1024 * 1024;
 const ROADS_TIMEOUT: Duration = Duration::from_secs(1800);
 
@@ -2116,75 +2103,7 @@ impl Service {
             }
             _ => {}
         }
-        // Run links written before an import name the plugin's own ids;
-        // the arguments are rewritten only when one of them does.
-        let mut legacy: Vec<(String, String)> = Vec::new();
-        let named = ["run", "from_run"]
-            .iter()
-            .filter_map(|key| cmd.args[*key].as_str())
-            .chain(
-                cmd.args["runs"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str),
-            );
-        for id in named {
-            if let Some(local) = self.imported_run(id)? {
-                legacy.push((id.to_string(), local));
-            }
-        }
-        if legacy.is_empty() {
-            return self.workbench_op(cmd.op.as_str(), &cmd.args);
-        }
-        let mut args = cmd.args.clone();
-        let local = |id: &str| {
-            legacy
-                .iter()
-                .find(|(from, _)| from == id)
-                .map(|(_, to)| json!(to))
-        };
-        for key in ["run", "from_run"] {
-            if let Some(to) = args[key].as_str().and_then(local) {
-                args[key] = to;
-            }
-        }
-        for run in args["runs"].as_array_mut().into_iter().flatten() {
-            if let Some(to) = run.as_str().and_then(local) {
-                *run = to;
-            }
-        }
-        self.workbench_op(cmd.op.as_str(), &args)
-    }
-
-    /// The imported run a plugin run id names, when it is not a run here:
-    /// the one imported source that has that id. Several sources having it
-    /// is refused rather than guessed.
-    fn imported_run(&self, id: &str) -> Result<Option<String>, ServiceError> {
-        let here: bool = self.conn.query_row(
-            "SELECT count(*) > 0 FROM wb_runs WHERE id=?1",
-            params![id],
-            |r| r.get(0),
-        )?;
-        if here {
-            return Ok(None);
-        }
-        let mut stmt = self
-            .conn
-            .prepare("SELECT local_id FROM wb_import_records WHERE kind='runs' AND source_id=?1")?;
-        let mut found: Vec<String> = stmt
-            .query_map(params![id], |r| r.get(0))?
-            .collect::<Result<_, _>>()?;
-        match found.len() {
-            0 | 1 => Ok(found.pop()),
-            n => Err(ServiceError::new(
-                "ambiguous_run",
-                format!(
-                    "run {id:?} was imported from {n} sources: {}",
-                    found.join(", ")
-                ),
-            )),
-        }
+        self.workbench_op(cmd.op.as_str(), &cmd.args)
     }
 
     pub(super) fn workbench_op(&mut self, op: &str, args: &Value) -> Result<Value, ServiceError> {
@@ -2611,7 +2530,6 @@ impl Service {
             | "workbench.model_register"
             | "workbench.model_build"
             | "workbench.model_remove" => self.custom_op(op, args),
-            "workbench.import_preview" | "workbench.import" => self.import_op(op, args),
             "workbench.view"
             | "workbench.move_preview"
             | "workbench.move_apply"
@@ -2710,7 +2628,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    #[ignore = "downloads the pinned Milan network from the engine release"]
+    #[ignore = "downloads the pinned Milan network from the demo-roads asset"]
     fn parallel_demo_roads_verify_unpack_and_fetch_only_once() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let model = "pickup-delivery-routing";

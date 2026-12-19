@@ -6,7 +6,7 @@ contents="$app/Contents"
 icons="$PWD/target/Studio.iconset"
 mkdir -p "$contents/MacOS" "$contents/Resources/licenses" "$icons" dist
 # The service spawns studio-dispatch (HiGHS loads beside it via
-# @loader_path) and the vendored Workbench engine from its own directory.
+# @loader_path) and the engine from its own directory.
 cp target/release/{studio,studio-service,studio-dispatch} target/workbench/solverforge-workbench "$contents/MacOS/"
 cp -P target/highs/lib/libhighs*.dylib "$contents/MacOS/"
 rm -rf "$contents/Resources/workbench"

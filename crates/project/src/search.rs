@@ -1,4 +1,4 @@
-//! Fuzzy search, ported from the Workbench plugin's `fuzzyMatch` and
+//! Fuzzy search (`fuzzyMatch` scoring and
 //! `searchItems` (desktop/plugin.js at the pinned engine commit) so the
 //! palette finds things exactly as Workbench does: every term must match,
 //! matched letters are reported for highlighting, and an empty query keeps
@@ -166,7 +166,7 @@ pub fn search(items: &[Value], query: &str, fields: &[(&str, f64)]) -> Vec<Value
 mod tests {
     use super::*;
 
-    // The Workbench plugin's own search tests, against the employee
+    // The original search tests, against the employee
     // scheduling model's real catalog (tests/desktop/search.test.mjs).
     const FIELDS: &[(&str, f64)] = &[
         ("name", 1.0),

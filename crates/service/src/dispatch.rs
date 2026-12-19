@@ -69,7 +69,7 @@ pub struct Service {
     pub(crate) conn: Connection,
     pub(crate) artifacts: ArtifactStore,
     graphs: std::collections::HashMap<ProjectId, RevisionGraph>,
-    /// The vendored Workbench engine's model catalog (describes never change
+    /// The engine's model catalog (describes never change
     /// for a pinned engine) and the solve queue.
     pub(crate) wb_describes: std::sync::Mutex<std::collections::HashMap<String, serde_json::Value>>,
     pub(crate) queue: std::sync::Arc<crate::workbench::Queue>,
@@ -245,7 +245,6 @@ impl Service {
             | "workbench.model_preview"
             | "workbench.variant_source"
             | "workbench.optimizer_preview"
-            | "workbench.import_preview"
             | "workbench.dataset_table"
             | "workbench.settings"
             | "workbench.view"

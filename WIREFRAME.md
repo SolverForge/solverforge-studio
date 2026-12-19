@@ -86,7 +86,6 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `workbench.variant_source` / `variant_create` | yes | Read and branch a registered model's source without touching the practitioner's checkout |
 | `workbench.optimizer_preview` / `export` / `export_optimizer` / `export_dispatch` | yes / yes / yes / yes | Preview and write the self-contained source handoff |
 | `workbench.model_preview` | no | Dry-run of a registration |
-| `workbench.import` / `import_preview` | yes / no | Import a previous plugin database through a read-only snapshot |
 | `workbench.watch` | no | Per-desktop cursor: polling one window never consumes another's events |
 | `workbench.cancel` / `run_update` | yes / yes | Stop a run keeping its best plan; rename a run |
 | `workbench.roads` / `roads_allow` / `tile` | mixed | Road status/measure/download grant and one visible map tile per request |
@@ -97,7 +96,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 
 | Module | Purpose |
 |---|---|
-| `workbench.rs` (`Queue`, `engine_path`) | The engine (`workers/workbench/engine`, pinned at `e8510a2`): process launch, run queue with parallel slots, solve/evaluate/view plumbing |
+| `workbench.rs` (`Queue`, `engine_path`) | The engine (`engine/`): process launch, run queue with parallel slots, solve/evaluate/view plumbing |
 | `custom.rs` | Custom models: register a solverforge-cli project, build it into `custom/<model>/<build>/`, record identity, never replace a build |
 | `datasets.rs` | Datasets from a demo, an inline plan or a `.lp`; lineage; one source of truth per dataset |
 | `profiles.rs` / `settings.rs` | Settings profiles (read-only Standard per model) and effective run settings with precedence |
@@ -107,10 +106,9 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `geometry.rs` | The pinned host flattens failed legs into endpoint pairs; this recovers the actual road spans and gaps per route |
 | `tables.rs` / `patching.rs` / `projection.rs` | The dataset editor's reading of a plan; JSON Patch by record id; execute a complete one-hot assignment against a CLI model |
 | `guards.rs` | Path guards: JSON only, canonicalized, no hidden directories; same rules for every caller |
-| `import.rs` | Import a previous plugin database through a read-only snapshot; idempotent, rolls back on mismatch |
 | `handoff.rs` / `handoff/variant.rs` | Export the pinned stock workspace or a model's reviewed inputs; branch a registered model into a variant folder with before/after hashes |
 | `optimizer.rs` | Self-contained source handoff for the built-in dispatch case (`export_dispatch`) |
-| `streets.rs` / `tiles.rs` / `release.rs` | Cached cartography; one visible OpenStreetMap tile per request; explicit per-user engine installation, never a download on discovery |
+| `streets.rs` / `tiles.rs` | Cached cartography; one visible OpenStreetMap tile per request |
 | `trends.rs` / `watch.rs` / `preferences.rs` | Score history; per-desktop cursors; network preferences and local cache management |
 | `trial*` / `dispatch/study_job.rs` | Serial Linux investigation worker: budget (`TrialBudget`, `Attempt`), journal reservations, ordinal matrix, pinned judge outside the solver unit, staging and disk reservations, address-space limits, seccomp via `systemd-run --user` |
 | `dispatch/investigation.rs` | Proposals bound to actor + revision + plan digest; the capacity recount from the mapping and its reduction; the study commands |

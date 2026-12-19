@@ -62,7 +62,6 @@ fn main() {
                 "qml/ProfilesPane.qml",
                 "qml/RegisterPopup.qml",
                 "qml/VariantEditor.qml",
-                "qml/ImportPopup.qml",
             ]),
     )
     .files(["src/bridge.rs", "src/conversation.rs", "src/native.rs"])

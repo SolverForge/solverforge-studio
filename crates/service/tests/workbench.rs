@@ -1419,7 +1419,7 @@ fn stock_optimizer_requires_opt_in_and_the_reviewed_plan() {
     assert!(!root.join("public/solve.json").exists());
     assert_eq!(
         std::fs::read(root.join("public/Cargo.lock")).unwrap(),
-        include_bytes!("../../../workers/workbench/runtime/Cargo.lock")
+        include_bytes!("../../../engine/Cargo.lock")
     );
     args["include_data"] = json!(true);
     args["path"] = json!(root.join("private"));

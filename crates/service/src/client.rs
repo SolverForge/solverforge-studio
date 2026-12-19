@@ -239,8 +239,6 @@ pub fn request(data: &Path, op: &str, project: Option<&str>, args: Value) -> io:
 pub fn workbench_command(data: &Path, action: &str) -> Value {
     use serde_json::json;
     match action {
-        "install" => crate::workbench::install(data)
-            .unwrap_or_else(|e| json!({"ok":false,"code":e.code,"error":e.message})),
         "status" | "models" | "runs" => {
             request(data, &format!("workbench.{action}"), None, json!({})).unwrap_or_else(|e| {
                 match e
@@ -261,7 +259,7 @@ pub fn workbench_command(data: &Path, action: &str) -> Value {
 /// What the service may know of the desktop's environment: where the
 /// user's files, tools and Hermes live, and how to reach the network.
 /// Nothing else passes, so no credential or token reaches it. Without these
-/// it could find neither cargo for a custom build nor the Workbench plugin's
+/// it could find neither cargo for a custom build nor the engine's
 /// database to import.
 const SERVICE_ENV: [&str; 27] = [
     "STUDIO_WORKBENCH_ENGINE",
@@ -313,8 +311,6 @@ fn reply_timeout(op: &str) -> Duration {
         "workbench.fill",
         "workbench.fill_apply",
         "workbench.changes",
-        "workbench.import",
-        "workbench.import_preview",
         "workbench.dataset_create",
         "workbench.dataset_check",
         "workbench.dataset_patch",
@@ -379,7 +375,6 @@ mod tests {
 
     #[test]
     fn work_that_reads_or_copies_data_gets_the_time_it_takes() {
-        assert_eq!(reply_timeout("workbench.import"), Duration::from_secs(1800));
         assert_eq!(
             reply_timeout("workbench.dataset_create"),
             Duration::from_secs(1800)

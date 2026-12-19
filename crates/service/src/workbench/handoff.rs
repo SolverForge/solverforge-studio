@@ -69,10 +69,7 @@ impl Service {
         };
         files.extend_from_slice(&[
             ("LICENSE", include_bytes!("../../../../LICENSE")),
-            (
-                "PROVENANCE",
-                include_bytes!("../../../../workers/workbench/PROVENANCE"),
-            ),
+            ("ORIGIN.md", include_bytes!("../../../../engine/ORIGIN.md")),
             (
                 "MODEL.md",
                 if stock {

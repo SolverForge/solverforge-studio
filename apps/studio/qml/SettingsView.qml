@@ -67,7 +67,6 @@ Item {
             row("road_grants", "network", qsTr("Allowed road downloads"), qsTr("permission revoke grant")),
             row("data_dir", "data", qsTr("Data folder"), qsTr("location storage disk size")),
             row("roads_cache", "data", qsTr("Road cache"), qsTr("location storage clear size")),
-            row("import", "data", qsTr("Import from the Workbench plugin"), qsTr("earlier previous migrate")),
             row("hermes", "connections", qsTr("Hermes"), qsTr("backend gateway connect")),
             row("approvals", "connections", qsTr("Command approvals"), qsTr("Hermes profile manual smart off")),
             row("access", "connections", qsTr("SolverForge tools"), qsTr("Hermes MCP connect disable models datasets runs")),
@@ -647,18 +646,6 @@ Item {
                         }
                     }
 
-                    SettingRow {
-                        detail: qsTr("Bring models, datasets, profiles and runs over from the Hermes Workbench plugin's database.")
-                        title: qsTr("Import from the Workbench plugin")
-                        visible: settings.sectionShown("data") && settings.shows("import")
-
-                        StudioButton {
-                            kind: "secondary"
-                            text: qsTr("Import…")
-                            onClicked: importPopup.open()
-                        }
-                    }
-
                     // Connections ------------------------------------------
                     SectionTitle {
                         section: "connections"
@@ -864,14 +851,6 @@ Item {
         }
     }
 
-    ImportPopup {
-        id: importPopup
-        requestScope: "SettingsView"
-        deck: tools
-        origin: qsTr("Settings")
-        app: settings.app
-        onImported: settings.reload()
-    }
 
     component SectionTitle: ColumnLayout {
         id: title

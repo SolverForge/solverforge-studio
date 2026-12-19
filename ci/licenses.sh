@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 out=${1:-target/licenses.tsv}
 mkdir -p "$(dirname "$out")"
 : > "$out"
-for manifest in Cargo.toml workers/workbench/engine/Cargo.toml; do
+for manifest in Cargo.toml engine/Cargo.toml; do
     cargo metadata --format-version 1 --locked --manifest-path "$manifest" |
         jq -er --arg manifest "$manifest" '.packages | sort_by(.name,.version)[] |
             [$manifest,.name,.version,(.source // "local"),

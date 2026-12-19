@@ -2,9 +2,9 @@
 resolver = "3"
 members = ["docs/studio/case", "crates/project", "crates/service", "apps/studio", "workers/highs", "crates/validation", "crates/agent", "workers/solverforge/dispatch"]
 # Preserve the upstream workspace for baseline comparisons. The Studio build
-# stages those same sources with the dependency pins in workers/workbench/runtime.
+# stages those same sources with the engine workspace pins in engine/.
 # Custom-model fixtures are solverforge-cli projects of their own.
-exclude = ["workers/workbench", "crates/service/tests/fixtures"]
+exclude = ["engine", "crates/service/tests/fixtures"]
 
 [workspace.package]
 version = "0.1.0"

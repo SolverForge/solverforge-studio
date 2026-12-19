@@ -28,9 +28,8 @@ When #6 is merged, stop (section 8).
 1. Do not hand-write solver loops or scoring code. Optimizers are generated
    SolverForge projects (`solverforge new`, `solverforge generate`). Search runs
    through SolverForge's own APIs.
-2. Studio owns its engine (`engine/`, or `workers/workbench/engine/` until #1
-   part A moves it). Fix engine behavior in the engine itself; never add a
-   layer around it that repairs its output.
+2. Studio owns its engine (`engine/`). Fix engine behavior in the engine
+   itself; never add a layer around it that repairs its output.
 3. Inside a generated SolverForge project (the sample optimizer in
    `workers/solverforge/dispatch/`, moved to `samples/van-loading/optimizer/`
    by #8), edit only between the `@solverforge:begin` / `@solverforge:end`

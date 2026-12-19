@@ -73,11 +73,11 @@
   <text x="185" y="466" fill="#8FA79C" font-size="9" text-anchor="middle">session truth stays with the project</text>
 
   <!-- model engine, inside the studio boundary -->
-  <!-- ============ workers/workbench · the model engine ============ -->
+  <!-- ============ the model engine ============ -->
   <rect x="400" y="620" width="270" height="120" rx="6" fill="#0f172a"/>
   <rect x="400" y="620" width="270" height="120" rx="6" fill="rgba(23,98,75,0.22)" stroke="#17624B" stroke-width="1.5"/>
   <text x="535" y="646" fill="#EFEAE0" font-size="12" font-weight="bold" text-anchor="middle">model engine</text>
-  <text x="535" y="670" fill="#8FA79C" font-size="9" text-anchor="middle">workers/workbench · pinned at e8510a2</text>
+  <text x="535" y="670" fill="#8FA79C" font-size="9" text-anchor="middle">Studio's model engine · engine/</text>
   <text x="535" y="686" fill="#8FA79C" font-size="9" text-anchor="middle">four stock models · registered user models</text>
   <text x="535" y="702" fill="#8FA79C" font-size="9" text-anchor="middle">experiments · runs · parallel slots</text>
 

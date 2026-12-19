@@ -104,7 +104,7 @@ Qt Quick desktop ─ CXX-Qt view models ─ crates/agent ──── any Hermes
 | `engine/` | Studio's model host (`host/`), app (`app/`), the four stock models (`models/`), test model (`testkit/`), runtime pins (`runtime/`) | Reformulating a user's rules |
 | `samples/van-loading/` | The sample project: `load.lp`, its mapping, data, the SolverForge model with the seeded fault | Code Studio depends on |
 
-**Studio owns its engine.** `engine/` began as a copy of `hermes-solverforge-workbench` at `e8510a2`. That repository is archived, and the code is now Studio source. Change it like any other Studio code. Its models remain SolverForge models: search runs through `SolverManager`, scoring is incremental, and models are generated with `solverforge new`/`generate`. User models are registered SolverForge CLI projects; Studio generates a small engine crate for each one over `engine/host`.
+**Studio owns its engine.** `engine/` is Studio source: change it like any other Studio code. Its models remain SolverForge models: search runs through `SolverManager`, scoring is incremental, and models are generated with `solverforge new`/`generate`. User models are registered SolverForge CLI projects; Studio generates a small engine crate for each one over `engine/host`.
 
 **Process model.** A per-user service starts on demand behind an owner-only Unix socket or Windows named pipe with peer checks. There is one writer per project. A solve keeps running after the desktop closes. A crash marks unrecoverable work interrupted, keeps the last saved best plan, and never charges a duplicate request twice.
 
@@ -163,7 +163,6 @@ Cross-cutting rules:
 - **Limits:** 200 MiB per dataset file, 200 runs per experiment, 50 profiles per model, weights 0–1,000,000. Tested at the boundary and one past it.
 - **Stock models:** employee scheduling, task scheduling, pickup and delivery routing, field service routing, plus any registered SolverForge CLI project. Every descriptor field is supported, not just the demo fields.
 - **Roads:** the engine measures roads for new areas, keeps user travel matrices, and draws only real road geometry. A leg with no road is a visible gap with a reason, never a straight line. Downloads follow the global Network settings (offline, OpenStreetMap); there are no per-dataset grants.
-- **Import:** older Workbench plugin databases are read through a read-only snapshot, without running their executables. It is idempotent and rolls back on mismatch.
 
 ## 6. Optimization engineering
 

@@ -97,7 +97,7 @@ clippy: banner $(HIGHS_LIB)/pkgconfig/highs.pc
 
 WORKBENCH_EXE := target/workbench/solverforge-workbench
 
-target/host-runtime/Cargo.toml: workers/workbench/runtime/Cargo.toml workers/workbench/runtime/Cargo.lock packaging/model-host.sh ci/installed-host.sh $(shell git ls-files workers/workbench/engine)
+target/host-runtime/Cargo.toml: engine/Cargo.toml engine/Cargo.lock packaging/model-host.sh ci/installed-host.sh $(shell git ls-files engine)
 	rm -rf target/host-runtime
 	bash packaging/model-host.sh target/host-runtime
 
@@ -106,7 +106,7 @@ $(WORKBENCH_EXE): target/host-runtime/Cargo.toml | banner
 	  --target-dir target/workbench-build -p solverforge-workbench -p solverforge-workbench-testkit
 	mkdir -p target/workbench target/debug
 	cp target/workbench-build/release/solverforge-workbench $@
-	# Upstream's own test model, which the dataset and profile tests run on.
+	# The engine's own test model, which the dataset and profile tests run on.
 	cp target/workbench-build/release/workbench-testkit target/workbench/
 
 # The staged host shares the packaged runtime without changing the baseline.
@@ -172,8 +172,6 @@ acceptance: case workbench
 	# Custom models: generated engines built with cargo, one at a time.
 	cargo test --locked -p studio-service --test custom -- --include-ignored --test-threads 1
 	cargo test --locked -p studio-service --test mcp -- --include-ignored --test-threads 1
-	# Imports this machine's Workbench plugin database, when it has one, into a scratch service.
-	cargo test --locked -p studio-service --test import -- --include-ignored
 
 # Windows build from Linux (PLAN §9 S01b, exercised under Wine). Needs:
 #   rustup target add x86_64-pc-windows-gnullvm
@@ -222,7 +220,7 @@ msi: banner
 	bash packaging/windows/msi.sh "$(WIN_STAGE)"
 
 # The service spawns studio-dispatch (HiGHS loads beside it via $$ORIGIN)
-# and the vendored Workbench engine from its own directory.
+# and the engine from its own directory.
 stage: banner $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
 	@$(call step,Build the runnable Linux application)
 	# Regenerate the Qt metaobject and compiled QML together after bridge changes.

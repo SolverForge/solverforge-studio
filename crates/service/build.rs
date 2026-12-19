@@ -20,7 +20,7 @@ fn main() {
     let roots = [
         PathBuf::from("src"),
         PathBuf::from("export"),
-        PathBuf::from("../../workers/workbench/PROVENANCE"),
+        PathBuf::from("../../engine/ORIGIN.md"),
         PathBuf::from("../../LICENSE"),
         PathBuf::from("../../docs/studio/case/load.lp.mapping.json"),
         PathBuf::from("../../workers/solverforge/dispatch/tests"),
@@ -48,11 +48,7 @@ fn main() {
     // Embed only pinned host files. Never package an installed tree or target directory.
     let mut stock = String::from("&[\n");
     for name in include_str!("export/stock-files.txt").lines() {
-        let tree = match name {
-            "Cargo.toml" | "Cargo.lock" => "runtime",
-            _ => "engine",
-        };
-        let source = PathBuf::from(format!("../../workers/workbench/{tree}/{name}"));
+        let source = PathBuf::from(format!("../../engine/{name}"));
         println!("cargo::rerun-if-changed={}", source.display());
         stock.push_str(&format!(
             "({name:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/\", {:?}))),\n",

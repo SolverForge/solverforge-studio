@@ -321,9 +321,11 @@ pub fn migrations() -> &'static [&'static str] {
              AND json_type(c.response,'$.file')='text'
          ORDER BY c.rowid;",
         "ALTER TABLE investigations ADD COLUMN imported TEXT REFERENCES artifacts(sha256);",
-        // The retired permission system has no user left to protect.
+        // The retired permission system and the retired plugin import have
+        // no user left to protect.
         "DROP TABLE IF EXISTS legacy_agent_requests;
-         DROP TABLE IF EXISTS legacy_agent_grants;",
+         DROP TABLE IF EXISTS legacy_agent_grants;
+         DROP TABLE IF EXISTS wb_import_records;",
     ]
 }
 

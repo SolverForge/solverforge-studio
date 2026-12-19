@@ -1,3 +1,0 @@
-crew-tasks and route-visits are tests/fixtures/custom from hermes-solverforge-workbench at
-e8510a26b783d872fb4356065cf25a6ee8b716cb (Apache-2.0): solverforge-cli projects its own custom-model
-tests register, a scalar one with constraint weights and a list one without.

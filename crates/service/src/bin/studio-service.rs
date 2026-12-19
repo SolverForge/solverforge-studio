@@ -40,11 +40,10 @@ fn main() {
             }
             "workbench" => {
                 let action = args.next().unwrap_or_else(|| "status".into());
-                if args.next().is_some()
-                    || !matches!(action.as_str(), "status" | "install" | "models" | "runs")
+                if args.next().is_some() || !matches!(action.as_str(), "status" | "models" | "runs")
                 {
                     eprintln!(
-                        "Usage: studio-service [--data-dir DIR] workbench [status|install|models|runs]"
+                        "Usage: studio-service [--data-dir DIR] workbench [status|models|runs]"
                     );
                     std::process::exit(2);
                 }

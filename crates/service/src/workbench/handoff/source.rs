@@ -205,10 +205,8 @@ pub(super) fn reviewed(service: &Service, run: &Value) -> Result<(Sources, Value
     }
     // The host inherits its package metadata and dependency pins from the
     // adapter workspace. The user's CLI project remains its own workspace.
-    let runtime: toml::Value = toml::from_str(include_str!(
-        "../../../../../workers/workbench/runtime/Cargo.toml"
-    ))
-    .map_err(|_| changed())?;
+    let runtime: toml::Value =
+        toml::from_str(include_str!("../../../../../engine/Cargo.toml")).map_err(|_| changed())?;
     let mut manifest: toml::Value =
         toml::from_str(std::str::from_utf8(&files["Cargo.toml"]).map_err(|_| changed())?)
             .map_err(|_| changed())?;
