@@ -4,7 +4,7 @@
 
 use super::*;
 
-/// Most profiles a model keeps (ledger limit `profiles_per_model`).
+/// Most profiles a model keeps (PLAN §5 limits).
 const MAX_PROFILES: i64 = 50;
 const EXPORT_FORMAT: &str = "solverforge-workbench-profile";
 

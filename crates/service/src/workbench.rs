@@ -120,7 +120,7 @@ fn spawn_engine(exe: &Path, args: &[&str]) -> Result<Child, ServiceError> {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
-    // Engines start without the caller's secrets (ledger behavior
+    // Engines start without the caller's secrets (catalog behavior
     // `engine_install`); Windows still needs its system root.
     command.env_clear();
     #[cfg(windows)]
@@ -431,7 +431,7 @@ fn described(service: &mut Service, model: &str) -> Result<Value, ServiceError> 
 }
 
 /// Demos are datasets from the start: each model demo becomes a dataset
-/// once, and one the user deleted stays deleted (ledger behavior
+/// once, and one the user deleted stays deleted (catalog behavior
 /// `demo_lifecycle`).
 fn ensure_demo_datasets(service: &mut Service, model: &str) -> Result<(), ServiceError> {
     let described = described(service, model)?;

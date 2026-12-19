@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 22;
+pub const SCHEMA_VERSION: u32 = 23;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -321,6 +321,9 @@ pub fn migrations() -> &'static [&'static str] {
              AND json_type(c.response,'$.file')='text'
          ORDER BY c.rowid;",
         "ALTER TABLE investigations ADD COLUMN imported TEXT REFERENCES artifacts(sha256);",
+        // The retired permission system has no user left to protect.
+        "DROP TABLE IF EXISTS legacy_agent_requests;
+         DROP TABLE IF EXISTS legacy_agent_grants;",
     ]
 }
 
@@ -464,6 +467,67 @@ mod tests {
                 [],
             )
             .unwrap();
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn migration_drops_the_retired_permission_tables() {
+        let dir = std::env::temp_dir().join(format!(
+            "studio-legacy-drop-{}",
+            std::process::id()
+        ));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("service.db");
+        {
+            // Migrate up to the rename, as a database from before the drop.
+            let conn = Connection::open(&db).unwrap();
+            for sql in &migrations()[..migrations().len() - 1] {
+                conn.execute_batch(sql).unwrap();
+            }
+            let applied = (migrations().len() - 1) as u32;
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)",
+                [applied.to_string()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO projects(id, name, data_dir, created_at)
+                 VALUES ('p', 'Dispatch', 'dispatch', '1')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO legacy_agent_grants(id, project, scope, created_at)
+                 VALUES ('g', 'p', 'catalog', '2')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO legacy_agent_requests(id, grant_id, op, args, text, status, created_at)
+                 VALUES ('r', 'g', 'workbench.export', '{}', 'Export?', 'pending', '3')",
+                [],
+            )
+            .unwrap();
+        }
+        {
+            let conn = open(&db).unwrap();
+            for table in ["legacy_agent_requests", "legacy_agent_grants"] {
+                let gone: bool = conn
+                    .query_row(
+                        "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema
+                          WHERE type='table' AND name=?1)",
+                        [table],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert!(gone, "{table} survived the migration");
+            }
         }
         std::fs::remove_dir_all(&dir).ok();
     }

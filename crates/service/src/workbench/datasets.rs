@@ -6,7 +6,7 @@
 
 use super::*;
 
-/// Largest dataset file read (ledger limit `dataset_file`).
+/// Largest dataset file read (PLAN §5 limits).
 pub(super) const MAX_DATASET_BYTES: u64 = 200 * 1024 * 1024;
 
 /// One stored dataset row, JSON columns parsed.

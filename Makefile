@@ -153,6 +153,16 @@ case: banner $(HIGHS_LIB)/pkgconfig/highs.pc
 	RUSTFLAGS="-L native=$(HIGHS_LIB)" LD_LIBRARY_PATH="$(HIGHS_LIB)" \
 	  cargo run --locked --release -q -p studio-capacity-check -- docs/studio/case/load.lp \
 	  | diff - docs/studio/case/observed.txt
+	@$(call step,The probe fails when the capacity is wrong)
+	@neg=$$(mktemp --suffix .lp); log=$$neg.log; \
+	awk '/^ van2:/ {sub(/<= 2$$/, "<= 1")} {print}' docs/studio/case/load.lp > "$$neg"; \
+	set +e; \
+	RUSTFLAGS="-L native=$(HIGHS_LIB)" LD_LIBRARY_PATH="$(HIGHS_LIB)" \
+	  cargo run --locked --release -q -p studio-capacity-check -- "$$neg" > "$$log" 2>&1; \
+	status=$$?; set -e; \
+	test $$status -eq 101 || { cat "$$log"; echo "the probe exited $$status on a wrong capacity" >&2; exit 1; }; \
+	grep -F 'Some(([2, 2], 15))' "$$log" || { cat "$$log"; exit 1; }; \
+	rm -f "$$neg" "$$log"
 
 acceptance: case workbench
 	@$(call step,Exercise live Hermes / IPC / models and import)
@@ -227,6 +237,8 @@ stage: banner $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
 	install -m 0644 apps/studio/assets/brand/icon-256.png dist/$(BUNDLE)/share/ai.solverforge.studio.png
 	install -m 0644 apps/studio/fonts/licenses/*.txt dist/$(BUNDLE)/licenses/fonts/
 	install -m 0644 LICENSE NOTICE dist/$(BUNDLE)/licenses/
+	bash ci/licenses.sh target/licenses.tsv
+	install -m 0644 target/licenses.tsv dist/$(BUNDLE)/licenses/dependencies.tsv
 	# Qt is a runtime prerequisite. Keep its SDK visible without exposing build-tree HiGHS.
 	qt_libs=$$("$${QMAKE:-qmake6}" -query QT_INSTALL_LIBS)
 	env -u STUDIO_WORKBENCH_ENGINE LD_LIBRARY_PATH="$$qt_libs" bash ci/launch.sh "$(CURDIR)/dist/$(BUNDLE)/bin/studio"

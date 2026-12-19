@@ -1,6 +1,6 @@
-//! S04 acceptance: the vendored engine drives the whole flow for every
+//! S04 acceptance: the engine drives the whole flow for every
 //! stock model — describe → demo → evaluate → solve → explain → export —
-//! plus the behaviors the ledger calls out: cancel keeps the best plan, a
+//! plus the behaviors the catalog calls out: cancel keeps the best plan, a
 //! dead worker is reported instead of solving forever, unknown models and
 //! constraints are refused with their codes, runs survive a service reopen.
 

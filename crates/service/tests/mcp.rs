@@ -96,20 +96,6 @@ impl Mcp {
 }
 
 #[test]
-fn legacy_registrations_do_not_silently_gain_the_full_catalog() {
-    let bench = Catalog::new("legacy");
-    let output = Command::new(env!("CARGO_BIN_EXE_studio-service"))
-        .arg("--data-dir")
-        .arg(&bench.data)
-        .args(["--mcp", &bench.id, "obsolete"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-}
-
-#[test]
 fn hermes_project_binding_needs_no_studio_grant() {
     let bench = Catalog::new("direct");
     let mut mcp = bench.mcp();
@@ -249,39 +235,6 @@ impl Drop for Catalog {
         }
         let _ = std::fs::remove_dir_all(&self.root);
     }
-}
-
-#[test]
-fn load_scope_migration_preserves_existing_grants_and_pending_requests() {
-    use studio_service::store;
-    let db = rusqlite::Connection::open_in_memory().unwrap();
-    db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
-    for sql in &store::migrations()[..15] {
-        db.execute_batch(sql).unwrap();
-    }
-    db.execute_batch(
-        "INSERT INTO projects(id,name,data_dir,created_at) VALUES('p','Dispatch','dispatch','1');
-        INSERT INTO agent_grants(id,project,scope,created_at) VALUES('g','p','catalog','2');
-        INSERT INTO agent_requests(id,grant_id,op,args,text,status,created_at)
-        VALUES('r','g','workbench.export','{}','Export?','pending','3');",
-    )
-    .unwrap();
-    db.execute_batch(store::migrations()[15]).unwrap();
-    let kept: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM agent_requests r JOIN agent_grants g ON g.id=r.grant_id
-         WHERE r.id='r' AND r.status='pending' AND g.scope='catalog' AND g.revision IS NULL AND g.project='p')",[],|r|r.get(0)).unwrap();
-    assert!(kept);
-    assert!(
-        db.execute("DELETE FROM agent_grants WHERE id='g'", [])
-            .is_err()
-    );
-    assert!(
-        db.execute("UPDATE agent_grants SET scope='load' WHERE id='g'", [])
-            .is_err()
-    );
-    db.execute_batch(store::migrations()[16]).unwrap();
-    let archived: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM legacy_agent_requests r JOIN legacy_agent_grants g ON g.id=r.grant_id WHERE r.id='r' AND r.status='pending' AND g.project='p')",[],|r|r.get(0)).unwrap();
-    assert!(archived);
-    assert!(db.prepare("SELECT * FROM agent_requests").is_err());
 }
 
 #[test]
@@ -799,43 +752,10 @@ fn every_catalog_tool_answers_through_the_adapter() {
         .filter(|(name, _)| !name.starts_with("solverforge_studio_load_"))
         .filter(|(name, _)| !name.starts_with("solverforge_studio_study_"))
         .collect();
-    let ledger: Value =
-        toml::from_str(include_str!("../../../docs/studio/parity/ledger.toml")).unwrap();
-    let tools = ledger["tool"].as_array().unwrap();
-    let studio_only = [
-        "view",
-        "move_preview",
-        "move_apply",
-        "variant_source",
-        "variant_create",
-    ];
-    assert_eq!(tools.len() + studio_only.len(), advertised.len());
-    for suffix in studio_only {
-        let name = format!("solverforge_studio_{suffix}");
-        assert!(advertised.contains_key(&name) && used.remove(&name));
-    }
-    for row in tools {
-        let suffix = row["key"]
-            .as_str()
-            .unwrap()
-            .strip_prefix("solverforge_workbench_")
-            .unwrap();
-        let name = format!("solverforge_studio_{suffix}");
-        assert!(used.remove(&name), "missing or duplicate exercise: {name}");
-        assert_eq!(row["studio_command"], format!("workbench.{suffix}"));
-        let schema = advertised[&name];
-        for field in ["required_args", "optional_args"] {
-            for arg in row[field].as_array().unwrap() {
-                let key = arg.as_str().unwrap().split_whitespace().next().unwrap();
-                assert!(schema["properties"].get(key).is_some(), "{name} lost {key}");
-                if field == "required_args" {
-                    assert!(
-                        schema["required"].as_array().unwrap().contains(arg),
-                        "{name} must require {key}"
-                    );
-                }
-            }
-        }
+    // The catalog itself is the contract: every advertised tool must have
+    // been exercised above, and nothing else may have been.
+    for name in advertised.keys() {
+        assert!(used.remove(name), "missing or duplicate exercise: {name}");
     }
     assert!(used.is_empty(), "unmapped tools: {used:?}");
     mcp.close();

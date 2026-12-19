@@ -88,9 +88,6 @@ remote host. With command approvals off, Studio adds no separate agent prompts.
 Every caller still needs a current revision for edits and a matching digest
 to apply a checked preview.
 
-Old registrations that passed a Studio grant stop working on upgrade. Remove
-those entries in Hermes and reconnect the project explicitly.
-
 Studio works fully without an agent. Solving, checking and history never need
 one.
 

@@ -1,4 +1,4 @@
-//! Which files Workbench operations may read and write (PLAN §4.6, ledger
+//! Which files Workbench operations may read and write (PLAN §4.6, catalog
 //! behavior `path_guards`): JSON files only, judged after canonicalization
 //! so a symlink cannot lead out, never hidden directories (credentials,
 //! tool state), system roots or the service's own data.

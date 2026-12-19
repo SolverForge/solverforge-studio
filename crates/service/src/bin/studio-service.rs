@@ -63,9 +63,7 @@ fn main() {
             }
             "--mcp" => {
                 let (Some(project), None) = (args.next(), args.next()) else {
-                    eprintln!(
-                        "Expected --data-dir DIR --mcp PROJECT. Reconnect legacy registrations in Hermes."
-                    );
+                    eprintln!("Expected --data-dir DIR --mcp PROJECT");
                     std::process::exit(2);
                 };
                 if studio_service::mcp::serve(&data_dir, project).is_err() {
