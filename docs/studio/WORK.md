@@ -1,0 +1,188 @@
+# Working on the open issues
+
+This file tells you how to finish the open GitHub issues of
+`SolverForge/solverforge-studio`. Follow it literally. When this file and an
+issue disagree, the issue wins for *what* to build and this file wins for *how*
+to work. `docs/studio/PLAN.md` explains why the product exists; you only need
+the sections an issue links to.
+
+## 1. Order
+
+Work on exactly one issue at a time, in this order. Do not start the next
+issue until the previous one is merged into `master` and its CI is green.
+
+| Step | Issue | What the user gets |
+|---|---|---|
+| 1 | #7 | Less code, nothing visible breaks. |
+| 2 | #1 | Studio owns its engine: the route map never draws a road that does not exist, and every run reports what the search did. |
+| 3 | #5 | Studio connects to any Hermes gateway by its address, and Hermes alone decides what the agent may do. |
+| 4 | #8 | The Check screen works on any formulation with a mapping; the van case is a sample project. |
+| 5 | #2 | One Experiments screen compares optimizer versions in parallel inside one budget, on Linux and Windows. |
+| 6 | #3 | A user can change their optimizer's source, review it, build it and check it against the original. |
+| 7 | #6 | The exported optimizer and the installed app are checked on Linux, then on Windows. |
+
+When #6 is merged, stop (section 8).
+
+## 2. Rules that are never broken
+
+1. Do not hand-write solver loops or scoring code. Optimizers are generated
+   SolverForge projects (`solverforge new`, `solverforge generate`). Search runs
+   through SolverForge's own APIs.
+2. Studio owns its engine (`engine/`, or `workers/workbench/engine/` until #1
+   part A moves it). Fix engine behavior in the engine itself; never add a
+   layer around it that repairs its output.
+3. Inside a generated SolverForge project (the sample optimizer in
+   `workers/solverforge/dispatch/`, moved to `samples/van-loading/optimizer/`
+   by #8), edit only between the `@solverforge:begin` / `@solverforge:end`
+   markers the generators own, and check with `solverforge check` in that
+   folder.
+4. The judge in `crates/validation` recounts business rules itself. It never
+   calls a score function. A judge error means "unknown", never "pass".
+5. Rust owns logic and storage. QML owns the screen. C++ only in
+   `apps/studio/cpp/`. No Python, no web views.
+6. Never delete a test, weaken an assertion, or add `#[ignore]` to make a
+   check pass. Never remove a feature to make a check pass.
+7. Never change the version, create a tag, publish a release or run a real
+   `csemver` bump in this checkout.
+8. Never read, print or commit secrets (`.env`, tokens, keys, gateway credentials).
+9. Nothing in these issues needs another person, a separate user account or
+   another computer. Every check is done by building and running the
+   software here. The only exception is Windows: Windows checks run on the
+   Forgejo Windows runner (#2 part C, #6 part D).
+10. Studio adds no agent permission of its own: no grants, no approval
+    prompts, no refusals based on who calls. Hermes decides what the agent
+    may do.
+11. Every issue that changes what the user sees or how the parts connect also
+    updates `WIREFRAME.md`, `assets/studio-architecture.svg` and the user
+    documents it lists, in the same branch.
+
+## 3. Words used in the issues
+
+- **Service**: the background program `studio-service`. It owns the project
+  database and answers the desktop and the MCP adapter.
+- **Desktop**: the Qt app `studio` (`apps/studio`).
+- **MCP adapter**: the part of the service that Hermes calls as tools
+  (`crates/service/src/mcp.rs`, tool list in `mcp_catalog.json`).
+- **Hermes gateway**: the Hermes program Studio chats with
+  (`crates/agent`).
+- **Judge**: the independent checker in `crates/validation`. It recounts
+  the rules on a finished plan.
+- **Engine**: Studio's model host and stock models (`engine/` after #1 part A).
+  It runs every model through SolverForge and reports scores and telemetry.
+- **Mapping**: the practitioner's `*.mapping.json` next to a formulation. It
+  names resources, demands and rules; the judge recounts from it.
+- **Experiment**: a comparison of optimizer **versions** (a model build plus a
+  profile) on datasets with repeats, under one **budget** (wall time, CPU
+  time, memory per run, disk).
+- **Held out**: a mark on a dataset. Ordinary experiments leave it out; it
+  runs only in an experiment's explicit final run. Nothing is hidden.
+- **Sample project**: the two-van case, shipped as data in
+  `samples/van-loading/` after #8.
+- **Studies** (`crates/service/src/dispatch/investigation/study*`,
+  `trial*`, `StudyEditor.qml`): the old CVRPLIB-only comparison. #2 part F
+  removes it. Until then, do not extend it.
+- **Variant**: a copy of a registered model with edited source
+  (`crates/service/src/workbench/handoff/variant.rs`,
+  `apps/studio/qml/VariantEditor.qml`).
+
+## 4. Set up the shell once per session
+
+```bash
+cd /srv/lab/dev/solverforge/solverforge-studio
+unset QMAKE
+export QMAKE=/usr/bin/qmake6
+export LD_LIBRARY_PATH=$PWD/target/highs/lib
+export PKG_CONFIG_PATH=$PWD/target/highs/lib/pkgconfig
+test -f target/highs/lib/pkgconfig/highs.pc || bash ci/highs.sh
+nisaba --quiet docs/agents/drift-guard.nisaba scan drift-guard/
+```
+
+Read the output of the last command. Those are settled decisions; follow
+them.
+
+## 5. The loop for one issue
+
+Some issues are split into **Parts**. Each part goes through this whole loop
+on its own branch, `issue-<N>-part-<letter>`, and is merged before the next
+part starts. Close the issue only after its last part.
+
+1. Start from an up-to-date `master`:
+   ```bash
+   git checkout master
+   git pull --ff-only studio master
+   git status --short          # must print nothing
+   git checkout -b issue-<N>-<two-words>
+   ```
+2. Read the whole issue: `gh issue view <N> -R SolverForge/solverforge-studio`.
+3. Do the steps in the issue in the order written. After each step:
+   - run the test command the step names;
+   - commit with a conventional message, for example
+     `fix(studio): keep failed road legs out of route views`. The body says
+     why, in one or two sentences. Add `Refs #<N>`.
+   - tick nothing on GitHub yet.
+4. If a step's check still fails after three honest attempts, stop. Write down
+   the command, the full error and what you tried, and report it. Do not
+   work around it by skipping, ignoring or deleting anything.
+5. When every step is done, run the full gate once:
+   ```bash
+   make check
+   ```
+   Also run every extra command the issue's "Done when" list names. If
+   `make check` fails after you changed QML properties of the bridge, run
+   `cargo clean -p studio` and retry once.
+6. Merge and publish:
+   ```bash
+   git checkout master
+   git pull --ff-only studio master
+   git rebase master issue-<N>-<two-words>     # only if master moved
+   git checkout master
+   git merge --ff-only issue-<N>-<two-words>
+   git push studio master
+   ~/.hermes/skills/software-development/operate-local-forgejo/scripts/push-branch.sh --remote git.local --branch master
+   ```
+   Never `git push` to `git.local` directly (it opens a browser login).
+7. Wait for GitHub CI on that commit and read the result:
+   ```bash
+   gh run list -R SolverForge/solverforge-studio --branch master --limit 3
+   gh run watch <run-id> -R SolverForge/solverforge-studio
+   ```
+   A red run means the issue is not done: fix it on a new branch
+   `issue-<N>-fix` and repeat steps 5 to 7. The Forgejo Windows job may stay
+   queued when the Windows runner is offline; that does not block steps 1 to
+   4 of section 1.
+8. Close the issue with a short comment: what changed, the commit SHAs, and
+   the commands you ran with their results.
+   `gh issue close <N> -R SolverForge/solverforge-studio --comment "<text>"`
+9. Delete the branch: `git branch -d issue-<N>-<two-words>`.
+
+## 6. Tests that need extra setup
+
+- Tests that start runs under OS limits (#2 part A onwards) need the
+  systemd user manager on Linux. They exist on this machine. If such a test
+  is marked `#[ignore]`, run it with
+  `cargo test --locked -p studio-service --test workbench -- --ignored --test-threads 1`.
+- Live Hermes tests: `make acceptance`. They spend a few model tokens. Run
+  them only where an issue asks.
+- Screens: use Lumen to drive and capture the desktop on Linux (see the
+  `lumen` skill). Save captures under `evidence/<short-sha>/<issue>/`.
+  `evidence/` is not committed.
+
+## 7. What "done" means
+
+An issue is done when all of these are true:
+
+- every checkbox in the issue is implemented, not just started;
+- every command in its "Done when" list was run on the final branch and
+  passed, and you pasted the result into the closing comment;
+- `make check` passed on the exact commit that was merged;
+- GitHub CI on `master` is green for that commit.
+
+## 8. After the last issue
+
+Stop. Do not bump versions, tag, or publish anything. Report:
+
+- the merged commit for each issue;
+- what each issue's closing comment says;
+- anything you could not finish, with the exact error.
+
+The owner then reviews `master` in a separate session.

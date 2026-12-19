@@ -3,7 +3,8 @@
 Native Linux/Windows/macOS desktop app (Rust + CXX-Qt 0.10, Qt 6.9.1) that pairs a
 generated SolverForge model with a native HiGHS worker and an independent judge.
 `docs/studio/PLAN.md` is the product authority — read it before changing behavior;
-`docs/agents/drift-guard.nisaba` holds settled decisions.
+`docs/agents/drift-guard.nisaba` holds settled decisions. Work on the open issues
+follows `docs/studio/WORK.md`.
 
 ## Session discipline
 
@@ -44,7 +45,11 @@ then `export QMAKE=/usr/bin/qmake6`.
   function; a validator error is `Unknown`, never `Pass`.
 - Rust owns logic and persistence; QML owns presentation; C++ is confined to
   `apps/studio/cpp/` bridges. No Python, no PyO3, no WebEngine.
-- Reuse the four stock models and pinned host unchanged. Never recreate them.
+- Studio owns its engine (`workers/workbench/engine`, moving to `engine/` in #1): it
+  was adopted from the archived Workbench plugin. Fix engine behavior at the source;
+  never add a layer that repairs its output. Never recreate the stock models.
+- Hermes owns every agent permission and approval. Studio adds no grants, prompts or
+  caller-based refusals; path, revision and resource checks are not permissions.
 
 ## Layout
 

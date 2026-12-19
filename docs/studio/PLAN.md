@@ -1,52 +1,54 @@
-# SolverForge Studio · Product and implementation plan
-
-**Product direction:** Studio is an independent product. Its roadmap and acceptance criteria follow practitioners’ needs and Studio’s own contracts.
+# SolverForge Studio · Product plan
 
 **The practitioner owns the mathematics. SolverForge does the search. Studio makes the result answerable to the original model.**
 
-Execution specification · Linux, Windows, macOS · native desktop · Rust + Qt Quick · project root `~/dev/solverforge/solverforge-studio`.
+Native desktop for Linux and Windows (macOS deferred) · Rust + Qt Quick via CXX-Qt · project root `~/dev/solverforge/solverforge-studio`.
 
-Read this file in order. Sections 1–8 define behavior, section 9 is the work queue, section 10 is the release examination. The images are art direction. When an image disagrees with a rule, implement the rule. The checked-in capacity case is executable; the application and its acceptance gates are work to build. Do not mark a feature complete because a dependency exists.
+This file says what Studio is and the rules it keeps. The remaining work is tracked as GitHub issues, done in the order of section 9. `docs/studio/WORK.md` says how to work on them. Settled decisions live in `docs/agents/drift-guard.nisaba`; read them at the start of every session.
 
-## 1. What must be possible
+## 1. Why Studio exists
 
-At Optimization4All on 11 December 2026 (Q&A 00:53:56–01:00:04), Siva Visvesvaran described a practical trust problem. His colleagues know how to write mathematics, devise metaheuristics and inspect a formulation. If an agent builds a fast implementation they cannot read, how can they tell that it solves the problem they wrote down? His follow-up suggested keeping a validated model in the language the practitioner trusts, establishing a benchmark and testing the faster implementation against it.
+At Optimization4All on 11 December 2026 (Q&A 00:53:56–01:00:04), Siva Visvesvaran described a practical trust problem. His colleagues know how to write mathematics, devise metaheuristics and inspect a formulation. If an agent builds a fast implementation they cannot read, how can they tell it solves the problem they wrote down? His answer: keep the validated model in the language the practitioner trusts, and test the faster implementation against it.
 
-**Code is getting cheaper. Correctness isn’t.** Give an operations researcher the engineering capacity to try an idea, challenge it and ship it without first becoming a Rust programmer. They may already know precisely which moves, decomposition or relaxation they want. Record those decisions as requirements, not suggestions for the agent to rediscover.
+**Code is getting cheaper. Correctness isn't.** Studio gives an operations researcher the engineering capacity to try an idea, check it and ship it without first becoming a Rust programmer. When they already know which moves, decomposition or relaxation they want, Studio treats those as requirements.
 
-The persistent unit is a project. A project can outlive every conversation, provider, solver build and failed experiment. Start a session in an existing folder, inspect a paper or formulation, import a dataset, or open a working example without an agent. Never require conversion to a universal model language.
+The persistent unit is a **project**: the practitioner's folder. A project outlives every conversation, provider, build and failed experiment. Studio never requires converting a model into a universal language.
 
-### Five ordinary requests
+### Requests Studio must handle
 
-| Practitioner asks | Studio must deliver |
+| The practitioner asks | Studio delivers |
 |---|---|
-| “This JuMP model takes 45 minutes. Can I get a feasible answer in 30 seconds?” | Reproduce the baseline; identify where time goes; inspect relaxation, symmetry and bounds; test a reformulation or specialized SolverForge model. Return the best independently checked result against the deadline. Keep the existing method if it wins. |
-| “Implement regret insertion and compare three removal operators.” | Preserve the researcher's algorithm, generate inspectable code, instrument each operator, isolate changes and run paired trials. Include failures, not just the winning seed. |
-| “A technician called in sick. Keep everything already dispatched. I have five seconds.” | Freeze decisions, preview moved visits and disruption, replan, independently verify all commitments and show the actual end-to-end deadline result. |
-| “Reproduce this paper.” | Bind paper, dataset versions, preprocessing, assumptions and unresolved ambiguities to each experiment. Separate reported, reproduced and discrepant values. |
-| “Hand this optimizer to engineering.” | Export source, locked dependencies, input/output contract, executable CLI or requested library/service, evaluator, regression cases, evidence and a clean-machine replay. No Studio or agent required to run the delivered optimizer. |
+| "This model takes 45 minutes. Can I get a feasible answer in 30 seconds?" | Reproduce the baseline. Build a SolverForge optimizer for the same problem. Return the best checked result within the deadline. Keep the existing method if it wins. |
+| "Change the removal move and compare it with what I have." | The change as reviewed source, a build with a recorded identity, a correctness check against the original, then a comparison on their datasets with what the search did. Failures stay in the record. |
+| "A technician called in sick. Keep everything already dispatched. I have five seconds." | Freeze committed decisions, preview the changes, replan, check every commitment, report the real end-to-end time. |
+| "Reproduce this paper." | Bind the paper's data, preprocessing and assumptions to an experiment. Keep chosen datasets held out until the final run. Separate reported, reproduced and differing values. |
+| "Hand this optimizer to engineering." | A folder with source, locked dependencies, input and output schemas, the checker and regression cases that builds and runs without Studio or an agent. |
 
-### Three tests of the product
+## 2. The loop
 
-A. **Trust:** discover a seeded modeling error even when a benchmark optimum agrees. Show the exact assignment and inequality in the practitioner's terms. Preserve the failing case after the fix.
+Everything in Studio serves one loop. Anything that does not serve it does not belong in Studio.
 
-B. **Performance:** investigate a real family where SolverForge trails a competitor, within an approved budget. Deliver a measured improvement on held-out instances without sacrificing the protected cases. A correct negative investigation is useful, but it does not pass the improvement test.
+1. **Bring.** Open the practitioner's folder: a formulation (LP or MPS), data and known solutions, or a SolverForge project. Original bytes are kept; nothing is rewritten.
+2. **Check.** HiGHS reads the formulation. The judge recounts the business rules from a mapping file the practitioner can read. A disagreement shows the exact assignment and the exact inequality, in the practitioner's names.
+3. **Build.** A generated SolverForge project, built and registered with its identity: source, lockfile, compiler, settings and binary hashes. Its moves and settings can be changed as reviewed source.
+4. **Compare.** One Experiments destination: optimizer versions × the practitioner's datasets × repeats. It runs in parallel under one budget, checks every plan, and shows what each search did.
+5. **Ship.** Export a folder that builds and runs without Studio. Plans it produces come back in and are checked.
 
-C. **Invention:** implement a hybrid that uses SolverForge to discover routes, HiGHS to recombine them and SolverForge to improve the result. Compare against both constituents and verify the final plan outside both. A hybrid that loses must be reported as such.
+Hermes works alongside through the same operations as the desktop. Hermes decides what the agent may do.
 
-## 2. First complete experience: the extra crate
+### The sample project: the extra crate
 
-A planner opens a dispatch project and asks why Van 3 passed. The conversation shows one compact discrepancy table. Clicking its failed row opens the load next to it. Moving between the load, equation and implementation keeps the same run and selection.
+Studio ships one sample project, opened through the same screens as any user project. It shows the whole loop in a minute. It is data, not code.
 
-![Investigation: conversation and live analysis](visuals/studio-load.webp)
+![Check: conversation and live analysis](visuals/studio-load.webp)
 
-**Use the following numbers, not text baked into the concept art.** Van 2 starts with 98 crates and Van 3 with 99. Each holds 100. Two more crates must be assigned, C-100 (`a`) and C-101 (`b`). Each costs 9 or 6 extra minutes respectively if sent with Van 2. There is no route or time-window model in this tiny example.
+Van 2 starts with 98 crates and Van 3 with 99. Each holds 100. Two more crates must be assigned: C-100 (`a`) and C-101 (`b`). Sending them with Van 2 costs 9 and 6 extra minutes respectively.
 
 - Binary decisions `a2 + a3 = 1`, `b2 + b3 = 1`. Minimize `9 a2 + 6 b2` minutes.
-- Remaining capacities: `a2 + b2 ≤ 2`, `a3 + b3 ≤ 1`. The faulty implementation permits two more on Van 3.
-- **The trap:** fix C-101 to Van 2. Both versions return the same optimum. A benchmark-only regression passes. Release that pin and evaluate every assignment, including bad ones.
+- Remaining capacity: `a2 + b2 ≤ 2`, `a3 + b3 ≤ 1`. The faulty optimizer in the sample allows two more on Van 3.
+- **The trap:** with C-101 fixed to Van 2, both return the same optimum, so a benchmark-only check passes. Releasing the pin and checking every assignment exposes the fault.
 
-| C-100 | C-101 | Loads V2 / V3 | Trusted model | Faulty version |
+| C-100 | C-101 | Loads V2 / V3 | Trusted model | Faulty optimizer |
 |---|---|---|---|---|
 | 2 | 2 | 100 / 99 | 15 min | 15 min |
 | 2 | 3 | 99 / 100 | 9 min | 9 min |
@@ -55,278 +57,280 @@ A planner opens a dispatch project and asks why Van 3 passed. The conversation s
 
 ![Selection follows the row into formulation and code](visuals/studio-model.webp)
 
-A click on `101 > 100` shows `99 + 1 + 1`, highlights both contributors and jumps to the mapped rule. The software must not invent a unique guilty crate. With C-100 locked, C-101 is the only movable one. Without that lock, show both repairs and their costs. **Repairing a plan and correcting a model are different actions.** One creates a child plan; the other produces a reviewed source change and a rerun of affected cases.
+Clicking `101 > 100` shows `99 + 1 + 1`, highlights both contributors and jumps to the mapped row. Studio never invents a single guilty crate. With C-100 locked, C-101 is the only movable one; without the lock, both repairs show with their costs.
 
-![Intervention: preview the transfer before applying](visuals/transfer-preview.webp)
+**Repairing a plan and correcting a model are different actions.** A repair creates a child plan. A correction produces a reviewed source change and reruns the affected cases.
 
-Preview the transfer as an outline at the destination with the original position still visible. The inspector says “Van 3: 101 → 100 · Van 2: 98 → 99 · 6 additional minutes.” Scrub the transition, switch to the exact changed rows, discard, then try it again and apply. A discard leaves the original digest unchanged. Applying creates a child with the pin, cause and validation report. Real routing cases also recompute time windows, downstream arrival, driving rests and stock. Never manufacture these from this LP.
+![Preview the move before applying](visuals/transfer-preview.webp)
 
-### Run the supplied native case now
+The move preview shows an outline at the destination with the original still visible: "Van 3: 101 → 100 · Van 2: 98 → 99 · 6 additional minutes." Discard leaves the original digest unchanged. Apply creates a child with the pin, cause and check report.
 
-From the repository root, after `bash ci/highs.sh`, or point `lib` at another directory containing the matching HiGHS 1.12.0 shared library (32-bit HighsInt):
-
-```sh
-lib=$PWD/target/highs/lib
-RUSTFLAGS="-L native=$lib" LD_LIBRARY_PATH="$lib" cargo run --locked --release -p studio-capacity-check -- docs/studio/case/load.lp
-```
-
-[Model](case/load.lp) · [Rust experiment](case/check.rs) · [observed output](case/observed.txt). The directory is a local source of `libhighs`, not an OR-Tools runtime requirement. This probe uses direct FFI, enumerates decisions independently, changes one bound in memory, checks integrality, objective and bound, and solves the restricted repair. It does **not** run SolverForge, establish a speedup, or validate the renderer. Replace the faulty side with an actual SolverForge model in the first vertical slice; retain this independent control. Do not copy its hardcoded ABI or miniature status handling into production.
+The native HiGHS probe for the sample runs with `make case` and must match `observed.txt` exactly.
 
 ## 3. Architecture and ownership
 
 ```text
-Qt Quick desktop ─ CXX-Qt view models ─ Rust client ── authenticated Hermes gateway
-                                           │            conversations, skills, approvals
-                                           │                     │
-                                    local IPC             project tool adapter
-                                           └──────────┬──────────┘
-                                           Rust project service
-                                 revisions · operations · jobs · evidence
-                                      │              │             │
-                           SolverForge workers   HiGHS worker   independent judge
-                            stock + generated    native C ABI   trusted project tools
+Qt Quick desktop ─ CXX-Qt view models ─ crates/agent ──── any Hermes gateway (by address)
+                                          │                 sessions, skills, permissions
+                                   owner-only IPC                     │
+                                          │                  Studio MCP tools
+                                          └──────────┬────────────────┘
+                                         crates/service: project truth
+                         revisions · operations · runs · experiments · artifacts
+                             │                     │                         │
+                    engine/ (Studio's own)    workers/highs         crates/validation
+                    stock + user models       HiGHS C API            the judge
+                    search via SolverForge    checks · bounds        recount from the
+                    full search telemetry     restricted repair      practitioner's mapping
 ```
 
-**One authority for each fact.** The gateway owns sessions, agent policy and model-provider access. The project service owns projects, jobs, runs, experiments and artifact references. SolverForge owns search and its own score. HiGHS owns mathematical results for a particular formulation. The approved independent evaluator decides whether an assignment satisfies the business contract. The UI projects these records. Agent prose never writes a score or approves a change.
+**One authority for each fact.**
 
-### Implementation map — create these paths as their slices begin
+- The Hermes gateway owns sessions, agent permissions, approvals, isolation and model access.
+- The project service owns projects, revisions, runs, experiments and artifacts.
+- SolverForge owns search and its own score.
+- HiGHS owns mathematical results for one formulation.
+- The judge decides whether an assignment satisfies the business rules, from the practitioner's mapping, without calling any optimizer's score.
+- The UI shows these records. Agent text never writes a score or approves a change.
 
 | Path | Owns | Must never own |
 |---|---|---|
-| `apps/studio/` | Rust executable, CXX-Qt QObjects and list models, QML, accessibility, window state, native file dialogs | SQL, solver logic, provider secrets in QML |
-| `crates/project/` | Typed IDs, immutable revisions, domain schemas, validation reports, integrity and comparison rules | Qt, network or process launch |
-| `crates/service/` | SQLite migrations, artifact store, command dispatch, event journal, queue, worker supervision, budgets | Solver scoring code or model credentials |
-| `crates/agent/` | Gateway discovery, transport, resume, capability checks, prompts, tool calls and context attachments | A second LLM loop, portal, provider setup or plugin store |
-| `crates/service/` model operations | Stock and custom model requests, descriptors and dataset editing | A second database or web renderer |
-| `crates/validation/` | Decision mappings, independent evaluation protocol, differential tests, counterexample reduction | Reusing candidate scoring functions as the judge |
-| `workers/highs/` | Safe owned Rust wrapper over pinned `highs-sys`, model inspection, bounds, completion and repair | UI callbacks or shared mutable handles across jobs |
-| `workers/solverforge/` | Rust model host and model integration, generated model execution and hybrid entry points | Reformulating the trusted evaluator behind the practitioner's back |
-| `crates/experiments/` | Matrix expansion, common judge, paired statistics, stop rules, study provenance | Scheduling a second set of worker queues |
-| `crates/scene/` | Typed scene data, spatial indexing, picking, chart decimation, timeline and geometry transforms | Assigning feasibility from pixels |
-| `tests/acceptance/` | Real projects, oracle outputs, and end-to-end exercises | Product-only smoke paths that bypass the public commands |
+| `apps/studio/` | The executable, CXX-Qt objects and list models, QML, accessibility, window state, native dialogs | SQL, solver logic, credentials in QML |
+| `crates/project/` | Typed IDs, revisions, candidates, check reports, comparison rules | Qt, network, process launch |
+| `crates/service/` | SQLite, artifacts, command dispatch, event journal, run queue, resource limits, experiments, MCP tools | Scoring code, agent permissions |
+| `crates/agent/` | Gateway discovery, address connection, sign-in, resume, capability checks | A second agent loop, provider setup, permission rules |
+| `crates/validation/` | The judge: mapping recount, formulation checks, reduction of failing cases, the `studio-check` worker | Calling an optimizer's score function |
+| `workers/highs/` | Safe wrapper over pinned HiGHS: reading, solving, bounds, completion, restricted repair | UI callbacks, shared handles across jobs |
+| `engine/` | Studio's model host (`host/`), app (`app/`), the four stock models (`models/`), test model (`testkit/`), runtime pins (`runtime/`) | Reformulating a user's rules |
+| `samples/van-loading/` | The sample project: `load.lp`, its mapping, data, the SolverForge model with the seeded fault | Code Studio depends on |
 
-Rust 2024 is the implementation language. Cargo owns the workspace. Use Qt 6 Quick and Quick Controls with a custom theme; CXX-Qt for generated bindings. Keep hand-written C++ limited to Qt APIs unavailable through the bridge, principally a `QQuickRhiItem` renderer. Pass immutable buffers and revision numbers; no per-crate QObject forest, no FFI per search move. Build Qt shaders ahead of time; pin matching Qt SDK, private RHI headers and CXX-Qt in the build matrix. Verify the bridge on all three platforms before multiplying views. Avoid a dependency on Qt Quick 3D. Review redistribution licenses for Qt modules, fonts, map data, HiGHS and every bundled binary before packaging.
+**Studio owns its engine.** `engine/` began as a copy of `hermes-solverforge-workbench` at `e8510a2`. That repository is archived, and the code is now Studio source. Change it like any other Studio code. Its models remain SolverForge models: search runs through `SolverManager`, scoring is incremental, and models are generated with `solverforge new`/`generate`. User models are registered SolverForge CLI projects; Studio generates a small engine crate for each one over `engine/host`.
 
-Use a per-user service, launched on demand, with an owner-only Unix socket or Windows named pipe and peer checks. No HTTP server required. One writer per project. A solve continues after the desktop closes; shut down idle workers, retain durable state and reconnect by ID. An agent turn can end without cancelling a solve. A service crash marks unrecoverable attempts interrupted; retain the last durable incumbent, make retries new attempts and never charge twice for a duplicate request.
+**Process model.** A per-user service starts on demand behind an owner-only Unix socket or Windows named pipe with peer checks. There is one writer per project. A solve keeps running after the desktop closes. A crash marks unrecoverable work interrupted, keeps the last saved best plan, and never charges a duplicate request twice.
 
-**No Studio Python dependency, interpreter, PyO3, Python adapter or JavaScript application shell.** A practitioner may bring any existing project. Read and annotate its source. With approval, have the existing backend execute its own project commands in its original environment, collect immutable results and compare them. Do not install a toolchain simply to open a project. A remote machine's path is never a local path. Missing toolchain: identify the unavailable operation and host, keep inspection and previous evidence usable.
+**No Python, PyO3, web views or JavaScript shell.** A practitioner may bring a project in any language. Studio reads it, and with Hermes runs its own commands in its own environment, then checks the results.
 
-### Existing code to reuse
-
-- Reuse the Rust `engine/host`, `engine/models/*` and `engine/app` via a pinned build from source. Start with the existing one-request stdin / JSON Lines stdout process contract. `engine/host/src/protocol.rs` defines `describe`, `demo`, `solve`, `evaluate`, `view`, `fill`, `roads`, `edits`, `edit`. Do not send Studio metadata to a request that denies unknown fields. Decode structured view data before rendering. If presentation is mixed with markup, expose typed data at the Rust host boundary; never embed the markup. Do not duplicate its models or maintain a fork of the search engine.
-- `~/dev/solverforge/solverforge` supplies native modeling and scoring; start at `docs/modeling.md` and `docs/constraints.md`. `solverforge new dispatch --shell cli --skip-git` is the generator entry in an isolated empty parent. Inspect the installed generator and host dependency versions before registration; do not assume the sibling checkout is the generated target. `mod.rs` and `lib.rs` contain declarations, re-exports and the planning manifest only. Construction and search use cursors and incremental scoring. Never collect every possible placement eagerly.
-- `~/dev/solverforge/solverforge-bench` supplies benchmark methodology and existing cases. Review the CVRP, employee scheduling and job-shop `solver/highs.py` formulations as evidence, not shipped dependencies. Reuse trusted data, judges and published cost conventions under their licenses. No writes to the benchmark warehouse.
-- Gateway starting points: `~/hermes-agent/apps/desktop/src/api/canonical-protocol.ts` and `apps/docs/content/en/developer-guide/gateway-{internals,ssh-clients}.md` at inspected checkout `7cb8b8e3282`. Verify the live protocol before implementing. [Gateway contract](https://hermesagent.com/docs/developer-guide/gateway-ssh-clients) · [CXX-Qt](https://kdab.github.io/cxx-qt/book/) · [Qt renderer](https://doc.qt.io/qt-6/qquickrhiitem.html) · [HiGHS C API](https://ergo-code.github.io/HiGHS/dev/interfaces/c_api/) · [Rust bindings](https://docs.rs/highs-sys/).
-
-## 4. Project, agent and evidence contracts
+## 4. Records, commands and Hermes
 
 ### Durable records
 
-- **Project** = stable ID, name, approved roots, execution location and revision graph. Keep portable sources, input schemas and lockfiles in the project. Keep user-private connection state, job database, credentials and transient builds outside version control. Use SQLite with transactions, foreign keys and schema versions; write blobs by SHA-256 using temporary file, checksum and atomic rename before committing a reference. Recover orphaned writes safely.
-- **Revision** = immutable digest of source tree, formulation, mapping, data, evaluator, assumptions and objective policy, with parent IDs and typed changes. Hash actual bytes, including dirty inputs; commit SHA alone is insufficient. Editing an upstream rule makes descendants stale for the new version without rewriting historical verdicts. Show affected experiments before rerunning.
-- **Candidate** = instance digest, schema version, stable assignments, ordered lists, explicit unassigned set, pins and units. Do not use row indexes as identities. Separate solver auxiliary variables and geometry from the shared decisions. Preserve original values and normalized values. A field maps to a source span, row/column and implementation rule where available; missing mappings are visible.
-- **Run** = revision, engine/build digest, machine, effective settings with origins, seed, threads, budget, start strategy, monotonic trajectory, termination, incumbent, proof scope and validation. Separate queue wait, compilation, model build, search, validation and end-to-end clock. Store raw engine result beside fresh judge scores and timed events.
-- **Experiment** = frozen hypothesis, baseline, variants, train/holdout split, matrix, judge, budgets, stopping conditions, metrics and acceptance thresholds. **Finding** = claim, applicable family and scale, preconditions, counterevidence, source run IDs and supersession. Project findings are inspectable independently of agent memory. The repository Nisaba archive stores development decisions, never customer data.
+- **Project:** stable ID, name, folder, revision graph. Portable sources and inputs stay in the project; connection state, the job database, credentials and builds stay outside it. SQLite with transactions, foreign keys and schema versions. Blobs are stored by SHA-256 through a temporary file, checksum and atomic rename before any reference commits.
+- **Revision:** immutable digest of formulation, mapping, data, source, checker and assumptions, with parents and typed changes. It hashes actual bytes, including uncommitted ones. Changing a rule marks later results stale without rewriting earlier verdicts.
+- **Candidate:** instance digest, stable assignments, ordered lists, explicit unassigned set, pins and units. Row numbers are never identities. Each field links to its source row and rule where a mapping exists; missing mappings are visible.
+- **Run:** revision, build identity, effective settings with their origins, seed, budget, trajectory, termination, best plan, search telemetry and check report. Queue wait, build, search, checking and end-to-end time are kept separate.
+- **Experiment:** optimizer versions (model build + profile), datasets, repeats, judge, budget, which datasets are held out, and the results.
+- **Finding:** a claim, its conditions, its evidence runs and what superseded it. Findings never depend on agent memory.
 
-### Command path
+### Commands
 
-For each operation define input, output, stable error codes, permissions, progress events and a native action. Generate the tool schema and Rust client from the same declaration. Run the same command from a button and from an agent and compare persisted effects. Example proposed payload, not a result:
+Each operation has a typed input, output, stable error codes, progress events and one native control. The desktop and Hermes call the same operation and produce the same records.
 
-```json
-{"v":1,"id":"req-42","project":"dispatch","expected_revision":"r7","op":"preview_move","args":{"run":"run-5","entity":"C-101","destination":"van-2","pins":["C-100"]}}
-```
+- Writes carry an idempotency key per project and caller: the same key and body return the original receipt, and a changed body conflicts.
+- Reads return current state.
+- A stale write is refused with the current revision.
+- `preview` returns an immutable proposed change with the original digest, check report and expiry.
+- `apply` rechecks revision, parent and digest in one transaction.
 
-Use an idempotency key scoped to project and actor. Same key and body returns the original receipt; changed body conflicts. Reject stale writes with current revision and diff. `preview` returns an immutable proposed diff, original digest, judge report and expiry. `apply` rechecks revision, parent and digest in one transaction. Invalid drafts stay inspectable; do not promote them to validated solutions. Return `code`, `message`, field paths and recoverable action on error. Keep backend refusals visible.
-
-Persist events as `(job_id, attempt, sequence, monotonic_time, kind, payload_ref)`. Snapshot then replay after cursor; ignore duplicates and refetch gaps. Never discard an incumbent or terminal event when coalescing UI updates. A delayed response may populate history but cannot retarget an active view. Use `queued → running → judging → completed`, plus `invalid`, `failed`, `cancelled`, `interrupted`. Preserve job status and raw solver termination separately; cancelled with a best plan is incomplete. No incumbent is distinct from infeasibility.
+Events are stored as `(job, attempt, sequence, monotonic time, kind, payload)`; clients replay after a cursor. Run states: `queued → running → judging → completed`, plus `invalid`, `failed`, `cancelled`, `interrupted`. Job status and the solver's own termination stay separate. "Cancelled with a best plan" is incomplete, not failed. "No plan yet" is not "infeasible".
 
 ### Hermes integration
 
-1. Offer local discovery and explicitly configured remote connections through authenticated gateway transport, including SSH forwarding and host identity verification. Display backend, profile, execution host and connection state in the status bar. No separate Studio account, bundled provider or dependency on Hermes Desktop. Without a connection, local modeling, native solves, inspection and history still work.
-2. Negotiate protocol and permissions. Test real `session.create`, `prompt.submit`, streaming, tool progress, approval, clarification, cancellation and `session.resume` against a compatible backend. Use GUI session semantics. Keep request, input, admission and session IDs distinct. Resolve ambiguous submission outcomes before replay. Do not treat ACP stdio as the native gateway. Store secrets in OS credential storage, never URLs, projects, QML properties, diagnostics or replay bundles.
-3. Expose one Rust stdio MCP adapter to the project service. Register it explicitly with Hermes. A project supplies context for relative paths and investigations, never a permission tier. Offer the full SolverForge catalog without per-dataset grants or agent-only solve limits. Hermes alone owns tool enablement, isolation, path policy, revocation and approvals, including Off. Studio reflects only the controls Hermes provides. Do not infer sandboxing from approval mode or add a Studio approval queue. A backend without Studio tools still supports conversation and attachments. Show missing capabilities and never redirect remote work to local compute.
-4. Persist sessions, drafts, attachments, search, rename, cancellation, reasoning summaries supplied for display, tool results and resumable background tasks. Keep the backend’s skills, memory and model selection available where advertised. Switching profiles must not mix session IDs or permissions. A deleted session cannot delete a project. A dropped connection does not authorize retries of writes.
-5. Agent workflow: inspect sources and project findings; state the hypothesis and allowed changes; propose a diff in a separate workspace; show dependency/network costs; build, run and judge; attach evidence to findings; offer accept, revise or discard. The model cannot approve its own patch, change the judge or inspect held-out answers through a tool. Studio enforces shared solver and judge budgets. Hermes alone controls agent execution, permissions, isolation and model and tool budgets. Ordinary studies require no holdout or separate account. Treat reserved cases as exploratory unless independent evaluation is established.
-6. Apply the same data-integrity checks to paths for every caller, including symlinks. Hermes owns any additional agent isolation. Treat imported projects, build scripts, macros, model text and tool output as untrusted. Show the actual host, path, command and data leaving the machine. Strip inherited secrets from children. Preserve backend denials. Changing a trusted source, granting a project build, exporting confidential input or deleting data must be auditable. Never use UI approval as a way around backend policy.
+1. **Connect to any gateway.** Either local discovery through `hermes gateway attach`, or an address the user enters (`ws`, `wss`, `http`, `https`, any host). Sign-in is the gateway's own: session token or username and password; OAuth is refused clearly until supported. Credentials live only in OS credential storage. There is no SSH. The status bar shows gateway, profile, where solves run (always this computer) and connection state. Without a connection, everything local keeps working.
+2. **Sessions.** Test real `session.create`, `prompt.submit`, streaming, tool progress, approval, clarification, cancellation and `session.resume`. Request, input, admission and session IDs stay distinct. An unanswered submission is resolved before anything is resent. A dropped connection never authorizes resending a write.
+3. **Tools.** One Rust stdio MCP adapter exposes the project service to Hermes, registered once as the `studio` server through the `hermes mcp` CLI; the project is a tool argument, so a session without a project can find or open one. Studio's tool list is the list of operations; Hermes enables, disables, isolates, approves or refuses them, including approvals off. Studio adds no permission of its own: no grants, no prompts, no project-only rule, no agent-only limits. The adapter runs on this computer, so a gateway at another address chats without Studio tools and says so.
+4. **Persistence.** Sessions, drafts, attachments, search, rename and resumable work survive restarts. Switching profiles never mixes sessions. Deleting a session never deletes a project. Auto-resume is opt-in per project.
+5. **Agent workflow.** Inspect the sources and findings, state the change and the hypothesis, propose a diff in a separate folder, build, run and check, and attach the evidence to a finding. The user reviews, accepts, revises or discards in the same screen. The trusted side (formulation, mapping, judge, parent model) is never edited to make a check pass.
+6. **Integrity.** The same path checks apply to every caller, including symlinks. Imported projects, build scripts and tool output are treated as untrusted. Studio shows the real host, path, command and any data leaving the machine, and strips inherited secrets from child processes.
 
-## 5. Studio capabilities
+## 5. What Studio does
 
-Projects own datasets, plans and run history. An experiment started in chat opens the same editable experiment the user could have created directly.
-
-| Studio operations | Native home and required behavior | Negative or boundary test |
+| Operations | Where in the desktop, and what must hold | Boundary tests |
 |---|---|---|
-| `status`, `models`, `model` | Connection and engine status, running count, catalog with summaries, descriptors, levels, demos, latest plans, KPIs and typed parameters. | Wrong executable is rejected; deleted demo never reappears. |
-| `model_register`, `model_build`, `model_remove` | Add Project, inspect CLI structure, build asynchronously, stream crate progress and warnings, reveal logs, changed-source detection, rebuild and confirmed removal. | Version mismatch, backend refusal, failed build and missing descriptions visible. Removing records preserves source files. |
-| `dataset_create`, `dataset_check`, `datasets`, `dataset` | Demo, inline plan or file; validate without saving; size, tags, issues, plan, parent, last run and searchable lists. | Exactly one source. Check has no DB side effect. Reject oversized files and malformed data. |
-| `dataset_update`, `dataset_patch`, `dataset_delete`, `edits`, `changes` | Rename, retag, duplicate, typed model edits and ID-addressed patches, staged grid, parent and from-run replanning, lineage and changes in words. | Reject ambiguous IDs and destructive stale writes. In-place editing only before first use. Confirmation with affected records. |
-| `profile_save`, `profile_default`, `profile_delete`, `profile_export`, `profile_import` | Read-only Standard, typed weights, parameters, limits, differences from Standard, default selection, revision-aware saves and JSON round-trip. | Reject unknown rule names, wrong units/types, stale updates and edits to Standard. |
-| `solve`, `evaluate`, `run`, `runs`, `run_update`, `cancel` | Evaluate untouched plans; queue prioritized background solves, progress by level, active count, previous run, rename, filters, stop retaining best plan. | Dead worker cannot stay solving. A new point at an unchanged score still advances history. |
-| `explain`, `compare` | Constraint and entity matches with implicated IDs, run verdict, profile, KPIs, deltas and two or more plans side-by-side. | Raw weighted scores from different profiles are not comparable; rejudge or refuse. |
-| `fill`, `fill_apply` | Select open item, rank scalar assignments or list insertion positions, show level and rule deltas, apply chosen placement to a child. | No implicit first choice. Respect pins and validate stale candidates. |
-| `experiment_create`, `experiment`, `experiments`, `experiment_cancel`, `experiment_delete`, `trends` | Dataset × profile × repeat, one judge profile, live cells, comparable ranks, per-series trends with drill-down, cancel and confirm deletion. | Refuse mixed models, over-limit batches and premature completion while judging. |
-| `export` | Export exactly one dataset or solved run to a guarded path with round-trip validation. | Refuse missing plan, protected path or conflicting sources. |
+| `status`, `models`, `model` | Engine status, catalog, descriptors, score levels, typed parameters | Wrong executable refused |
+| `model_register`, `model_build`, `model_remove`, `variant_*` | Add a project, build with progress, show the build identity, refuse stale builds, branch and review variants | Failed build and version mismatch visible; removal keeps source files |
+| `dataset_*`, `edits`, `changes` | Create, check without saving, edit, patch by ID, lineage, held-out mark | Exactly one source; stale or ambiguous writes refused |
+| `profile_*` | Typed weights and settings, the default profile, JSON round trip | Unknown rules, wrong units and edits to Standard refused |
+| `solve`, `evaluate`, `run`, `runs`, `cancel` | Background solves with priority, progress, search telemetry, stop keeping the best plan | A dead worker never stays "solving" |
+| `explain`, `compare` | Constraint and entity matches, deltas, plans side by side | Scores under different weights are re-judged or refused |
+| `fill`, `fill_apply` | Rank placements for an open item, apply one to a child | No implicit first choice; pins respected |
+| `experiment_*`, `trends` | Optimizer versions × datasets × repeats, shared budget, live cells, search measurements, held-out final run, trends | Incompatible data refused; over-budget work never admitted |
+| `check_*` | Formulation and mapping check, move preview, apply, discard, capture a regression | Unmapped decisions shown; a judge error is "unknown" |
+| `export`, `export_optimizer` | One dataset or run; a complete optimizer folder | Missing plan, protected path, conflicting sources refused |
 
-### Cross-cutting behavior
+Cross-cutting rules:
 
-1. Expose engine status, installation, models and runs in the palette, CLI and conversation. Verify engine installation, binary overrides, queue concurrency and change notifications.
-2. Support employee scheduling, task scheduling, pickup/delivery routing and field service routing plus user-defined CLI projects. Exhaust each model descriptor, not just the demo fields. Include shift and contract calendars, skills, time off, working hours, lunch windows, precedence, shared tools, stock consumption/production, pickup order, mode-specific travel, breaks, driving rest and traffic where declared. Test `crew-tasks` and `route-visits` custom fixtures. Respect model-specific restrictions on freezing and placement.
-3. Keep effective precedence: model defaults, parent dataset, profile, one-off overrides, dataset settings, later wins. Show the winning source per field. Enforce limits: 200 MiB dataset file, 200 runs per experiment, 50 profiles per model, integer weights 0–1,000,000. Test the exact boundary and one past it. Inspect the implementation for every other limit. Default parallel setting 0 delegates to automatic scheduling; expose resolved slots.
-4. Preserve demos and road behavior. Check hashes for bundled releases and demo networks. Use the engine’s road measurement for new areas, preserve user travel matrices and specific modes. Disclose network bounding boxes and tile requests before access; support offline cached data, proper map attribution and an explicit unavailable state. Never substitute demo roads for user data. Do not mutate external caches.
-5. Port every typed editor including nested rows, optional choices, list items, keys named `at`, rows without IDs and inference for undescribed tables. Never let a data column replace row identity. Solver outputs are read-only. Fuzzy matching highlights matched letters, respects all terms and preserves catalog order on empty input. Keyboard activation, breadcrumbs, global run search, model filters, activity chip, chat run cards, replan shortcut and open-beside must work. Resolve legacy run links against the correct imported namespace.
-6. Native views include map with numbered stops and route focus, driving time and distance, unplanned list with Fill, day timeline, rosters with open shifts first, resource lanes and time off, assignment boards, live charts, changes, KPI comparisons and trends. Keep the last complete drawing visible while loading the next; label it with its own revision and disable edits until swapped. First paint waits for real geometry. A view refusal shows its reason instead of a blank pane.
-7. Import previous work through a read-only consistent SQLite snapshot, including WAL state. Exercise legacy, renamed-table and missing-copy variants on duplicates. Preview counts by kind and dangling references. Preserve source IDs with origin namespace, timestamps, lineage, score points, judges, profiles, builds and warnings. Never launch imported executables. Mark running jobs from another owner external, not newly queued. Resolve duplicate imports by source identity and digest. Verify counts, foreign keys, representative outputs, ignored tombstones and idempotence; roll back the destination transaction on mismatch. Never write into the source database.
-8. Test public operations against Studio’s contracts. For stochastic solves compare validity, scoring and protocol behavior rather than identical schedules.
+- **Settings precedence:** model defaults, parent dataset, profile, one-off overrides, dataset settings; later wins, and the winning source is shown per field.
+- **Limits:** 200 MiB per dataset file, 200 runs per experiment, 50 profiles per model, weights 0–1,000,000. Tested at the boundary and one past it.
+- **Stock models:** employee scheduling, task scheduling, pickup and delivery routing, field service routing, plus any registered SolverForge CLI project. Every descriptor field is supported, not just the demo fields.
+- **Roads:** the engine measures roads for new areas, keeps user travel matrices, and draws only real road geometry. A leg with no road is a visible gap with a reason, never a straight line. Downloads follow the global Network settings (offline, OpenStreetMap); there are no per-dataset grants.
+- **Import:** older Workbench plugin databases are read through a read-only snapshot, without running their executables. It is idempotent and rolls back on mismatch.
 
 ## 6. Optimization engineering
 
-### Preserve and inspect the original
+### Keep and inspect the original
 
-Start with a folder, a mathematical description, an LP/MPS file, a known solution, a hand-coded heuristic, a paper or a Studio dataset. Keep original bytes and record generator, data, working directory, environment, arguments, units, objective direction, tolerance and source digest. Support a practitioner-run export as well as approved execution through the connected backend. Expose source, rendered formulation, variable domains, coefficient ranges, sparsity, row bounds, objective offset, hard/soft priorities and known assumptions. Distinguish equations extracted from a file from equations inferred by the agent. Require review of assumptions before claiming validation.
+Studio starts from a folder, a formulation, a known solution, a hand-written heuristic, a paper or a Studio dataset. It keeps original bytes and records where they came from. It shows the formulation, variable domains, coefficient ranges, bounds, objective and assumptions, and separates equations read from a file from equations an agent inferred.
 
-Build a mapping table: `business ID → source variable(s) → domain assignment → SolverForge entity/variable → evaluator rule → source locations`. Show unmapped decisions, auxiliary variables, symmetry, rounding and missing units. For a schedule, the same shift assignment might be a one-hot vector in the trusted formulation and an employee ID in Rust. Translate the assignment in both directions and round-trip it. A name match is not a mapping. A model without a valid mapping can still be inspected and solved; show exactly what cannot be checked.
+The mapping links each business ID to source variables, the optimizer's decision and the judge's rule, with source locations. Unmapped decisions, auxiliary variables, rounding and missing units are shown. A name match is not a mapping. A project without a mapping can still be inspected and solved; Studio shows exactly what cannot be checked.
 
-### SolverForge leads
+### SolverForge leads construction and search
 
-1. Capture allowed algorithms and frozen choices. Choose scalar variables for ownership and lists for order. Define stable IDs, problem facts, mutable entities, constraints, score levels and explanations. Store a readable rule table and links to the generated code. Do not claim arbitrary Rust closures can be reversed into LP/MPS.
-2. Generate an isolated CLI project, implement all placeholders, validate the build, register it and expose it in the same catalog as stock models. Keep score weights and search configuration distinct from business truth. Version and hash compile-time settings with the binary. Verify the binary executing actually contains the intended change.
-3. First evaluate fixed assignments without search. Compare every rule contribution and objective component against the trusted judge. Test apply/undo and incremental versus fresh scores on random and adversarial moves. Only then enable construction and local search. Measure time to first feasible, feasibility over time, valid improvement rate, move throughput, rejected moves, phase costs and discrimination by instance size. Label missing telemetry unavailable.
-4. Implement practitioner-directed moves, dynamic replanning, decomposition and custom algorithms as source under review. Support external implementations through a versioned file/process contract: read instance and settings; emit candidate, progress, completion or structured failure; validate every imported output. The original implementation remains executable. Avoid rewriting a sound method solely to introduce a new engine.
+1. Generate an isolated CLI project, implement every placeholder, build, register, and expose it in the same catalog as the stock models. Score weights and search settings stay separate from business truth. The build identity is recorded, and Studio shows that the binary running contains the intended change.
+2. **Check before measuring speed.** First score fixed plans without search and compare every rule with the judge, or with the parent model for a variant. Then run with SolverForge's `full_assert` mode, which compares incremental and fresh scores after every move. Only then search.
+3. Practitioner-directed moves, replanning, decomposition and custom algorithms are reviewed source. External implementations run through a versioned file and process contract, and every output they produce is checked.
 
-### HiGHS validates and repairs
+### HiGHS checks, bounds and repairs
 
-Use one pinned native library and matching generated Rust bindings. Build and package the library per target; check ABI width, runtime version and capabilities on start. Put all unsafe calls in a small owned module. One handle per worker job, destroy exactly once, never call Qt from a callback. Check API return codes separately from model status. Use `Highs_readModel`, row/column inspection, options, `Highs_run`, `Highs_getModelStatus`, `Highs_getSolution` and typed info queries. Verify counts, domains, names, sense, constants and representative coefficients after import. Block unsupported or lossy transforms. Inspect LP and MIP first; add supported continuous convex QP with a known analytic case. Never silently relax integers or accept unsupported MIQP as QP.
+One pinned native library with matching Rust bindings, behind a small owned module: one handle per job, destroyed exactly once, return codes checked separately from model status. LP and MIP first; convex QP only with a known analytic case. Integers are never relaxed silently.
 
-| Operation | Procedure | Allowed conclusion |
+| Operation | Procedure | What it may conclude |
 |---|---|---|
-| Establish target | Solve the original formulation with recorded seed, threads, tolerances, gap settings and time/node limits. Validate the returned assignment. | Optimum for these inputs within disclosed tolerances if status and proof support it. Otherwise report incumbent and bound separately. |
-| Check a plan | Reconstruct the original variables. Check domains and each row. Pin primary decisions on a fresh copy; solve for free auxiliaries if needed. | Existence of a completion for these pins. Optimized auxiliary cost is distinct from the original candidate’s claimed cost. |
-| Diagnose | Show residuals, numerical scale and conflicting pins. Request an IIS only when supported and successful; otherwise isolate conflicts through controlled removal and re-solves. | A demonstrated conflict, not a claim that the first conflicting row alone is the cause. |
-| Relax | Clone and explicitly relax integrality. Compare a valid bound and fractional decisions with the integer case. | A bound in the appropriate direction, never a feasible integer plan merely because the LP solved. |
-| Repair | Lock committed decisions, restrict the free neighborhood, optionally submit a validated start, solve under remaining budget, decode and independently rejudge the whole plan. | Optimal within the restriction at most. A restricted bound is not a global bound. |
+| Target | Solve the original with recorded settings and limits; check the result | Optimal within stated tolerances when status and proof support it; otherwise best plan and bound separately |
+| Check a plan | Rebuild the original variables, check domains and rows, pin decisions on a fresh copy | Whether a completion exists for these pins |
+| Diagnose | Residuals, scale, conflicting pins; IIS only when supported | A demonstrated conflict, not a single blamed row |
+| Relax | Clone, relax integrality explicitly, compare | A bound, never a feasible integer plan |
+| Repair | Lock committed decisions, restrict the free part, solve within the remaining budget, re-check the whole plan | Optimal within the restriction at most; never a global bound |
 
-Preserve `optimal`, `infeasible`, `unbounded`, `infeasible or unbounded`, time/node/iteration limit, interrupted, numeric failure, bad input and unknown separately. A limit may have a feasible incumbent or none. Check primal status, solution validity, finite values and evaluator before display. Store native bound and gap plus absolute difference in original units. For minimization a valid lower bound cannot exceed a feasible cost beyond tolerance; reverse for maximization. Show no relative percentage when its denominator is effectively zero. Never scalarize lexicographic levels without an approved transformation. Interrupt cooperatively, then terminate only the isolated worker after a grace period; retain validated prior incumbents.
+Statuses stay distinct: optimal, infeasible, unbounded, infeasible or unbounded, time, node or iteration limit, interrupted, numeric failure, bad input, unknown. Bounds and gaps are shown in original units, and no percentage is shown when its denominator is near zero.
 
-### Independent judge and discrepancy debugger
+### The judge
 
-The judge must not call the optimizer's score function. Prefer the practitioner's existing checker, original model or published validator. If the agent authored the checker too, label it provisional until reviewed against independent examples. Separate implementation agreement, original mathematical feasibility, domain feasibility and quality. A validator error means unknown, not pass.
+The judge never calls an optimizer's score function. It prefers the practitioner's own checker or original model. A checker the agent wrote is labelled provisional until reviewed against examples. Studio keeps apart: agreement with the implementation, feasibility in the original mathematics, feasibility in the business rules, and quality. A judge error means **unknown**, never pass.
 
-Use exact integers for counts and money where defined. For continuous residuals record absolute, relative and integrality tolerances with scale; reject NaN, infinity, duplicates, unknown IDs, illegal nulls and missing mandatory decisions. Test each side of a threshold, forbidden pairs, zero capacity, missing assignments, ties, objective sign/offset, time-zone boundaries, travel rounding and pins. Score both solvers' candidates under both mappings, not just each winner in its own system.
+- **Arithmetic:** exact integers for counts and money; continuous residuals with absolute, relative and integrality tolerances.
+- **Rejected input:** NaN, infinity, duplicates, unknown IDs and missing decisions.
+- **Edge tests:** each side of every threshold, forbidden pairs, zero capacity, ties, objective sign, time zones and rounding.
 
-For a mismatch, save immutable input, assignment, mapping, versions, first divergent term and severity. Shrink the case by removing unrelated records while preserving the same discrepancy and valid input schema. Label a reduced case as such; claim minimality only if tested. One action saves it as a regression. The agent proposes a change to the candidate, never edits the trusted side to make a test pass. Rerun the reduced case, original case, impacted group and holdout. Show evidence counts and uncovered rules instead of a blanket “equivalent” badge.
+For a mismatch, Studio saves the input, assignment, mapping, versions and the first differing term. It shrinks the case while the same disagreement holds, labels it "reduced", and saves it as a regression with one action.
 
-## 7. Experiments, invention and delivery
+## 7. Experiments and delivery
 
-### Overnight investigation
+### One comparison
 
-“Investigate why the large cases lose. Eight hours, up to eight cores, no regression on small cases.” Convert that request to an editable contract before execution. Show wall deadline, total CPU allowance, per-job threads, memory and disk caps, solver input files, baseline and competitor versions, datasets, seeds, training split, optional holdout, judge and promotion rules. Calculate the matrix before starting. Never multiply a budget by launching unrestricted children.
+An experiment compares **optimizer versions** (a model build plus a profile) on **datasets** with **repeats**. All versions must accept the same data: the same model, or variants of the same parent with the same data schema.
 
-1. Replay the baseline. If it cannot be reproduced, resolve input or environment drift first. Track a complete matrix including errors, no-incumbent runs and censored times. Pin equivalent hardware and thread counts; rotate run order. Separate cold-start and warm-start comparisons; allow starts only on comparable terms. Record actual elapsed time, not just the requested limit.
-2. Propose a falsifiable hypothesis from evidence. Example: the removal operator destroys feasible large routes. Measure valid moves by phase and rebuild cost; change only the operator, preserve everything else. If that fails, keep the failed variant and why. Include ablations before attributing improvement to interacting changes.
-3. Compare feasibility and unassigned work first, then objective at matched budgets and time to the same valid target. Show per-instance paired differences, sample count, spread and paired uncertainty; never average raw objectives across unrelated scales. Plot best valid incumbent as a step function, bounds separately, missing intervals as gaps. Preserve failed attempts in the denominator. A best-known cost is not proof of optimality.
-4. Default promotion test for scenario B: predeclare a family with a measured deficit, five paired seeds per instance, equal single-worker budget, identical judge, no lost feasible cases, no worse protected-instance median, strictly better large-family median paired objective and a paired 95% bootstrap interval excluding zero on the held-out improvement. Resample instances, not individual telemetry points. Freeze the candidate before opening the holdout. If evidence is insufficient, report inconclusive. Keep the comparison against the competitor visible even if the change beats the previous build.
-5. On quota exhaustion stop admissions, cancel running work within the limit and publish partial coverage. After restart reconcile receipts and actual workers. “What did you learn?” opens a report with hypothesis, matched rows, exceptions, negative results, code diff, budget spent and reproducible commands. Save a finding only with its conditions and linked evidence; supersede rather than rewrite it.
+- **Budget.** One budget per experiment: wall deadline, total CPU, memory per run and disk. The matrix and its cost are shown before starting. Runs execute in parallel on distinct cores, and each run's resources are reserved before launch and charged once. When the budget is spent, no run starts and partial results are kept. Limits are enforced by the operating system: cgroups through `systemd-run` on Linux, Job Objects on Windows. When enforcement is unavailable, the run is refused.
+- **Checking.** Every plan is checked. With a formulation and mapping, the judge decides. Without one, the parent model re-scores the plan, labelled "scored by the original model".
+- **Comparison rules.** Feasibility and unassigned work come first, then objective at matched budgets, then time to the same target. Per-dataset paired differences, sample counts and spread are shown; raw objectives are never averaged across unrelated scales. Failed attempts stay in the denominator. A best-known cost is not proof of optimality.
+- **Search measurements** for every run: time to first feasible, feasibility over time, improvements per second, moves per second, rejections by move type, and time per phase. Missing values show "not measured", never zero.
+- **Held-out datasets.** A dataset can be marked held out. It is left out of ordinary experiments and runs only in an explicit final run, which records when and how often it ran. Nothing is hidden from the user; the mark records intent and use.
+- **Report.** "What did you learn?" opens a report with the change, matched results, exceptions, failed attempts, the diff, budget spent and commands to reproduce. A finding is saved only with its conditions and evidence.
 
-### Hybrid acceptance case
+SolverForge's benchmarking against other solvers lives in `solverforge-bench`, not in Studio.
 
-Collect complete feasible routes from SolverForge incumbents over several seeds, preserving customer order, vehicle type, resource occupancy and cost conventions. Deduplicate by semantic signature. For each route `r` introduce binary `y_r`; minimize total selected route cost. Cover each mandatory customer exactly once and enforce fleet/resource availability. Include original feasible incumbent routes to guarantee a fallback when assumptions hold. If vehicle identity matters, index assignments by vehicle and disallow overlap. A customer with no route is a pool defect, not proof the business instance is infeasible.
+### Delivery
 
-HiGHS selects a compatible subset. Reconstruct the full plan, re-evaluate cross-route rules and feed a valid solution back to SolverForge. Reject invalid or worse repairs and keep the last valid incumbent. Distinguish pool optimality from global optimality. Record pool generation, master solve, decoding and local improvement time inside the same budget. Run SolverForge alone, the full small-instance formulation where tractable, pool-only and full hybrid; remove each stage in turn. Prove a route from a different incumbent was actually selected and subsequently consumed, rather than reporting a no-op as hybridization.
+An export contains:
 
-### Delivery contract
+- the selected source and lockfiles;
+- the model card, assumptions and mapping;
+- versioned input and output schemas;
+- the chosen profile and termination;
+- the checker and regression cases;
+- build instructions, licenses and a manifest with a hash per file.
 
-Export selected source, lockfiles, model card, assumptions, mapping, versioned instance/solution schema, chosen profile, termination settings, evaluator, adversarial and regression cases, build recipe, licenses and verification manifest. Offer native CLI, library and service targets; include an application interface when explicitly commissioned for a downstream deliverable. Studio itself stays native. Redact credentials, proprietary data and chats by default. In a clean environment build and run without Studio, compare a known solution and deliberately invalid input, then reimport a fresh result. Distinguish exported, built, validated and deployed; deployment is a separate approved operation.
+Targets are a native CLI, a library or a service. Credentials, private data and chat are left out by default. The export builds and runs from its own README, reproduces a known result, rejects invalid input and plans, and its results can be imported back into Studio and checked. Exported, built, checked and deployed are different states; deployment is a separate operation.
 
-## 8. Visual and interaction specification
+## 8. Visual and interaction design
 
-**Quiet conversation, precise instruments.** Borrow the reading comfort of classic Hermes. The identity belongs to Studio. The most striking object should be the data: a truck cut open to reveal its load, a congested shift handover or the point at which a search stopped improving.
+**Quiet conversation, precise instruments.** Reading comfort comes from classic Hermes; the identity is Studio's own. The most striking object on screen is the data.
 
-- Left rail: Sessions, Projects, Models, Datasets, Profiles, Runs, Experiments and Artifacts, always reachable. Every list is chronological, newest first; project, model and text are filters, never a prerequisite. Several projects stay open at once, each with its own analysis and conversations; switching never discards another project's state. One collapsible sidebar has a project switcher at the top and up to three recent Studio sessions below navigation. Collapsing hides individual rows. Workflows open in the workspace with breadcrumbs and Back. Context lives in a resizable, collapsible right inspector that stacks below the canvas on narrow windows. Sessions opens a searchable page with date groups, pins, status and project filtering. Only Studio-created conversations appear, including those without a project. Use the new Desktop client’s chat behavior. Full chat, a draggable resizable non-modal HUD and a minimized status pill share one conversation and draft across navigation. Trends is a view of results. Search and palette target the same destinations. No Studies, Portal, duplicate Experiments, or dashboard landing. Bottom bar: backend and execution host, active jobs and budget. Add a folder once or try the van loading example. A project tracks a formulation and its revisions. Automatic resume is opt-in per project under Settings → Connections; offline work needs no backend.
-- Center: selectable prose, real tables, code diffs, properly typeset math, collapsible tool activity, linked result rows and an anchored multiline composer. Preserve drafts and scroll position per session. Do not auto-scroll away from evidence being read. A compact artifact link opens analysis; do not render a second truck in chat.
-- Analysis: resizable, detachable, full-focus and closable. Start at roughly 15/33/52 percent on a wide screen. Collapse the rail first; at narrow widths use a stacked split or detached window, never hide the active composer behind the viewport. Save and clamp geometry on restoration, including monitor removal. Thin divider with generous hit target, keyboard adjustment and double-click reset. Closing a pane never cancels a job.
-- Default graphite canvas `#141619`, rail `#101215`, surface `#1B1E22`, separators `#30353B`, text `#E9EDF1`, muted `#A6B0BB`, active mint `#71DFBE`, warning amber `#FFBC64`, conflict coral `#FF817D`, comparison blue `#8FB7FF`. Test contrast in the actual render. Pair status with words, shape or pattern. Square structural panels; 5 logical px on controls only. One-pixel separators, 4px spacing scale, no pills, ornamental headings, bevels or nested cards. Meet native window conventions on each OS.
-- Faces bundled in the binary and registered natively at startup: Mona Sans 14px UI, 15–16px conversation with generous leading, 12–13px metadata, headings in the same face by weight; JetBrains Mono for source and aligned numbers. An installed family the user selects replaces Mona Sans and persists per user; source stays JetBrains Mono. STIX Two Math only for mathematical expressions. Verify actual resolved fonts, symbols, subscripts, copyable equation text and DPI scaling. Use vector icons with accessible names and tooltips. Native equation layout from a bounded expression tree; unsupported notation stays readable as source.
-- Settings: one Settings destination (rail, palette and its own binding) holds every user preference, searchable with the palette's matcher; nothing is configurable only by editing files. Sections: Appearance (interface font, density, reduce motion), Keyboard, Network (road downloads and their grants with revoke, OpenStreetMap use, offline mode), Data (data and road-cache locations with sizes, snapshot import, clearing caches), Connections (Hermes backends, tool registration and optional Hermes policy controls; S07) and About (versions, licenses, NOTICE). Settings persist per user, apply immediately, show where a value came from and reset per item, per section or all.
-- Solve controls belong to the next run. Choose its profile, time and improvement limits and queue priority there. Manage reusable defaults in the selected model’s Profiles view. Shared queue capacity is automatic.
-- Keyboard: every binding is user-configurable, including palette, sidebar, page keys and chords. Changes show conflicts before saving and reset per action or all at once; the palette and tooltips show the user's current bindings. Defaults follow Unix, Hermes and coding-harness conventions (palette Ctrl+P, sidebar Ctrl+S, `/` search, `g` chords), never editor-specific or macOS-only ones; Qt maps Ctrl to ⌘ on macOS.
+- **Rail:** Sessions, Projects, Check, Formulation, Models, Datasets, Profiles, Runs, Experiments, Artifacts, Settings, always reachable.
+  - Lists are newest first; project, model and text are filters, never prerequisites.
+  - Several projects stay open at once.
+  - One collapsible sidebar has the project switcher on top and up to three recent Studio sessions below.
+  - Workflows open in the workspace with breadcrumbs and Back.
+  - Context lives in a resizable, collapsible right inspector.
+  - Sessions lists only Studio-created conversations, with or without a project.
+  - There is one Experiments destination and no dashboard landing page.
+  - Bottom bar: gateway, active jobs, budget.
+- **Chat:** full chat, a draggable non-modal panel and a minimized status pill share one conversation and draft. Prose is selectable, with real tables, code diffs, typeset math and collapsible tool activity. Drafts and scroll position are kept per session.
+- **Analysis:** resizable, detachable, closable; closing never cancels a job. Geometry is saved and restored safely across monitor changes.
+- **Colour:** canvas `#141619`, rail `#101215`, surface `#1B1E22`, separators `#30353B`, text `#E9EDF1`, muted `#A6B0BB`, mint `#71DFBE`, amber `#FFBC64`, coral `#FF817D`, blue `#8FB7FF`. Status is always paired with words or shape.
+- **Shape:** square panels, 5 px rounding on controls only, one-pixel separators, a 4 px spacing scale; no pills, ornamental headings or nested cards.
+- **Type:** Mona Sans bundled and registered natively for the interface; a user-selected installed family replaces it. JetBrains Mono for code and aligned numbers; STIX Two Math for equations. Verify the fonts that actually resolve.
+- **Settings:** one destination, searchable.
+  - Appearance;
+  - Keyboard: every binding configurable, conflicts shown before saving;
+  - Network: offline, OpenStreetMap;
+  - Data: locations, sizes, import, cache clearing;
+  - Connections: gateway address and sign-in, Hermes approval mode as Hermes reports it, auto-resume per project;
+  - About.
 
-### Interaction that earns the separate viewport
+  Values apply immediately, show their source and reset per item.
+- **Run controls** belong to the next run: profile, limits, priority. Reusable defaults live in the model's profiles.
+- **Keyboard defaults** follow Unix, Hermes and coding-harness conventions: palette Ctrl+P, sidebar Ctrl+S, `/` search, `g` chords.
 
-**One selection, many representations.** Store `(project, revision, run, entity kind, IDs, optional time, optional constraint)` with a navigation history. Select C-101, press Ask, inspect the attached scope, send, then ask for the corresponding inequality. Agent focus requests use typed IDs checked against the current revision. Never interpret arbitrary assistant text as commands. A stale selection opens its historical version or offers an explicit remap. Back restores camera and selection. Hover is transient; pinned selection survives tabs and undocking.
+### Interaction
 
-**Scrub a solution, not a movie.** Drag across the convergence plot to the last actual saved candidate at that time. The schedule, map, score and violations change together. Distinguish missing snapshots from flat progress. Pin two instants and show only the assignments that changed. Selecting a degradation highlights the responsible matches and links to that phase's source settings.
+- **One selection, many views.** A selection is `(project, revision, run, entity kind, IDs, time, constraint)` with history. Select C-101, ask in chat, then ask for its inequality: every view follows. Agent focus requests use typed IDs checked against the current revision, never free text.
+- **Scrub a solution, not a movie.** Dragging across the score plot shows the saved plan at that time; schedule, map, score and violations change together. Pin two instants to see only what changed.
+- **Counterfactual edits.** Drag to propose a move, see the fresh check, apply or discard. A late result from an older drag never overwrites a newer one. Keyboard and table actions do the same.
 
-**Counterfactual editing.** Drag to propose a move, hold to compare with the baseline, inspect any new conflict and apply only after fresh evaluation. Preview ghost positions and animate only confirmed differences. A late evaluation of an older drag cannot overwrite the latest result. Escape discards. Reduced motion swaps states directly. Keyboard and table actions provide the same operations.
-
-| Surface | Required interaction and truth condition |
+| Surface | What must hold |
 |---|---|
-| Volumetric load | Translucent shell, instanced crates, fine grid, depth cues, selection outline, orbit/pan/fit, section plane, explode, orientation and isolate. Pick in transformed coordinates. If only capacity is known label **schematic**. Physical packing requires real dimensions, positions, units and orientation; show intersections and bounds only when computed. |
-| Transportation | Pan, zoom, isolate vehicle, numbered stops, linked timeline, traffic and unplanned visits. Use actual road geometry or label schematic segments. Synchronize route and load selections. |
-| Scheduling and resources | Virtualized Gantt lanes, open tasks, time off, precedence, overlaps, contention histogram, linked roster and zoomable calendar. Show causal contributions, not red decoration. |
-| Mathematics and source | Expand indexed equations to concrete rows, sparse matrix zoom, coefficient and residual inspector, mapped source on either side, assumption diff, reveal a counterexample and save it. |
-| Experiments | Brush trajectory, time-to-target, distributions, paired deltas, per-seed drill-down and nondominated frontier. Label observed Pareto points, not a proven frontier. Clicking a point opens its exact plan. |
+| Load | Shell, crates, selection, orbit, section, isolate; labelled **schematic** when only capacity is known |
+| Map | Pan, zoom, isolate vehicle, numbered stops, linked timeline, unplanned visits; only real road geometry, with gaps where no road exists |
+| Schedule | Virtualized lanes, open tasks, time off, precedence, overlaps, linked roster |
+| Formulation and source | Indexed equations expanded to rows, sparse matrix, residuals, mapped source side by side |
+| Experiments | Trajectories, time to target, distributions, paired differences, per-seed drill-down; clicking a point opens its plan |
 
-Batch drawing via Qt scene graph and native RHI buffers. Keep picking and drawing on the same transform; use CPU-side spatial lookup and a selectable table for accessibility. Bound scene caches, upload only changed ranges and decimate display curves without dropping extrema or raw evidence. If accelerated rendering fails, retain interactive projected geometry, linked picking and all scientific operations with a visible renderer diagnosis. A static image is never a fallback for analysis.
+Drawing uses the Qt scene graph with native RHI buffers, with picking on the same transform and an accessible table beside it. If accelerated rendering fails, interaction still works with a visible diagnosis. A static image is never a fallback.
 
-Provisional acceptance budgets, not measurements: at 1440×900 with 1,000 crates or 10,000 scheduled items, measure p95 frame time ≤33 ms during manipulation, p95 selection feedback ≤100 ms, and no UI-thread solve or blocking disk operation. Record hardware, driver, scale and trace. Test at 1280×800, 1920×1080, 100/150/200% scaling, keyboard-only input, reduced motion and long labels. Review temporal transitions, not only stills.
+**Speed:** at 1440×900 with 1,000 crates or 10,000 scheduled items, p95 frame time ≤ 33 ms while manipulating and p95 selection feedback ≤ 100 ms, with no solving or blocking disk work on the UI thread. Also tested at 1280×800 and 1920×1080 at 100, 150 and 200% scale, keyboard-only, with reduced motion and long labels.
 
-## 9. Ordered implementation queue
-
-Start at S00. Each slice depends on its predecessor. Deliver working vertical behavior before expanding the next subsystem. Keep one active branch and one writer. For each row: record a failing public scenario, implement it, test the negative path, run the real artifact, examine the UI in Lumen when present, attach evidence to the exact revision and only then advance. A failed gate stays open. Do not ask for routine design approval between rows. Do not publish, tag, change upstream repos or spend unapproved compute.
-
-| ID | Implement in order | Exit evidence required |
-|---|---|---|
-| S00 | Read Nisaba, this plan and current Git status. Reproduce the supplied case. Inventory dependencies and licenses. | Exact four-row result; a changed capacity fails the fixture. |
-| S01 | Build the Rust/CXX-Qt application, QML theme, two-pane shell, service handshake, project creation, durable revisions and event replay. Establish real local and remote gateway compatibility with one session before scaling. | Launch on three OSes. Type and resume a real turn, deny an action, disconnect and reopen a project offline. Prove no duplicate prompt or wrong-host fallback. |
-| S02 | Add the SolverForge dispatch model, native HiGHS worker, independent count judge and exact decision mapping. Evaluate all four assignments before enabling search. | Seed the fault in the candidate only. Detect one false acceptance; a corrected build agrees on all four. Confirm equal-optimum control and failed pinned plan. |
-| S03 | Ship the first polished load, formulation and source views with selection, preview, child apply, discard and regression capture. | Reproduce section 2 through chat and direct controls. Verify screen, selection IDs, stored parent and child hashes, restart and stale preview rejection. |
-| S04 | Integrate the Rust model host and all four stock models. Implement installation, discovery, queue, evaluate, solve, progress, cancellation, history, explanation and comparison. | For each stock model execute describe → demo → evaluate → solve → explain → export. Kill a worker, cancel a solve and reopen after client exit. |
-| S05 | Port dataset editor, lineage, profiles, typed settings, custom registration, build workers, access guards and import migration. | Run both custom fixtures, invalid builds and version mismatch. Exercise nested edits, settings precedence, stale writes and repeated snapshot import. |
-| S06 | Implement native road views, Gantt, boards, model edits, Fill, replanning, freezes, transitions, status links, fuzzy search, keyboard parity and the Settings destination with user-configurable bindings. | Replan a real disruption with committed assignments unchanged. Confirm route geometry, open items, time off, no blank redraw, fill rankings and child lineage. Rebind an action, see a conflict refused, reset it, and find every setting kept after a restart. |
-| S07 | Complete all agent operations, Hermes-owned optional controls, skill and attachment support, remote workspace handling and project-independent session lifecycle. | From a separate backend start a solve and pick up the same run directly in Studio. Verify Hermes refusal and disablement through the client. With approvals off, no Studio permission prompt or agent-only restriction intervenes. Verify identical revision, data and result checks on both routes. |
-| S08 | Complete Studio experiments, judge queue, trends and score history. | Mixed-model and oversize rejection, awaiting-judge status, consistent comparison semantics, cancellation and confirmed delete. |
-| S09 | Extend source ingestion, mathematical review, LP/MPS, convex QP, completion, relaxations, numerical diagnostics, independent checkers, minimization of failing examples and impact tracking. | Reproduce an external practitioner project through its own tools. Exercise minimization, maximization, infeasible, unbounded, timeout with/without incumbent, auxiliaries, unsupported input and objective drift. |
-| S10 | Implement algorithm authoring, controlled experiments, budget enforcement, protected holdouts, evidence memory, trajectory replay, frontier and report export. | Complete scenario B with a real benchmark and reproduce an unsuccessful trial. Verify restart, budget cutoff and no selection using the holdout. |
-| S11 | Implement restricted repairs and the route pool master, reinjection and ablations. | Pass scenario C. Show actual mixed routes and independent validation, and reject a restricted optimum presented as a global one. |
-| S12 | Package optimizers and Studio; harden migration, recovery, accessibility, CPU/GPU behavior and signing. | Pass section 10 on installed artifacts, replay exported solver on a clean host and verify csemver surfaces in an independent rehearsal. |
-
-### Linux development loop for every UI slice
-
-Create `--data-dir` and `--project` as real launcher options in S01. The following is the target procedure **after** the binary exists. Set `app` to its absolute built path and `project` to an isolated copy. Never drive the user's active project. Use the same named Lumen session through review. Never use a private compositor.
+### Linux review loop for every screen change
 
 ```sh
-lumen-cli status
 lumen-cli ensure studio-dev "$app --data-dir $TMPDIR/studio-review --project $project" --owner studio
 lumen-cli accessibility studio-dev
 lumen-cli tree studio-dev --all
-lumen-cli frame studio-dev "$TMPDIR/studio-before.png"
-# Set x and y from the current visible control's frame bounds, not a concept image.
-lumen-cli click studio-dev "$x" "$y"
-lumen-cli type studio-dev 'Show the capacity constraint for C-101'
-lumen-cli tree studio-dev
-lumen-cli frame studio-dev "$TMPDIR/studio-after.png"
+lumen-cli frame studio-dev "$TMPDIR/before.png"
+lumen-cli click studio-dev "$x" "$y"        # x, y from the live tree, never from a concept image
+lumen-cli frame studio-dev "$TMPDIR/after.png"
 lumen-cli feedback studio-dev
 ```
 
-Inspect both frames. Check accessible name, clipping, overflow, focus, font resolution, viewport state and the actual project result. Use native Qt interaction tests for gestures and fine-grained keyboard cases missing from the CLI. Read annotations between iterations; after fixing and rechecking an item use `lumen-cli ack studio-dev --id "$id"`. Copy evidence out of scratch. Verify the running build ID after rebuilding; stop and ensure the same name if the old process remains. Stop only the owned session after review. Windows and macOS require independent native tests, not a Linux screenshot.
+Never drive the user's own project. Check names, clipping, focus, fonts and the actual result. Windows needs its own native check.
 
-### Repository and release discipline
+## 9. Remaining work, in order
 
-At session start run `nisaba --quiet docs/agents/drift-guard.nisaba scan drift-guard/`. Record durable project decisions with source and witness, use `--supersedes` for changed decisions, checkpoint and verify. Track the archive, not the rebuilt index. Never put secrets, chat transcripts or transient job progress in it.
+| Order | Issue | What the user gets |
+|---|---|---|
+| 1 | #7 Clear the ground | Less code, nothing visible breaks: retracted parity checklist, benchmark scripts, orphaned scripts and old permission tables removed |
+| 2 | #1 Studio owns its engine | Road gaps drawn correctly at the source; full search telemetry from every model |
+| 3 | #5 Any gateway; Hermes owns permissions | Connect by address with the gateway's sign-in; SSH and Studio's own permission rules gone |
+| 4 | #8 Check any formulation | The Check screen works on any LP or MPS with a mapping; the van case becomes the sample project |
+| 5 | #2 One comparison: Experiments | Compare optimizer versions on the user's datasets, in parallel, inside one budget, on Linux and Windows; Studies removed |
+| 6 | #3 Author an optimizer | Change source, review it, build with identity, check it against its parent before comparing |
+| 7 | #6 Ship and qualify | Export runs without Studio; installed Linux and Windows builds pass every screen and speed check; no release |
 
-The initial workspace owns the capacity probe only. Add members when they have real code. Inherit `[workspace.package]` version and add one name-anchored `Cargo.lock` updater per member to `csemver.toml` in the same change. Derive About, installer and binary versions from Cargo metadata. Use Conventional Commits; keep the installed pre-commit hooks and extend them for Rust, QML and bridge checks with the first application build. Add `make check`, `make acceptance` and `make package` in S01 as real entry points, not placeholders. The first runs formatting, Clippy with warnings denied, locked tests, QML lint, native tests and contract/schema checks; the second runs the real installed flows; the third builds per-platform bundles. Until then use the explicit probe command above, `cargo fmt --all -- --check` and `cargo clippy --locked --all-targets -- -D warnings`.
+Each issue states what already exists, the steps with exact files and tests, and the commands that prove it is done. Every issue that changes code also updates `WIREFRAME.md`, the architecture diagram (`assets/studio-architecture.svg`) and the user documents it affects, in the same branch.
 
-Before a release, run `csemver --dry-run` on a clean committed candidate, rehearse a real bump in an independent disposable clone, inspect tag target, changelog, manifest, every lock entry and packaged About version. Never rehearse tags in a linked worktree. Release only on explicit authorization, one coherent iteration per tag, and gate the exact shipped revision.
+### Repository discipline
 
-## 10. Final examination
+- Run `nisaba --quiet docs/agents/drift-guard.nisaba scan drift-guard/` at session start. Record changed decisions with `--supersedes`, then checkpoint and verify.
+- Conventional commits with why-focused bodies. Gates run once on the final tree of a branch.
+- `make check`, `make acceptance` and `make package` are the real entry points.
+- Every crate inherits the workspace version and has its own lock updater in `csemver.toml`.
+- A release happens only on explicit request: `csemver --dry-run`, then a rehearsal in a disposable clone (never a linked worktree), one coherent iteration per tag, gated on the exact commit shipped.
 
-Use a clean user profile on Linux, Windows and macOS. Deliver a Linux installable bundle, signed Windows installer and signed/notarized macOS app with Qt platform plugins, renderer assets, fonts, native HiGHS, SolverForge workers, notices and checksums. No browser shell, no mandatory external agent setup to open data, no development checkout on PATH. Document optional project toolchains separately. Verify update and rollback using a copied database; preserve the user's original files on failed migration.
+## 10. Release examination
 
-- [ ] A practitioner brings a trusted project in their existing environment. They can inspect the original, run it, test another assignment and correct the candidate without reading Rust. Both a complete mapping and an honest partial mapping are demonstrated.
-- [ ] Scenario A fails with a seeded error and passes after correction. The initial benchmark alone would have missed it. The original source and judge hashes do not change.
-- [ ] Studio’s native controls and agent operations use the same project records, validation rules and history.
-- [ ] Real local and remote backends work. Kill the client, detach analysis, switch profiles, drop a connection, decline a tool and reopen. No lost work, duplicated mutations or silent host changes.
-- [ ] Scenario B has independently evaluated quality and time evidence, including protected cases and losses. Scenario C proves both engines contributed to the same solution and documents the scope of each bound.
-- [ ] Each scientific surface supports selection, keyboard access, direct changes where meaningful and a link back to its source. The UI performance traces, error states and Lumen review are attached alongside native Windows and macOS results.
-- [ ] A different engineer can rebuild the exported optimizer, reject an invalid plan and reproduce a valid result without Studio, the original conversation or a model-provider account.
+On one commit:
 
-Keep one evidence directory per revision and case: inputs and hashes, tool versions, commands, exit codes, raw events, independent verdicts, comparison table, before/after frames, tree dumps and unresolved failures. A screenshot cannot certify an objective. A solver status cannot certify a business rule. The decisive demonstration is a practitioner finding where the software disagreed with their mathematics, correcting it, and taking a working optimizer away.
+- `make check` passes, Linux CI is green, and the Forgejo Windows build is green.
+- Linux: an installable bundle. Windows: MSI and portable ZIP, signed through a free signing path, with verification documented. Each contains the Qt plugins, renderer assets, fonts, HiGHS, the engine, workers, notices and checksums.
+- Update and rollback are tested on a copied database. A failed migration leaves the user's files untouched.
+
+Every item is proven by building and running the installed software on this computer, and on the Forgejo Windows runner for Windows. Nothing needs outside people, separate accounts or another host.
+
+- [ ] A fresh profile opens the sample project. The seeded fault is found even though the benchmark optimum agrees. The fault is corrected, and the source and judge hashes of the trusted side are unchanged.
+- [ ] A practitioner project in its own toolchain is inspected, run, tested with another assignment and corrected without the user reading Rust. Both a complete mapping and an honest partial mapping are shown.
+- [ ] An optimizer is built from a user project, changed as reviewed source, checked against its parent and compared in an experiment under a budget, with search measurements.
+- [ ] Desktop and Hermes operations produce the same records, checks and history.
+- [ ] Studio connects to a gateway by address. Killing the client, switching profiles, dropping the connection, declining a tool and reopening lose no work, duplicate no write and never switch gateways.
+- [ ] Every scientific surface supports selection, keyboard access, direct edits where meaningful and a link to its source, within the speed limits, on Linux and Windows.
+- [ ] The exported optimizer builds and runs from its own README without Studio, the conversation or a model-provider account. It rejects an invalid plan, reproduces a known result, and its new results are checked back in Studio.
+
+Every claim of done names the commit, the command and its output. A screenshot cannot certify an objective; a solver status cannot certify a business rule.
