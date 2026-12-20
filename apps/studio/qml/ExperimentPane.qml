@@ -409,13 +409,13 @@ ColumnLayout {
         }
     }
     Caption {
-        visible: !!pane.report?.judge_errors?.length && !pane.reviewing
+        visible: !!pane.report?.judge_errors?.length && !sourceMode.checked
         Layout.fillWidth: true
         color: Theme.coral
         text: pane.report?.judge_errors?.[0]?.error?.error ?? ""
     }
     RowLayout {
-        visible: !!pane.report && !pane.reviewing
+        visible: !!pane.report && !sourceMode.checked
         Layout.fillWidth: true
         Heading { text: qsTr("Runs") }
         Repeater {
@@ -478,33 +478,58 @@ ColumnLayout {
             })
         }
     }
+    ListView {
+        id: findings
+        visible: count > 0 && pane.reviewing && !sourceMode.checked
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.min(contentHeight, pane.height * 0.18)
+        model: pane.reviewing ? pane.report?.findings ?? [] : []
+        clip: true
+        ScrollBar.vertical: ScrollBar {}
+        delegate: RowLayout {
+            id: finding
+            required property var modelData
+            width: findings.width - Theme.space(5)
+            spacing: Theme.space(3)
+            Meta { text: "#" + finding.modelData.id; color: Theme.mint }
+            Caption {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                wrapMode: Text.Wrap
+                color: Theme.text
+                text: finding.modelData.claim
+            }
+            Caption {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                wrapMode: Text.Wrap
+                text: finding.modelData.conditions
+            }
+        }
+    }
     ScrollView {
-        visible: pane.reviewing
+        visible: pane.reviewing && sourceMode.checked
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true
         TextArea {
             id: reportText
-            Accessible.name: qsTr("Experiment report")
+            Accessible.name: qsTr("Markdown source")
             readOnly: true
             selectByMouse: true
-            textFormat: sourceMode.checked ? TextEdit.PlainText : TextEdit.MarkdownText
+            textFormat: TextEdit.PlainText
             wrapMode: TextEdit.Wrap
-            font.family: sourceMode.checked ? pane.app.monoFamily : pane.app.bodyFamily
+            font.family: pane.app.monoFamily
             font.pixelSize: Theme.sizeUi
             padding: Theme.space(3)
             color: Theme.text
             background: Rectangle { color: Theme.surface }
-            text: pane.markdown
-            onTextFormatChanged: {
-                text = Qt.binding(() => pane.markdown)
-                cursorPosition = 0
-            }
+            text: sourceMode.checked ? pane.markdown : ""
         }
     }
     ListView {
         id: results
-        visible: !!pane.report && !pane.reviewing
+        visible: !!pane.report && !sourceMode.checked
         Layout.fillWidth: true
         Layout.fillHeight: true
         model: pane.focusCell ? [pane.focusCell] : []
@@ -513,10 +538,11 @@ ColumnLayout {
         ScrollBar.vertical: ScrollBar {}
         header: Meta {
             width: results.width
-            visible: !!pane.report?.final_run_at || !pane.focusCell
+            visible: !pane.focusCell || (!!pane.report?.final_run_at
+                && !!pane.report?.held_out_datasets?.includes(pane.focusCell.dataset_id))
             height: visible ? 24 : 0
             color: Theme.heldOut
-        text: !pane.focusCell ? qsTr("No matching run") : qsTr("Held out · %1 · Unranked").arg(new Date(Number(pane.report?.final_run_at ?? 0)*1000).toLocaleString(Qt.locale(), Locale.ShortFormat))
+            text: !pane.focusCell ? qsTr("No matching run") : qsTr("Held out · %1 · Unranked").arg(new Date(Number(pane.report?.final_run_at ?? 0)*1000).toLocaleString(Qt.locale(), Locale.ShortFormat))
         }
         delegate: ColumnLayout {
             id: cell
@@ -527,7 +553,7 @@ ColumnLayout {
             Rule {}
             RowLayout {
                 Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; text: (pane.report?.held_out_datasets?.includes(cell.modelData.dataset_id) ? qsTr("Held out · ") : "") + (pane.report?.dataset_names[ cell.modelData.dataset_id ] ?? cell.modelData.dataset_id) + "  ·  " + pane.versionLabel(cell.modelData.version,pane.report?.profile_names[cell.modelData.profile_id] ?? cell.modelData.profile_id) }
-                Meta { visible: !pane.frontierOnly; text: qsTr("%1/%2 evaluated").arg(cell.modelData.finished).arg(cell.modelData.runs) }
+                Meta { visible: !pane.frontierOnly; text: qsTr("%1/%2 evaluated · Mean %3").arg(cell.modelData.finished).arg(cell.modelData.runs).arg(pane.measure(cell.modelData.mean_elapsed_ms, " ms")) }
                 StudioButton {
                     id: toggleMetrics
                     visible: !pane.frontierOnly && cell.metrics.length > 0
@@ -536,29 +562,44 @@ ColumnLayout {
                 }
                 StudioButton { visible: !pane.frontierOnly; text: qsTr("Open best"); enabled: !!cell.modelData.best; onClicked: pane.inspect(cell.modelData.version.model,cell.modelData.best.run_id, null) }
             }
-            Caption {
+            GridLayout {
                 Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: cell.modelData.formulation_file
-                    ? qsTr("Formulation: %1").arg(cell.modelData.formulation_file) + (cell.modelData.best?.sense ? " · " + cell.modelData.best.sense : "")
-                    : qsTr("Scored by the original model · %1").arg(pane.report?.judge_name ?? pane.report?.judge ?? "")
-            }
-            Caption {
-                readonly property var pairs: cell.modelData.paired
-                visible: !pane.frontierOnly && !!pairs
-                Layout.fillWidth: true
-                wrapMode: Text.WrapAnywhere
-                elide: Text.ElideNone
-                text: {
-                    if (!pairs) return ""
-                    const count = qsTr("Δ against first version · %1/%2 matched").arg(pairs.matched).arg(pairs.planned)
-                    if (!pairs.matched) return count + qsTr(" · spread not measured")
-                    const middle = pairs.lower_middle === pairs.upper_middle ? pairs.lower_middle
-                        : qsTr("%1 to %2").arg(pairs.lower_middle).arg(pairs.upper_middle)
-                    return count + qsTr(" · middle %1 · range %2 to %3").arg(middle).arg(pairs.minimum).arg(pairs.maximum)
+                columns: cell.width >= 850 ? 4 : 2
+                uniformCellWidths: true
+                columnSpacing: Theme.space(3)
+                visible: !pane.frontierOnly
+                Repeater {
+                    readonly property var pairs: cell.modelData.paired
+                    model: [
+                        [qsTr("Best"), cell.modelData.best?.score],
+                        [qsTr("Median"), cell.modelData.median],
+                        [qsTr("Worst"), cell.modelData.worst],
+                        cell.modelData.formulation_file
+                            ? [qsTr("Formulation"), cell.modelData.formulation_file + (cell.modelData.best?.sense ? " · " + cell.modelData.best.sense : "")]
+                            : [qsTr("Judge"), pane.report?.judge_name ?? pane.report?.judge]
+                    ].concat(pairs ? [
+                        [qsTr("Matched vs first"), pairs.matched + "/" + pairs.planned],
+                        [qsTr("Δ minimum"), pairs.minimum],
+                        [qsTr("Δ middle"), pairs.matched && pairs.lower_middle !== pairs.upper_middle
+                            ? qsTr("%1 to %2").arg(pairs.lower_middle).arg(pairs.upper_middle) : pairs.lower_middle],
+                        [qsTr("Δ maximum"), pairs.maximum]
+                    ] : [])
+                    delegate: ColumnLayout {
+                        id: stat
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: Theme.space(1)
+                        Meta { text: stat.modelData[0] }
+                        Caption {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WrapAnywhere
+                            font.family: pane.app.monoFamily
+                            color: Theme.text
+                            text: stat.modelData[1] ?? "—"
+                        }
+                    }
                 }
             }
-            Meta { visible: !pane.frontierOnly && !!cell.modelData.best; text: qsTr("Best %1   ·   Median %2   ·   Worst %3   ·   %4 ms").arg(cell.modelData.best?.score ?? "—").arg(cell.modelData.median ?? "—").arg(cell.modelData.worst ?? "—").arg(cell.modelData.mean_elapsed_ms ?? "—") }
             GridLayout {
                 Layout.fillWidth: true
                 visible: toggleMetrics.visible && toggleMetrics.checked
