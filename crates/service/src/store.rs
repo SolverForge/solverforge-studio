@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 25;
+pub const SCHEMA_VERSION: u32 = 26;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -296,8 +296,8 @@ pub fn migrations() -> &'static [&'static str] {
          ALTER TABLE agent_grants RENAME TO legacy_agent_grants;",
         // Historical scores are not evidence that a plan was saved at that time.
         "ALTER TABLE wb_run_points ADD COLUMN plan_digest TEXT REFERENCES artifacts(sha256);",
-        // A retry after a lost session.create reply must use the same remote folder.
-        "ALTER TABLE conversations ADD COLUMN remote_cwd TEXT;",
+        // v19's extra session column is retired in v26. Keep its version slot.
+        "",
         // Runs are shared. Record where they started, never infer it from the viewer.
         "ALTER TABLE wb_runs ADD COLUMN submitted_project TEXT;
          ALTER TABLE wb_runs ADD COLUMN submitted_by TEXT;",
@@ -323,6 +323,18 @@ pub fn migrations() -> &'static [&'static str] {
         "DROP TABLE IF EXISTS wb_import_records;",
         // v25: retire the source index too. Imported datasets and runs stay.
         "DROP TABLE IF EXISTS wb_imports;",
+        // Keep history and ordering on both the original and the reduced schema.
+        "CREATE TABLE session_history (
+            request_id TEXT PRIMARY KEY,
+            project_id TEXT REFERENCES projects(id),
+            gateway_profile TEXT NOT NULL, session_id TEXT,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, title TEXT
+         );
+         INSERT INTO session_history SELECT request_id,project_id,gateway_profile,
+            session_id,created_at,updated_at,title FROM conversations ORDER BY rowid;
+         DROP TABLE conversations;
+         ALTER TABLE session_history RENAME TO conversations;
+         CREATE INDEX conversations_project ON conversations(project_id,gateway_profile);",
     ]
 }
 
@@ -479,11 +491,29 @@ mod tests {
                 INSERT INTO meta VALUES ('schema_version', '23');",
             )
             .unwrap();
-            if present {
-                conn.execute_batch("CREATE TABLE wb_import_records(id TEXT PRIMARY KEY);")
-                    .unwrap();
+            for sql in &migrations()[..23] {
+                conn.execute_batch(sql).unwrap();
             }
+            if !present {
+                conn.execute_batch("DROP TABLE IF EXISTS wb_import_records;")
+                    .unwrap();
+            } else {
+                conn.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS wb_import_records(id TEXT PRIMARY KEY);",
+                )
+                .unwrap();
+            }
+            conn.execute_batch("ALTER TABLE conversations ADD COLUMN obsolete_folder TEXT;
+                INSERT INTO conversations VALUES ('request',NULL,'/profile','session','1','2','Example','/old');").unwrap();
             migrate(&conn).unwrap();
+            let title: String = conn.query_row("SELECT title FROM conversations WHERE request_id='request' AND session_id='session' AND gateway_profile='/profile'", [], |row| row.get(0)).unwrap();
+            assert_eq!(title, "Example");
+            assert_eq!(
+                conn.prepare("SELECT * FROM conversations")
+                    .unwrap()
+                    .column_count(),
+                7
+            );
             assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
             assert!(!conn.table_exists(None, "wb_import_records").unwrap());
         }

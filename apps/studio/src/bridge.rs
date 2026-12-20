@@ -83,6 +83,9 @@ pub mod qobject {
         #[qproperty(QString, keymap)]
         #[qproperty(QStringList, user_settings, cxx_name = "userSettings")]
         #[qproperty(QString, gateway_host, cxx_name = "gatewayHost")]
+        #[qproperty(QString, gateway_detail, cxx_name = "gatewayDetail")]
+        #[qproperty(QString, gateway_methods, cxx_name = "gatewayMethods")]
+        #[qproperty(bool, gateway_busy, cxx_name = "gatewayBusy")]
         #[namespace = "studio"]
         type AppController = super::AppControllerRust;
 
@@ -112,7 +115,14 @@ pub mod qobject {
 
         #[qinvokable]
         #[cxx_name = "chooseGateway"]
-        fn choose_gateway(self: Pin<&mut Self>, host: &QString) -> bool;
+        fn choose_gateway(
+            self: Pin<&mut Self>,
+            host: &QString,
+            method: &QString,
+            user: &QString,
+            secret: &QString,
+            remember: bool,
+        );
 
         #[qinvokable]
         #[cxx_name = "clipboardImage"]
@@ -125,6 +135,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "enableHermes"]
         fn enable_hermes(self: Pin<&mut Self>, project: &QString, enabled: bool);
+
+        #[qinvokable]
+        #[cxx_name = "resumeAddress"]
+        fn resume_address(self: &Self, project: &QString) -> QString;
 
         /// Use an installed family for the interface; empty restores the
         /// bundled faces.
@@ -253,6 +267,9 @@ pub struct AppControllerRust {
     keymap: QString,
     user_settings: QStringList,
     gateway_host: QString,
+    gateway_detail: QString,
+    gateway_methods: QString,
+    gateway_busy: bool,
     project_id: QString,
     workbench_project: QString,
     data_dir: QString,
@@ -308,20 +325,53 @@ impl qobject::AppController {
         url.to_local_file().unwrap_or_default()
     }
 
-    pub fn choose_gateway(mut self: Pin<&mut Self>, host: &QString) -> bool {
-        let host = host.to_string();
-        if !host.is_empty() && !studio_agent::ssh::valid_host(&host) {
-            return false;
+    pub fn choose_gateway(
+        mut self: Pin<&mut Self>,
+        host: &QString,
+        method: &QString,
+        user: &QString,
+        secret: &QString,
+        remember: bool,
+    ) {
+        if self.gateway_busy {
+            return;
         }
-        self.as_mut().remember(
-            "gateway_host",
-            if host.is_empty() {
-                false.into()
+        let host = host.to_string().trim().to_owned();
+        let method = method.to_string();
+        let user = user.to_string();
+        let secret = secret.to_string();
+        self.as_mut().set_gateway_busy(true);
+        self.as_mut()
+            .set_gateway_detail(QString::from("Connecting…"));
+        let thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let result = if !host.is_empty() && method.is_empty() {
+                crate::gateways::discover(&host).map(|methods| {
+                    (
+                        None,
+                        methods.to_string(),
+                        "Sign in to this gateway".to_owned(),
+                    )
+                })
             } else {
-                host.clone().into()
-            },
-        );
-        self.gateway_host.to_string() == host
+                crate::gateways::authenticate(&host, &method, &user, secret, remember)
+                    .map(|(value, detail)| (Some(value), String::new(), detail))
+            };
+            let _ = thread.queue(move |mut app| {
+                app.as_mut().set_gateway_busy(false);
+                match result {
+                    Ok((value, methods, detail)) => {
+                        if let Some(value) = value {
+                            app.as_mut().remember("gateway_host", value);
+                        }
+                        app.as_mut()
+                            .set_gateway_methods(QString::from(methods.as_str()));
+                        app.set_gateway_detail(QString::from(detail.as_str()));
+                    }
+                    Err(error) => app.set_gateway_detail(QString::from(error.to_string().as_str())),
+                }
+            });
+        });
     }
 
     pub fn last_workspace(&self) -> QString {
@@ -379,10 +429,31 @@ impl qobject::AppController {
         self.load(Some(PathBuf::from(path.to_string())));
     }
 
+    pub fn resume_address(&self, project: &QString) -> QString {
+        let Some(data) = self.data_path.as_deref() else {
+            return self.gateway_host.clone();
+        };
+        let preferences = crate::settings::read(data);
+        let saved = &preferences[format!("hermes:{project}")];
+        match saved.as_str() {
+            Some("") => QString::default(),
+            Some(origin) if studio_agent::GatewayAddress::parse(origin).is_ok() => {
+                QString::from(origin)
+            }
+            Some(_) => QString::from("legacy"),
+            None => self.gateway_host.clone(),
+        }
+    }
+
     pub fn enable_hermes(self: Pin<&mut Self>, project: &QString, enabled: bool) {
         let id = project.to_string();
         if !id.is_empty() {
-            self.remember(&format!("hermes:{id}"), enabled.into());
+            let value = if enabled {
+                self.gateway_host.to_string().into()
+            } else {
+                false.into()
+            };
+            self.remember(&format!("hermes:{id}"), value);
         }
     }
 
@@ -393,9 +464,8 @@ impl qobject::AppController {
             return;
         };
         let settings = crate::settings::read(&data);
-        self.as_mut().set_gateway_host(QString::from(
-            settings["gateway_host"].as_str().unwrap_or_default(),
-        ));
+        self.as_mut()
+            .set_gateway_host(QString::from(crate::gateways::selected(&settings)));
         let mut set = QStringList::default();
         for key in settings.as_object().into_iter().flat_map(|s| s.keys()) {
             set.append(QString::from(key.as_str()));

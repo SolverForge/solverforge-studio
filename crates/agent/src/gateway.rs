@@ -42,7 +42,7 @@ impl SessionEvent {
 
 pub struct Gateway {
     connection: Connection,
-    _tunnel: Option<crate::ssh::Tunnel>,
+
     pub endpoint: Endpoint,
     pub stale_owner: bool,
     /// `runtime.describe` as the owner answered it.
@@ -58,34 +58,16 @@ impl Gateway {
     /// Dial, describe and label from an already-built attach verdict — how
     /// tests and the scripted fake gateway skip discovery.
     pub fn open_direct(attach: attach::Attach) -> Result<Self, AgentError> {
-        Self::open(attach, None)
-    }
-
-    pub(crate) fn open_forwarded(
-        attach: attach::Attach,
-        stream: std::net::TcpStream,
-        tunnel: crate::ssh::Tunnel,
-    ) -> Result<Self, AgentError> {
-        Self::open(attach, Some((stream, tunnel)))
-    }
-
-    fn open(
-        attach: attach::Attach,
-        forward: Option<(std::net::TcpStream, crate::ssh::Tunnel)>,
-    ) -> Result<Self, AgentError> {
         let endpoint = attach.endpoint.clone();
         let stale_owner = attach.stale_owner;
-        let (mut connection, tunnel) = match forward {
-            None => (Connection::open(attach)?, None),
-            Some((stream, tunnel)) => (Connection::open_stream(attach, stream)?, Some(tunnel)),
-        };
+        let mut connection = Connection::open(attach)?;
         let describe = connection.call("runtime.describe", json!({}), CALL)?;
         if describe["instance_id"].as_str() != Some(endpoint.instance_id.as_str()) {
             return Err(AgentError::Protocol(
                 "the gateway that answered is not the one discovery named".into(),
             ));
         }
-        Self::identified(connection, endpoint, stale_owner, describe, tunnel)
+        Self::identified(connection, endpoint, stale_owner, describe)
     }
 
     pub fn connect_remote(
@@ -99,7 +81,7 @@ impl Gateway {
         if endpoint.instance_id.is_empty() || endpoint.profile_id.is_empty() {
             return Err(AgentError::Protocol("Missing gateway identity".into()));
         }
-        Self::identified(connection, endpoint, false, describe, None)
+        Self::identified(connection, endpoint, false, describe)
     }
 
     fn identified(
@@ -107,11 +89,10 @@ impl Gateway {
         endpoint: Endpoint,
         stale_owner: bool,
         describe: Value,
-        tunnel: Option<crate::ssh::Tunnel>,
     ) -> Result<Self, AgentError> {
         let mut gateway = Self {
             connection,
-            _tunnel: tunnel,
+
             endpoint,
             stale_owner,
             describe,

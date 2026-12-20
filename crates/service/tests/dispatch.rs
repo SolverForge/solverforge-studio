@@ -443,13 +443,13 @@ fn conversations_reserve_bind_and_resume() {
         "not_found"
     );
     assert_eq!(service.dispatch(&list)["sessions"][0]["title"], "Van check");
-    let remote = serde_json::json!({"gateway_profile":"ssh://studio-approved//home/u/.hermes", "remote_cwd":"/srv/load check"});
+    let remote = serde_json::json!({"gateway_profile":"https://gateway.test:9119//home/u/.hermes"});
     for (key, profile, path) in [
         ("local-path", &gw, "/srv/load"),
         ("relative", &remote, "../load"),
     ] {
         let mut args = profile.clone();
-        args["remote_cwd"] = path.into();
+        args["cwd"] = path.into();
         assert_eq!(
             service.dispatch(&cmd(key, "conversation.reserve", None, args))["code"],
             "invalid_argument"
@@ -459,7 +459,7 @@ fn conversations_reserve_bind_and_resume() {
         service.dispatch(&cmd("remote", "conversation.reserve", None, remote.clone()));
     let mut selected = remote;
     selected["request_id"] = reservation["conversation"]["request_id"].take();
-    selected.as_object_mut().unwrap().remove("remote_cwd");
+
     drop(service);
     let mut service = Service::open(&dir).unwrap();
     let resumed = service.dispatch(&cmd(
@@ -468,7 +468,11 @@ fn conversations_reserve_bind_and_resume() {
         None,
         selected.clone(),
     ));
-    assert_eq!(resumed["conversation"]["remote_cwd"], "/srv/load check");
+    assert_eq!(
+        resumed["conversation"]["request_id"],
+        selected["request_id"]
+    );
+    assert!(resumed["conversation"]["session_id"].is_null());
     selected["session_id"] = serde_json::json!("remote-1");
     assert_eq!(
         service.dispatch(&cmd(
@@ -486,7 +490,10 @@ fn conversations_reserve_bind_and_resume() {
     );
     drop(service);
     let sessions = Service::open(&dir).unwrap().dispatch(&list);
-    assert_eq!(sessions["sessions"][0]["host"], "studio-approved");
-    assert_eq!(sessions["sessions"][1]["host"], "");
+    assert_eq!(
+        sessions["sessions"][0]["address"],
+        "https://gateway.test:9119"
+    );
+    assert_eq!(sessions["sessions"][1]["address"], "");
     std::fs::remove_dir_all(&dir).ok();
 }

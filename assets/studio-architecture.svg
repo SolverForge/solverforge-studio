@@ -33,7 +33,7 @@
   <!-- agent → gateway -->
   <path d="M 430 485 L 324 462" fill="none" stroke="#8FA79C" stroke-width="1.5" marker-end="url(#arr-muted)"/>
   <text x="377" y="442" fill="#8FA79C" font-size="9" text-anchor="middle">JSON-RPC</text>
-  <text x="377" y="454" fill="#8FA79C" font-size="9" text-anchor="middle">gateway socket</text>
+  <text x="377" y="454" fill="#8FA79C" font-size="9" text-anchor="middle">any address</text>
   <!-- studio → service -->
   <path d="M 900 330 L 900 426" fill="none" stroke="#3DBB8A" stroke-width="1.5" marker-end="url(#arr-jade)"/>
   <text x="912" y="376" fill="#3DBB8A" font-size="9">dispatch ops · JSON lines over owner-only IPC</text>

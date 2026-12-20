@@ -107,11 +107,11 @@ ApplicationWindow {
     }
     function openSession(s: var) {
         globalPages.leave()
-        if (typeof s.host !== "string") {
-            listError = qsTr("Cannot identify the gateway for this conversation.")
+        if (typeof s.address !== "string") {
+            listError = qsTr("This project used an SSH connection, which Studio no longer supports. Enter the gateway's address.")
             return
         }
-        resumeChat(s.project ?? "", s.path ?? "", s.request_id, false, true, s.host)
+        resumeChat(s.project ?? "", s.path ?? "", s.request_id, false, true, s.address)
     }
     function showSessions() {
         refreshSessions()
@@ -156,15 +156,11 @@ ApplicationWindow {
         if (space.analysis) { space.analysis.destroy(); space.analysis = null }
         space.destroy()
     }
-    function resumeChat(projectId: string, path: string, binding: string, fresh: bool, show: bool, originalHost = null, remoteFolder = null) {
+    function resumeChat(projectId: string, path: string, binding: string, fresh: bool, show: bool, originalHost = null) {
         const host = originalHost ?? controller.gatewayHost
-        if (fresh && host && remoteFolder === null) {
-            remoteSession.begin(projectId, path, host)
-            return
-        }
         let chat = fresh ? null : chats.find(c => c.host === host && c.owner === projectId && (!binding || c.bindingId === binding || c.request === binding))
         if (!chat) {
-            chat = chatFactory.createObject(root, {owner: projectId, folderPath: path, remoteFolder: remoteFolder ?? "", request: binding, fresh: fresh, host: host})
+            chat = chatFactory.createObject(root, {owner: projectId, folderPath: path, request: binding, fresh: fresh, host: host})
             chats = [chat].concat(chats)
         }
         chat.start()
@@ -192,7 +188,7 @@ ApplicationWindow {
         for (const space of workspaces) {
             const enabled = root.hasSetting("hermes:" + space.projectId)
             if (enabled && !space.automatic)
-                resumeChat(space.projectId, space.projectPath, "", false, false)
+                resumeChat(space.projectId, space.projectPath, "", false, false, controller.resumeAddress(space.projectId))
             if (!enabled && space.automatic)
                 for (const chat of chats.filter(c => c.owner === space.projectId)) chat.disconnectBackend()
             space.automatic = enabled
@@ -286,7 +282,7 @@ ApplicationWindow {
         transcript.following = true
     }
 
-    Conversation { id: idleChat; property string request: ""; property string draft: ""; property string owner: ""; property string folderPath: ""; property var files: []; property var recovery: []; property var readingPosition: null; property var scope: null }
+    Conversation { id: idleChat; property string host: controller.gatewayHost; property string request: ""; property string draft: ""; property string owner: ""; property string folderPath: ""; property var files: []; property var recovery: []; property var readingPosition: null; property var scope: null }
     Component {
         id: chatFactory
         Conversation {
@@ -294,7 +290,7 @@ ApplicationWindow {
             property string owner
             property string host
             property string folderPath
-            property string remoteFolder
+
             property string request
             property bool fresh
             property string draft: ""
@@ -338,7 +334,7 @@ ApplicationWindow {
             onFilesChanged: persist()
             onDraftChanged: persist()
             function start() {
-                connectBackend(controller.dataDir, owner, host ? remoteFolder : folderPath, bindingId || request, host, fresh)
+                connectBackend(controller.dataDir, owner, folderPath, bindingId || request, host, fresh)
             }
             onTitleChanged: root.refreshSessions()
             onBranched: binding => {
@@ -389,11 +385,8 @@ ApplicationWindow {
                 if (space.modelBrief) {
                     root.navigate("models")
                     root.resumeChat(space.projectId, space.projectPath, "", true, true)
-                    if (remoteSession.visible) remoteSession.brief = space.modelBrief
-                    else {
-                        composer.text = space.modelBrief
-                        composer.cursorPosition = composer.length
-                    }
+                    composer.text = space.modelBrief
+                    composer.cursorPosition = composer.length
                     space.modelBrief = ""
                     root.chatMode = "hud"
                 }
@@ -525,63 +518,6 @@ ApplicationWindow {
             for (const path of chosen)
                 if (path && !root.pendingFiles.includes(path))
                     root.activeChat.files = root.pendingFiles.concat(path)
-        }
-    }
-    WorkPage {
-        id: remoteSession
-        deck: globalPages
-        origin: qsTr("Sessions")
-        destinationName: qsTr("Remote session")
-        contextNote: remoteSession.host
-        guidance: qsTr("Commands and tools run on this host.")
-        property string owner
-        property string folder
-        property string host
-        property string brief
-        function begin(project: string, path: string, aliasName: string) {
-            owner = project
-            remoteSession.folder = path
-            host = aliasName
-            remoteSession.brief = ""
-            remotePath.clear()
-            open()
-        }
-        onOpened: remotePath.forceActiveFocus()
-        function start() {
-            if (!startRemote.enabled) return
-            close()
-            root.resumeChat(owner, remoteSession.folder, "", true, true, host, remotePath.text)
-            if (remoteSession.brief) {
-                composer.text = remoteSession.brief
-                composer.cursorPosition = composer.length
-            }
-        }
-        body: ColumnLayout {
-            spacing: 12
-            Heading { text: qsTr("New session on %1").arg(remoteSession.host); Layout.fillWidth: true; elide: Text.ElideRight }
-            Text {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                color: Theme.text
-                text: qsTr("Existing folder on the SSH host · blank for the gateway default")
-            }
-            TextField {
-                id: remotePath
-                Layout.fillWidth: true
-                Accessible.name: qsTr("Remote working folder")
-                placeholderText: qsTr("/srv/projects/dispatch")
-                onAccepted: remoteSession.start()
-            }
-            RowLayout {
-                Text { Layout.fillWidth: true; color: Theme.coral; text: startRemote.enabled ? "" : qsTr("Start the path with /") }
-                StudioButton { text: qsTr("Cancel"); kind: "secondary"; onClicked: remoteSession.close() }
-                StudioButton {
-                    id: startRemote
-                    text: qsTr("Start session")
-                    enabled: !remotePath.text || remotePath.text.startsWith("/")
-                    onClicked: remoteSession.start()
-                }
-            }
         }
     }
     WorkPage {
@@ -1567,8 +1503,17 @@ ApplicationWindow {
                     reduced: controller.reduceMotion
                     compact: !loadCheck.visible && !transcript.count && !root.activeChat.pendingApproval && !root.activeChat.question && !skillHints.visible && composer.contentHeight < 54
                     readonly property string contextName: root.projects.find(p => p.id === root.activeChat.owner)?.name || root.activeChat.folderPath.split(/[\\/]/).pop() || qsTr("No project")
-                    readonly property string workspace: root.activeChat.host ? root.activeChat.host + " · " + (root.activeChat.workingFolder || qsTr("Remote workspace")) : root.activeChat.folderPath || qsTr("No project")
-                    status: [root.activeChat.host, contextName, root.activeChat.model, root.activeChat.backendState === "unavailable" ? qsTr("Offline") : root.chatStatus].filter(Boolean).join("  ·  ")
+                    readonly property string workspace: root.activeChat.folderPath || qsTr("No project")
+                    readonly property string connectionState: root.activeChat.backendState === "ready" ? qsTr("Connected")
+                        : root.activeChat.backendState === "reconnecting" ? qsTr("Reconnecting")
+                        : root.activeChat.backendState === "connecting" ? qsTr("Connecting") : qsTr("Offline")
+                    status: [contextName, root.activeChat.model, root.activeChat.backendState === "ready" ? root.chatStatus : connectionState].filter(Boolean).join("  ·  ")
+                    Caption {
+                        visible: !!root.activeChat.host && root.activeChat.backendState === "ready"
+                        text: qsTr("Studio tools are not available on this gateway")
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                    }
                     onChangeMode: next => root.chatMode = next
                     Rectangle {
                         Layout.fillWidth: true
@@ -2454,7 +2399,12 @@ ApplicationWindow {
                           : root.activeChat.backendState === "connecting" ? Theme.amber
                           : root.activeChat.backendState === "" || root.activeChat.backendState === "offline" ? Theme.faint
                           : Theme.coral
-                    value: root.activeChat.backendState === "" ? qsTr("offline") : root.activeChat.backendState
+                    value: chatSurface.connectionState
+                }
+                StatusItem {
+                    label: qsTr("Gateway")
+                    value: root.activeChat.host === "legacy" ? qsTr("Enter an address") : root.activeChat.host || qsTr("this computer")
+                    textLimit: Math.min(300, root.width * 0.18)
                 }
 
                 StatusItem {
@@ -2492,7 +2442,7 @@ ApplicationWindow {
                     filled: true
                     label: qsTr("Solver host")
                     tone: Theme.mint
-                    value: controller.executionHost
+                    value: controller.executionHost === "local" ? qsTr("this computer") : controller.executionHost
                 }
 
                 // The activity chip: solves running and waiting; it opens

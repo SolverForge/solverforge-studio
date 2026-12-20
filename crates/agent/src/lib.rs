@@ -9,7 +9,6 @@ pub mod fake;
 pub mod gateway;
 pub mod protocol;
 pub mod secret;
-pub mod ssh;
 
 pub use attach::{Attach, Endpoint};
 pub use connection::{Connection, Frame, GatewayAddress};

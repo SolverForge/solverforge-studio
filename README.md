@@ -78,7 +78,9 @@ tries each move.
   containing `solverforge.app.toml` and `Cargo.toml`. Each queued run keeps the
   build it started with.
 - **Starting with a description?** Connect [Hermes](docs/studio/projects.md#connect-hermes)
-  and choose **Models → New model**. Review the prompt, then ask the agent to
+  through **Settings → Connections**. Leave the address blank for local tools,
+  or sign in by gateway address for chat. Choose **Models → New model**
+  with local tools enabled. Review the prompt, then ask the agent to
   generate a SolverForge project. You can inspect the code before you build it.
 
 To compare the two models, map business decisions to variables in the original

@@ -401,15 +401,21 @@ impl Service {
         )?;
         let rows = query.query_map([], |r| {
             let profile = r.get::<_, String>(2)?;
-            let host = match profile.strip_prefix("ssh://") {
+            let address = match profile.split_once("://") {
                 None => Some(""),
-                Some(remote) => remote.split_once('/').and_then(|(alias, path)| {
-                    (!alias.is_empty() && !path.is_empty()).then_some(alias)
-                }),
+                Some(("https" | "http", rest)) => {
+                    rest.split_once('/').and_then(|(authority, identity)| {
+                        (!authority.is_empty()
+                            && !authority.contains(['@', '?', '#'])
+                            && !identity.is_empty())
+                        .then(|| &profile[..profile.len() - identity.len() - 1])
+                    })
+                }
+                Some(_) => None,
             };
             Ok(serde_json::json!({
                 "request_id":r.get::<_,String>(0)?, "session_id":r.get::<_,String>(1)?,
-                "profile":profile, "host":host, "project":r.get::<_,Option<String>>(3)?,
+                "profile":profile, "address":address, "project":r.get::<_,Option<String>>(3)?,
                 "name":r.get::<_,Option<String>>(4)?, "path":r.get::<_,Option<String>>(5)?,
                 "created_at":r.get::<_,String>(6)?, "title":r.get::<_,Option<String>>(7)?
             }))
@@ -445,11 +451,11 @@ impl Service {
         let (project, gateway) = self.project_and_gateway(cmd)?;
         let request = cmd.args["request_id"].as_str();
         let row=self.conn.query_row(
-            "SELECT request_id, session_id, remote_cwd FROM conversations
+            "SELECT request_id, session_id FROM conversations
              WHERE project_id IS ?1 AND gateway_profile=?2 AND (?3 IS NULL OR request_id=?3)
              ORDER BY CAST(created_at AS INTEGER) DESC,rowid DESC LIMIT 1",
             rusqlite::params![project,gateway,request],
-            |r|Ok(serde_json::json!({"request_id":r.get::<_,String>(0)?,"session_id":r.get::<_,Option<String>>(1)?,"remote_cwd":r.get::<_,Option<String>>(2)?})),
+            |r|Ok(serde_json::json!({"request_id":r.get::<_,String>(0)?,"session_id":r.get::<_,Option<String>>(1)?})),
         ).optional()?;
         if request.is_some() && row.is_none() {
             return Err(ServiceError::new(
@@ -464,30 +470,20 @@ impl Service {
     /// the command key: a retried reserve returns the same id.
     fn conversation_reserve(&mut self, cmd: &Command) -> Result<Value> {
         let (project, gateway) = self.project_and_gateway(cmd)?;
-        let remote_cwd = match &cmd.args["remote_cwd"] {
-            Value::Null => None,
-            Value::String(path)
-                if gateway.starts_with("ssh://")
-                    && path.starts_with('/')
-                    && !path.contains(char::is_control) =>
-            {
-                Some(path)
-            }
-            _ => {
-                return Err(ServiceError::new(
-                    "invalid_argument",
-                    "Use an absolute folder on the SSH host, starting with /",
-                ));
-            }
-        };
+        if cmd.args.as_object().is_some_and(|args| args.len() != 1) {
+            return Err(ServiceError::new(
+                "invalid_argument",
+                "Only gateway_profile is accepted; the project determines the session folder",
+            ));
+        }
         let request_id = format!("studio-{}", studio_project::RequestId::generate());
         self.conn.execute(
-            "INSERT INTO conversations (request_id, project_id, gateway_profile, created_at, updated_at, remote_cwd)
-             VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
-            rusqlite::params![request_id, project, gateway, now(), remote_cwd],
+            "INSERT INTO conversations (request_id, project_id, gateway_profile, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)",
+            rusqlite::params![request_id, project, gateway, now()],
         )?;
         Ok(
-            serde_json::json!({"ok": true, "conversation": {"request_id": request_id, "session_id": null, "remote_cwd": remote_cwd}}),
+            serde_json::json!({"ok": true, "conversation": {"request_id": request_id, "session_id": null}}),
         )
     }
 

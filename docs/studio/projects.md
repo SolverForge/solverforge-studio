@@ -77,14 +77,28 @@ Under **Artifacts**, paste part of a SHA-256 digest and click
 
 ## Connect Hermes
 
+In **Settings → Connections**, leave **Gateway address** blank for automatic
+discovery on this computer. For another gateway, enter its HTTPS address and
+choose **Connect**. Studio asks for a session token or a username and password,
+depending on what that gateway supports. HTTP and WS send credentials without
+encryption. Use HTTPS or WSS over untrusted networks.
+
+By default, sign in again after closing Studio. **Remember me** saves only the
+verified session token in the system credential store for that address and
+profile. Studio never saves your password. A former SSH alias needs a gateway
+address before Studio can connect.
+
+Solves run on this computer. A remote gateway can chat but cannot run the
+local Studio tool adapter. Choose local discovery to use Studio tools.
+
 Under **Settings → Connections → SolverForge tools**, connect the open project
 to your local Hermes profile. Every conversation in that profile can use the
 full catalog. The project identifies the investigation and resolves relative
 paths. Runs appear in Studio whether started in chat or from the workspace.
 
 Hermes owns tool enablement and agent policy. The switch changes the connection
-in Hermes; it does not cancel existing jobs. Manage remote connections on the
-remote host. With command approvals off, Studio adds no separate agent prompts.
+in Hermes; it does not cancel existing jobs. With command approvals off,
+Studio adds no separate agent prompts.
 Every caller still needs a current revision for edits and a matching digest
 to apply a checked preview.
 

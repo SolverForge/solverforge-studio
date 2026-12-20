@@ -204,15 +204,15 @@ CLI-generated (`solverforge new dispatch --shell cli`). Managed
 |---|---|---|
 | `attach::locate_hermes(explicit)` / `attach(&Path)` | fn | Finds a local Hermes install and reads its gateway endpoint |
 | `Attach` / `Endpoint` | struct | Resolved socket/HTTP endpoint for the gateway |
-| `connection::Connection` | struct | One authenticated WebSocket to the gateway, JSON-RPC 2.0 frames; `loopback_authority` currently restricts addresses to `127.0.0.1`, `::1`, `localhost` |
+| `connection::Connection` | struct | One authenticated WebSocket, JSON-RPC 2.0 frames. Local tickets require loopback; a remote session token is scoped to the entered address. |
 | `protocol` | module | Client half of the canonical session wire (`hermes-gateway-v1`) |
 | `gateway::Gateway` | struct | Session operations over one connection: connect, capabilities, create/resume/submit/approvals/interrupt/close |
-| `ssh` (removed in #5) | module | OpenSSH forwards one loopback WebSocket; OpenSSH owns authentication and known hosts |
-| `secret` | module | The WebSocket ticket is the connection's only credential; OS credential storage, never logged |
+| `auth` | module | Settings → Connections discovers the gateway's sign-in methods and exchanges a username and password for a token. |
+| `secret` | module | Single-use local tickets and in-memory remote tokens. Remember me saves a verified token for one address and profile in the system credential store. |
 | `fake` | module | A scripted fake Hermes gateway for tests and the desktop dev loop |
 | `error::AgentError` | enum + `code()` | Stable codes for the UI; messages never include secrets |
 | `Connection::open`, `call`, `next_frame`, `reply`, `close`, `Frame` | methods, enum | Send requests, receive frames, answer server calls and disconnect |
-| `Gateway::connect`, `open_direct`, `has_capability`, `close` | methods | Establish and inspect a gateway connection |
+| `Gateway::connect`, `connect_remote`, `open_direct`, `has_capability`, `close` | methods | Establish and inspect a gateway connection. Chat status shows the gateway address, profile, connection state and local solve location. |
 | `Gateway::create_session`, `resume`, `stage_image`, `submit`, `respond` | methods | Manage session input, attachments and replies |
 | `Gateway::change_approvals`, `model_catalog`, `mutate`, `call`, `next_event`, `SessionEvent` | methods, struct | Gateway settings, requests and event delivery |
 | `protocol::Fences::new`, `adopt_receipt`, `interrupt`, `correction`, `generation`, `admit`, `Admission` | methods, enum | Attribute submissions and interruptions to the correct turn |

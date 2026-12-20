@@ -3,6 +3,7 @@
 pub mod bridge;
 pub mod conversation;
 pub mod fonts;
+mod gateways;
 pub mod keys;
 pub mod native;
 mod registration;

@@ -651,30 +651,94 @@ Item {
                         section: "connections"
                         onReset: {
                             settings.app.enableHermes(settings.project.projectId, false)
-                            settings.app.chooseGateway("")
-                            sshHost.text = ""
+                            gatewayRow.useLocal()
                         }
                     }
 
                     SettingRow {
-                        title: qsTr("Execution host")
+                        id: gatewayRow
+                        title: qsTr("Gateway address")
                         source: settings.app.gatewayHost ? "user" : "default"
                         visible: settings.sectionShown("connections") && settings.shows("hermes")
-                        detail: sshHost.invalid ? qsTr("Enter a valid OpenSSH alias.")
-                            : qsTr("New connections: %1 · OpenSSH alias, or blank for local Hermes").arg(settings.app.gatewayHost || qsTr("local"))
-                        onReset: { settings.app.chooseGateway(""); sshHost.text = ""; sshHost.invalid = false }
-                        TextField {
-                            id: sshHost
-                            property bool invalid: false
-                            Accessible.name: qsTr("OpenSSH host alias")
-                            placeholderText: qsTr("Local Hermes")
-                            text: settings.app.gatewayHost
-                            Layout.preferredWidth: 180
-                            onAccepted: invalid = !settings.app.chooseGateway(text.trim())
+                        detail: settings.app.gatewayDetail || (settings.app.gatewayHost === "legacy"
+                            ? qsTr("This project used an SSH connection, which Studio no longer supports. Enter the gateway's address.")
+                            : qsTr("Leave blank to find Hermes on this computer. Solves always run here."))
+                        readonly property var discovery: JSON.parse(settings.app.gatewayMethods || "{}")
+                        readonly property bool signing: !!discovery.address && discovery.address === gatewayAddress.text.trim()
+                        readonly property bool password: signing && !!discovery.methods[provider.currentIndex]?.password
+                        function useLocal() {
+                            gatewayAddress.clear()
+                            settings.app.chooseGateway("", "", "", "", false)
                         }
-                        StudioButton {
-                            text: qsTr("Apply")
-                            onClicked: sshHost.invalid = !settings.app.chooseGateway(sshHost.text.trim())
+                        function submit() {
+                            if (settings.app.gatewayBusy) return
+                            settings.app.chooseGateway(gatewayAddress.text.trim(), signing ? provider.currentValue : "",
+                                password ? username.text : "", signing ? credential.text : "", signing && rememberLogin.checked)
+                            credential.clear()
+                        }
+                        onReset: useLocal()
+                        Connections {
+                            target: settings.app
+                            function onGatewayMethodsChanged() {
+                                if (settings.app.gatewayMethods) gatewayAddress.text = JSON.parse(settings.app.gatewayMethods).address
+                                else username.clear()
+                            }
+                        }
+                        ColumnLayout {
+                            enabled: !settings.app.gatewayBusy
+                            Layout.preferredWidth: 260
+                            TextField {
+                                id: gatewayAddress
+                                Layout.fillWidth: true
+                                Accessible.name: gatewayRow.title
+                                placeholderText: qsTr("This computer")
+                                text: settings.app.gatewayHost === "legacy" ? "" : settings.app.gatewayHost
+                                onTextEdited: {
+                                    credential.clear()
+                                    username.clear()
+                                    rememberLogin.checked = false
+                                    if (/[?#]/.test(text)) text = text.split(/[?#]/)[0]
+                                    if (text.includes("@")) clear()
+                                }
+                                onAccepted: gatewayRow.submit()
+                            }
+                            ComboBox {
+                                id: provider
+                                Layout.fillWidth: true
+                                visible: gatewayRow.signing && count > 1
+                                model: gatewayRow.discovery.methods ?? []
+                                textRole: "name"
+                                valueRole: "name"
+                                onActivated: credential.clear()
+                            }
+                            TextField {
+                                id: username
+                                Layout.fillWidth: true
+                                visible: gatewayRow.password
+                                placeholderText: qsTr("Username")
+                                Accessible.name: placeholderText
+                                onAccepted: credential.forceActiveFocus()
+                            }
+                            TextField {
+                                id: credential
+                                Layout.fillWidth: true
+                                visible: gatewayRow.signing
+                                placeholderText: gatewayRow.password ? qsTr("Password") : qsTr("Session token")
+                                Accessible.name: placeholderText
+                                echoMode: TextInput.Password
+                                inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                                onVisibleChanged: if (!visible) clear()
+                                onAccepted: gatewayRow.submit()
+                            }
+                            CheckBox {
+                                id: rememberLogin
+                                visible: gatewayRow.signing
+                                text: qsTr("Remember me")
+                            }
+                            StudioButton {
+                                text: gatewayRow.signing ? qsTr("Sign in") : qsTr("Connect")
+                                onClicked: gatewayRow.submit()
+                            }
                         }
                     }
 
@@ -724,7 +788,7 @@ Item {
                         visible: settings.sectionShown("connections") && settings.shows("access")
                         onVisibleChanged: if (visible && settings.project && settings.app) settings.updateBinding("hermes.tools")
                         onLocalChanged: if (visible && local) settings.updateBinding("hermes.tools")
-                        detail: !local ? qsTr("Manage tools on the remote Hermes host: %1.").arg(settings.app.gatewayHost)
+                        detail: !local ? qsTr("Studio tools are not available on this gateway")
                               : !settings.project.projectId ? qsTr("Open a project to connect its tools.")
                               : configured ? qsTr("%1 · /reload mcp in each open chat applies it").arg(settings.bindingState.server)
                               : qsTr("Models, datasets and runs in local Hermes chats · paths relative to %1").arg(settings.project.projectName)

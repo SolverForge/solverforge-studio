@@ -521,7 +521,7 @@ impl qobject::Conversation {
             project: project_id.to_string(),
             cwd: PathBuf::from(session_folder.to_string()),
             binding: binding.to_string(),
-            host: host.to_string(),
+            address: host.to_string(),
             fresh,
         };
         std::thread::spawn(move || {
@@ -875,7 +875,7 @@ impl qobject::Conversation {
 }
 
 struct Link {
-    host: String,
+    address: String,
     data: PathBuf,
     project: String,
     cwd: PathBuf,
@@ -1012,8 +1012,8 @@ fn project_session(
     gateway: &mut Gateway,
     link: &mut Link,
     thread: &Thread,
+    profile: &str,
 ) -> Result<(String, String), AgentError> {
-    let profile = gateway.endpoint.profile_id.to_owned();
     let mut args = json!({"gateway_profile":profile});
     if !link.binding.is_empty() {
         args["request_id"] = json!(link.binding);
@@ -1023,12 +1023,10 @@ fn project_session(
         conversation = service(link, "conversation.current", args)?["conversation"].take();
     }
     if conversation.is_null() {
-        let remote_cwd =
-            (!link.host.is_empty() && !link.cwd.as_os_str().is_empty()).then_some(&link.cwd);
         conversation = service(
             link,
             "conversation.reserve",
-            json!({"gateway_profile":profile,"remote_cwd":remote_cwd}),
+            json!({"gateway_profile":profile}),
         )?["conversation"]
             .take();
     }
@@ -1043,13 +1041,7 @@ fn project_session(
     if let Some(sid) = conversation["session_id"].as_str() {
         return Ok((sid.to_owned(), request_id.to_owned()));
     }
-    let cwd = if link.host.is_empty() {
-        (!link.cwd.as_os_str().is_empty()).then_some(link.cwd.as_path())
-    } else {
-        conversation["remote_cwd"]
-            .as_str()
-            .map(std::path::Path::new)
-    };
+    let cwd = (!link.cwd.as_os_str().is_empty()).then_some(link.cwd.as_path());
     let created = gateway.create_session(request_id, cwd)?;
     let sid = created["session_id"]
         .as_str()
@@ -1157,17 +1149,14 @@ fn run_attached(
     link: &mut Link,
     attempts: &mut u32,
 ) -> Result<(), AgentError> {
-    let mut gateway = if link.host.is_empty() {
-        let hermes = studio_agent::attach::locate_hermes(None).ok_or_else(|| {
-            AgentError::Unavailable("hermes is not installed for this user".into())
-        })?;
-        Gateway::connect(&hermes)?
+    let mut gateway = crate::gateways::connect(&link.data, &link.address)?;
+    let profile = if link.address.is_empty() {
+        gateway.endpoint.profile_id.clone()
     } else {
-        Gateway::connect_ssh(&link.host)?
+        format!("{}/{}", link.address, gateway.endpoint.profile_id)
     };
-    let profile = gateway.endpoint.profile_id.clone();
     let stale = gateway.stale_owner;
-    let (sid, request) = project_session(&mut gateway, link, thread)?;
+    let (sid, request) = project_session(&mut gateway, link, thread, &profile)?;
     let snapshot = gateway.resume(&sid)?;
     let info = gateway.call("session.info", json!({"session_id": sid}))?;
     // Controls, answers and edits name the execution and revision this
@@ -1222,7 +1211,7 @@ fn run_attached(
     let detail = if stale {
         format!("{profile} · gateway predates the installed Hermes; restart it")
     } else {
-        profile.to_owned()
+        gateway.endpoint.profile_id.clone()
     };
     let folder = info["cwd"].as_str().unwrap_or_default().to_owned();
     // Limit consecutive failures, not the lifetime of a long-running chat.
