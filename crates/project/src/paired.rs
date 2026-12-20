@@ -1,8 +1,58 @@
-//! Lower-is-better comparisons. Missing trials are rows, never zero costs.
+//! Matched comparisons. Missing trials are rows, never zero costs.
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Display differences between host reports, never between plans. Keep the
+/// level labels and reject mismatched shapes instead of dropping a level.
+pub fn reported_change(first: &str, current: &str) -> Option<String> {
+    let mut before = first.split('/');
+    let mut changes = Vec::new();
+    for part in current.split('/') {
+        let base = before.next()?;
+        let a = base.trim_end_matches(char::is_alphabetic);
+        let b = part.trim_end_matches(char::is_alphabetic);
+        let level = &part[b.len()..];
+        if &base[a.len()..] != level {
+            return None;
+        }
+        let difference = match (a.parse::<i64>(), b.parse::<i64>()) {
+            (Ok(a), Ok(b)) => (i128::from(b) - i128::from(a)).to_string(),
+            _ if a.contains(['.', 'e', 'E']) || b.contains(['.', 'e', 'E']) => {
+                let delta = b.parse::<f64>().ok()? - a.parse::<f64>().ok()?;
+                if !delta.is_finite() {
+                    return None;
+                }
+                delta.to_string()
+            }
+            _ => return None,
+        };
+        changes.push(format!("{difference}{level}"));
+    }
+    before.next().is_none().then(|| changes.join("/"))
+}
+
+/// Summarize one dataset against one baseline. Preserve both central
+/// observations for even samples: averaging score levels could invent a
+/// fractional hard violation. A missing pair contributes only to the total.
+pub fn difference_spread<'a>(
+    pairs: impl Iterator<Item = Option<&'a Value>>,
+    compare: impl Fn(&Value, &Value) -> std::cmp::Ordering,
+) -> Value {
+    let mut planned = 0;
+    let mut differences = Vec::new();
+    for pair in pairs {
+        planned += 1;
+        if let Some(delta) = pair.filter(|v| v.is_string()) {
+            differences.push(delta);
+        }
+    }
+    differences.sort_by(|a, b| compare(a, b));
+    let n = differences.len();
+    json!({"planned":planned,"matched":n,"minimum":differences.first(),"maximum":differences.last(),
+        "lower_middle":differences.get(n.saturating_sub(1)/2),"upper_middle":differences.get(n/2)})
+}
 
 #[derive(Deserialize)]
 pub struct Observation {

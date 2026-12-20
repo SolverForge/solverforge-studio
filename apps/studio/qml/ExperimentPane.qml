@@ -302,6 +302,21 @@ ColumnLayout {
                     ? qsTr("Formulation: %1").arg(cell.modelData.formulation_file) + (cell.modelData.best?.sense ? " · " + cell.modelData.best.sense : "")
                     : qsTr("Scored by the original model · %1").arg(pane.report?.judge_name ?? pane.report?.judge ?? "")
             }
+            Caption {
+                readonly property var pairs: cell.modelData.paired
+                visible: !pane.frontierOnly && !!pairs
+                Layout.fillWidth: true
+                wrapMode: Text.WrapAnywhere
+                elide: Text.ElideNone
+                text: {
+                    if (!pairs) return ""
+                    const count = qsTr("Δ against first version · %1/%2 matched").arg(pairs.matched).arg(pairs.planned)
+                    if (!pairs.matched) return count + qsTr(" · spread not measured")
+                    const middle = pairs.lower_middle === pairs.upper_middle ? pairs.lower_middle
+                        : qsTr("%1 to %2").arg(pairs.lower_middle).arg(pairs.upper_middle)
+                    return count + qsTr(" · middle %1 · range %2 to %3").arg(middle).arg(pairs.minimum).arg(pairs.maximum)
+                }
+            }
             Meta { visible: !pane.frontierOnly && !!cell.modelData.best; text: qsTr("Best %1   ·   Median %2   ·   Worst %3   ·   %4 ms").arg(cell.modelData.best?.score ?? "—").arg(cell.modelData.median ?? "—").arg(cell.modelData.worst ?? "—").arg(cell.modelData.mean_elapsed_ms ?? "—") }
             Caption { visible: !pane.frontierOnly; Layout.fillWidth: true; wrapMode: Text.Wrap; text: (pane.report?.kpis ?? []).filter(k => cell.modelData.kpis[k.id] !== undefined).map(k => k.label + "  " + cell.modelData.kpis[k.id] + " " + k.unit).join("   ·   ") }
             Repeater {
@@ -334,7 +349,8 @@ ColumnLayout {
                         StudioButton {
                             visible: !!sample.record.baseline_run
                             kind: "quiet"
-                            text: qsTr("Δ %1 vs %2").arg(sample.record.delta ?? "—").arg(pane.report?.profile_names?.[pane.report.profiles[0]] ?? "")
+                            text: sample.record.matched_budget === false ? qsTr("Different budgets")
+                                : qsTr("Δ %1 vs first").arg(sample.record.delta ?? qsTr("not measured"))
                             Accessible.name: qsTr("Open paired baseline: %1").arg(text)
                             onClicked: pane.inspect(pane.report.versions[0].model, sample.record.baseline_run)
                         }

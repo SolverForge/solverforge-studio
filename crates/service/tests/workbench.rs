@@ -497,6 +497,12 @@ fn experiment_runs_in_parallel_within_its_budget() {
     for cell in cells {
         assert_eq!(cell["finished"], 2, "{cell}");
         assert_eq!(cell["best"]["score"], cell["median"]);
+        if cell["column"] == 1 {
+            assert_eq!(cell["paired"]["planned"], 2);
+            assert_eq!(cell["paired"]["matched"], 2, "{cell}");
+            assert!(cell["paired"]["minimum"].is_string());
+            assert!(cell["paired"]["maximum"].is_string());
+        }
         for (i, sample) in cell["samples"].as_array().unwrap().iter().enumerate() {
             assert_eq!(sample["run_id"], cell["run_ids"][1 - i]);
             assert_eq!(sample["repeat"], i + 1);
