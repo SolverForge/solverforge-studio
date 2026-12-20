@@ -1,5 +1,13 @@
 name: Studio
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [master]
+    tags: ['**']
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: studio-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
