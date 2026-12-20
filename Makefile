@@ -130,6 +130,7 @@ test: banner $(HIGHS_LIB)/pkgconfig/highs.pc workbench qmltest
 # Lint the QML against the module the build generated: its qmldir and
 # qmltypes, with the sources it names.
 # Keep the desktop's embedded service digest aligned with its sibling binaries.
+# Absolute paths: qmllint 6.12 does not match a relative file to its qmldir singleton.
 qmllint: banner
 	@$(call step,Lint QML against the generated Qt module)
 	cargo build --locked -p studio -p studio-service -p studio-validation --bins
@@ -142,7 +143,7 @@ qmllint: banner
 	rm -rf $(QML_STAGE) && mkdir -p $(QML_STAGE)/ai/solverforge/studio; \
 	cp "$$qmldir" "$$(dirname "$$qmldir")/plugin.qmltypes" $(QML_STAGE)/ai/solverforge/studio/; \
 	ln -s "$(CURDIR)/apps/studio/qml" $(QML_STAGE)/ai/solverforge/studio/qml; \
-	$(QMLLINT) --max-warnings 0 -I $(QML_STAGE) apps/studio/qml/*.qml
+	$(QMLLINT) --max-warnings 0 -I $(CURDIR)/$(QML_STAGE) $(CURDIR)/$(QML_STAGE)/ai/solverforge/studio/qml/*.qml
 
 $(CURDIR)/target/highs/lib/pkgconfig/highs.pc: ci/highs.sh | banner
 	bash ci/highs.sh
