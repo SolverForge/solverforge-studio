@@ -54,18 +54,22 @@ ColumnLayout {
     function measure(value: var, unit: string): string {
         return typeof value === "number" ? value.toLocaleString(Qt.locale(), "f", Number.isInteger(value) ? 0 : 2) + unit : qsTr("not measured")
     }
-    readonly property var visibleCells: {
-        const cells = (report?.cells ?? []).concat(report?.final?.cells ?? [])
-        return frontierOnly ? cells.filter(cell => (cell.samples ?? []).some(sample => sample.frontier === true)) : cells
+    readonly property var allCells: (report?.cells ?? []).concat(report?.final?.cells ?? [])
+    readonly property var focusCell: allCells.find(c => c.samples.some(s => s.run_id === searchRun)) ?? null
+    function selectResult() {
+        const valid = s => !frontierOnly || s.frontier === true
+        if (focusCell?.samples.some(s => s.run_id === searchRun && valid(s))) return
+        const first = allCells.find(c => c.samples.some(valid))
+        searchRun = first?.samples.find(s => s.run_id === first.best?.run_id && valid(s))?.run_id ?? first?.samples.find(valid)?.run_id ?? ""
     }
-    onFrontierOnlyChanged: results.positionViewAtBeginning()
-    readonly property int total: (card?.datasets ?? []).filter(d => datasets.includes(d.id) && !d.held_out).length * versions.length * repeats.value
+    onFrontierOnlyChanged: selectResult()
+    readonly property int total: (card?.datasets ?? []).filter(d => datasets.includes(d.id) && !d.held_out).length * versions.length * repeatCount.value
     property var preview: null
     property string previewTag: ""
     readonly property var budget: report?.budget ?? null
     readonly property string proposal: !card || report || !datasets.length || !versions.length || total > 200 || judge.currentIndex < 0 || !card.profiles[judge.currentIndex] ? "" : JSON.stringify({
-        datasets, versions: versions.map(key => JSON.parse(key)), judge: card.profiles[judge.currentIndex].id, repeats: repeats.value,
-        priority: priority.value, overrides: {solve: {seconds: seconds.value}},
+        datasets, versions: versions.map(key => JSON.parse(key)), judge: card.profiles[judge.currentIndex].id, repeats: repeatCount.value,
+        priority: priority.value, overrides: {solve: {seconds: solveSeconds.value}},
         budget_wall_s: wall.value, budget_cpu_s: cpu.value, memory_mb_per_run: memory.value, disk_mb: disk.value
     })
     onProposalChanged: {
@@ -152,6 +156,7 @@ ColumnLayout {
                 judge.currentIndex = Math.max(0, reply.model.profiles.findIndex(p => p.read_only))
             } else if (reply.experiment) {
                 pane.report = reply.experiment
+                pane.selectResult()
                 if (reply.markdown && !pane.active) {
                     pane.markdown = reply.markdown
                     pane.reportDigest = reply.report_digest
@@ -225,6 +230,225 @@ ColumnLayout {
         color: Theme.mint
         text: qsTr("Saved to %1").arg(pane.savedPath)
     }
+    RowLayout {
+        visible: !pane.report
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        spacing: Theme.space(5)
+        ColumnLayout {
+            Layout.fillHeight: true
+            Layout.fillWidth: true
+            spacing: Theme.space(4)
+            Heading { text: qsTr("New comparison"); font.pixelSize: Theme.sizeHero }
+            RowLayout {
+                ComboBox {
+                    id: modelChoice
+                    Layout.fillWidth: true
+                    model: pane.models
+                    textRole: "name"
+                    Accessible.name: qsTr("Model")
+                    onActivated: index => pane.choose(pane.models[index].id)
+                }
+                TextField { id: name; Layout.fillWidth: true; placeholderText: qsTr("Experiment name"); Accessible.name: placeholderText }
+            }
+            component Choices: ColumnLayout {
+                id: choices
+                required property string title
+                required property var entries
+                required property var selected
+                signal picked(string key)
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                Heading { text: choices.title }
+                Rule {}
+                ListView {
+                    id: options
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(148, Math.max(72, pane.height * 0.18))
+                    clip: true
+                    model: choices.entries
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: CheckBox {
+                        required property var modelData
+                        width: options.width - 12
+                        height: 36
+                        text: modelData.held_out ? qsTr("%1 · held out").arg(modelData.name) : modelData.name
+                        checked: choices.selected.includes(modelData.id)
+                        ToolTip.visible: hovered
+                        ToolTip.text: text
+                        onClicked: choices.picked(modelData.id)
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.space(4)
+                Choices { title: qsTr("Optimizer versions"); entries: pane.choicesList; selected: pane.versions; onPicked: key => pane.versions = pane.toggle(pane.versions,key) }
+                Choices { title: qsTr("Datasets"); entries: pane.card?.datasets ?? []; selected: pane.datasets; onPicked: key => pane.datasets = pane.toggle(pane.datasets,key) }
+            }
+            RowLayout {
+                Heading { text: qsTr("Runs") }
+                Caption { text: pane.total; color: pane.total > 200 ? Theme.coral : Theme.text; font.family: pane.app.monoFamily }
+                Caption { text: qsTr("One square per solve · all versions use the same datasets") }
+            }
+            ExperimentMatrix {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                report: null
+                frontierOnly: false
+                selectedRun: ""
+                repeats: repeatCount.value
+                seconds: solveSeconds.value
+                versions: pane.versions.map(key => {
+                    const v = JSON.parse(key)
+                    v.label = pane.card?.version_choices.find(e => JSON.stringify(e.version) === key)?.name ?? v.profile
+                    return v
+                })
+                datasets: (pane.card?.datasets ?? []).filter(d => pane.datasets.includes(d.id)).sort((a,b) => Number(a.held_out) - Number(b.held_out))
+                onDropDataset: key => pane.datasets = pane.toggle(pane.datasets,key)
+                onDropVersion: index => pane.versions = pane.toggle(pane.versions,pane.versions[index])
+            }
+        }
+        Rectangle {
+            Layout.preferredWidth: Math.min(392, Math.max(318, pane.width * 0.27))
+            Layout.fillHeight: true
+            color: Theme.surface
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: Theme.space(5)
+                spacing: Theme.space(4)
+                Heading { text: qsTr("Budget") }
+                ScrollView {
+                    id: limits
+                    clip: true
+                    Layout.fillWidth: true; Layout.fillHeight: true
+                    contentWidth: availableWidth
+                    ColumnLayout {
+                        width: limits.availableWidth - 10
+                        spacing: Theme.space(3)
+                        Meta { text: qsTr("Compare under") }
+                        ComboBox { id: judge; model: pane.card?.profiles ?? []; textRole: "name"; Accessible.name: qsTr("Comparison profile"); Layout.fillWidth: true }
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: 2
+                            rowSpacing: Theme.space(2)
+                            Caption { Layout.fillWidth: true; text: qsTr("Repeats") }
+                            SpinBox { Layout.preferredWidth: 140; id: repeatCount; from: 1; to: 20; value: 1; editable: true; Accessible.name: qsTr("Repeats") }
+                            Caption { Layout.fillWidth: true; text: qsTr("Seconds per solve") }
+                            SpinBox { Layout.preferredWidth: 140; id: solveSeconds; from: 1; to: 86400; value: 5; editable: true; Accessible.name: qsTr("Seconds per solve") }
+                            Caption { Layout.fillWidth: true; text: qsTr("Priority") }
+                            SpinBox { Layout.preferredWidth: 140; id: priority; from: 0; to: 10; value: 3; Accessible.name: qsTr("Priority") }
+                            Caption { Layout.fillWidth: true; text: qsTr("Wall seconds") }
+                            SpinBox { Layout.preferredWidth: 140; id: wall; from: 1; to: 2147483647; value: 3600; editable: true; Accessible.name: qsTr("Wall seconds") }
+                            Caption { Layout.fillWidth: true; text: qsTr("CPU seconds") }
+                            SpinBox { Layout.preferredWidth: 140; id: cpu; from: 1; to: 2147483647; value: 3600; editable: true; Accessible.name: qsTr("CPU seconds") }
+                            Caption { Layout.fillWidth: true; text: qsTr("MiB per run") }
+                            SpinBox { Layout.preferredWidth: 140; id: memory; from: 32; to: 1048576; value: 4096; editable: true; Accessible.name: qsTr("Memory per run in MiB") }
+                            Caption { Layout.fillWidth: true; text: qsTr("Disk MiB") }
+                            SpinBox { Layout.preferredWidth: 140; id: disk; from: 1; to: 1048576; value: 1024; editable: true; Accessible.name: qsTr("Disk in MiB") }
+                        }
+                        Rule {}
+                        Heading { text: qsTr("Cost") }
+                        Meter {
+                            Layout.fillWidth: true; label: qsTr("CPU"); unit: "s"
+                            limit: cpu.value; used: pane.preview?.cpu_s ?? 0
+                            segments: Math.max(1, Math.min(40,pane.total))
+                            detail: qsTr("%1 solves × %2 seconds").arg(pane.total).arg(solveSeconds.value)
+                        }
+                        Meter {
+                            Layout.fillWidth: true; label: qsTr("Wall"); unit: "s"
+                            limit: wall.value; used: pane.preview?.estimated_wall_s ?? 0
+                            segments: Math.max(1, Math.min(40, Math.ceil(used / solveSeconds.value)))
+                            detail: !pane.preview ? qsTr("Choose versions and working data") : pane.preview.fits ? qsTr("Fits within budget") : qsTr("Partial results only")
+                        }
+                    }
+                }
+                StudioButton {
+                    Layout.fillWidth: true
+                    kind: "primary"
+                    text: pane.total > 200 ? qsTr("Limit: 200 solves") : pane.total === 1 ? qsTr("Queue 1 run") : qsTr("Queue %1 runs").arg(pane.total)
+                    enabled: !pane.pending && !!pane.preview && !!pane.proposal
+                    onClicked: pane.request("experiment_create", Object.assign(JSON.parse(pane.proposal), {name: name.text}))
+                }
+            }
+        }
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        visible: !!pane.budget && !pane.reviewing
+        spacing: Theme.space(6)
+        Meter {
+            Layout.fillWidth: true; Layout.preferredWidth: 1
+            label: qsTr("Checked")
+            used: pane.allCells.reduce((sum,c) => sum + c.finished,0)
+            limit: pane.allCells.reduce((sum,c) => sum + c.runs,0)
+            segments: Math.min(40,limit)
+            detail: !pane.report ? "" : Object.entries(pane.report.statuses).map(pair => pair[1] + " " + pair[0]).join("  ·  ")
+        }
+        Meter {
+            Layout.fillWidth: true; Layout.preferredWidth: 1
+            label: pane.report?.status === "budget_spent" ? qsTr("Budget spent") : qsTr("CPU budget")
+            used: (pane.budget?.spent_cpu_s ?? 0) + (pane.budget?.reserved_cpu_s ?? 0)
+            limit: pane.budget?.budget_cpu_s ?? 0
+            unit: qsTr("s")
+            detail: !pane.budget ? "" : qsTr("%1 s spent · %2 s reserved · %3 s left").arg(pane.budget.spent_cpu_s).arg(pane.budget.reserved_cpu_s).arg(pane.budget.left_cpu_s)
+        }
+        Meter {
+            Layout.fillWidth: true; Layout.preferredWidth: 1
+            label: qsTr("Disk"); unit: "MiB"
+            used: Math.round((pane.budget?.disk_used_bytes ?? 0) / 1048576 * 100) / 100
+            limit: pane.budget?.disk_mb ?? 0
+            detail: qsTr("%1 MiB per run · %2 s deadline").arg(pane.budget?.memory_mb_per_run ?? "—").arg(pane.budget?.budget_wall_s ?? "—")
+        }
+    }
+    Caption {
+        visible: !!pane.report?.judge_errors?.length && !pane.reviewing
+        Layout.fillWidth: true
+        color: Theme.coral
+        text: pane.report?.judge_errors?.[0]?.error?.error ?? ""
+    }
+    RowLayout {
+        visible: !!pane.report && !pane.reviewing
+        Layout.fillWidth: true
+        Heading { text: qsTr("Runs") }
+        Repeater {
+            model: [qsTr("Feasible"),qsTr("Infeasible / failed"),qsTr("Solving"),qsTr("Incomplete")]
+            delegate: RowLayout {
+                id: keyItem
+                required property int index
+                required property string modelData
+                Rectangle { implicitWidth: 10; implicitHeight: 10; color: [Theme.mint,Theme.coral,Theme.blue,Theme.amber][keyItem.index] }
+                Meta { text: keyItem.modelData; Layout.rightMargin: 8 }
+            }
+        }
+        CheckBox {
+            text: qsTr("Observed frontier only")
+            checked: pane.frontierOnly
+            onToggled: pane.frontierOnly = checked
+        }
+        Caption {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: qsTr("Dots: final score level by dataset. Select a dot to inspect its plan.")
+        }
+    }
+    ExperimentMatrix {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.min(contentHeight, pane.height * 0.39)
+        visible: !!pane.report && (!pane.reviewing || !sourceMode.checked)
+        report: pane.report
+        versions: (pane.report?.versions ?? []).map(v => Object.assign({},v,{label:pane.report.profile_names[v.profile] ?? v.profile}))
+        datasets: (pane.report?.datasets ?? []).concat(pane.report?.held_out_datasets ?? []).map(id => ({
+            id: id, name: pane.report.dataset_names[id] ?? id, held_out: pane.report.held_out_datasets.includes(id),
+            held_out_runs: pane.report.held_out_runs?.[id]
+        }))
+        repeats: pane.report?.repeats ?? 1
+        seconds: 0
+        frontierOnly: pane.frontierOnly
+        selectedRun: pane.searchRun
+        onSelectRun: key => pane.searchRun = key
+        onInspect: (model,run) => pane.inspect(model,run,null)
+    }
     ScrollView {
         visible: pane.reviewing
         Layout.fillWidth: true
@@ -249,167 +473,38 @@ ColumnLayout {
             }
         }
     }
-    RowLayout {
-        visible: !pane.report
-        ComboBox {
-            id: modelChoice
-            Layout.preferredWidth: 260
-            model: pane.models
-            textRole: "name"
-            Accessible.name: qsTr("Model")
-            onActivated: index => pane.choose(pane.models[index].id)
-        }
-        TextField { id: name; Layout.fillWidth: true; placeholderText: qsTr("Experiment name"); Accessible.name: placeholderText }
-    }
-    RowLayout {
-        visible: !pane.report
-        component Choices: ColumnLayout {
-            id: choices
-            required property string title
-            required property var entries
-            required property var selected
-            signal picked(string key)
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Heading { text: choices.title }
-            ListView {
-                id: options
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                model: choices.entries
-                ScrollBar.vertical: ScrollBar {}
-                delegate: CheckBox {
-                    required property var modelData
-                    width: options.width
-                    text: modelData.held_out ? qsTr("%1 · held out").arg(modelData.name) : modelData.name
-                    checked: choices.selected.includes(modelData.id)
-                    onClicked: choices.picked(modelData.id)
-                }
-            }
-        }
-        Choices { title: qsTr("Datasets"); entries: pane.card?.datasets ?? []; selected: pane.datasets; onPicked: key => pane.datasets = pane.toggle(pane.datasets,key) }
-        Choices { title: qsTr("Optimizer versions"); entries: pane.choicesList; selected: pane.versions; onPicked: key => pane.versions = pane.toggle(pane.versions,key) }
-    }
-    GridLayout {
-        visible: !pane.report
-        columns: 4
-        Meta { text: qsTr("Compare under") }
-        ComboBox { id: judge; model: pane.card?.profiles ?? []; textRole: "name"; Accessible.name: qsTr("Comparison profile"); Layout.fillWidth: true }
-        Meta { text: qsTr("Repeats") }
-        SpinBox { id: repeats; from: 1; to: 20; value: 1; editable: true; Accessible.name: qsTr("Repeats") }
-        Meta { text: qsTr("Seconds per solve") }
-        SpinBox { id: seconds; from: 1; to: 86400; value: 5; editable: true; Accessible.name: qsTr("Seconds per solve") }
-        Meta { text: qsTr("Priority") }
-        SpinBox { id: priority; from: 0; to: 10; value: 3; Accessible.name: qsTr("Priority") }
-        Meta { text: qsTr("Wall seconds") }
-        SpinBox { id: wall; from: 1; to: 2147483647; value: 3600; editable: true; Accessible.name: qsTr("Wall seconds") }
-        Meta { text: qsTr("CPU seconds") }
-        SpinBox { id: cpu; from: 1; to: 2147483647; value: 3600; editable: true; Accessible.name: qsTr("CPU seconds") }
-        Meta { text: qsTr("MiB per run") }
-        SpinBox { id: memory; from: 32; to: 1048576; value: 4096; editable: true; Accessible.name: qsTr("Memory per run in MiB") }
-        Meta { text: qsTr("Disk MiB") }
-        SpinBox { id: disk; from: 1; to: 1048576; value: 1024; editable: true; Accessible.name: qsTr("Disk in MiB") }
-    }
-    RowLayout {
-        visible: !pane.report
-        Layout.fillWidth: true
-        spacing: Theme.space(6)
-        Meter {
-            Layout.fillWidth: true
-            label: qsTr("Datasets %1  ×  Versions %2  ×  Repeats %3").arg(pane.datasets.length - (pane.preview?.held_out_count ?? 0)).arg(pane.versions.length).arg(repeats.value)
-                   + (pane.preview?.held_out_count ? qsTr(" · %1 held out").arg(pane.preview.held_out_count) : "")
-            detail: !pane.preview ? "" : qsTr("%1 CPU s · about %2 s elapsed · %3").arg(pane.preview.cpu_s).arg(pane.preview.estimated_wall_s).arg(pane.preview.fits ? qsTr("fits") : qsTr("partial results only"))
-            used: pane.preview?.runs ?? pane.total
-            limit: 200
-            unit: qsTr("solves")
-        }
-        StudioButton {
-            kind: "primary"
-            text: pane.total > 200 ? qsTr("Limit: 200 solves") : !pane.preview ? qsTr("Start") : qsTr("Start %1 runs, at most %2 CPU-minutes").arg(pane.preview.runs).arg(Math.ceil(Math.min(cpu.value, pane.preview.cpu_s) / 60))
-            enabled: !pane.pending && !!pane.preview && !!pane.proposal
-            onClicked: pane.request("experiment_create", Object.assign(JSON.parse(pane.proposal), {name: name.text}))
-        }
-    }
-    Meter {
-        Layout.fillWidth: true
-        visible: !!pane.budget && !pane.reviewing
-        label: pane.report?.status === "budget_spent" ? qsTr("Budget spent") : qsTr("CPU budget")
-        used: (pane.budget?.spent_cpu_s ?? 0) + (pane.budget?.reserved_cpu_s ?? 0)
-        limit: pane.budget?.budget_cpu_s ?? 0
-        unit: qsTr("s")
-        detail: !pane.budget ? "" : qsTr("%1 s spent · %2 s reserved · %3 s left").arg(pane.budget.spent_cpu_s).arg(pane.budget.reserved_cpu_s).arg(pane.budget.left_cpu_s)
-    }
-    Caption {
-        visible: !!pane.report && !pane.reviewing
-        Layout.fillWidth: true
-        wrapMode: Text.Wrap
-        text: !pane.report ? "" : qsTr("%1 · %2 awaiting evaluation").arg(Object.entries(pane.report.statuses).map(pair => pair[1] + " " + pair[0]).join("  ·  ")).arg(pane.report.awaiting_judge)
-    }
-    Caption {
-        visible: !!pane.report?.judge_errors?.length && !pane.reviewing
-        Layout.fillWidth: true
-        color: Theme.coral
-        text: pane.report?.judge_errors?.[0]?.error?.error ?? ""
-    }
-    RowLayout {
-        visible: !!pane.report && !pane.reviewing
-        Layout.fillWidth: true
-        CheckBox {
-            text: qsTr("Observed frontier only")
-            checked: pane.frontierOnly
-            onToggled: pane.frontierOnly = checked
-        }
-        Caption {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            text: qsTr("Frontier: no run is better on both score and time.")
-        }
-    }
     ListView {
         id: results
         visible: !!pane.report && !pane.reviewing
         Layout.fillWidth: true
         Layout.fillHeight: true
-        model: pane.visibleCells
+        model: pane.focusCell ? [pane.focusCell] : []
         clip: true
         spacing: Theme.space(3)
         ScrollBar.vertical: ScrollBar {}
-        header: Column {
+        header: Meta {
             width: results.width
-            Caption {
-                width: parent.width
-                visible: !!pane.report?.final_run_at
-                text: qsTr("Held-out run started %1 · Results shown separately from the working ranking.").arg(new Date(Number(pane.report?.final_run_at ?? 0) * 1000).toLocaleString())
-                wrapMode: Text.Wrap
-                elide: Text.ElideNone
-            }
-            Caption {
-                width: parent.width
-                visible: pane.frontierOnly && !pane.visibleCells.length
-                wrapMode: Text.Wrap
-                elide: Text.ElideNone
-                text: pane.active ? qsTr("No timed feasible run yet. Results update as each run finishes.")
-                                  : qsTr("No timed feasible runs.")
-            }
-            Repeater {
-                model: pane.frontierOnly ? [] : pane.report?.ranking ?? []
-                delegate: Heading {
-                    required property var modelData
-                    width: results.width
-                    wrapMode: Text.Wrap
-                    text: qsTr("%1.  %2   ·   %3/%4 feasible   ·   mean place %5").arg(modelData.place).arg(pane.versionLabel(modelData.version,modelData.profile)).arg(modelData.feasible).arg(modelData.runs).arg(modelData.average_place ?? "—")
-                }
-            }
+            visible: !!pane.report?.final_run_at || !pane.focusCell
+            height: visible ? 24 : 0
+            color: Theme.heldOut
+            text: !pane.focusCell ? qsTr("No matching run") : qsTr("Held-out run started %1 · excluded from the working ranking").arg(new Date(Number(pane.report?.final_run_at ?? 0)*1000).toLocaleString())
         }
         delegate: ColumnLayout {
             id: cell
             required property var modelData
             width: results.width - Theme.space(5)
+            readonly property var metrics: (pane.report?.held_out_datasets?.includes(modelData.dataset_id)
+                ? pane.report?.final?.kpis ?? [] : pane.report?.kpis ?? []).filter(k => modelData.kpis[k.id] !== undefined)
             Rule {}
             RowLayout {
                 Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; text: (pane.report?.held_out_datasets?.includes(cell.modelData.dataset_id) ? qsTr("Held out · ") : "") + (pane.report?.dataset_names[ cell.modelData.dataset_id ] ?? cell.modelData.dataset_id) + "  ·  " + pane.versionLabel(cell.modelData.version,pane.report?.profile_names[cell.modelData.profile_id] ?? cell.modelData.profile_id) }
                 Meta { visible: !pane.frontierOnly; text: qsTr("%1/%2 evaluated").arg(cell.modelData.finished).arg(cell.modelData.runs) }
+                StudioButton {
+                    id: toggleMetrics
+                    visible: !pane.frontierOnly && cell.metrics.length > 0
+                    checkable: true
+                    text: checked ? qsTr("Hide averages") : qsTr("Show averages")
+                }
                 StudioButton { visible: !pane.frontierOnly; text: qsTr("Open best"); enabled: !!cell.modelData.best; onClicked: pane.inspect(cell.modelData.version.model,cell.modelData.best.run_id, null) }
             }
             Caption {
@@ -435,9 +530,30 @@ ColumnLayout {
                 }
             }
             Meta { visible: !pane.frontierOnly && !!cell.modelData.best; text: qsTr("Best %1   ·   Median %2   ·   Worst %3   ·   %4 ms").arg(cell.modelData.best?.score ?? "—").arg(cell.modelData.median ?? "—").arg(cell.modelData.worst ?? "—").arg(cell.modelData.mean_elapsed_ms ?? "—") }
-            Caption { visible: !pane.frontierOnly; Layout.fillWidth: true; wrapMode: Text.Wrap; text: (pane.report?.kpis ?? []).filter(k => cell.modelData.kpis[k.id] !== undefined).map(k => k.label + "  " + cell.modelData.kpis[k.id] + " " + k.unit).join("   ·   ") }
+            GridLayout {
+                Layout.fillWidth: true
+                visible: toggleMetrics.visible && toggleMetrics.checked
+                columns: Math.max(1, Math.floor(cell.width / 212))
+                Repeater {
+                    model: cell.metrics
+                    delegate: Rectangle {
+                        id: metric
+                        required property var modelData
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 200
+                        implicitHeight: metricBody.implicitHeight + 20
+                        color: Theme.canvas
+                        ColumnLayout {
+                            id: metricBody
+                            x: 10; y: 10; width: parent.width - 20
+                            Meta { Layout.fillWidth: true; text: metric.modelData.label; wrapMode: Text.Wrap }
+                            Caption { Layout.fillWidth: true; color: Theme.mint; font.family: pane.app.monoFamily; text: cell.modelData.kpis[metric.modelData.id] + " " + metric.modelData.unit }
+                        }
+                    }
+                }
+            }
             Repeater {
-                model: cell.modelData.samples ?? []
+                model: cell.modelData.samples.filter(s => s.run_id === pane.searchRun)
                 delegate: ColumnLayout {
                     id: sample
                     required property var modelData
@@ -446,6 +562,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     readonly property var stats: record.search
                     readonly property bool expanded: pane.searchRun === record.run_id
+                    spacing: Theme.space(2)
                     RowLayout {
                         Layout.fillWidth: true
                         StudioButton {
@@ -458,6 +575,8 @@ ColumnLayout {
                             wrapMode: Text.WrapAnywhere
                             color: sample.record.feasible === false ? Theme.coral : Theme.text
                             text: [sample.record.score ?? qsTr("No comparison score"), sample.record.status,
+                                qsTr("Unassigned: %1").arg(sample.record.unassigned ?? qsTr("not measured")),
+                                qsTr("Checked plan saved: %1").arg(pane.measure(sample.record.checked_plan_ms, " ms")),
                                 sample.record.formulation_check ? qsTr("Original: %1 · Domain: %2").arg(sample.record.formulation_check.original_feasibility).arg(sample.record.formulation_check.domain_feasibility) : "",
                                 sample.record.elapsed_ms != null ? sample.record.elapsed_ms + " ms" : qsTr("Time unavailable"),
                                 sample.record.feasible === false ? qsTr("Infeasible") : ""].filter(Boolean).join("  ·  ")
@@ -473,9 +592,14 @@ ColumnLayout {
                         }
                         StudioButton {
                             kind: "quiet"
-                            text: sample.expanded ? qsTr("Hide search") : qsTr("Search details")
+                            text: qsTr("Next repeat")
+                            visible: cell.modelData.samples.length > 1 && !pane.frontierOnly
                             Accessible.name: text + " · " + sample.record.run_id
-                            onClicked: pane.searchRun = sample.expanded ? "" : sample.record.run_id
+                            onClicked: {
+                                const runs = cell.modelData.samples
+                                const current = runs.findIndex(s => s.run_id === pane.searchRun)
+                                pane.searchRun = runs[(current + 1) % runs.length].run_id
+                            }
                         }
                     }
                     Caption {
@@ -496,26 +620,94 @@ ColumnLayout {
                     }
                     SearchTrace {
                         Layout.fillWidth: true
+                        Layout.preferredHeight: Math.max(160, implicitHeight)
                         visible: points.length > 0
                         points: sample.expanded ? (pane.traceRun?.points ?? []) : []
                         monoFamily: pane.app.monoFamily
                         interactive: sample.expanded
                         onInspect: point => pane.inspect(cell.modelData.version.model, sample.record.run_id, point)
                     }
-                    Caption {
-                        visible: sample.expanded
+                    RowLayout {
                         Layout.fillWidth: true
-                        wrapMode: Text.WrapAnywhere
-                        elide: Text.ElideNone
-                        text: {
-                            if (!sample.expanded) return ""
-                            const phases = (sample.stats?.phases ?? []).map(p => p.phase + ": " + pane.measure(p.elapsed_ms, " ms"))
-                            const selectors = (sample.stats?.selectors ?? []).map(s =>
-                                qsTr("%1 · accepted %2 · rejected %3 · not doable %4 · ignored %5")
-                                    .arg(s.label).arg(pane.measure(s.accepted, "")).arg(pane.measure(s.rejected, ""))
-                                    .arg(pane.measure(s.not_doable, "")).arg(pane.measure(s.ignored, "")))
-                            return (phases.join("   ·   ") || qsTr("Phase times not measured")) + "\n"
-                                + (selectors.join("\n") || qsTr("Move selectors not measured"))
+                        spacing: Theme.space(6)
+                        ColumnLayout {
+                            Layout.alignment: Qt.AlignTop
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            Heading { text: qsTr("Phase time") }
+                            Meta { visible: !sample.stats?.phases?.length; text: qsTr("Not measured") }
+                            Repeater {
+                                model: sample.stats?.phases ?? []
+                                delegate: ColumnLayout {
+                                    id: phase
+                                    required property var modelData
+                                    required property int index
+                                    Layout.fillWidth: true
+                                    RowLayout {
+                                        Caption { Layout.fillWidth: true; text: phase.modelData.phase }
+                                        Meta { text: pane.measure(phase.modelData.elapsed_ms," ms"); font.family: pane.app.monoFamily }
+                                    }
+                                    Rectangle {
+                                        Layout.fillWidth: true; implicitHeight: 8; color: Theme.separator
+                                        Rectangle {
+                                            color: Theme.seriesColor(phase.index)
+                                            height: parent.height
+                                            width: parent.width * Math.min(1, (phase.modelData.elapsed_ms ?? 0) / Math.max(1, sample.record.elapsed_ms ?? 1))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.alignment: Qt.AlignTop
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 2
+                            RowLayout {
+                                Heading { text: qsTr("Moves"); Layout.fillWidth: true }
+                                Meta { color: Theme.mint; text: qsTr("Accepted"); Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
+                                Meta { color: Theme.coral; text: qsTr("Rejected"); Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
+                                Meta { text: qsTr("Not doable"); Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
+                                Meta { text: qsTr("Ignored"); Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
+                            }
+                            Meta { visible: !sample.stats?.selectors?.length; text: qsTr("Not measured") }
+                            Repeater {
+                                model: sample.stats?.selectors ?? []
+                                delegate: RowLayout {
+                                    id: selector
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    Caption {
+                                        Layout.fillWidth: true; Layout.preferredWidth: 2
+                                        text: selector.modelData.label
+                                        ToolTip.visible: tip.hovered
+                                        ToolTip.text: text
+                                        HoverHandler { id: tip }
+                                    }
+                                    Rectangle {
+                                        Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 10
+                                        color: Theme.separator
+                                        id: moveTrack
+                                        readonly property real total: (selector.modelData.accepted ?? 0) + (selector.modelData.rejected ?? 0)
+                                        Rectangle {
+                                            visible: moveTrack.total > 0 && selector.modelData.accepted != null && selector.modelData.rejected != null
+                                            anchors.fill: parent; color: Theme.coral
+                                            Rectangle {
+                                                color: Theme.mint; height: parent.height
+                                                width: parent.width * (selector.modelData.accepted ?? 0) / Math.max(1,moveTrack.total)
+                                            }
+                                        }
+                                    }
+                                    Repeater {
+                                        model: ["accepted","rejected","not_doable","ignored"]
+                                        delegate: Meta {
+                                            required property string modelData
+                                            Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight
+                                            font.family: pane.app.monoFamily
+                                            text: pane.measure(selector.modelData[modelData], "")
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

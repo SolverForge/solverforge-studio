@@ -25,6 +25,7 @@ fn main() {
                 "qml/RecordHistory.qml",
                 "qml/TrendsPane.qml",
                 "qml/ExperimentPane.qml",
+                "qml/ExperimentMatrix.qml",
                 "qml/StudyEditor.qml",
                 "qml/StudyEvidence.qml",
                 "qml/CheckView.qml",

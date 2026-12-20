@@ -1,0 +1,222 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import ai.solverforge.studio
+
+// Keep the version labels fixed while the dataset columns scroll.
+Flickable {
+    id: grid
+    required property var versions
+    required property var datasets
+    required property var report
+    required property int repeats
+    required property int seconds
+    required property string selectedRun
+    required property bool frontierOnly
+    signal dropDataset(string key)
+    signal dropVersion(int index)
+    signal selectRun(string key)
+    signal inspect(string model, string run)
+    readonly property int labelWidth: Math.min(256, Math.floor(width * 0.33))
+    readonly property int pitch: Math.max(284, Math.min(540, Math.floor((width - labelWidth - 14) / Math.max(1, datasets.length))))
+    readonly property int rowHeight: report ? 128 : 92
+    readonly property int header: 58
+    readonly property var cells: (report?.cells ?? []).concat(report?.final?.cells ?? [])
+    contentWidth: labelWidth + datasets.length * pitch + 12
+    contentHeight: header + rowHeight * versions.length + 12
+    boundsBehavior: Flickable.StopAtBounds
+    clip: true
+    ScrollBar.horizontal: ScrollBar {}
+    ScrollBar.vertical: ScrollBar {}
+    function ink(row: var): color {
+        if (row.status === "solving") return Theme.blue
+        if (row.status === "failed" || row.feasible === false) return Theme.coral
+        if (row.status === "incomplete") return Theme.amber
+        return row.feasible === true ? Theme.mint : Theme.separator
+    }
+    Repeater {
+        model: grid.datasets
+        delegate: Item {
+            id: dataset
+            required property int index
+            required property var modelData
+            x: grid.labelWidth + index * grid.pitch
+            width: grid.pitch - 8
+            height: grid.contentHeight
+            readonly property bool held: !!modelData.held_out
+            readonly property var records: grid.cells.filter(c => c.dataset_id === modelData.id)
+            readonly property var values: {
+                const scores = []
+                for (const cell of records) {
+                    for (const row of cell.samples) {
+                        if (row.status !== "completed" || !row.score || (grid.frontierOnly && !row.frontier)) continue
+                        const n = parseFloat(row.score.split("/").pop())
+                        if (Number.isFinite(n)) scores.push(n)
+                    }
+                }
+                return scores
+            }
+            readonly property real low: values.length ? Math.min.apply(null, values) : 0
+            readonly property real high: values.length ? Math.max.apply(null, values) : 0
+            Rectangle {
+                visible: dataset.held && !dataset.records.length
+                y: grid.header
+                width: parent.width
+                height: Math.max(0, grid.rowHeight * grid.versions.length - 8)
+                color: Theme.canvas
+                border.color: Theme.heldOut
+                Column {
+                    x: 16; y: 12; spacing: 6
+                    Caption { color: Theme.heldOut; text: qsTr("Held out") }
+                    Meta { text: qsTr("Final run only") }
+                }
+            }
+            Repeater {
+                model: dataset.held && !dataset.records.length ? 0 : grid.versions.length
+                delegate: AbstractButton {
+                    id: tile
+                    required property int index
+                    readonly property var cell: dataset.records.find(c => c.column === index)
+                    readonly property var samples: cell?.samples ?? []
+                    readonly property bool selected: samples.some(s => s.run_id === grid.selectedRun)
+                    readonly property var pick: samples.find(s => grid.frontierOnly ? s.frontier : s.run_id === cell?.best?.run_id) ?? samples[0]
+                    readonly property var pair: cell?.paired
+                    y: grid.header + index * grid.rowHeight
+                    width: dataset.width
+                    height: grid.rowHeight - 8
+                    hoverEnabled: true
+                    enabled: !grid.report || (!!pick && (!grid.frontierOnly || samples.some(s => s.frontier)))
+                    opacity: enabled ? 1 : 0.35
+                    Accessible.name: grid.report ? qsTr("Show search for %1, version %2").arg(dataset.modelData.name).arg(index + 1) : qsTr("Remove dataset %1 from all versions").arg(dataset.modelData.name)
+                    ToolTip.visible: hovered && !grid.report
+                    ToolTip.text: Accessible.name
+                    onClicked: if (grid.report) grid.selectRun(pick.run_id); else grid.dropDataset(dataset.modelData.id)
+                    Keys.onReturnPressed: click()
+                    background: Rectangle {
+                        color: tile.hovered ? Theme.hover : tile.selected ? Theme.raised : Theme.surface
+                        border.color: tile.visualFocus || tile.selected ? Theme.seriesColor(tile.index) : dataset.held ? Theme.heldOut : Theme.separator
+                    }
+                    contentItem: ColumnLayout {
+                        spacing: 4
+                        RowLayout {
+                            Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.topMargin: 8
+                            spacing: 3
+                            Repeater {
+                                model: grid.report ? tile.samples : grid.repeats
+                                delegate: Rectangle {
+                                    id: tick
+                                    required property int index
+                                    readonly property var sample: tile.samples[index]
+                                    Layout.preferredWidth: Math.min(14, (tile.width - 30) / Math.max(1, grid.report ? tile.samples.length : grid.repeats) - 3)
+                                    Layout.preferredHeight: 14
+                                    color: sample ? grid.ink(sample) : Theme.mint
+                                    border.color: sample?.run_id === grid.selectedRun ? Theme.text : "transparent"
+                                    opacity: grid.frontierOnly && !sample?.frontier ? 0.2 : 1
+                                    ToolTip.visible: hover.hovered && !!sample
+                                    ToolTip.text: qsTr("Run %1 · %2 · %3").arg(index + 1).arg(sample?.status ?? "").arg(sample?.score ?? "—")
+                                    HoverHandler { id: hover }
+                                    TapHandler { enabled: !!tick.sample && (!grid.frontierOnly || !!tick.sample.frontier); onTapped: grid.selectRun(tick.sample.run_id); gesturePolicy: TapHandler.WithinBounds }
+                                }
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+                        Caption {
+                            Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.fillWidth: true
+                            font.family: "JetBrains Mono"
+                            color: Theme.text
+                            text: !grid.report ? qsTr("%1 × %2 s").arg(grid.repeats).arg(grid.seconds) : tile.cell?.best?.score ?? tile.pick?.status ?? "—"
+                        }
+                        Item {
+                            id: strip
+                            visible: !!grid.report
+                            Layout.leftMargin: 18; Layout.rightMargin: 18; Layout.fillWidth: true; Layout.preferredHeight: 24
+                            Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 2; color: Theme.separator }
+                            Repeater {
+                                model: tile.samples
+                                delegate: AbstractButton {
+                                    id: dot
+                                    required property var modelData
+                                    required property int index
+                                    readonly property real value: parseFloat((modelData.score ?? "").split("/").pop())
+                                    visible: modelData.status === "completed" && Number.isFinite(value) && (!grid.frontierOnly || modelData.frontier === true)
+                                    width: 16; height: 16
+                                    x: (dataset.high > dataset.low && visible ? (value - dataset.low) / (dataset.high - dataset.low) : 0.5) * strip.width - width/2
+                                    y: (strip.height - height)/2 + (tile.samples.length > 1 ? (index % 3 - 1) * 4 : 0)
+                                    hoverEnabled: true
+                                    Accessible.name: qsTr("Inspect run %1 · %2").arg(index + 1).arg(modelData.score ?? "—")
+                                    ToolTip.visible: hovered || visualFocus
+                                    ToolTip.text: Accessible.name
+                                    background: Item {
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: dot.hovered || dot.visualFocus ? 14 : 10; height: width; radius: width/2
+                                            color: dot.modelData.feasible ? Theme.seriesColor(tile.index) : Theme.coral
+                                            border.color: dot.visualFocus || dot.modelData.run_id === grid.selectedRun ? Theme.text : Theme.canvas
+                                        }
+                                    }
+                                    onClicked: grid.inspect(tile.cell.version.model, modelData.run_id)
+                                }
+                            }
+                        }
+                        Meta {
+                            Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.bottomMargin: 8
+                            font.family: "JetBrains Mono"
+                            text: !grid.report ? qsTr("%1 CPU s per core").arg(grid.repeats * grid.seconds)
+                                : tile.pair ? qsTr("Δ %1 … %2 · %3/%4").arg(tile.pair.minimum ?? "—").arg(tile.pair.maximum ?? "—").arg(tile.pair.matched).arg(tile.pair.planned)
+                                : qsTr("Baseline · %1/%2 feasible").arg(tile.cell?.feasible ?? 0).arg(tile.samples.length)
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                width: parent.width; height: grid.header; y: grid.contentY; color: Theme.canvas
+                AbstractButton {
+                    id: columnTitle
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: !grid.report
+                    Accessible.name: qsTr("Remove %1").arg(dataset.modelData.name)
+                    onClicked: grid.dropDataset(dataset.modelData.id)
+                    background: Rectangle { color: columnTitle.hovered ? Theme.hover : Theme.canvas }
+                    contentItem: Column {
+                        padding: 8; spacing: 3
+                        Caption { width: dataset.width - 16; color: dataset.held ? Theme.heldOut : Theme.text; text: dataset.modelData.name }
+                        Meta { text: dataset.held ? qsTr("Held out · runs to date: %1").arg(dataset.modelData.held_out_runs ?? "—") : grid.report ? qsTr("Working dataset") : qsTr("Remove column ×") }
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        x: grid.contentX; width: grid.labelWidth; height: grid.contentHeight; color: Theme.canvas
+        Repeater {
+            model: grid.versions
+            delegate: AbstractButton {
+                id: version
+                required property int index
+                required property var modelData
+                readonly property var ranking: grid.report?.ranking?.find(r => r.column === index)
+                y: grid.header + grid.rowHeight * index
+                width: grid.labelWidth - 8; height: grid.rowHeight - 8
+                hoverEnabled: true
+                enabled: !grid.report
+                Accessible.name: qsTr("Remove version %1").arg(index + 1)
+                onClicked: grid.dropVersion(index)
+                background: Rectangle { color: version.hovered ? Theme.hover : Theme.canvas; border.color: version.visualFocus ? Theme.mint : "transparent" }
+                contentItem: ColumnLayout {
+                    spacing: 4
+                    Caption { Layout.fillWidth: true; color: Theme.seriesColor(version.index); text: (version.index+1) + "   " + version.modelData.model }
+                    Caption { Layout.fillWidth: true; text: version.modelData.label ?? version.modelData.profile }
+                    Digest { digest: version.modelData.build; color: Theme.muted }
+                    Meta { visible: !!version.ranking; text: qsTr("Rank %1 · %2/%3 feasible").arg(version.ranking?.place ?? "—").arg(version.ranking?.feasible ?? 0).arg(version.ranking?.runs ?? 0) }
+                    Meta { visible: !!version.ranking; text: qsTr("%1 matched · mean place %2").arg(version.ranking?.matched_repeats ?? 0).arg(version.ranking?.average_place ?? "—") }
+                }
+            }
+        }
+        Rectangle {
+            y: grid.contentY; width: grid.labelWidth; height: grid.header; color: Theme.canvas
+            Heading { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Versions") }
+        }
+    }
+}

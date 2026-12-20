@@ -233,6 +233,24 @@ Item {
                     }
                     Meta { visible: !view.artifacts; text: row.modelData.model ?? "" }
                     Item { Layout.fillWidth: true }
+                    Row {
+                        visible: !view.artifacts
+                        spacing: 3
+                        Repeater {
+                            model: view.artifacts ? 0 : Math.min(24, row.modelData.runs)
+                            delegate: Rectangle {
+                                id: progressTick
+                                required property int index
+                                width: 9; height: 12
+                                color: Theme.separator
+                                Rectangle {
+                                    height: parent.height
+                                    width: parent.width * Math.min(1, Math.max(0, row.modelData.finished * Math.min(24, row.modelData.runs) / Math.max(1,row.modelData.runs) - progressTick.index))
+                                    color: Theme.mint
+                                }
+                            }
+                        }
+                    }
                     Text {
                         Layout.rightMargin: Theme.space(3)
                         color: Theme.muted
