@@ -13,10 +13,18 @@ struct Request {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Decision {
+    id: String,
+    value: String,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Operation {
     Solve { pin_c101: bool },
     Evaluate { c100: String, c101: String },
+    Replay { assignments: Vec<Decision> },
 }
 
 async fn execute(op: Operation) -> Result<Value, String> {
@@ -39,6 +47,14 @@ async fn execute(op: Operation) -> Result<Value, String> {
             }
             let solution = SolverService::solve_once(plan).await?;
             Ok(json!({"plan": solution}))
+        }
+        Operation::Replay { assignments } => {
+            let decisions: Vec<_> = assignments
+                .iter()
+                .map(|item| (item.id.as_str(), item.value.as_str()))
+                .collect();
+            let score = assignment::evaluate(&decisions)?;
+            Ok(json!({"score":score,"seeded":cfg!(feature = "seed-capacity-fault")}))
         }
         Operation::Evaluate { c100, c101 } => {
             let score = assignment::evaluate(&[("C-100", &c100), ("C-101", &c101)])?;

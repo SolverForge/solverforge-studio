@@ -27,6 +27,26 @@ fn service_recovers_and_matches_the_saved_solution() {
         assert!(response["error"].is_string());
         assert!(response.get("result").is_none());
     }
+    let mapping: Value = serde_json::from_str(include_str!("../../load.lp.mapping.json")).unwrap();
+    let mut assignments = mapping["initial_assignments"].clone();
+    let mut replay = |items: &Value| {
+        exchange(
+            &json!({"version":1,"id":"fixed","operation":{"op":"replay","assignments":items}})
+                .to_string(),
+        )
+    };
+    assert!(replay(&json!([assignments[0], assignments[0]]))["error"].is_string());
+    let seeded = cfg!(feature = "seed-capacity-fault");
+    let expected = if seeded { 0 } else { -1 };
+    assert_eq!(
+        replay(&assignments)["result"],
+        json!({"seeded":seeded,"score":{"hard":expected,"soft":0}})
+    );
+    assignments[1]["value"] = json!("van-2");
+    assert_eq!(
+        replay(&assignments)["result"]["score"],
+        json!({"hard":0,"soft":-6})
+    );
     let mut known: Value = serde_json::from_str(include_str!("../../known.json")).unwrap();
     for pinned in [false, true] {
         let id = format!("solve-{pinned}");
@@ -34,13 +54,17 @@ fn service_recovers_and_matches_the_saved_solution() {
             &json!({"version":1,"id":id,"operation":{"op":"solve","pin_c101":pinned}}).to_string(),
         );
         known["crate_items"][1]["pinned"] = json!(pinned);
-        assert_eq!(reply, json!({"version":1,"id":id,"result":{"plan":known}}));
+        if seeded && !pinned {
+            assert_eq!(reply["result"]["plan"]["score"], json!({"hard":0,"soft":0}));
+        } else {
+            assert_eq!(reply, json!({"version":1,"id":id,"result":{"plan":known}}));
+        }
     }
     let rejected = exchange(
         r#"{"version":1,"id":"over","operation":{"op":"evaluate","c100":"van-3","c101":"van-3"}}"#,
     );
     assert_eq!(rejected["id"], "over");
-    assert!(rejected["result"]["score"]["hard"].as_i64().unwrap() < 0);
+    assert_eq!(rejected["result"]["score"]["hard"], expected);
     drop(input);
     assert!(child.wait().unwrap().success());
 }

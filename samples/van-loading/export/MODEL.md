@@ -42,7 +42,10 @@ For other languages, start `target/debug/dispatch-service` as a child process. W
 ```jsonl
 {"version":1,"id":"a","operation":{"op":"solve","pin_c101":false}}
 {"version":1,"id":"b","operation":{"op":"evaluate","c100":"van-3","c101":"van-3"}}
+{"version":1,"id":"c","operation":{"op":"replay","assignments":[{"id":"C-100","value":"van-3"},{"id":"C-101","value":"van-3"}]}}
 ```
+
+Replay evaluates the supplied assignment by business ID without moving any crate. It returns `result.score` and `result.seeded` (whether the demonstration fault was compiled in). Missing, repeated or unknown decisions are errors.
 
 Replies contain `version: 1`, the nonempty string `id` and either `result` or `error`. Malformed or oversized requests return a null ID. The ID correlates replies; repeating a solve starts a new search. Save `result.plan` from a solve as JSON for the independent checker. Evaluation returns `result.score` with `hard` and `soft`; the second request above has a negative hard score because Van 3 is overloaded.
 
