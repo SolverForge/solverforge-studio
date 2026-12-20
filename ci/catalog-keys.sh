@@ -2,9 +2,18 @@
 # Exercise actual Qt key events on the staged Linux desktop and its stock models.
 set -euo pipefail
 app=${1:-$PWD/target/debug/studio}
+# Keep unattended CI displayless. On a real display let Qt select the
+# renderer unless the caller explicitly requests the software backend.
+export QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen}
+if [[ $QT_QPA_PLATFORM == offscreen && -z ${QT_QUICK_BACKEND+x} ]]; then
+    export QT_QUICK_BACKEND=software
+fi
+export QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORMTHEME='' QSG_INFO=1
+printf 'Platform: %s, requested renderer: %s\n' "$QT_QPA_PLATFORM" "${QT_QUICK_BACKEND:-default}"
 # Project inputs must not live under a hidden ancestor such as ~/.cache.
 mkdir -p target
 sandbox=$(mktemp -d "$PWD/target/keys.XXXXXXXX")
+export XDG_CACHE_HOME="$sandbox/cache" XDG_DATA_HOME="$sandbox/share"
 cleanup() {
     if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi
     rm -rf "$sandbox"
@@ -21,45 +30,45 @@ socket="$sandbox/data/ipc/service.sock"
 pid=$!
 for _ in {1..100}; do [[ -S $socket ]] && break; sleep .05; done
 test -S "$socket"
-timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
+timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Experiments LD_PRELOAD="$sandbox/keys.so" \
     "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
 grep -q 'Experiment cells ok' "$sandbox/result"
-timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
+timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Routes LD_PRELOAD="$sandbox/keys.so" \
     "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
 grep -q 'Route gaps ok' "$sandbox/result"
 for key in Return Enter Space; do
-    timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
+    timeout 40 env \
         HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY="$key" LD_PRELOAD="$sandbox/keys.so" \
         "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
     grep -q "Escape, Tab, $key opened" "$sandbox/result"
 done
 mkdir "$sandbox/map-project"
 cp samples/van-loading/load.lp "$sandbox/map-project/"
-timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
+timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Map LD_PRELOAD="$sandbox/keys.so" \
     "$app" --data-dir "$sandbox/data" --project "$sandbox/map-project" 2>&1 | tee "$sandbox/result"
 grep -q 'Map styles ok' "$sandbox/result"
 mkdir "$sandbox/load"
 cp samples/van-loading/load.lp{,.mapping.json} "$sandbox/load/"
-timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
+timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Load LD_PRELOAD="$sandbox/keys.so" \
     "$app" --data-dir "$sandbox/data" --project "$sandbox/load" 2>&1 | tee "$sandbox/result"
 grep -q 'Tab and arrows selected C-100, C-101, C-100 in 3D' "$sandbox/result"
 mkdir "$sandbox/packing"
 cp docs/studio/case/packing.lp{,.mapping.json} "$sandbox/packing/"
-timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
+timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Check LD_PRELOAD="$sandbox/keys.so" \
     "$app" --data-dir "$sandbox/data" --project "$sandbox/packing" 2>&1 | tee "$sandbox/result"
 grep -q 'Check view ok' "$sandbox/result"
 for width in 1280 1440 1920; do
     for scale in 1 1.5 2; do
-        timeout 60 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
+        timeout 60 env \
             HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Volume LD_PRELOAD="$sandbox/keys.so" \
             STUDIO_TEST_WIDTH="$width" QT_SCALE_FACTOR="$scale" "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
         grep -q 'Volume 1000' "$sandbox/result"
-        timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
+        timeout 40 env \
             HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Schedule LD_PRELOAD="$sandbox/keys.so" \
             STUDIO_TEST_WIDTH="$width" QT_SCALE_FACTOR="$scale" "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
         grep -q 'Schedule arrows and board Fill passed' "$sandbox/result"

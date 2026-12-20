@@ -7,6 +7,7 @@
 #include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTest>
+#include "test_frame.h"
 #include <algorithm>
 #include <cmath>
 
@@ -38,7 +39,6 @@ void exerciseVolume(QQuickWindow *desktop) {
         }
     if (colored < 100) qFatal("Crates not visible");
     qInfo() << "Volume API" << window.rendererInterface()->graphicsApi() << "colored samples" << colored;
-    QSignalSpy frames(&window, &QQuickWindow::frameSwapped);
     QSignalSpy picks(scene, SIGNAL(picked(QString,QString)));
     auto pick = [&](int i) {
         picks.clear();
@@ -58,10 +58,10 @@ void exerciseVolume(QQuickWindow *desktop) {
     };
     QElapsedTimer clock;
     auto measure = [&](auto manipulate) {
-        frames.clear();
+        TestFrame frames(&window);
         clock.start();
         manipulate();
-        if (frames.isEmpty() && !frames.wait(3000)) qFatal("Missing load frame");
+        if (!frames.wait(3000)) qFatal("Missing load frame");
         return clock.nsecsElapsed() / 1e6;
     };
     QList<double> orbit, selection;

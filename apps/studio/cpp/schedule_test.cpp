@@ -13,6 +13,7 @@
 #include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTest>
+#include "test_frame.h"
 
 #include <algorithm>
 #include <cmath>
@@ -150,15 +151,14 @@ void exerciseSchedule(QQuickWindow *desktop) {
     QTest::qWait(100);
     QElapsedTimer clock;
     clock.start();
-    QSignalSpy frames(&window, &QQuickWindow::frameSwapped);
     QList<double> intervals, feedback;
     qint64 last = 0;
     for (int i = 0; i < 120; ++i) {
-        frames.clear();
+        TestFrame frames(&window);
         auto start = clock.nsecsElapsed();
         QTest::keyPress(&window, Qt::Key_Down);
         if (drawing->property("detail").toString() != QString("Task %1/0").arg(i)) qFatal("Wrong task at lane %d", i);
-        if (frames.isEmpty() && !frames.wait(2000)) qFatal("No frame for lane %d", i);
+        if (!frames.wait(2000)) qFatal("No frame for lane %d", i);
         auto end = clock.nsecsElapsed();
         QTest::keyRelease(&window, Qt::Key_Down);
         feedback << (end - start) / 1e6;
@@ -364,7 +364,6 @@ void exerciseMapStyles(QQuickWindow *desktop) {
     };
     if (!ready(map)) qFatal("Could not load the project style");
     map->setProperty("routeId", "A");
-    QSignalSpy frames(&window, &QQuickWindow::frameSwapped);
     const auto paths = map->property("paths").value<QJSValue>().toVariant();
     const auto gaps = map->property("gaps").value<QJSValue>().toVariant();
     auto *tiles = map->findChild<QQuickItem *>("streetTiles");
@@ -395,12 +394,12 @@ void exerciseMapStyles(QQuickWindow *desktop) {
         clock.start();
         qint64 last = 0;
         for (int i = 0; i < 40; ++i) {
-            frames.clear();
+            TestFrame frames(&window);
             const int row = i % 2;
             const auto start = clock.nsecsElapsed();
             if (!QMetaObject::invokeMethod(map, "locate", Q_ARG(int, row)) ||
                 map->property("activeStop").toInt() != row) qFatal("Failed to select stop %d", row);
-            if (frames.isEmpty() && !frames.wait(2000)) qFatal("No frame for stop %d", row);
+            if (!frames.wait(2000)) qFatal("No frame for stop %d", row);
             const auto end = clock.nsecsElapsed();
             feedback << (end - start) / 1e6;
             if (last) intervals << (end - last) / 1e6;

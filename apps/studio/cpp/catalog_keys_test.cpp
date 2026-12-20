@@ -7,6 +7,7 @@
 #include <QQmlEngine>
 #include <QSignalSpy>
 #include <QTest>
+#include "test_frame.h"
 #include <QTimer>
 
 void exerciseSchedule(QQuickWindow *desktop);
@@ -42,8 +43,8 @@ void exerciseExperimentCells(QQuickWindow *desktop) {
         datasets: [{id:'week', name:'Week'}, {id:'final', name:'Final', held_out:true, held_out_runs:1}],
         report: {cells:[{column:0, dataset_id:'week', version:{model:'roster'},
             feasible:2, best:{run_id:'second', score:'8soft'}, samples:[
-                {run_id:'first', status:'completed', feasible:true, score:'2soft'},
-                {run_id:'second', status:'completed', feasible:true, score:'8soft'},
+                {run_id:'first', status:'completed', feasible:true, score:'2soft', quality_place:2},
+                {run_id:'second', status:'completed', feasible:true, score:'8soft', quality_place:1},
                 {run_id:'failed', status:'failed'}]}]}
     }))JS");
     QVariantMap inputs{{"seconds", 5}, {"repeats", 3}, {"selectedRun", ""}, {"frontierOnly", false}};
@@ -87,6 +88,7 @@ void exerciseExperimentCells(QQuickWindow *desktop) {
     tiles.first()->forceActiveFocus();
     QTest::keyClick(&window, Qt::Key_Return);
     expect("second");
+    if (dots.first()->x() >= dots.last()->x()) qFatal("Better plan must rank to the right");
     click(dots.first());
     if (!selected.isEmpty() || inspected.size() != 1 || inspected.first() != QVariantList{"roster", "first"})
         qFatal("Score point did not open the corresponding plan");
@@ -111,6 +113,14 @@ void exerciseCheckView(QQuickWindow *window) {
         issue = visibleNamed(view, "violation-0");
         return issue && issue->width() > 0 && issue->height() > 0;
     })) qFatal("Missing overlap row");
+    // The delegate acquires a size before the layout positions it on screen.
+    if (!QTest::qWaitForWindowExposed(window) || !QTest::qWaitForWindowActive(window))
+        qFatal("Check window not ready for input");
+    TestFrame rendered(window);
+    window->update();
+    if (!rendered.wait(2000)) qFatal("No frame for the overlap row");
+    issue = visibleNamed(view, "violation-0");
+    if (!issue) qFatal("Overlap row disappeared during layout");
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, issue->mapToScene(issue->boundingRect().center()).toPoint());
     const auto ids = scene->property("contributors").value<QJSValue>();
     if (ids.property("length").toInt() != 2 || ids.property(0).toString() != "A" || ids.property(1).toString() != "B")
