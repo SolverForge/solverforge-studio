@@ -163,7 +163,9 @@ qmllint: banner
 	rm -rf $(QML_STAGE) && mkdir -p $(QML_STAGE)/ai/solverforge/studio; \
 	cp "$$qmldir" "$$(dirname "$$qmldir")/plugin.qmltypes" $(QML_STAGE)/ai/solverforge/studio/; \
 	ln -s "$(CURDIR)/apps/studio/qml" $(QML_STAGE)/ai/solverforge/studio/qml; \
-	$(QMLLINT) --max-warnings 0 -I $(CURDIR)/$(QML_STAGE) $(CURDIR)/$(QML_STAGE)/ai/solverforge/studio/qml/*.qml
+	ln -s "$(CURDIR)/apps/studio/style" $(QML_STAGE)/ai/solverforge/studio/style; \
+	$(QMLLINT) --max-warnings 0 -I $(CURDIR)/$(QML_STAGE) $(CURDIR)/$(QML_STAGE)/ai/solverforge/studio/qml/*.qml \
+	  $(CURDIR)/$(QML_STAGE)/ai/solverforge/studio/style/*.qml
 
 $(CURDIR)/target/highs/lib/pkgconfig/highs.pc: ci/highs.sh | banner
 	bash ci/highs.sh

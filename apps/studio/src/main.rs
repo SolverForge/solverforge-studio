@@ -18,6 +18,8 @@ fn main() {
     let (data_dir, _) = bridge::launcher_options();
     fonts::install(&data_dir);
     native::ffi::set_application_icon();
+    // Studio draws its own controls; Qt's platform styles never show.
+    native::ffi::apply_controls_style(&cxx_qt_lib::QString::from("ai.solverforge.studio.style"));
     let mut engine = QQmlApplicationEngine::new();
 
     if let Some(engine) = engine.as_mut() {

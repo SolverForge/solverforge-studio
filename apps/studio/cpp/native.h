@@ -17,6 +17,10 @@ void apply_application_font(const QString& family);
 // Families installed on this system, plus the bundled ones.
 QStringList font_families();
 
+// Makes the module at `uri` the Qt Quick Controls style. Must run before the
+// first QML engine exists.
+void apply_controls_style(const QString& uri);
+
 // Sets the icon every window and the task bar use.
 void set_application_icon();
 bool save_clipboard_image(const QString& path);

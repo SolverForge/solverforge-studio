@@ -78,6 +78,7 @@ fn main() {
     .files(["src/bridge.rs", "src/conversation.rs", "src/native.rs"])
     .include_dir("cpp")
     .qt_module("Quick")
+    .qt_module("QuickControls2")
     .cpp_file("cpp/loadsurface.h")
     .cpp_file("cpp/loadsurface.cpp")
     .cpp_file("cpp/native.cpp")
@@ -125,6 +126,26 @@ fn main() {
         "assets/icons/hard-drive.svg",
         "assets/icons/plug.svg",
         "assets/icons/info.svg",
+        "assets/icons/chevron-down.svg",
+        "assets/icons/chevron-up.svg",
+        "assets/icons/check.svg",
+        "style/CheckBox.qml",
+        "style/ComboBox.qml",
+        "style/EditMenu.qml",
+        "style/FieldFrame.qml",
+        "style/Menu.qml",
+        "style/MenuItem.qml",
+        "style/MenuSeparator.qml",
+        "style/ScrollBar.qml",
+        "style/ScrollIndicator.qml",
+        "style/Slider.qml",
+        "style/SpinBox.qml",
+        "style/SplitView.qml",
+        "style/Switch.qml",
+        "style/TextArea.qml",
+        "style/TextField.qml",
+        "style/ToolTip.qml",
+        "style/qmldir",
     ])
     .build();
     println!("cargo::rerun-if-changed=cpp/native.h");

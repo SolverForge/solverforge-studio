@@ -14,8 +14,8 @@ AbstractButton {
     ToolTip.visible: hovered || visualFocus
     ToolTip.text: text
     hoverEnabled: true
-    implicitWidth: 34
-    implicitHeight: 34
+    implicitWidth: Theme.control
+    implicitHeight: Theme.control
     onClicked: {
         if (split?.compact) split.inspecting = !split.inspecting
         else Theme.desktop.collapseInspector(!collapsed)

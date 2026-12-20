@@ -1,0 +1,18 @@
+module ai.solverforge.studio.style
+CheckBox 6.0 CheckBox.qml
+ComboBox 6.0 ComboBox.qml
+Menu 6.0 Menu.qml
+MenuItem 6.0 MenuItem.qml
+MenuSeparator 6.0 MenuSeparator.qml
+ScrollBar 6.0 ScrollBar.qml
+ScrollIndicator 6.0 ScrollIndicator.qml
+Slider 6.0 Slider.qml
+SpinBox 6.0 SpinBox.qml
+SplitView 6.0 SplitView.qml
+Switch 6.0 Switch.qml
+TextArea 6.0 TextArea.qml
+TextField 6.0 TextField.qml
+ToolTip 6.0 ToolTip.qml
+FieldFrame 6.0 FieldFrame.qml
+EditMenu 6.0 EditMenu.qml
+import QtQuick.Controls.Basic auto

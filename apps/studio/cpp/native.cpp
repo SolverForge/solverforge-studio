@@ -7,6 +7,7 @@
 #include <QtGui/QFontDatabase>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QIcon>
+#include <QtQuickControls2/QQuickStyle>
 #include <QtGui/QClipboard>
 #include <QtGui/QImage>
 #include <QtCore/QSaveFile>
@@ -59,6 +60,11 @@ QStringList font_families()
         }
     }
     return families;
+}
+
+void apply_controls_style(const QString& uri)
+{
+    QQuickStyle::setStyle(uri);
 }
 
 void set_application_icon()

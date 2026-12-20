@@ -8,7 +8,7 @@ AbstractButton {
 
     property string kind: "secondary"
 
-    implicitHeight: 34
+    implicitHeight: Theme.control
     implicitWidth: label.implicitWidth + Theme.space(8)
     Accessible.name: text
     Accessible.role: Accessible.Button

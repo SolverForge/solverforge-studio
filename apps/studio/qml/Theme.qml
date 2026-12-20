@@ -12,6 +12,8 @@ QtObject {
     readonly property color raised: "#22262B"
     readonly property color hover: "#262A30"
     readonly property color separator: "#30353B"
+    /// A separator one step lighter: the edge of a control under the pointer.
+    readonly property color edge: "#454B53"
     readonly property color text: "#E9EDF1"
     readonly property color muted: "#A6B0BB"
     readonly property color faint: "#929DAA"
@@ -53,6 +55,9 @@ QtObject {
 
     /// 1 comfortable, 0.75 compact (Settings → Appearance).
     property real density: 1
+
+    /// Height of every single-line control: buttons, fields, combo boxes.
+    readonly property int control: density < 1 ? 28 : 32
 
     function space(n) {
         return Math.round(4 * n * density)
