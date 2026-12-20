@@ -255,6 +255,7 @@ stage: banner $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
 	rm -rf dist/$(BUNDLE) && mkdir -p dist/$(BUNDLE)/bin dist/$(BUNDLE)/licenses/fonts
 	install -m 0755 target/release/studio target/release/studio-service target/release/studio-check $(WORKBENCH_EXE) dist/$(BUNDLE)/bin/
 	cp -P $(HIGHS_LIB)/libhighs.so* dist/$(BUNDLE)/bin/
+	bash packaging/linux-qt.sh dist/$(BUNDLE)
 	bash packaging/model-host.sh dist/$(BUNDLE)/share/solverforge-studio/workbench
 	bash packaging/sample.sh dist/$(BUNDLE)/bin/samples
 	install -m 0755 packaging/install-linux.sh dist/$(BUNDLE)/install.sh
@@ -263,6 +264,7 @@ stage: banner $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
 	install -m 0644 LICENSE NOTICE dist/$(BUNDLE)/licenses/
 	bash ci/licenses.sh target/licenses.tsv
 	install -m 0644 target/licenses.tsv dist/$(BUNDLE)/licenses/dependencies.tsv
+	(cd dist/$(BUNDLE) && find bin share licenses install.sh -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
 	# Qt is a runtime prerequisite. Keep its SDK visible without exposing build-tree HiGHS.
 	qt_libs=$$("$${QMAKE:-qmake6}" -query QT_INSTALL_LIBS)
 	env -u STUDIO_WORKBENCH_ENGINE LD_LIBRARY_PATH="$$qt_libs" bash ci/launch.sh "$(CURDIR)/dist/$(BUNDLE)/bin/studio"

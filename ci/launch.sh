@@ -26,6 +26,10 @@ for ((i=0;i<60;i++)); do
     kill -0 "$pid"
     if [[ -f $d/state/service.db ]] && sqlite3 -readonly -cmd '.timeout 2000' "$d/state/service.db" "select count(*) from events where kind='completed'" | grep -qx 1; then
         sqlite3 -readonly -cmd '.timeout 2000' "$d/state/service.db" 'select name, digest from projects join revisions on projects.id=project_id' | grep -Fx 'fixture|cb4e415d4b5377a6bcaeb2c050ddd370afa5daff85dfeb67807c5c52bacca2a1'
+        if [[ -n ${2:-} ]]; then
+            # Inspect the loaded module even when Qt debug logging is disabled.
+            grep -Fq -- "$(realpath "$2")" "/proc/$pid/maps"
+        fi
         exit 0
     fi
     sleep 0.5

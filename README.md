@@ -137,7 +137,7 @@ For a tagged version, sign in to GitHub and choose the matching
 
 | Platform | Artifact | Launch |
 |:--|:--|:--|
-| Linux | `linux` | Extract the tarball and run `bin/studio` or `./install.sh`. Requires Qt 6.9 or newer. |
+| Linux | `linux` | [Verify the archive](docs/studio/installation.md#install), extract it and run `bin/studio` or `./install.sh`. Requires Qt 6.9 or newer with Qt Quick. |
 | Windows | `windows` | Run the MSI or extract the portable ZIP and open `studio.exe`. |
 
 For a first run without an agent or a Studio account, open **Datasets → A month of shifts**, set a time limit and press **Solve**. Open **Inspect plan** and

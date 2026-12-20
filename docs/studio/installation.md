@@ -14,8 +14,22 @@ and download the artifact for your platform.
 
 - Linux: unpack the `linux` tarball and run `./install.sh` inside the extracted
   folder. Open **SolverForge Studio** from your applications menu. For a
-  portable launch, run `bin/studio` instead. Both use your distribution's
-  Qt 6.9 or newer.
+  portable launch, run `bin/studio` instead. Both require Qt 6.9 or newer
+  with Qt Quick and the libraries for your display server. The bundle includes
+  X11 and Wayland plugins, their graphics integrations and an offscreen plugin.
+  Qt can use matching system plugins first. For source builds, install the Qt
+  Wayland client plugins alongside Qt Base before running `make package`.
+
+On Linux, verify the archive beside its downloaded `.sha256` file before
+extracting it. For example, on x86-64:
+
+```sh
+sha256sum -c solverforge-studio-*-linux-x86_64.tar.gz.sha256
+```
+
+Inside the extracted directory, `sha256sum --strict --quiet -c SHA256SUMS`
+checks the individual files. The installer checks the copied files before
+switching builds. A missing or damaged file leaves the active build in place.
 
 ## Back up and roll back on Linux
 

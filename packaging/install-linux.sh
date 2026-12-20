@@ -35,7 +35,8 @@ mkdir -p "$apps" "$icons"
 build=$(mktemp -d "$base/build.XXXXXXXX")
 entry=$(mktemp "$apps/.$id.XXXXXXXX")
 trap 'rm -f -- "$entry" "$base/.next-$$"; if [[ $(readlink "$base/current" || true) != "${build##*/}" ]]; then rm -rf -- "$build"; fi' EXIT
-cp -a -- "$src/bin" "$src/share" "$src/licenses" "$src/install.sh" "$build/"
+cp -a -- "$src/bin" "$src/share" "$src/licenses" "$src/install.sh" "$src/SHA256SUMS" "$build/"
+(cd "$build" && sha256sum --strict --quiet -c SHA256SUMS)
 for exe in studio studio-service studio-check solverforge-workbench; do
     test -x "$build/bin/$exe"
 done
