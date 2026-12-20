@@ -246,8 +246,16 @@ Targets are a native CLI, a library or a service. Credentials, private data and 
 - **Chat:** full chat, a draggable non-modal panel and a minimized status pill share one conversation and draft. Prose is selectable, with real tables, code diffs, typeset math and collapsible tool activity. Drafts and scroll position are kept per session.
 - **Analysis:** resizable, detachable, closable; closing never cancels a job. Geometry is saved and restored safely across monitor changes.
 - **Colour:** canvas `#141619`, rail `#101215`, surface `#1B1E22`, separators `#30353B`, text `#E9EDF1`, muted `#A6B0BB`, mint `#71DFBE`, amber `#FFBC64`, coral `#FF817D`, blue `#8FB7FF`. Status is always paired with words or shape.
+  - Accents draw edges, marks and readouts; fills come from the materials, never an accent wash.
+  - A new colour exists only for a function and is derived on the accents' own OKLCH wheel (hues 23, 72, 172, 262): held out is `#D79FE9` (318); categorical series are eight hues at L .80 C .12.
+- **Materials:** veil (canvas over Serio), glass (rail), plate (surface). Data sits only on plates; the wallpaper shows between them.
+- **Records, not headlines:** a screen names the thing and its reading ("Van 3 capacity 101 > 100"). No slogans, no narration of the process, no helper paragraphs; a condition list is one line per condition.
+- **Digests** show as a sigil (a mirrored 5×5 mark from the digest) beside an 8-character prefix.
 - **Shape:** square panels, 5 px rounding on controls only, one-pixel separators, a 4 px spacing scale; no pills, ornamental headings or nested cards.
 - **Type:** Mona Sans bundled and registered natively for the interface; a user-selected installed family replaces it. JetBrains Mono for code and aligned numbers; STIX Two Math for equations. Verify the fonts that actually resolve.
+  - Sizes only from the scale: 12 meta, 14 interface, 15 body, 18 heading, 24 title, 32 display equation. Weights 400, 500, 600. No letter-spaced capitals.
+  - Mona Sans is variable with a weight-200 default: any code that sets `font.variableAxes` must carry `wght`.
+- **Motion:** one in-place change, 140 ms OutCubic (`Theme.motion`); nothing flies in, no modals; reduced motion is instant.
 - **Settings:** one destination, searchable.
   - Appearance;
   - Keyboard: every binding configurable, conflicts shown before saving;

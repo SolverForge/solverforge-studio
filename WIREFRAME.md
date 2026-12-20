@@ -232,7 +232,7 @@ Rust side; QML consumes the observed properties through the generated
 | `bridge::investigate` | method | One service round trip off the GUI thread; generation-checked result delivery; ops limited to the dispatch set |
 | `bridge::launcher_options` | fn | `--data-dir` / `--project` handling, Windows `LOCALAPPDATA` fallback |
 | `conversation::ConversationRust` | QObject | `QAbstractListModel` over gateway events: `connect_backend`, `send`, `respond` (approval choices), `disconnect_backend` |
-| `fonts::install(data_dir)` / `choose` / `families` / `saved_family` | fn | Bundled Mona Sans + JetBrains Mono registered before QML load; a user-chosen installed family replaces the interface face |
+| `fonts::install(data_dir)` / `choose` / `families` / `saved_family` | fn | Bundled Mona Sans, JetBrains Mono and STIX Two Math registered before QML load; a user-chosen installed family replaces the interface face only |
 | `cpp/native.{h,cpp}` | C++ | The necessary native bridge only (window icon, taskbar identity) |
 
 `Main.qml` owns navigation. The sidebar, `CommandPalette.qml` and keyboard
@@ -256,7 +256,27 @@ Software rendering keeps the map interactive and labels the limited effects.
 `DispatchView.qml` links
 load transfers to source rows. `FormulationView.qml` connects source snapshots,
 `CoefficientMatrix.qml`, `CandidateCheck.qml` and `CapacityVolume.qml`.
-`Theme.qml` provides the shared typography, spacing and colors.
+`Theme.qml` provides the shared typography, spacing, colours (with the derived
+`heldOut` and categorical `series`), `sizeMath` and the one `motion` duration;
+`Main.qml` sets the application palette from it so stock controls stay graphite.
+
+Shared visual components (`docs/studio/direction/DIRECTION.md` §6):
+
+| Component | Use |
+|---|---|
+| `Sigil.qml`, `Digest.qml` | The face of a digest: mirrored 5×5 mark, plus the 8-character prefix |
+| `Witness.qml` | One authority's verdict: edge, shape, word, detail |
+| `Comb.qml` | A bin as counted slots against a capacity wall; contributors in amber |
+| `EquationText.qml` | LP row typeset in STIX Two Math (italic variables, real subscripts, ≤ ≥) |
+| `SpecRow.qml` | Label, dotted leader, value (digest values carry a sigil) |
+| `ScoreReadout.qml` | `0hard/-2medium/-9soft` as aligned levels; broken hard in coral |
+| `ConstraintMix.qml` | Constraint total and its hard / medium / soft split as one bar |
+| `Meter.qml` | Spend against a limit in countable segments |
+| `RuleList.qml` | A set of conditions, one marked line each |
+| `Vacancy.qml` | An empty destination: its title and the operations that fill it |
+
+The chat carries the selection as `scope` (`{tags, text}`) on the conversation:
+tags show above the composer, and the text is sent ahead of the next message.
 
 ## Process contracts
 
