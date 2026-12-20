@@ -8,8 +8,9 @@ the sections an issue links to.
 
 ## 1. Order
 
-Work on exactly one issue at a time, in this order. Do not start the next
-issue until the previous one is merged into `master` and its CI is green.
+Keep one active implementation branch. After local checks pass and a change
+lands on `master`, start the next issue immediately. Monitor CI in the
+background. Pending CI delays issue closure, not non-release development.
 
 | Step | Issue | What the user gets |
 |---|---|---|
@@ -153,15 +154,11 @@ and merge the complete issue once. Close it only after its last part passes.
    ~/.hermes/skills/software-development/operate-local-forgejo/scripts/push-branch.sh --remote git.local --branch master
    ```
    Never `git push` to `git.local` directly (it opens a browser login).
-7. Wait for GitHub CI on that commit and read the result:
-   ```bash
-   gh run list -R SolverForge/solverforge-studio --branch master --limit 3
-   gh run watch <run-id> -R SolverForge/solverforge-studio
-   ```
-   A red run means the issue is not done. Update the same branch from
-   `master`, fix it and repeat steps 5 to 7. The Forgejo Windows job may stay
-   queued when the Windows runner is offline; that does not block steps 1 to
-   4 of section 1.
+7. Track the exact `master` SHA in the background while implementing the
+   next issue. Use `gh run list --commit <sha> -R SolverForge/solverforge-studio`
+   and verify all jobs before closing the issue. If a job fails, fix the
+   regression on the active branch and repeat steps 5 to 7. Do not fork a
+   second workstream or publish a release with pending checks.
 8. Close the issue with a short comment: what changed, the commit SHAs, and
    the commands you ran with their results.
    `gh issue close <N> -R SolverForge/solverforge-studio --comment "<text>"`
