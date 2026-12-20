@@ -737,8 +737,17 @@ fn every_catalog_tool_answers_through_the_adapter() {
         json!({"run":run,"label":"Agent run","request_id":"label"}),
     );
     let start = std::time::Instant::now();
-    while bench.ui("workbench.run", json!({"run":run}))["run"]["status"] != "completed" {
-        assert!(start.elapsed().as_secs() < 60);
+    // The solver can finish before the judge publishes its verdict. Compare
+    // the two transports only once they can read the same settled record.
+    loop {
+        let reply = bench.ui("workbench.run", json!({"run":run}));
+        let record = &reply["run"];
+        if record["status"] == "completed" && record["check_pending"] == false {
+            assert!(record["judged_score"].is_string(), "{record}");
+            assert!(record["judged_feasible"].is_boolean(), "{record}");
+            break;
+        }
+        assert!(start.elapsed().as_secs() < 60, "{record}");
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     call("explain", json!({"run":run}));
