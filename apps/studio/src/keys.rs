@@ -14,7 +14,7 @@ pub struct Action {
     pub defaults: &'static [&'static str],
 }
 
-pub const ACTIONS: [Action; 19] = [
+pub const ACTIONS: [Action; 21] = [
     Action {
         id: "projects.switch",
         title: "Switch project",
@@ -25,19 +25,31 @@ pub const ACTIONS: [Action; 19] = [
         id: "sessions.open",
         title: "Search Studio sessions",
         group: "Everywhere",
+        defaults: &["Ctrl+Shift+F"],
+    },
+    Action {
+        id: "sessions.new",
+        title: "New session",
+        group: "Everywhere",
+        defaults: &["Ctrl+N"],
+    },
+    Action {
+        id: "chat.toggle",
+        title: "Show or hide the chat pane",
+        group: "Everywhere",
         defaults: &["Ctrl+J"],
     },
     Action {
         id: "palette.open",
         title: "Open the command palette",
         group: "Everywhere",
-        defaults: &["Ctrl+P", "Ctrl+K"],
+        defaults: &["Ctrl+K", "Ctrl+P"],
     },
     Action {
         id: "sidebar.toggle",
         title: "Collapse or expand the sidebar",
         group: "Everywhere",
-        defaults: &["Ctrl+S"],
+        defaults: &["Ctrl+B"],
     },
     Action {
         id: "settings.open",
@@ -61,7 +73,7 @@ pub const ACTIONS: [Action; 19] = [
         id: "page.search",
         title: "Search the page",
         group: "Models, datasets and runs",
-        defaults: &["/"],
+        defaults: &["Ctrl+F", "/"],
     },
     Action {
         id: "page.import",
@@ -241,11 +253,22 @@ fn user(settings: &Value, id: &str) -> Option<Vec<String>> {
 /// Every action's sequences in effect: `{id: [sequence…]}`.
 pub fn keymap(data_dir: &Path) -> Value {
     let settings = crate::settings::read(data_dir);
+    // A user binding from an earlier version takes precedence over a new default.
+    let claimed: Vec<_> = ACTIONS
+        .iter()
+        .filter_map(|a| user(&settings, a.id))
+        .flatten()
+        .collect();
     let map: serde_json::Map<String, Value> = ACTIONS
         .iter()
         .map(|a| {
-            let sequences = user(&settings, a.id)
-                .unwrap_or_else(|| a.defaults.iter().map(|s| (*s).to_string()).collect());
+            let sequences = user(&settings, a.id).unwrap_or_else(|| {
+                a.defaults
+                    .iter()
+                    .filter(|s| !claimed.iter().any(|key| collides(s, key)))
+                    .map(|s| (*s).to_string())
+                    .collect()
+            });
             (a.id.to_string(), json!(sequences))
         })
         .collect();
@@ -421,12 +444,30 @@ mod tests {
         let prefix = bind(&dir, "settings.open", &["G".into()]).unwrap_err();
         assert!(prefix.contains("Go to"), "{prefix}");
         reset(&dir, "palette.open").unwrap();
-        assert_eq!(keymap(&dir)["palette.open"], json!(["Ctrl+P", "Ctrl+K"]));
+        assert_eq!(keymap(&dir)["palette.open"], json!(["Ctrl+K", "Ctrl+P"]));
         assert_eq!(crate::settings::read(&dir)["keys"], json!({}));
         bind(&dir, "page.solve", &["Backspace".into()]).unwrap_err();
         bind(&dir, "page.solve", &["Ctrl+Backspace".into()]).unwrap();
         reset(&dir, "").unwrap();
         assert_eq!(keymap(&dir)["page.solve"], json!(["S"]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn hermes_defaults_respect_existing_custom_shortcuts() {
+        let dir = dir("hermes");
+        let map = keymap(&dir);
+        assert_eq!(map["sessions.new"], json!(["Ctrl+N"]));
+        assert_eq!(map["sessions.open"], json!(["Ctrl+Shift+F"]));
+        assert_eq!(map["sidebar.toggle"], json!(["Ctrl+B"]));
+        assert_eq!(map["chat.toggle"], json!(["Ctrl+J"]));
+        assert_eq!(map["page.search"], json!(["Ctrl+F", "/"]));
+        crate::settings::write(&dir, "keys", json!({"page.import":["Ctrl+N"]})).unwrap();
+        let map = keymap(&dir);
+        assert_eq!(map["sessions.new"], json!([]));
+        assert_eq!(map["page.import"], json!(["Ctrl+N"]));
+        reset(&dir, "page.import").unwrap();
+        assert_eq!(keymap(&dir)["sessions.new"], json!(["Ctrl+N"]));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

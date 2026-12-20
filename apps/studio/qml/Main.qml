@@ -134,6 +134,17 @@ ApplicationWindow {
         }
         resumeChat(s.project ?? "", s.path ?? "", s.request_id, false, true, s.address)
     }
+    function newSession() {
+        if (switcher.visible) {
+            const project = root.projects.find(p => p.id === root.sessionFilter)
+            switcher.close()
+            resumeChat(project?.id ?? "", project?.data_dir ?? "", "", true, true)
+        } else if (activeChat !== idleChat && ["full", "beside", "hud"].includes(chatMode)) {
+            resumeChat(activeChat.owner, activeChat.folderPath, "", true, true, activeChat.host)
+        } else {
+            resumeChat(focused.projectId, focused.projectPath, "", true, true)
+        }
+    }
     function showSessions() {
         refreshSessions()
         refreshProjects()
@@ -797,6 +808,22 @@ ApplicationWindow {
     }
 
     Shortcut {
+        sequences: root.keys("sessions.new")
+        onActivated: root.newSession()
+    }
+    Shortcut {
+        sequences: root.keys("chat.toggle")
+        onActivated: {
+            if (root.activeChat === idleChat) {
+                root.showSessions()
+                return
+            }
+            globalPages.leave()
+            root.chatMode = ["beside", "hud"].includes(root.chatMode) ? "pill" : "beside"
+            if (root.chatMode === "beside") composer.forceActiveFocus()
+        }
+    }
+    Shortcut {
         sequences: root.keys("sessions.open")
         onActivated: root.showSessions()
     }
@@ -825,11 +852,7 @@ ApplicationWindow {
                 StudioButton {
                     id: createSession
                     text: qsTr("New session")
-                    onClicked: {
-                        const project = root.projects.find(p => p.id === root.sessionFilter)
-                        switcher.close()
-                        root.resumeChat(project?.id ?? "", project?.data_dir ?? "", "", true, true)
-                    }
+                    onClicked: root.newSession()
                 }
             }
             RowLayout {

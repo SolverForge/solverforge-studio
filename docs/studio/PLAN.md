@@ -271,7 +271,7 @@ Targets are a native CLI, a library or a service. Credentials, private data and 
 
   Values apply immediately, show their source and reset per item.
 - **Run controls** belong to the next run: profile, limits, priority. Reusable defaults live in the model's profiles.
-- **Keyboard defaults** follow Unix, Hermes and coding-harness conventions: palette Ctrl+P, sidebar Ctrl+S, `/` search, `g` chords.
+- **Keyboard defaults** match Hermes Desktop: Ctrl+N new session, Ctrl+Shift+F session search, Ctrl+B sidebar, Ctrl+J chat pane, Ctrl+K or Ctrl+P palette. Ctrl+F searches the page. Studio keeps `/` page search and `g` navigation chords.
 
 ### Interaction
 
