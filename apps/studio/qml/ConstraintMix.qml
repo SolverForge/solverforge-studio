@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import ai.solverforge.studio
 
 // A model's constraints by level: the total in mono, then one bar split into
-// hard (coral), medium (amber) and soft (blue) in proportion.
+// hard, medium and soft in proportion, keyed to the score readout.
 RowLayout {
     id: mix
 

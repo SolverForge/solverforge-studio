@@ -9,6 +9,9 @@ TestCase {
     ScoreLevel { id: symbol; tier: "hard" }
 
     function test_level_identity() {
+        compare(Theme.levelColor("hard"), Qt.color("#ef4444"))
+        compare(Theme.levelColor("medium"), Qt.color("#f59e0b"))
+        compare(Theme.levelColor("soft"), Qt.color("#fbbf24"))
         for (const tier of ["hard", "medium", "soft"]) {
             symbol.tier = tier
             verify(symbol.Accessible.name.toLowerCase().startsWith(tier))
