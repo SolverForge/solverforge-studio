@@ -263,7 +263,7 @@ pub(super) fn param_text(param: &Value, value: &Value) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         }
-        Value::Object(_) => value.to_string(),
+        Value::Object(_) => plain(value),
         Value::Number(_) => {
             let unit = param["unit"].as_str().unwrap_or_default();
             match unit {
@@ -345,8 +345,37 @@ pub(super) fn cell_text(column: &Value, value: &Value) -> String {
             })
             .collect::<Vec<_>>()
             .join(" · "),
-        (_, Value::Object(_) | Value::Array(_)) => value.to_string(),
+        (_, Value::Object(_) | Value::Array(_)) => plain(value),
         _ => param_text(column, value),
+    }
+}
+
+/// A value the schema does not describe, still in words: a list reads as its
+/// items, a record as its name with its other fields after it. Never JSON.
+fn plain(value: &Value) -> String {
+    match value {
+        Value::Null => "—".into(),
+        Value::String(s) => s.clone(),
+        Value::Array(items) if items.is_empty() => "—".into(),
+        Value::Array(items) => items.iter().map(plain).collect::<Vec<_>>().join(", "),
+        Value::Object(fields) => {
+            let head = ["name", "label", "id"].into_iter().find(|key| {
+                fields
+                    .get(*key)
+                    .is_some_and(|v| v.is_string() || v.is_number())
+            });
+            let rest = fields
+                .iter()
+                .filter(|(key, v)| Some(key.as_str()) != head && !v.is_null())
+                .map(|(key, v)| format!("{} {}", key.replace('_', " "), plain(v)))
+                .collect::<Vec<_>>();
+            match head.map(|key| plain(&fields[key])) {
+                Some(name) if rest.is_empty() => name,
+                Some(name) => format!("{name} ({})", rest.join(", ")),
+                None => rest.join(" · "),
+            }
+        }
+        other => other.to_string(),
     }
 }
 
@@ -641,6 +670,15 @@ mod tests {
             "Alpha"
         );
         assert_eq!(cell_text(&json!({"kind": "boolean"}), &json!(false)), "no");
+        // A column the schema leaves untyped still reads as words, not JSON.
+        assert_eq!(
+            cell_text(&json!({}), &json!(["nurse", {"id": "senior", "level": 2}])),
+            "nurse, senior (level 2)"
+        );
+        assert_eq!(
+            cell_text(&json!({}), &json!({"from": 8, "to": 12})),
+            "from 8 · to 12"
+        );
         assert_eq!(cell_text(&json!({"kind": "text"}), &json!(null)), "—");
     }
 }
