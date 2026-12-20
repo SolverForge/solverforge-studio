@@ -96,9 +96,10 @@ another van to make the answer fit. [See the mapping and a worked example](docs/
 Start with a question you can answer from a run. For example, does a different
 search strategy cut travel time on long routes without making short routes worse?
 
-In **Experiments**, run profiles on the same datasets. Studio scores the results
-under one comparison profile so a variant can't win by turning off an expensive
-rule. Compare saved snapshots to see which assignments changed.
+In [Experiments](docs/studio/plans.md#compare-optimizer-versions), choose the
+builds and profiles to compare. Preview the cost of running them on the same
+datasets, then start the parallel runs under one budget. Each plan faces the
+same check. Keep a dataset aside for a final run and export the results as Markdown.
 
 ![Milan delivery routes with the search history above the map](assets/screens/milan.webp)
 
@@ -162,7 +163,7 @@ make run   # Builds and opens Studio
 | [Formulations](docs/studio/formulations.md) | Distinguish feasibility, a bound and a proof of optimality. |
 | [Packing](docs/studio/case/packing.md) | Trace a rule back to the items that violate it. |
 | [Projects and Hermes](docs/studio/projects.md) | Register a model, connect an agent or share a reproducible run. |
-| [Routing studies](docs/studio/case/routing/README.md) | Compare variants, pool routes or evaluate reserved instances. |
+
 | [Architecture](docs/studio/installation.md#how-it-fits-together) | Follow a request from the Qt desktop to the Rust service and its workers. |
 
 Contributors and coding agents: start with [AGENTS.md](AGENTS.md), the

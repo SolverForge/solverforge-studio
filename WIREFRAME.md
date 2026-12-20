@@ -82,11 +82,9 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `formulation.review` / `formulation.save_candidate` / `formulation.capture` | yes | Inspect against the mapping, save a candidate or capture a regression |
 | `formulation.replay` / `formulation.compare` | yes | Replay a report or compare plans with a command receipt |
 | `formulation.current` / `formulation.source` | no | Active dossier and exact source snapshot |
-| `study.plan` / `study.sources` / `study.preview` | no | Routing trial plan, source inventory and proposed matrix |
-| `study.select` / `study.freeze` | yes | Choose inputs and freeze the comparison |
-| `study.run` / `study.trial` / `study.cancel` / `study.evaluate` | yes | Run, execute one trial, cancel, evaluate reserved cases |
-| `study.compare` / `study.findings` | no | Paired results and saved findings |
-| `study.save_finding` / `study.export` | yes | Record or export evidence |
+| `workbench.experiment_plan` | no | Preview the matrix and resource cost before reserving runs |
+| `workbench.experiment_final` | yes | Run selected held-out datasets separately and record their use |
+| `workbench.experiment_save_finding` / `workbench.experiment_export` | yes | Bind findings to evidence and export the reviewed Markdown report |
 | `workbench.explain` / `workbench.compare` | no | Constraint matches and run differences |
 | `workbench.dataset` / `workbench.edits` / `workbench.changes` / `workbench.dataset_check` | no | Stored data, editable fields, lineage, validation without saving |
 | `workbench.dataset_create` / `workbench.dataset_update` / `workbench.dataset_patch` / `workbench.dataset_delete` | yes | Save data, edit metadata, create a child or remove a dataset |
@@ -113,7 +111,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `custom.rs` | Custom models: register a solverforge-cli project, build it into `custom/<model>/<build>/`, record identity, never replace a build |
 | `datasets.rs` | Datasets from a demo, an inline plan or a `.lp`; lineage; one source of truth per dataset |
 | `profiles.rs` / `settings.rs` | Settings profiles (read-only Standard per model) and effective run settings with precedence |
-| `experiments.rs` | Experiments: model × datasets × profiles × repeats; the pinned host alone evaluates candidate plans |
+| `workbench/experiments.rs` | Versions (build + profile) × datasets × repeats; check against the mapped formulation or rescore with the parent |
 | `ranking.rs` | Order host-reported results; no plan evaluation here |
 | `insight.rs` | A plan drawn for people; what a replan changed (`view`, `compare`) |
 | `engine/host/src/roads.rs` / `inspect.rs` | Build route `spans`, `access` and `gaps` (leg, endpoints and reason) at the source. Only a continuous road has a `path`. |
@@ -124,8 +122,8 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `optimizer.rs` | Source handoff for the van-loading sample, using `samples/van-loading/export/` (`export_dispatch`) |
 | `streets.rs` / `tiles.rs` | Cached cartography; one visible OpenStreetMap tile per request |
 | `trends.rs` / `watch.rs` / `preferences.rs` | Score history; per-desktop cursors; network preferences and local cache management |
-| `trial*` / `dispatch/study_job.rs` | Serial Linux investigation worker: budget (`TrialBudget`, `Attempt`), journal reservations, ordinal matrix, pinned judge outside the solver unit, staging and disk reservations, address-space limits, seccomp via `systemd-run --user` |
-| `dispatch/investigation.rs` | Proposals bound to revision + plan digest; the capacity recount from the mapping and its reduction; the study commands |
+| `limits/` | Bound parallel runs with Linux cgroups or Windows Job Objects; refuse launch when enforcement fails |
+| `dispatch/investigation.rs` | Proposals bound to revision + plan digest and mapping-based capacity checks |
 | `mcp.rs` / `mcp_catalog.json` | One stdio MCP adapter exposing the catalog to Hermes (`serve`, `operation`); `studio-service --data-dir DIR --mcp`, project selected per call |
 | `process.rs` | `background(program)`: launch a long-lived child with a cleared environment |
 
@@ -141,8 +139,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `settings::merge`, `merge_traced`, `apply_solve`, `with_params` | functions | Resolve precedence, retain origins and apply overrides to the request or plan |
 | `mcp::serve` | function | Dispatch JSON-RPC requests from standard input using `mcp_catalog.json` |
 | `optimizer::export_dispatch` | function | Write the sample optimizer package |
-| `TrialBudget::open`, `receipts`, `run`, `Attempt` | methods, struct | Open the trial journal, read charges and execute one bounded attempt |
-| `Service::run_route_trial` | method | Stage a routing case and record its result |
+| `Service::experiment_plan`, `create_experiment`, `final_experiment` | methods | Preview the budget, start working runs and admit the explicit final run |
 
 ### ipc / server / client
 
@@ -242,8 +239,10 @@ bindings open the same destinations. `WorkbenchView.qml` requests indexes and
 opens a specific model, dataset, profile or run. `AppController::workbench`
 returns tagged replies off the GUI thread. `RecordHistory.qml` owns the
 experiment and artifact lists. `SettingsView.qml` owns user preferences.
-`StudyEditor.qml` and `StudyEvidence.qml` present the routing-benchmark
-comparison. `VariantEditor.qml` edits and reviews a model variant;
+`DatasetPane.qml` marks held-out inputs. `ExperimentPane.qml` previews cost,
+tracks wall, CPU, memory and disk limits and exports the report.
+`ExperimentMatrix.qml` separates held-out columns and opens individual repeats.
+`VariantEditor.qml` edits and reviews a model variant;
 `RegisterPopup.qml` registers and builds one.
 
 `PlanInspector.qml` follows solver updates, holds a drawing for inspection and

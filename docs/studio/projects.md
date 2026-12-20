@@ -19,6 +19,13 @@ again to rebuild. Your source stays in that folder. New runs use the new
 build. Runs already queued keep the executable they started with, even if
 you rebuild before they start solving.
 
+To check a change, select the original build and the new build in
+[Experiments](plans.md#compare-optimizer-versions). Keep the profile fixed
+to isolate a code change. To test a profile instead, use the same build twice
+with different settings. Variants must share a parent and accept the same
+data. Check the paired results on each dataset before using the held-out
+ones. The Markdown report records which builds ran and the budget they used.
+
 To start from a description, connect the tools below, then choose **Models →
 New model**. Name the project and describe the decisions and rules. **Create
 and review** opens an editable draft in the new project's chat. Send it when

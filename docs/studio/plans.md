@@ -84,11 +84,27 @@ You can rename a run, cancel one mid-solve and keep the best plan found so
 far, or export a solved plan as JSON. Solves wait in a queue, so you can start
 several and keep working.
 
-In **Experiments**, choose datasets, profiles and a repeat count. Studio
-evaluates each result under the same comparison profile. Click **Run 2**
-to open the second repeat. The delta compares it with the second repeat of
-the first profile on that dataset. Click the delta to open that baseline.
-Repeats follow queue order. They do not imply matching random seeds.
+## Compare optimizer versions
+
+1. In **Datasets**, select **Hold out for final runs** on any dataset you
+   want to save for later. You can still open it and see how often it ran.
+2. In **Experiments**, choose the datasets and versions. Each version pairs
+   a build with a profile. Put the baseline first. Under **Compare under**,
+   choose the common profile for checking plans against the original model.
+   If the dataset has a linked formulation and mapping, the judge checks it.
+3. Set repeats and seconds per solve. Check the run count and estimated cost
+   against the wall deadline, total CPU seconds, memory per run and disk limit.
+   Each square represents one repeat. The violet columns wait for the final run.
+4. Start the comparison. Runs share the budget and can use separate cores at
+   the same time. **Stop** keeps results already recorded. Studio refuses to
+   launch unbounded runs if the operating system cannot enforce the limits.
+5. Select a cell and use **Next repeat** to inspect individual runs. Compare
+   the same repeat on the same dataset against the baseline. Repeat numbers
+   do not imply matching random seeds. Failed attempts count toward the total.
+6. Choose **Run held-out datasets** when you're ready. The results stay
+   separate from the working ranking. Open **What did you learn?** to review
+   exceptions, budget spent and reproduction commands. Save a finding with
+   its conditions or choose **Export Markdown** to share the report.
 
 Choose **Observed frontier only** to keep feasible runs where no other
 measured run on that dataset was faster with an equal or better score, or
