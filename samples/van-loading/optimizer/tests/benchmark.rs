@@ -36,6 +36,30 @@ fn benchmark_hides_the_capacity_error_until_unpinned() {
 }
 
 #[test]
+fn replay_the_mapped_overload_without_moving_either_crate() {
+    let mapping: Value = serde_json::from_str(include_str!("../../load.lp.mapping.json")).unwrap();
+    let decisions: Vec<_> = mapping["initial_assignments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["id"].as_str().unwrap(),
+                item["value"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    let score = dispatch::assignment::evaluate(&decisions).unwrap();
+    // Both builds see the same zero-minute assignment. Only the corrected
+    // constraint rejects it, even when search never visits this plan.
+    assert_eq!(score.soft(), 0);
+    #[cfg(feature = "seed-capacity-fault")]
+    assert_eq!(score.hard(), 0);
+    #[cfg(not(feature = "seed-capacity-fault"))]
+    assert_eq!(score.hard(), -1);
+}
+
+#[test]
 fn malformed_assignments_never_reach_the_engine() {
     use dispatch::assignment::fixed_plan;
     assert!(fixed_plan(&[("C-100", "van-2")]).is_err());
