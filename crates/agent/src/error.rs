@@ -11,6 +11,10 @@ pub enum AgentError {
     Refused { state: String, message: String },
     #[error("Sign in again")]
     SignIn,
+    #[error("The project revision changed. Reopen the project and review it before sending.")]
+    StaleRevision,
+    #[error("The working folder differs from the saved project. Reopen the original folder.")]
+    FolderMismatch,
     /// The gateway address or protocol was rejected.
     #[error("gateway endpoint rejected: {0}")]
     Endpoint(String),
@@ -35,6 +39,8 @@ impl AgentError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::SignIn => "sign_in_required",
+            Self::StaleRevision => "stale_revision",
+            Self::FolderMismatch => "folder_mismatch",
             Self::Unavailable(_) => "hermes_unavailable",
             Self::Refused { .. } => "gateway_refused",
             Self::Endpoint(_) => "endpoint_rejected",

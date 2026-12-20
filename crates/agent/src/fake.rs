@@ -22,11 +22,14 @@ const SESSION: &str = "fake-session-1";
 /// One queued event and the moment it may leave.
 struct Due {
     at: Instant,
+    terminal: bool,
     message: String,
 }
 
 #[derive(Default)]
 struct ScriptInner {
+    #[cfg(test)]
+    remote: Option<(&'static str, &'static str)>,
     refuse_interrupts: bool,
     busy_input_mode: &'static str,
     approval_mode: Option<String>,
@@ -120,6 +123,7 @@ impl Script {
         });
         let message = json!({"method": "event", "params": params}).to_string();
         inner.outgoing.push_back(Due {
+            terminal: kind == "message.complete",
             at: Instant::now() + delay,
             message,
         });
@@ -228,6 +232,7 @@ fn handle(
     if method == "session.resume" || method == "prompt.submit" {
         *active.lock().unwrap() = script.clone();
     }
+    let mut terminal = None;
     let reply = {
         let mut inner = script.0.lock().unwrap();
         if inner.refuse_interrupts && method == "session.interrupt" {
@@ -240,6 +245,7 @@ fn handle(
         } else {
             match method.as_str() {
                 "runtime.describe" => json!({"jsonrpc": "2.0", "id": id, "result": {
+                    "profile_id": profile_id(&inner),
                     "instance_id": "fake-instance",
                     "capabilities": ["client-identity-v1", "plugin-rpc-v1"],
                     "session_create": {"parameters": ["client"]},
@@ -421,6 +427,14 @@ fn handle(
                     }
                     if inner.busy {
                         inner.busy = false;
+                        // Stop and normal completion compete for the same turn under the lock.
+                        inner.outgoing.clear();
+                        inner.events_sent += 1;
+                        terminal = Some(json!({"method":"event","params":{
+                            "type":"message.complete", "session_id":sid, "seq":inner.events_sent,
+                            "authority_epoch":7, "execution_generation":inner.generation,
+                            "payload":{"status":"interrupted","text":""}
+                        }}).to_string());
                         json!({"jsonrpc": "2.0", "id": id, "result": {
                             "status": "interrupted", "interrupted": true}})
                     } else {
@@ -495,7 +509,7 @@ fn handle(
             }
         }
     };
-    vec![reply.to_string()]
+    std::iter::once(reply.to_string()).chain(terminal).collect()
 }
 
 /// Serve connections forever. Each frame's reply goes out first, then the
@@ -515,6 +529,13 @@ pub fn serve(listener: TcpListener, script: Arc<Script>) -> std::io::Result<()> 
     Ok(())
 }
 
+fn profile_id(_script: &ScriptInner) -> &'static str {
+    #[cfg(test)]
+    if let Some((profile, _)) = _script.remote {
+        return profile;
+    }
+    "/fake"
+}
 fn serve_one(
     stream: TcpStream,
     script: Arc<Script>,
@@ -525,6 +546,19 @@ fn serve_one(
     let writer_socket = stream.try_clone()?;
     let callback = |_request: &tungstenite::http::Request<()>,
                     mut response: tungstenite::http::Response<()>| {
+        #[cfg(test)]
+        if let Some((_, token)) = script.0.lock().unwrap().remote {
+            if _request.uri().path() != "/api/ws"
+                || _request.uri().query() != Some(token)
+                || _request.headers().contains_key("Sec-WebSocket-Protocol")
+            {
+                return Err(tungstenite::http::Response::builder()
+                    .status(401)
+                    .body(None)
+                    .unwrap());
+            }
+            return Ok(response);
+        }
         response.headers_mut().insert(
             "Sec-WebSocket-Protocol",
             tungstenite::http::HeaderValue::from_static(PROTOCOL),
@@ -564,25 +598,16 @@ fn serve_one(
                         keep.push_back(item);
                     }
                 }
+                if due.iter().any(|item| item.terminal) {
+                    inner.busy = false;
+                }
                 inner.outgoing = keep;
             }
             for item in due {
-                println!("PUMP {}", item.message);
-                std::io::stdout().flush().ok();
-                let settled = serde_json::from_str::<Value>(&item.message)
-                    .ok()
-                    .and_then(|frame| {
-                        frame["params"]["type"]
-                            .as_str()
-                            .map(|t| t == "message.complete")
-                    })
-                    .unwrap_or(false);
                 if writer.send(Message::text(item.message)).is_err() {
                     return;
                 }
-                if settled {
-                    // The turn is over: the FIFO runs on unless a Stop held it.
-                    script.0.lock().unwrap().busy = false;
+                if item.terminal {
                     let spread = script.0.lock().unwrap().auto_turn.unwrap_or_default();
                     script.advance(spread);
                 }
@@ -629,3 +654,6 @@ pub fn attach_verdict(port: u16, code_sha: &str) -> String {
     })
     .to_string()
 }
+
+#[cfg(test)]
+mod remote;

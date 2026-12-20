@@ -69,18 +69,25 @@ fn exercise_sign_in(remember: bool) {
     std::fs::write(home.join("config.yaml"), "webapp:\n  enabled: true\n").unwrap();
     let password = format!("{:032x}", rand::random::<u128>());
     let cli = std::env::var_os("HERMES_CLI").unwrap_or_else(|| "hermes".into());
-    let child = Command::new(cli)
-        .env_clear()
-        .envs(
-            std::env::var_os("HERMES_INSTALL_STATE_DIR")
-                .map(|dir| ("HERMES_INSTALL_STATE_DIR", dir)),
-        )
-        .envs(std::env::var_os("HERMES_TEST_SITE_PACKAGES").map(|dir| ("PYTHONPATH", dir)))
-        .env("TMPDIR", &root)
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .env("HOME", &root)
-        .env("HERMES_HOME", &home)
-        .current_dir(&root)
+    let isolated = || {
+        let mut command = Command::new(&cli);
+        command
+            .env_clear()
+            .envs(
+                std::env::var_os("HERMES_INSTALL_STATE_DIR")
+                    .map(|dir| ("HERMES_INSTALL_STATE_DIR", dir)),
+            )
+            .envs(std::env::var_os("HERMES_TEST_SITE_PACKAGES").map(|dir| ("PYTHONPATH", dir)))
+            .env("TMPDIR", &root)
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", &root)
+            .env("HERMES_HOME", &home)
+            .current_dir(&root);
+        command
+    };
+    let probe = isolated();
+    let wrong = isolated();
+    let child = isolated()
         .env("HERMES_DASHBOARD_BASIC_AUTH_USERNAME", "studio-test")
         .env("HERMES_DASHBOARD_BASIC_AUTH_PASSWORD", &password)
         .env(
@@ -131,6 +138,14 @@ fn exercise_sign_in(remember: bool) {
     );
     assert!(!session.endpoint.instance_id.is_empty());
     let endpoint = session.endpoint.clone();
+    let mut different = endpoint.clone();
+    different.instance_id.push_str("-other");
+    assert!(!studio_agent::attach::matches_running_owner(
+        wrong, &different
+    ));
+    assert!(studio_agent::attach::matches_running_owner(
+        probe, &endpoint
+    ));
     drop(session);
     assert_eq!(login.reconnect().unwrap().endpoint, endpoint);
     if remember {

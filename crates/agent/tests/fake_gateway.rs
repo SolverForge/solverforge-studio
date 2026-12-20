@@ -228,6 +228,9 @@ fn a_queued_submission_waits_holds_and_runs_when_released() {
     };
     assert_eq!(stopped["status"], "interrupted");
     let snapshot = gateway.resume(&sid).unwrap();
+    let end = gateway.next_event(Duration::from_secs(2)).unwrap().unwrap();
+    assert_eq!(end.kind, "message.complete");
+    assert_eq!(end.payload["status"], "interrupted");
     assert_eq!(snapshot["queue_held"], true);
     assert_eq!(snapshot["pending"].as_array().map(Vec::len), Some(1));
 

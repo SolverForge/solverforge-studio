@@ -34,6 +34,10 @@ fn turn_retry_and_resume() {
         .expect("create again");
     assert_eq!(again["session_id"], created["session_id"]);
     a.resume(&sid).expect("attach");
+    let info = a
+        .call("session.info", serde_json::json!({"session_id":sid}))
+        .expect("session policy");
+    assert!(info["model"].is_string() && info["approval_mode"].is_string());
 
     let wait_for =
         |g: &mut Gateway, want: &str, limit: Duration| -> Vec<studio_agent::SessionEvent> {
@@ -71,14 +75,18 @@ fn turn_retry_and_resume() {
             &[],
         )
         .expect("retry");
-    println!("receipt {first} / retry {retried}");
+    let admission = first["admission_id"].as_str().expect("admission id");
+    assert!(!admission.is_empty());
+    assert_eq!(retried["admission_id"].as_str(), Some(admission));
     let events = wait_for(&mut a, "message.complete", Duration::from_secs(120));
     let complete = events.last().unwrap();
+    assert_eq!(complete.payload["status"], "complete");
     assert!(
-        complete.payload.to_string().contains("STUDIOOK"),
-        "{}",
-        complete.payload
+        complete.payload["text"]
+            .as_str()
+            .is_some_and(|s| s.trim() == "STUDIOOK")
     );
+    a.close();
 
     // A second viewer sees one user turn, not two.
     let mut b = Gateway::connect(&hermes).expect("second viewer");
@@ -89,9 +97,13 @@ fn turn_retry_and_resume() {
         .iter()
         .filter(|m| m["role"] == "user")
         .count();
-    assert_eq!(users, 1, "{}", snapshot["messages"]);
-
-    a.close();
+    assert_eq!(users, 1);
+    assert!(snapshot["messages"].as_array().unwrap().iter().any(|m| {
+        m["role"] == "assistant"
+            && m["content"]
+                .as_str()
+                .is_some_and(|s| s.trim() == "STUDIOOK")
+    }));
     b.close();
     std::fs::remove_dir_all(&workdir).ok();
 }

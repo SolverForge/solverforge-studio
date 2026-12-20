@@ -74,12 +74,35 @@ pub fn locate_hermes(explicit: Option<&Path>) -> Option<PathBuf> {
 /// Run `hermes gateway attach --start --json` and parse its single line.
 /// The ticket goes from the child's stdout straight into a `Ticket`.
 pub fn attach(hermes: &Path) -> Result<Attach, AgentError> {
-    let output = Command::new(hermes)
-        .args(["gateway", "attach", "--start", "--json"])
+    discover(Command::new(hermes), true)
+}
+
+/// Compare an address-authenticated connection with the already running local
+/// owner. Never start, recover or dial a different gateway for this check.
+pub fn matches_running_owner(hermes: Command, endpoint: &Endpoint) -> bool {
+    discover(hermes, false).is_ok_and(|local| {
+        !endpoint.instance_id.is_empty()
+            && local.endpoint.instance_id == endpoint.instance_id
+            && local.endpoint.profile_id == endpoint.profile_id
+    })
+}
+
+fn discover(mut hermes: Command, start: bool) -> Result<Attach, AgentError> {
+    hermes.args(["gateway", "attach"]);
+    if start {
+        hermes.arg("--start");
+    }
+    let output = hermes
+        .arg("--json")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .map_err(|e| AgentError::Unavailable(format!("cannot run {}: {e}", hermes.display())))?;
+        .map_err(|e| {
+            AgentError::Unavailable(format!(
+                "cannot run {}: {e}",
+                hermes.get_program().to_string_lossy()
+            ))
+        })?;
     let line = String::from_utf8(output.stdout)
         .map_err(|_| AgentError::Unavailable("attach printed non-UTF-8 output".into()))?;
     parse(line.trim())
