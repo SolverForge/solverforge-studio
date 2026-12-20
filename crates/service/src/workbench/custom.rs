@@ -26,10 +26,11 @@ const SKIPPED_DIRS: [&str; 5] = ["target", ".git", "node_modules", ".idea", ".vs
 const LABEL_FIELDS: [&str; 3] = ["name", "label", "title"];
 /// Environment a cargo build needs: toolchain lookup, the registry cache
 /// and a temporary directory. Credentials and tokens stay out.
-const BUILD_ENV_KEYS: [&str; 19] = [
+const BUILD_ENV_KEYS: [&str; 20] = [
     "PATH",
     "HOME",
     "CARGO_HOME",
+    "CARGO_NET_OFFLINE",
     "RUSTUP_HOME",
     "RUSTUP_TOOLCHAIN",
     "SYSTEMROOT",
@@ -934,7 +935,7 @@ fn cargo() -> Result<PathBuf, CustomError> {
 
 /// Progress of one build as it is recorded.
 struct Progress<'a> {
-    conn: &'a rusqlite::Connection,
+    conn: Option<&'a rusqlite::Connection>,
     build: &'a str,
     phase: String,
     compiled: usize,
@@ -975,7 +976,8 @@ impl Progress<'_> {
     fn flush(&mut self) {
         self.written = Instant::now();
         let log: Vec<&str> = self.log.iter().map(String::as_str).collect();
-        let _ = self.conn.execute(
+        let Some(conn) = self.conn else { return };
+        let _ = conn.execute(
             "UPDATE wb_builds SET phase=?1, compiled=?2, total=?3, log=?4 WHERE id=?5",
             params![
                 self.phase,
@@ -1260,6 +1262,70 @@ fn build(
     })
 }
 
+/// Compile in a private directory below the registered revision. Nothing in
+/// this tree participates in model discovery or replaces the measured engine.
+pub(super) fn check_build(
+    service: &Service,
+    model: &str,
+    source: &Path,
+) -> Result<PathBuf, ServiceError> {
+    use std::fs;
+    let failed = |e: std::io::Error| ServiceError::new("check_build", e.to_string());
+    service.require_current_build(model)?;
+    let registered = engine_for(&service.conn, model)?;
+    let revision = registered.parent().ok_or_else(engine_missing)?;
+    let check_id = studio_project::BuildId::generate().0;
+    let dir = revision.join(&check_id);
+    let mut files = handoff::source::variant_project(source).map_err(failed)?;
+    let solver = files.entry("model/solver.toml".into()).or_default();
+    let mut config: toml::Table = toml::from_str(
+        std::str::from_utf8(solver).map_err(|e| ServiceError::new("check_build", e.to_string()))?,
+    )
+    .map_err(|e| ServiceError::new("check_build", format!("{e}")))?;
+    config.insert(
+        "environment_mode".into(),
+        toml::Value::String("full_assert".into()),
+    );
+    *solver = toml::to_string(&config)
+        .map_err(|e| ServiceError::new("check_build", e.to_string()))?
+        .into_bytes();
+    fs::create_dir(&dir).map_err(failed)?;
+    for (name, bytes) in files {
+        let path = dir.join(name);
+        fs::create_dir_all(path.parent().ok_or_else(engine_missing)?).map_err(failed)?;
+        fs::write(path, bytes).map_err(failed)?;
+    }
+    let project = inspect(&dir.join("model"), &host_solverforge(&sources()?)?)?;
+    let mut progress = Progress {
+        conn: None,
+        build: "check",
+        phase: String::new(),
+        compiled: 0,
+        total: 0,
+        log: Default::default(),
+        written: Instant::now(),
+    };
+    let target = target_dir(
+        &service
+            .service_dir()
+            .ok_or_else(engine_missing)?
+            .join("custom"),
+    );
+    let crate_dir = dir.join(model).join("engine");
+    fs::create_dir_all(&crate_dir).map_err(failed)?;
+    fs::copy(revision.join("Cargo.lock"), crate_dir.join("Cargo.lock")).map_err(failed)?;
+    let built = build(&project, model, model, &dir, &target, &mut progress)?;
+    service.require_current_build(model)?;
+    let identity = json!({"kind":"check","id":check_id,"model":model,"environment_mode":"full_assert",
+        "binary_sha256":engine_digest(&built.engine)?,"variant_sha256":engine_digest(&registered)?,"rustc":built.rustc,"target":built.target});
+    fs::write(
+        built.engine.with_file_name("build.json"),
+        identity.to_string(),
+    )
+    .map_err(failed)?;
+    Ok(built.engine)
+}
+
 /// Where custom engines and their shared cargo target live.
 fn custom_dir(db_path: &Path) -> PathBuf {
     db_path.parent().unwrap_or(Path::new(".")).join("custom")
@@ -1292,7 +1358,7 @@ fn run_build(db_path: PathBuf, build_id: String, expected: String) {
         params![now(), build_id],
     );
     let mut progress = Progress {
-        conn: &conn,
+        conn: Some(&conn),
         build: &build_id,
         phase: String::new(),
         compiled: 0,

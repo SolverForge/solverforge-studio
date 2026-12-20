@@ -1,4 +1,4 @@
-//! Compare two compiled models on identical assignments, without search.
+//! Compare fixed plans and run a separate full-assert solve.
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -70,6 +70,10 @@ fn removals(plan: &Value, variables: &[custom::Variable]) -> Vec<Value> {
     edits
 }
 
+fn unknown(e: &ServiceError) -> Value {
+    json!({"status":"unknown","error":{"code":e.code,"message":e.message}})
+}
+
 impl Service {
     fn fixed_check(
         &mut self,
@@ -125,6 +129,54 @@ impl Service {
         )
     }
 
+    fn incremental_check(
+        &mut self,
+        model: &str,
+        data: &datasets::Dataset,
+        engine: &Path,
+    ) -> Result<Value, ServiceError> {
+        let plan = self.dataset_plan(data.plan_digest.as_deref())?;
+        let limits = self.queue.immediate(&Value::Null)?;
+        let request = json!({"command":"solve","model":model,"plan":plan,"termination":{"step_count":2000},"max_matches":0});
+        let run = collect_engine(
+            limits.spawn(engine, EVALUATE_TIMEOUT)?,
+            Some(&request),
+            EVALUATE_TIMEOUT,
+        )?;
+        if let Some(error) = run.refusal() {
+            if error.code != "solve_failed"
+                || !(error.message.contains("score director drift")
+                    || error
+                        .message
+                        .to_ascii_lowercase()
+                        .contains("score corruption"))
+            {
+                return Err(error);
+            }
+            let mut result = json!({"status":"mismatch","message":error.message});
+            if let Some(best) = run
+                .events
+                .iter()
+                .rev()
+                .find(|e| e["event"] == "best" && e["plan"].is_object())
+            {
+                let date: String = self
+                    .conn
+                    .query_row("SELECT date('now')", [], |r| r.get(0))?;
+                let child=self.patch_dataset(&json!({"dataset":data.id,"name":format!("{} regression {date}",data.name),"operations":[{"op":"replace","path":"","value":best["plan"]}]}))?;
+                result["regression"] = child["id"].clone();
+            }
+            return Ok(result);
+        }
+        let done = run
+            .event("done")
+            .filter(|e| e["status"] == "completed")
+            .ok_or_else(|| ServiceError::new("check_incomplete", "The check did not finish"))?;
+        Ok(
+            json!({"status":"pass","steps":done["telemetry"]["steps"],"binary_sha256":engine_digest(engine)?}),
+        )
+    }
+
     pub(super) fn variant_check(&mut self, args: &Value) -> Result<Value, ServiceError> {
         let model = args["model"]
             .as_str()
@@ -133,14 +185,16 @@ impl Service {
             .as_array()
             .filter(|a| !a.is_empty())
             .ok_or_else(|| invalid_argument("parent datasets"))?;
-        let (parent, source): (String, String) = self
+        let (parent, source, build, parent_digest): (String, String, String, String) = self
             .conn
             .query_row(
-                "SELECT b.parent_model,m.source FROM wb_models m
+                "SELECT b.parent_model,m.source,b.id,p.build_digest FROM wb_models m
              JOIN wb_builds b ON b.engine=m.engine AND b.model=m.id
+             JOIN wb_models original ON original.id=b.parent_model
+             JOIN wb_builds p ON p.engine=original.engine AND p.model=original.id
              WHERE m.id=?1 AND b.status='done' AND b.parent_model IS NOT NULL",
                 [model],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?
             .ok_or_else(|| invalid_argument("a built variant"))?;
@@ -153,8 +207,12 @@ impl Service {
             if data.model != parent {
                 return Err(invalid_argument("a dataset of the variant's parent"));
             }
+            if data.held_out {
+                return Err(invalid_argument("a working dataset"));
+            }
             inputs.push(data);
         }
+        let check = custom::check_build(self, model, Path::new(&source));
         let mut results = Vec::new();
         for data in inputs {
             let fixed = self
@@ -162,8 +220,31 @@ impl Service {
                 .unwrap_or_else(
                     |e| json!({"status":"unknown","error":{"code":e.code,"message":e.message}}),
                 );
-            results.push(json!({"dataset":data.id,"fixed":fixed}));
+            let incremental = match &check {
+                Ok(engine) => self
+                    .incremental_check(model, &data, engine)
+                    .unwrap_or_else(|e| unknown(&e)),
+                Err(e) => unknown(e),
+            };
+            results.push(json!({"dataset":data.id,"name":data.name,"revision":data.plan_digest,"fixed":fixed,"incremental":incremental}));
         }
-        Ok(json!({"ok":true,"model":model,"parent":parent,"results":results}))
+        let mut status = "pass";
+        for item in &results {
+            for key in ["fixed", "incremental"] {
+                match item[key]["status"].as_str() {
+                    Some("pass") => (),
+                    Some("mismatch") => status = "mismatch",
+                    _ if status != "mismatch" => status = "unknown",
+                    _ => (),
+                }
+            }
+        }
+        let reply = json!({"ok":true,"model":model,"parent":parent,"build":build,
+            "parent_digest":parent_digest,"results":results,"status":status});
+        self.conn.execute(
+            "UPDATE wb_builds SET correctness=?1 WHERE id=?2",
+            params![reply.to_string(), build],
+        )?;
+        Ok(reply)
     }
 }

@@ -533,8 +533,12 @@ fn changed_penalty_is_caught_on_fixed_plans() {
 #[test]
 #[ignore = "builds the parent and accepted variant with cargo"]
 fn accepted_variant_builds_with_identity() {
+    accepted_variant("identity");
+}
+
+fn accepted_variant(case: &str) -> (Bench, PathBuf) {
     use sha2::{Digest, Sha256};
-    let mut wb = bench("identity");
+    let mut wb = bench(case);
     let root = wb.project("crew-tasks");
     let (_, parent) = wb.register(json!({"path": root}));
     assert_eq!(parent["status"], "done", "{parent}");
@@ -567,7 +571,7 @@ fn accepted_variant_builds_with_identity() {
         "solverforge-workbench-accepted{}",
         std::env::consts::EXE_SUFFIX
     );
-    assert_eq!(identity["binary_sha256"], hash(folder.join(binary)));
+    assert_eq!(identity["binary_sha256"], hash(folder.join(&binary)));
     assert_eq!(
         identity["cargo_lock_sha256"],
         hash(folder.join("Cargo.lock"))
@@ -592,6 +596,51 @@ fn accepted_variant_builds_with_identity() {
     wb.service = Service::open(&wb.dir).unwrap();
     let model = wb.call("workbench.model", json!({"model":"accepted"}));
     assert_eq!(model["model"]["build_identity"], identity);
+    (wb, folder.join(binary))
+}
+
+fn check_demo(wb: &mut Bench) -> Value {
+    let demo = wb.call(
+        "workbench.dataset_create",
+        json!({"model":"crew-tasks","demo":"SMALL"}),
+    );
+    wb.call(
+        "workbench.variant_check",
+        json!({"model":"accepted","datasets":[demo["dataset"]["id"]]}),
+    )["results"][0]
+        .clone()
+}
+
+#[test]
+#[ignore = "builds the parent, variant and full-assert worker"]
+fn unchanged_variant_passes_both_checks() {
+    let (mut wb, binary) = accepted_variant("full-assert");
+    let before = std::fs::read(&binary).unwrap();
+    let source = wb.call("workbench.variant_source", json!({"model":"accepted"}));
+    let result = check_demo(&mut wb);
+    assert_eq!(result["fixed"]["status"], "pass", "{result}");
+    assert_eq!(result["incremental"]["status"], "pass", "{result}");
+    assert!(
+        result["incremental"]["steps"].as_u64().unwrap() > 0,
+        "{result}"
+    );
+    assert!(before == std::fs::read(binary).unwrap());
+    wb.service = Service::open(&wb.dir).unwrap();
+    let reopened = wb.call("workbench.variant_source", json!({"model":"accepted"}));
+    assert_eq!(reopened["sources"], source["sources"]);
+    assert_eq!(reopened["check"]["results"][0], result);
+}
+
+#[test]
+#[ignore = "builds then removes a variant engine"]
+fn engine_error_is_unknown() {
+    let (mut wb, binary) = accepted_variant("missing-check");
+    std::fs::remove_file(binary).unwrap();
+    let result = check_demo(&mut wb);
+    for key in ["fixed", "incremental"] {
+        assert_eq!(result[key]["status"], "unknown", "{result}");
+        assert_eq!(result[key]["error"]["code"], "engine_missing", "{result}");
+    }
 }
 
 #[test]

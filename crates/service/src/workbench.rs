@@ -238,7 +238,8 @@ fn collect_engine(
     });
     // Drain stdout while sending the plan. A worker can print before reading stdin.
     let (events, code) = std::thread::scope(|scope| {
-        scope.spawn(move || {
+        // EOF cancels a solve. Keep its control pipe open until the worker exits.
+        scope.spawn(|| {
             if let Some(request) = request {
                 let _ = write_request(&mut stdin, request);
             }

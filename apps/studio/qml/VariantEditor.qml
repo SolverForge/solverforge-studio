@@ -11,6 +11,19 @@ WorkPage {
     signal created(string folder, string modelId, string candidate)
     property string original
     property var baseBuild: null
+    property string parentModel
+    property var datasets: []
+    property var checks: []
+    readonly property bool checking: pending.endsWith(":variant_check")
+    readonly property var check: checks.find(c => c.dataset === dataset.currentValue) ?? null
+    function verdict(result: var): string {
+        switch (result?.status) {
+        case "pass": return qsTr("Pass")
+        case "mismatch": return qsTr("Mismatch")
+        case "unknown": return qsTr("Unknown")
+        default: return "—"
+        }
+    }
     property string revision
     property string selected
     property var sources: ({})
@@ -73,6 +86,9 @@ WorkPage {
             return
         }
         original = model
+        parentModel = ""
+        datasets = []
+        checks = []
         baseBuild = identity ?? null
         showBuild.checked = false
         selected = ""
@@ -107,6 +123,9 @@ WorkPage {
                 if (wasSaving || tag.endsWith(":variant_draft_discard")) editor.dirty = true
                 editor.afterSave = ""
                 editor.notice = reply.error ?? qsTr("Could not open project")
+            } else if (reply.results) {
+                editor.checks = reply.results
+                if (editor.dirty) editor.flush("")
             } else if (reply.drafts) {
                 editor.drafts = reply.drafts
                 editor.loadDraft(0)
@@ -129,6 +148,9 @@ WorkPage {
             } else {
                 editor.revision = reply.revision
                 editor.sources = reply.sources
+                editor.parentModel = reply.parent ?? ""
+                editor.datasets = reply.datasets ?? []
+                editor.checks = reply.check?.results ?? []
                 editor.send("variant_drafts", {model: editor.original})
             }
         }
@@ -177,6 +199,48 @@ WorkPage {
                 text: qsTr("Close")
                 onClicked: editor.flush("close")
             }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: !!editor.parentModel && !editor.reviewing
+            ComboBox {
+                id: dataset
+                Layout.fillWidth: true
+                model: editor.datasets
+                textRole: "name"
+                valueRole: "id"
+                Accessible.name: qsTr("Parent dataset")
+                displayText: count ? currentText : qsTr("No working datasets")
+            }
+            Repeater {
+                model: [qsTr("Fixed plan"), qsTr("Search")]
+                delegate: RowLayout {
+                    required property int index
+                    required property string modelData
+                    readonly property var outcome: index ? editor.check?.incremental : editor.check?.fixed
+                    Caption { text: parent.modelData }
+                    Meta {
+                        text: editor.verdict(parent.outcome)
+                        color: parent.outcome?.status === "pass" ? Theme.mint : parent.outcome?.status === "mismatch" ? Theme.coral : Theme.muted
+                    }
+                }
+            }
+            StudioButton {
+                enabled: !editor.busy && dataset.count > 0 && !editor.changed.length
+                text: editor.checking ? qsTr("Checking…") : qsTr("Check against %1").arg(editor.parentModel)
+                onClicked: editor.send("variant_check", {model: editor.original, datasets: [dataset.currentValue]})
+            }
+        }
+        Caption {
+            Layout.fillWidth: true
+            visible: !!text && !editor.reviewing
+            wrapMode: Text.Wrap
+            color: Theme.amber
+            text: [editor.check?.fixed, editor.check?.incremental].map(c => {
+                if (!c || c.status === "pass") return ""
+                const details = c.differences?.map(d => d.name + ": " + (d.parent?.score ?? "—") + " → " + (d.variant?.score ?? "—")).join(", ")
+                return [c.message ?? c.error?.message ?? details, c.regression].filter(Boolean).join(" · ")
+            }).filter(Boolean).join("  •  ")
         }
         BuildIdentity {
             Layout.fillWidth: true

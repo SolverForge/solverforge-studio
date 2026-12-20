@@ -69,6 +69,9 @@ ColumnLayout {
     property var preview: null
     property string previewTag: ""
     readonly property var budget: report?.budget ?? null
+    function checkWarning(status: string): string {
+        return status === "mismatch" ? qsTr("Correctness check failed") : qsTr("Correctness not checked")
+    }
     readonly property string proposal: !card || report || !datasets.length || !versions.length || total > 200 || judge.currentIndex < 0 || !card.profiles[judge.currentIndex] ? "" : JSON.stringify({
         datasets, versions: versions.map(key => JSON.parse(key)), judge: card.profiles[judge.currentIndex].id, repeats: repeatCount.value,
         priority: priority.value, overrides: {solve: {seconds: solveSeconds.value}},
@@ -370,6 +373,12 @@ ColumnLayout {
                         }
                     }
                 }
+                Caption {
+                    Layout.fillWidth: true
+                    visible: !!pane.preview?.correctness_warning
+                    color: Theme.amber
+                    text: pane.checkWarning(pane.preview?.correctness_warning ?? "")
+                }
                 StudioButton {
                     Layout.fillWidth: true
                     kind: "primary"
@@ -379,6 +388,11 @@ ColumnLayout {
                 }
             }
         }
+    }
+    Caption {
+        visible: !!pane.report?.correctness_warning && !pane.reviewing
+        color: Theme.amber
+        text: pane.checkWarning(pane.report?.correctness_warning ?? "")
     }
     RowLayout {
         Layout.fillWidth: true

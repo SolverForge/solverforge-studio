@@ -953,6 +953,10 @@ fn every_catalog_tool_answers_through_the_adapter() {
         ),
         ("variant_source", json!({"model":model})),
         (
+            "variant_check",
+            json!({"model":model,"datasets":["missing"],"request_id":"stock-check"}),
+        ),
+        (
             "variant_review",
             json!({"model":model,"revision":"stock","edits":{}}),
         ),

@@ -35,6 +35,11 @@
   "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["id","request_id"],"additionalProperties":false}
  },
  {
+  "name":"solverforge_studio_variant_check","op":"workbench.variant_check",
+  "description":"Compare a built variant with its parent on working datasets. Run a separate full-assert solve and save regression examples for mismatches.",
+  "inputSchema":{"type":"object","properties":{"model":{"type":"string"},"datasets":{"type":"array","items":{"type":"string"},"minItems":1,"uniqueItems":true},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["model","datasets","request_id"],"additionalProperties":false}
+ },
+ {
   "name":"solverforge_studio_variant_create","op":"workbench.variant_create",
   "description":"Create a separate CLI project in a new folder. Provide changed files as a map from exact source names to complete replacement text. Review and register under a new model ID to build it.",
   "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"model":{"type":"string"},"revision":{"type":"string"},"edits":{"type":"object"},"path":{"type":"string"},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["model","revision","edits","path","request_id"],"additionalProperties":false}

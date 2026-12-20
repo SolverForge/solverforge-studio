@@ -96,6 +96,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `workbench.variant_drafts` | no | List drafts with their proposers, newest first |
 | `workbench.variant_draft_save` / `workbench.variant_draft_discard` | yes | Save or remove a draft |
 | `workbench.variant_create` | yes | Copy the accepted source and record its parent and accepting actor |
+| `workbench.variant_check` | yes | Compare fixed plans, run a separate full-assert build and save regressions |
 | `workbench.optimizer_preview` | no | Show files to be exported |
 | `workbench.export` / `workbench.export_optimizer` / `workbench.export_dispatch` | yes | Export data, an optimizer or the dispatch case |
 | `workbench.model_preview` / `workbench.watch` | no | Preview registration; poll with a per-desktop cursor |
@@ -246,7 +247,9 @@ experiment and artifact lists. `SettingsView.qml` owns user preferences.
 tracks wall, CPU, memory and disk limits and exports the report.
 `ExperimentMatrix.qml` separates held-out columns and opens individual repeats.
 `VariantEditor.qml` restores drafts and shows the diff before Accept, Revise
-or Discard. Accept opens `RegisterPopup.qml` for the new model.
+or Discard. Accept opens `RegisterPopup.qml` for the new model. A built
+variant shows fixed-plan and search results by parent dataset. Experiment
+previews and saved reports flag failed or missing checks without blocking runs.
 `BuildIdentity.qml` shows the source, lockfile, settings and binary digests,
 compiler, target and profile below build progress and under Base build.
 

@@ -56,6 +56,14 @@ open `build.json` beside the executable. **Base build** shows these details
 when editing another variant. If you edit the source on disk, choose **Build
 again** before starting another solve or experiment.
 
+Open the built variant in **Edit variant**, select a working dataset and choose
+**Check against** the parent. **Fixed plan** compares the same assignments in
+both models. If they disagree, open the dated regression dataset to inspect
+the reduced case. **Search** runs a separate build with full assertions for
+up to 2,000 steps. A mismatch means the scores disagree. Unknown means the
+check could not finish. You can still run an experiment; the report keeps
+the warning shown when you started it.
+
 ## Give another engineer the optimizer
 
 If your colleague only needs the plan, export it as JSON. To let them solve

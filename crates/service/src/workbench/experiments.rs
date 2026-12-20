@@ -315,10 +315,34 @@ impl Service {
         }
         let elapsed = slots.into_iter().max().unwrap_or(0);
         let versions: Vec<_> = versions.into_iter().map(|(version, _)| version).collect();
+        let mut warning = None;
+        for version in &versions {
+            let row = self
+                .conn
+                .query_row(
+                    "SELECT correctness FROM wb_builds WHERE model=?1 AND build_digest=?2
+                 AND status='done' AND parent_model IS NOT NULL ORDER BY rowid DESC LIMIT 1",
+                    params![version.model, version.build],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .optional()?;
+            if let Some(record) = row {
+                let check = datasets::parse(record, Value::Null);
+                if check["status"] == "mismatch" {
+                    warning = Some("mismatch");
+                    break;
+                }
+                if check["status"] != "pass"
+                    || (version.model != model && check["parent_digest"] != build)
+                {
+                    warning = Some("unknown");
+                }
+            }
+        }
         Ok(MatrixPlan {
             engines,
             judge_build: build,
-            response: json!({"ok":true,"plan":{"versions":versions,"held_out_count":held_count,"disk_mb":disk,"memory_mb_per_run":memory,"matrix":matrix,"runs":count,"cpu_s":total,"estimated_wall_s":elapsed,"fits":total<=cpu && elapsed<=wall}}),
+            response: json!({"ok":true,"plan":{"correctness_warning":warning,"versions":versions,"held_out_count":held_count,"disk_mb":disk,"memory_mb_per_run":memory,"matrix":matrix,"runs":count,"cpu_s":total,"estimated_wall_s":elapsed,"fits":total<=cpu && elapsed<=wall}}),
             versions,
         })
     }
@@ -379,6 +403,10 @@ impl Service {
         let disk = preview["plan"]["disk_mb"].as_u64().unwrap();
 
         self.conn.execute("INSERT INTO wb_experiments (id,model,name,datasets,versions,judge,repeats,overrides,created_at,budget_wall_s,budget_cpu_s,memory_mb_per_run,disk_mb,deadline_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,CAST(unixepoch('subsec')*1000 AS INTEGER)+?10*1000)",params![id,model,name,json!(datasets).to_string(),json!(versions).to_string(),judge.id,repeats,overrides.to_string(),now(),wall,cpu,memory,disk])?;
+        self.conn.execute(
+            "UPDATE wb_experiments SET correctness_warning=?1 WHERE id=?2",
+            params![preview["plan"]["correctness_warning"].as_str(), id],
+        )?;
         if !held.is_empty() {
             let digest = self.experiment_digest(&judge, versions, &held, &plan.judge_build)?;
             self.conn.execute(
@@ -563,11 +591,11 @@ impl Service {
         let id = args["experiment"]
             .as_str()
             .ok_or_else(|| invalid_argument("experiment"))?;
-        let mut report=self.conn.query_row("SELECT e.name,e.model,e.datasets,e.versions,e.judge,e.repeats,e.overrides,e.created_at,p.name,e.held_out_datasets,e.final_run_at FROM wb_experiments e LEFT JOIN wb_profiles p ON p.id=e.judge WHERE e.id=?1",[id],|r|{
+        let mut report=self.conn.query_row("SELECT e.name,e.model,e.datasets,e.versions,e.judge,e.repeats,e.overrides,e.created_at,p.name,e.held_out_datasets,e.final_run_at,e.correctness_warning FROM wb_experiments e LEFT JOIN wb_profiles p ON p.id=e.judge WHERE e.id=?1",[id],|r|{
             let parse=|i:usize| ->rusqlite::Result<Value>{let raw:String=r.get(i)?;serde_json::from_str(&raw).map_err(|e|rusqlite::Error::FromSqlConversionFailure(i,rusqlite::types::Type::Text,Box::new(e)))};
             let versions = parse(3)?;
             let profiles: Vec<_> = versions.as_array().into_iter().flatten().map(|v| &v["profile"]).collect();
-            Ok(json!({"id":id,"name":r.get::<_,String>(0)?,"model_id":r.get::<_,String>(1)?,"final_run_at":r.get::<_,Option<String>>(10)?,"datasets":parse(2)?,"held_out_datasets":parse(9)?,"versions":versions,"profiles":profiles,"judge":r.get::<_,Option<String>>(4)?,"repeats":r.get::<_,i64>(5)?,"overrides":parse(6)?,"created_at":r.get::<_,String>(7)?,"judge_name":r.get::<_,Option<String>>(8)?}))
+            Ok(json!({"id":id,"name":r.get::<_,String>(0)?,"model_id":r.get::<_,String>(1)?,"final_run_at":r.get::<_,Option<String>>(10)?,"correctness_warning":r.get::<_,Option<String>>(11)?,"datasets":parse(2)?,"held_out_datasets":parse(9)?,"versions":versions,"profiles":profiles,"judge":r.get::<_,Option<String>>(4)?,"repeats":r.get::<_,i64>(5)?,"overrides":parse(6)?,"created_at":r.get::<_,String>(7)?,"judge_name":r.get::<_,Option<String>>(8)?}))
         }).optional()?.ok_or_else(||ServiceError::new("unknown_experiment","Experiment not found"))?;
         let ids = self
             .conn

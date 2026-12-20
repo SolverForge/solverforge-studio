@@ -127,7 +127,7 @@ fn project(root: &Path) -> io::Result<Sources> {
     Ok(files)
 }
 
-pub(super) fn variant_project(root: &Path) -> io::Result<Sources> {
+pub(in crate::workbench) fn variant_project(root: &Path) -> io::Result<Sources> {
     let mut files = project(root)?;
     let lock = root.join("Cargo.lock");
     if lock.try_exists()? {

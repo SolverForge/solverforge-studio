@@ -77,7 +77,40 @@ impl Service {
                     );
                 }
             }
-            return Ok(json!({"ok":true,"revision":revision,"sources":sources}));
+            let comparison = self
+                .conn
+                .query_row(
+                    "SELECT b.parent_model,b.correctness,p.build_digest FROM wb_models m
+                 JOIN wb_builds b ON b.model=m.id AND b.engine=m.engine
+                 JOIN wb_models original ON original.id=b.parent_model
+                 JOIN wb_builds p ON p.model=original.id AND p.engine=original.engine
+                 WHERE m.id=?1",
+                    [id],
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, Option<String>>(1)?,
+                            r.get::<_, String>(2)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            let mut answer = json!({"ok":true,"revision":revision,"sources":sources});
+            if let Some((parent, stored, digest)) = comparison {
+                let mut query=self.conn.prepare("SELECT id,name FROM wb_datasets WHERE model=?1 AND held_out=0 ORDER BY name,id")?;
+                let choices = query
+                    .query_map([&parent], |r| {
+                        Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?}))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                let previous = datasets::parse(stored, Value::Null);
+                answer["parent"] = json!(parent);
+                answer["datasets"] = json!(choices);
+                if previous["parent_digest"] == digest {
+                    answer["check"] = previous;
+                }
+            }
+            return Ok(answer);
         }
         if args["revision"] != revision {
             return Err(ServiceError::new(
