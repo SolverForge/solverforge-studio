@@ -2063,6 +2063,26 @@ impl Service {
                   "profile": profile, "profile_name": name}))
     }
 
+    fn require_current_build(&self, model: &str) -> Result<(), ServiceError> {
+        let registered = self
+            .conn
+            .query_row(
+                "SELECT source, version FROM wb_models WHERE id=?1 AND engine != ''",
+                [model],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        if let Some((source, version)) = registered
+            && custom::changed_since(&source, &version) == true
+        {
+            return Err(ServiceError::new(
+                "stale_build",
+                "The source changed after the last build. Rebuild before solving.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Records a run and starts it: an evaluate at once, a solve through the
     /// queue by priority. The run worker reads the dataset when it starts,
     /// measures roads, runs the engine and records the outcome.
@@ -2077,6 +2097,10 @@ impl Service {
     ) -> Result<Value, ServiceError> {
         let (owner, _demo, own, digest) = self.wb_dataset(dataset)?;
         let model = optimizer.map(str::to_owned).unwrap_or(owner);
+        // Matrix runs were checked together before any cells were queued.
+        if solving && optimizer.is_none() {
+            self.require_current_build(&model)?;
+        }
         let overrides = settings::check(overrides)?;
         let roads = self.roads_status(dataset)?;
         if roads["due"] == true {

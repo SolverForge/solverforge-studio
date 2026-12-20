@@ -478,6 +478,38 @@ fn drafts_survive_reopen_and_record_the_proposer() {
 }
 
 #[test]
+#[ignore = "builds a custom engine with cargo; make acceptance runs it"]
+fn stale_build_is_refused_and_previous_build_kept() {
+    let mut wb = bench("stale-build");
+    let root = wb.project("crew-tasks");
+    let (_, build) = wb.register(json!({"path": root}));
+    assert_eq!(build["status"], "done", "{build}");
+    let created = wb.call(
+        "workbench.dataset_create",
+        json!({"model":"crew-tasks","demo":"SMALL"}),
+    );
+    let dataset = &created["dataset"];
+    let run = wb.solve(dataset);
+    assert_eq!(run["build_digest"], build["build_digest"]);
+    let source = root.join("src/lib.rs");
+    let original = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(&source, format!("{original}\n")).unwrap();
+    assert_eq!(
+        wb.refused("workbench.solve", json!({"dataset":dataset["id"]})),
+        "stale_build"
+    );
+    let args = json!({"datasets":[dataset["id"]],"profiles":["Standard"],"budget_cpu_s":60,"budget_wall_s":90,"overrides":{"solve":{"seconds":3}}});
+    for op in ["workbench.experiment_plan", "workbench.experiment_create"] {
+        assert_eq!(wb.refused(op, args.clone()), "stale_build");
+    }
+    let saved = wb.call("workbench.run", json!({"run":run["id"]}));
+    assert_eq!(saved["run"]["score"], run["score"]);
+    assert_eq!(saved["run"]["build_digest"], build["build_digest"]);
+    std::fs::write(source, original).unwrap();
+    wb.call("workbench.experiment_plan", args);
+}
+
+#[test]
 #[ignore = "builds the parent and a changed optimizer with cargo"]
 fn variants_of_one_parent_compare_on_the_same_datasets() {
     let mut wb = bench("variant-comparison");
@@ -511,6 +543,13 @@ fn variants_of_one_parent_compare_on_the_same_datasets() {
     let versions = [&child, &parent]
         .map(|b| json!({"model":b["model_id"],"build":b["build_digest"],"profile":"Standard"}));
     let args = json!({"datasets":[dataset["dataset"]["id"]],"versions":versions,"budget_cpu_s":60,"budget_wall_s":90,"overrides":{"solve":{"seconds":3}}});
+    let variant_source = std::fs::read(path.join(file)).unwrap();
+    std::fs::write(path.join(file), [variant_source.as_slice(), b"\n"].concat()).unwrap();
+    assert_eq!(
+        wb.refused("workbench.experiment_create", args.clone()),
+        "stale_build"
+    );
+    std::fs::write(path.join(file), variant_source).unwrap();
     let comparison = wb.call("workbench.experiment_create", args.clone());
     let deadline = Instant::now() + Duration::from_secs(90);
     let report = loop {

@@ -175,6 +175,14 @@ impl Service {
         let build = engine_digest(&engine)?;
         let mut engines = std::collections::BTreeMap::from([(build.clone(), engine)]);
         let references = requested_versions(args, &model, &build)?;
+        // Check the judge and each distinct optimizer once, including variants.
+        let mut checked = std::collections::BTreeSet::from([model.as_str()]);
+        self.require_current_build(&model)?;
+        for version in &references {
+            if checked.insert(version.model.as_str()) {
+                self.require_current_build(&version.model)?;
+            }
+        }
         let resolve = |model: &str, name: &str| -> Result<(String, Value), ServiceError> {
             let stored = self.profiles_of(model)?;
             let standard = format!("{model}-standard");
