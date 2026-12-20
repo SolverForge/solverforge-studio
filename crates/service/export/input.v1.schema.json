@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "Optimizer request v1",
+  "required": [
+    "command",
+    "model",
+    "plan"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "command": {
+      "enum": [
+        "solve",
+        "evaluate"
+      ]
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1
+    },
+    "plan": {
+      "type": "object"
+    },
+    "weights": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4294967295
+      }
+    },
+    "max_matches": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "freeze_before": {
+      "type": "string"
+    },
+    "termination": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unimproved_seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "step_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unimproved_step_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "best_score": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -2156,6 +2156,42 @@ fn stock_optimizer_requires_opt_in_and_the_reviewed_plan() {
         saved["score"]
     );
     assert!(root.join("private/solve.json").is_file());
+    for folder in ["public", "private"] {
+        let dir = root.join(folder);
+        let manifest = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
+        for name in [
+            "README.md",
+            "check-plan.sh",
+            "mapping.json",
+            "input.v1.schema.json",
+            "output.v1.schema.json",
+        ] {
+            assert!(dir.join(name).is_file());
+            assert!(manifest.lines().any(|line| line.ends_with(name)));
+        }
+        let read = |name: &str| {
+            serde_json::from_slice::<Value>(&std::fs::read(dir.join(name)).unwrap()).unwrap()
+        };
+        let mapping = read("mapping.json");
+        assert_eq!(mapping["model"], "employee-scheduling");
+        assert!(
+            mapping["tables"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|table| table["path"] == "shifts")
+        );
+        assert!(!mapping["constraints"].as_array().unwrap().is_empty());
+        assert!(mapping.get("demo_info").is_none());
+        assert_eq!(
+            read("input.v1.schema.json")["properties"]["plan"]["type"],
+            "object"
+        );
+        assert_eq!(
+            read("output.v1.schema.json")["properties"]["feasible"]["type"],
+            "boolean"
+        );
+    }
     std::fs::remove_dir_all(root).unwrap();
 }
 

@@ -1,5 +1,11 @@
 # Check an exported model in Studio
 
+## Export a completed optimizer run
+
+Choose **Export optimizer** on a saved run. Review the selected files for a registered model. By default the folder contains source, the locked build, `README.md`, model and license information, `mapping.json`, the v1 request and event schemas, scripts and `SHA256SUMS`. The mapping relates table paths and constraint levels to the engine description. For a registered project it also points to the planning variables in `model/solverforge.app.toml`.
+
+Include run data only when the recipient may see the instance and solution. This adds effective settings and saved results in `model.json`, the original solve request, an evaluation request and a malformed regression case. Run `sh replay.sh` in the folder to verify the build and reproduce the saved evaluation. A matching score is not a feasibility check. Run `sh check-plan.sh evaluate.json` separately: exit 0 means feasible, 2 means infeasible, and other failures leave the verdict unknown. Neither command deploys anything.
+
 ## Run a solver you already use
 
 `studio-check` exchanges files or pipes with a separate solver process. This example needs Bash, GNU date, jq and GLPK 5.0 on PATH. From this directory, with Studio's `bin` on PATH:

@@ -6,7 +6,10 @@ package=$(jq -er '.package // "solverforge-workbench"' model.json)
 cargo build --locked --release -p "$package"
 engine() { cargo run --quiet --locked --release -p "$package"; }
 model=$(jq -er '.model' model.json)
-printf '{"command":"describe","model":"%s"}\n' "$model" | engine | jq -e 'select(.event=="described")' >/dev/null
+description=$(jq -cn --arg model "$model" '{command:"describe",model:$model}' | engine)
+printf '%s\n' "$description" | jq -e --slurpfile map mapping.json '
+    .event == "described" and $map[0].schema == 1 and
+    ({model,tables,constraints} == ($map[0] | {model,tables,constraints}))' >/dev/null
 if ! jq -e '.include_data' model.json >/dev/null; then
     printf 'Built and described %s. No run data included.\n' "$model"
     exit 0

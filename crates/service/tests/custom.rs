@@ -768,6 +768,11 @@ fn variants_of_one_parent_compare_on_the_same_datasets() {
             let card: Value =
                 serde_json::from_slice(&std::fs::read(kit.join("model.json")).unwrap()).unwrap();
             assert_eq!(card["model"], "double");
+            let mapping: Value =
+                serde_json::from_slice(&std::fs::read(kit.join("mapping.json")).unwrap()).unwrap();
+            assert_eq!(mapping["model"], card["model"]);
+            assert!(!mapping["constraints"].as_array().unwrap().is_empty());
+            assert!(kit.join(mapping["variables"].as_str().unwrap()).is_file());
             assert_eq!(card["build_identity"], child["build_identity"]);
             assert_eq!(card["build_identity"]["binary_sha256"], pin["build"]);
             assert_eq!(card["run"]["score"], run["score"]);

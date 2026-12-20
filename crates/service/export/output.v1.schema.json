@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "Optimizer event v1 (one JSON object per line)",
+  "required": [
+    "event"
+  ],
+  "properties": {
+    "score": {
+      "type": "string"
+    },
+    "feasible": {
+      "type": "boolean"
+    },
+    "plan": {
+      "type": "object"
+    },
+    "status": {
+      "type": "string"
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "event": {
+          "const": "started"
+        }
+      },
+      "required": [
+        "event",
+        "model"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "progress"
+        }
+      },
+      "required": [
+        "event"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "best"
+        }
+      },
+      "required": [
+        "event",
+        "plan"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "done"
+        }
+      },
+      "required": [
+        "event",
+        "status",
+        "score",
+        "feasible",
+        "plan"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "evaluated"
+        }
+      },
+      "required": [
+        "event",
+        "score",
+        "feasible"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "error"
+        }
+      },
+      "required": [
+        "event",
+        "error"
+      ]
+    }
+  ]
+}

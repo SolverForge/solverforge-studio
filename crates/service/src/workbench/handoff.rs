@@ -17,7 +17,7 @@ impl Service {
         Ok(json!({"ok":true,"review":review}))
     }
 
-    pub(super) fn export_optimizer(&self, args: &Value) -> Result<Value, ServiceError> {
+    pub(super) fn export_optimizer(&mut self, args: &Value) -> Result<Value, ServiceError> {
         let path = args["path"]
             .as_str()
             .filter(|p| Path::new(p).is_absolute())
@@ -67,7 +67,44 @@ impl Service {
                 .map(|(name, data)| (name.as_str(), data.as_slice()))
                 .collect()
         };
+        let description = if stock {
+            described(self, model)?
+        } else {
+            let manifest: String = self.conn.query_row(
+                "SELECT manifest FROM wb_models WHERE id=?1",
+                [model],
+                |r| r.get(0),
+            )?;
+            serde_json::from_str(&manifest).map_err(|_| {
+                ServiceError::new(
+                    "invalid_model",
+                    "Cannot read the registered model description.",
+                )
+            })?
+        };
+        let mut mapping = json!({
+            "schema": 1, "model": model,
+            "tables": description["tables"], "constraints": description["constraints"]
+        });
+        if !stock {
+            mapping["variables"] = json!("model/solverforge.app.toml");
+        }
+        let mapping = mapping.to_string();
         files.extend_from_slice(&[
+            ("mapping.json", mapping.as_bytes()),
+            ("README.md", include_bytes!("../../export/README.md")),
+            (
+                "check-plan.sh",
+                include_bytes!("../../export/check-plan.sh"),
+            ),
+            (
+                "input.v1.schema.json",
+                include_bytes!("../../export/input.v1.schema.json"),
+            ),
+            (
+                "output.v1.schema.json",
+                include_bytes!("../../export/output.v1.schema.json"),
+            ),
             ("LICENSE", include_bytes!("../../../../LICENSE")),
             ("ORIGIN.md", include_bytes!("../../../../engine/ORIGIN.md")),
             (
