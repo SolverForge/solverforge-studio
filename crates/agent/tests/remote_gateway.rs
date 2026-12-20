@@ -4,12 +4,39 @@
 #[test]
 #[ignore = "requires the Hermes CLI and a LAN address"]
 fn native_password_exchange_with_hermes() {
+    exercise_sign_in(false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a private unlocked Secret Service and the Hermes CLI"]
+fn remember_verified_token_across_restart() {
+    assert_eq!(
+        std::env::var("STUDIO_TEST_PRIVATE_WALLET").as_deref(),
+        Ok("1")
+    );
+    if let Ok(origin) = std::env::var("STUDIO_TEST_ORIGIN") {
+        let address = studio_agent::GatewayAddress::parse(&origin).unwrap();
+        let profile = std::env::var("STUDIO_TEST_PROFILE").unwrap();
+        let (_, session) = studio_agent::SignIn::restore(address, profile.clone()).unwrap();
+        assert_eq!(session.endpoint.profile_id, profile);
+        assert_eq!(
+            session.endpoint.instance_id,
+            std::env::var("STUDIO_TEST_INSTANCE").unwrap()
+        );
+        return;
+    }
+    exercise_sign_in(true);
+}
+
+#[cfg(target_os = "linux")]
+fn exercise_sign_in(remember: bool) {
     use std::{
         net::TcpListener,
         process::{Child, Command, Stdio},
         time::{Duration, Instant},
     };
-    use studio_agent::{Gateway, GatewayAddress, auth::Provider};
+    use studio_agent::{GatewayAddress, auth::Provider};
     struct Owner(Child, std::path::PathBuf);
     impl Drop for Owner {
         fn drop(&mut self) {
@@ -88,13 +115,13 @@ fn native_password_exchange_with_hermes() {
     }
     let invalid = studio_agent::Credential::new("invalid&token=other".into()).unwrap();
     assert!(matches!(
-        Gateway::connect_remote(&gateway, &invalid),
+        studio_agent::SignIn::verify(gateway.clone(), invalid),
         Err(studio_agent::AgentError::SignIn)
     ));
     let credential = gateway
         .password_login("basic", "studio-test", &password)
         .unwrap();
-    let session = Gateway::connect_remote(&gateway, &credential).unwrap();
+    let (login, session) = studio_agent::SignIn::verify(gateway.clone(), credential).unwrap();
     assert!(
         session
             .endpoint
@@ -103,6 +130,38 @@ fn native_password_exchange_with_hermes() {
         "unexpected profile"
     );
     assert!(!session.endpoint.instance_id.is_empty());
-    let again = Gateway::connect_remote(&gateway, &credential).unwrap();
-    assert_eq!(again.endpoint, session.endpoint);
+    let endpoint = session.endpoint.clone();
+    drop(session);
+    assert_eq!(login.reconnect().unwrap().endpoint, endpoint);
+    if remember {
+        use studio_agent::{AgentError, SignIn};
+        let profile = login.profile().to_owned();
+        let absent = |address, owner| {
+            assert!(matches!(
+                SignIn::restore(address, owner),
+                Err(AgentError::SignIn)
+            ))
+        };
+        absent(gateway.clone(), profile.clone());
+        login.remember().unwrap();
+        drop(login);
+        absent(gateway.clone(), format!("{profile}-other"));
+        absent(
+            GatewayAddress::parse(&format!("https://{addr}")).unwrap(),
+            profile.clone(),
+        );
+        let restored = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "remember_verified_token_across_restart",
+            ])
+            .env("STUDIO_TEST_ORIGIN", gateway.origin())
+            .env("STUDIO_TEST_PROFILE", &profile)
+            .env("STUDIO_TEST_INSTANCE", endpoint.instance_id)
+            .status();
+        SignIn::forget(&gateway, &profile).unwrap();
+        assert!(restored.unwrap().success());
+        absent(gateway, profile);
+    }
 }

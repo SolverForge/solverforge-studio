@@ -16,4 +16,4 @@ pub use connection::{Connection, Frame, GatewayAddress};
 pub use error::AgentError;
 pub use gateway::{Gateway, SessionEvent};
 pub use protocol::{Admission, Fences, undelivered_correction};
-pub use secret::{Credential, Ticket};
+pub use secret::{Credential, SignIn, Ticket};
