@@ -234,6 +234,11 @@ Targets are a native CLI, a library or a service. Credentials, private data and 
 
 **Quiet conversation, precise instruments.** Reading comfort comes from classic Hermes; the identity is Studio's own. The most striking object on screen is the data.
 
+- **Scope:** [The visual direction](direction/DIRECTION.md) applies to every
+  destination, dialog, inspector and detached window. A record keeps its identity,
+  units, status and actions when it moves between views. Empty destinations name
+  the work and offer the action that starts it; distinguish an empty collection
+  from a filter with no matches, a pending request and a failed request.
 - **Rail:** Sessions, Projects, Check, Formulation, Models, Datasets, Profiles, Runs, Experiments, Artifacts, Settings, always reachable.
   - Lists are newest first; project, model and text are filters, never prerequisites.
   - Several projects stay open at once.

@@ -216,7 +216,7 @@ Window {
                     }
                 }
             }
-            
+
             Rectangle {
                 x: 28; anchors.bottom: parent.bottom; anchors.bottomMargin: 28; width: 384; height: 38; radius: 5; color: Kit.mint
                 Label { anchors.centerIn: parent; text: "Queue 20 runs"; color: Kit.mintInk; font.weight: Font.DemiBold }

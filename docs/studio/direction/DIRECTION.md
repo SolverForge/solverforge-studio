@@ -161,16 +161,18 @@ Each one is a QML file in `apps/studio/qml/`. They replace stock controls and ad
 
 ## 9. Status
 
-What the first PR (`design/record-and-instrument`) implements, and what it hands off.
+The same direction applies to all screens. The shared plate, inspector,
+workflow, breadcrumb and palette cover nested views and detached analysis.
+Use the [issue sequence](../WORK.md) for the remaining feature-specific work.
 
 | Area | Done here | Follow-up |
 |---|---|---|
 | Foundations | App palette from Theme (D1); STIX Two Math bundled and registered; `heldOut`, `series`, `sizeMath`, `motion` tokens; every literal font size and every letter‑spaced capital moved onto the scale | Wine check of the palette under a light Windows theme |
-| Components | Sigil, Digest, Witness, Comb, EquationText, SpecRow, ScoreReadout, ConstraintMix, Meter, RuleList, Vacancy | QML tests in `apps/studio/tests` for ScoreReadout parsing and EquationText typesetting |
+| Components | Sigil, Digest, Witness, Comb, EquationText, SpecRow, ScoreReadout, ConstraintMix, Meter, RuleList, Vacancy; parser and typesetting tests in `apps/studio/tests` | — |
 | Check | Record title with mono reading and state shape; three witnesses; combs under the volume; instruments and source on plates; typeset inequality; provenance as spec rows with sigils | Repairs as rows with load deltas and the arrival shift; the substitution line (`99 + 1 + 1 = 101 > 100`) with each term linked |
 | 3D load | Graphite anonymous load, mint identified, amber contributors, coral overflow as an outline; floor grid on schematic bins; the capacity rim drawn in text | Shading on the RHI path when accelerated rendering is present; contributor labels in the volume |
-| Formulation | Coefficient nonzeros on the material ramp by magnitude | Every row typeset beside its source; read and inferred equations as solid and dashed edges |
-| Experiments | Empty state as a Vacancy | The composing matrix of `plate-experiment` (versions × datasets × repeats), held‑out column, meters on the budget; results in the same matrix. Lands with PLAN issue #2 |
+| Formulation | Coefficient nonzeros on the material ramp by magnitude; typeset constraints with bounds and signs | Link terms to source; read and inferred equations as solid and dashed edges |
+| Experiments | Vacancy, selection product and solve-limit meter | The composing matrix of `plate-experiment` (versions × datasets × repeats), held‑out column, meters on the budget; results in the same matrix. Lands with PLAN issue #2 |
 | Lists | Models as specimens (constraint mix, score readout) on plates; artifacts with sigils, binary sizes and the row as the action; run cards with score readouts | Datasets with lineage sigils; runs with a score sparkline; artifact kind and origin (the service does not report them yet) |
 | Chat | Selection tags replace IDs injected into the draft | Tool activity as one line per tool with a state shape |
 | Shell | Project row carries the revision's sigil | Status strip budget meter (PLAN §8 bottom bar) |

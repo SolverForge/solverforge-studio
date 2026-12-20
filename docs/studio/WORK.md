@@ -15,6 +15,7 @@ issue until the previous one is merged into `master` and its CI is green.
 |---|---|---|
 | 1 | #7 | Less code, nothing visible breaks. |
 | 2 | #1 | Studio owns its engine: the route map never draws a road that does not exist, and every run reports what the search did. |
+| 2a | PR #9 | Rebase the design on the owned engine. Apply the same visual rules to every destination and secondary view. |
 | 3 | #5 | Studio connects to any Hermes gateway by its address, and Hermes alone decides what the agent may do. |
 | 4 | #8 | The Check screen works on any formulation with a mapping; the van case is a sample project. |
 | 5 | #2 | One Experiments screen compares optimizer versions in parallel inside one budget, on Linux and Windows. |
@@ -54,6 +55,18 @@ When #6 is merged, stop (section 8).
 11. Every issue that changes what the user sees or how the parts connect also
     updates `WIREFRAME.md`, `assets/studio-architecture.svg` and the user
     documents it lists, in the same branch.
+12. Apply PLAN §8 and [the visual direction](direction/DIRECTION.md) to every
+    screen, including detached windows, dialogs and empty, loading, filtered,
+    failure and recovery states. Use the same components for the same record.
+    Test keyboard access, narrow layouts, reduced motion and long real data.
+    Compare live captures with the design plates; a palette change alone is
+    insufficient. Keep the existing road views and their geographic context.
+
+    - #5: sessions, chat, tool activity and gateway settings.
+    - #8: formulation source, linked terms, judgments and repair previews.
+    - #2: experiment composition and results, held-out data and budget meters.
+    - #3: version lineage, source changes, build records and comparison.
+    - #6: exported and installed workflows; repeat the full screen sweep.
 
 ## 3. Words used in the issues
 
@@ -101,9 +114,9 @@ them.
 
 ## 5. The loop for one issue
 
-Some issues are split into **Parts**. Each part goes through this whole loop
-on its own branch, `issue-<N>-part-<letter>`, and is merged before the next
-part starts. Close the issue only after its last part.
+Keep one active branch. Implement an issue’s parts in order as separate
+commits on that branch. Run the focused checks for each part, then qualify
+and merge the complete issue once. Close it only after its last part passes.
 
 1. Start from an up-to-date `master`:
    ```bash
@@ -145,8 +158,8 @@ part starts. Close the issue only after its last part.
    gh run list -R SolverForge/solverforge-studio --branch master --limit 3
    gh run watch <run-id> -R SolverForge/solverforge-studio
    ```
-   A red run means the issue is not done: fix it on a new branch
-   `issue-<N>-fix` and repeat steps 5 to 7. The Forgejo Windows job may stay
+   A red run means the issue is not done. Update the same branch from
+   `master`, fix it and repeat steps 5 to 7. The Forgejo Windows job may stay
    queued when the Windows runner is offline; that does not block steps 1 to
    4 of section 1.
 8. Close the issue with a short comment: what changed, the commit SHAs, and

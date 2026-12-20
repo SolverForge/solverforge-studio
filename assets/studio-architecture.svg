@@ -85,7 +85,7 @@
   <rect x="560" y="170" width="700" height="160" rx="6" fill="#0f172a"/>
   <rect x="560" y="170" width="700" height="160" rx="6" fill="rgba(239,234,224,0.06)" stroke="#EFEAE0" stroke-width="1.5"/>
   <text x="910" y="200" fill="#EFEAE0" font-size="12" font-weight="bold" text-anchor="middle">apps/studio · Qt Quick desktop</text>
-  <text x="910" y="228" fill="#8FA79C" font-size="9" text-anchor="middle">CXX-Qt bridge · Mona Sans + JetBrains Mono registered natively</text>
+  <text x="910" y="228" fill="#8FA79C" font-size="9" text-anchor="middle">CXX-Qt · Mona Sans · JetBrains Mono · STIX Two Math</text>
   <text x="910" y="246" fill="#8FA79C" font-size="9" text-anchor="middle">conversation pane · load lanes · preview scrub · source ↔ inspector selection</text>
   <text x="910" y="264" fill="#8FA79C" font-size="9" text-anchor="middle">off-thread service calls, generation-checked UI updates</text>
 
