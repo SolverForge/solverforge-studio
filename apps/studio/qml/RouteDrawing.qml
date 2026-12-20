@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 import QtQuick.Layouts
 import ai.solverforge.studio
 
@@ -162,7 +163,6 @@ ColumnLayout {
     property int outside: 0
     property bool localFit: false
     readonly property real metersPerPixel: 40075016.69 / world / Math.cosh((cy - 0.5) * 2 * Math.PI)
-    readonly property real gridMeters: Math.pow(10, Math.round(Math.log(125 * metersPerPixel) / Math.LN10))
     function mx(lon: real): real { return (lon + 180) / 360 }
     function my(lat: real): real {
         const rad = Math.max(-85.051129, Math.min(85.051129, lat)) * Math.PI / 180
@@ -260,7 +260,7 @@ ColumnLayout {
     }
     Caption { visible: !!map.styleError; text: map.styleError; color: Theme.amber }
     RowLayout {
-        visible: map.original && !map.online
+        visible: tiles.visible && !map.online
         Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Cached only. Loading visible tiles sends the displayed area and zoom to tile.openstreetmap.org while you explore this plan.") }
         StudioButton { text: qsTr("Load visible tiles"); onClicked: map.online = true }
     }
@@ -300,28 +300,80 @@ ColumnLayout {
         color: map.synth ? "#120e24" : map.mono ? "#071310" : Theme.canvas
         onWidthChanged: { if (map.needsFit) Qt.callLater(map.refit); surface.requestPaint() }
         onHeightChanged: { if (map.needsFit) Qt.callLater(map.refit); surface.requestPaint() }
-        Image {
-            id: streetLayer
-            objectName: "streetLayer"
-            visible: map.styleIndex !== 1
-            source: map.streets?.image ?? ""
-            x: map.px(map.streets?.west ?? 0)
-            y: map.py(map.streets?.north ?? 0)
-            width: map.px(map.streets?.east ?? 0) - x
-            height: map.py(map.streets?.south ?? 0) - y
-            opacity: map.mono ? 0.62 : map.synth ? 0.72 : 1
-            cache: false
-        }
-        StreetTiles {
-            id: tiles
-            objectName: "streetTiles"
+        // Clip the effect to the viewport: the cached road image can be
+        // many screens wide when zoomed into a single street.
+        Item {
+            id: basemap
+            objectName: "basemap"
             anchors.fill: parent
-            style: map.styles[map.styleIndex] ?? "original"
-            app: map.app
-            world: map.world
-            centerX: map.cx
-            centerY: map.cy
-            online: map.online
+            readonly property bool styled: map.mono || map.synth
+            readonly property bool software: GraphicsInfo.api === GraphicsInfo.Software
+            layer.enabled: styled && !software
+            layer.effect: MultiEffect {
+                saturation: -1
+                contrast: 0.35
+                brightness: -0.08
+            }
+            Image {
+                id: streetLayer
+                objectName: "streetLayer"
+                visible: map.styleIndex !== 1
+                source: map.streets?.image ?? ""
+                x: map.px(map.streets?.west ?? 0)
+                y: map.py(map.streets?.north ?? 0)
+                width: map.px(map.streets?.east ?? 0) - x
+                height: map.py(map.streets?.south ?? 0) - y
+                opacity: map.synth ? 0.86 : 1
+                cache: false
+            }
+            StreetTiles {
+                id: tiles
+                objectName: "streetTiles"
+                anchors.fill: parent
+                style: map.styles[map.styleIndex] ?? "original"
+                app: map.app
+                world: map.world
+                centerX: map.cx
+                centerY: map.cy
+                online: map.online
+                opacity: basemap.styled ? 0.18 : 1
+            }
+        }
+        // Decorative perspective only. Map data and picking stay in Mercator.
+        Item {
+            id: perspective
+            objectName: "perspectiveGrid"
+            anchors.fill: parent
+            visible: map.synth
+            readonly property real horizon: height * 0.16
+            readonly property real depth: height - horizon
+            Repeater {
+                model: perspective.visible ? 33 : 0
+                delegate: Rectangle {
+                    required property int index
+                    readonly property real dx: (index - 16) * perspective.width / 16
+                    x: perspective.width / 2
+                    y: perspective.horizon
+                    width: 1
+                    height: Math.sqrt(dx * dx + perspective.depth * perspective.depth)
+                    transformOrigin: Item.TopLeft
+                    rotation: -Math.atan2(dx, perspective.depth) * 180 / Math.PI
+                    color: Theme.blue
+                    opacity: 0.22
+                }
+            }
+            Repeater {
+                model: perspective.visible ? 13 : 0
+                delegate: Rectangle {
+                    required property int index
+                    readonly property real distance: index / 13
+                    y: perspective.horizon + perspective.depth * distance * distance
+                    width: perspective.width
+                    height: 1
+                    color: Theme.coral
+                    opacity: 0.12 + distance * 0.21
+                }
+            }
         }
         Canvas {
             id: surface
@@ -332,13 +384,6 @@ ColumnLayout {
                 const ctx = getContext("2d")
                 ctx.reset()
                 ctx.clearRect(0, 0, width, height)
-                if (map.synth) {
-                    const step = map.gridMeters / map.metersPerPixel
-                    ctx.strokeStyle = "#503462"; ctx.lineWidth = 1; ctx.beginPath()
-                    for (let x = (width / 2 - map.cx * map.world) % step; x < width; x += step) { ctx.moveTo(x, 0); ctx.lineTo(x, height) }
-                    for (let y = (height / 2 - map.cy * map.world) % step; y < height; y += step) { ctx.moveTo(0, y); ctx.lineTo(width, y) }
-                    ctx.stroke()
-                }
                 ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = "bold 11px sans-serif"
                 let missing = 0
                 function marker(p, label, ink, small) {
@@ -400,7 +445,7 @@ ColumnLayout {
                 const chosen = stops.model[map.activeStop]
                 if (chosen) {
                     ctx.beginPath(); ctx.arc(map.px(chosen.lon), map.py(chosen.lat), 15, 0, Math.PI * 2)
-                    ctx.strokeStyle = Theme.amber; ctx.lineWidth = 3; ctx.stroke()
+                    ctx.strokeStyle = map.mono ? Theme.mint : map.synth ? Theme.coral : Theme.amber; ctx.lineWidth = 3; ctx.stroke()
                 }
                 map.outside = missing
             }
@@ -427,11 +472,12 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         Meta { text: qsTr("© OpenStreetMap contributors · ODbL") }
-        Meta { text: map.original && tiles.missing ? qsTr("Some tiles unavailable") : streetLayer.visible && streetLayer.status !== Image.Ready && !map.original ? qsTr("Street layer unavailable") : ""; color: Theme.amber }
+        Meta { text: tiles.visible && tiles.missing ? qsTr("Some tiles unavailable") : streetLayer.visible && streetLayer.status !== Image.Ready && !map.original ? qsTr("Street layer unavailable") : ""; color: Theme.amber }
+        Meta { visible: basemap.styled && basemap.software; text: qsTr("Software map · effects limited"); color: Theme.amber }
         Item { Layout.fillWidth: true }
         Meta { visible: map.outside > 0; text: qsTr("%1 stops outside view").arg(map.outside); color: Theme.amber }
         Meta { text: qsTr("%1 unplanned").arg(map.unplanned.length); color: Theme.amber }
-        Meta { text: map.synth ? qsTr("Grid ≈ %1 m").arg(map.gridMeters) : qsTr("%1 m/px").arg(map.metersPerPixel.toFixed(1)) }
+        Meta { text: qsTr("%1 m/px").arg(map.metersPerPixel.toFixed(1)) }
     }
     ListView {
         id: stops

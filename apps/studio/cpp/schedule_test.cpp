@@ -6,6 +6,7 @@
 #include <QGuiApplication>
 #include <QJSValue>
 #include <QJsonDocument>
+#include <QList>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -15,6 +16,11 @@
 
 #include <algorithm>
 #include <cmath>
+
+static double p95(QList<double> values) {
+    std::sort(values.begin(), values.end());
+    return values.at((values.size() * 95 + 99) / 100 - 1);
+}
 
 // Match the desktop's JSON.parse boundary. A QVariantList property can make
 // Qt copy the entire sequence on indexed reads in the trace and schedule.
@@ -158,10 +164,6 @@ void exerciseSchedule(QQuickWindow *desktop) {
     if (drawing->property("detail").toString() != "Task 118/1") qFatal("Lost task column");
     QTest::keyClick(&window, Qt::Key_Left);
     if (drawing->property("detail").toString() != "Task 118/0") qFatal("Left failed");
-    auto p95 = [](QList<double> values) {
-        std::sort(values.begin(), values.end());
-        return values.at((values.size() * 95 + 99) / 100 - 1);
-    };
     qInfo() << "Schedule 10000" << window.size() << "scale" << window.devicePixelRatio()
             << QGuiApplication::platformName() << QQuickWindow::sceneGraphBackend();
     qInfo() << "Frame intervals ms" << intervals;
@@ -328,14 +330,17 @@ void exerciseMapStyles(QQuickWindow *desktop) {
         {"id", "A"}, {"label", "Van A"}, {"color", "#71DFBE"}, {"stats", QVariantList{}},
         {"start", QVariantMap{{"label", "Depot"}, {"lat", depot.x()}, {"lon", depot.y()}}},
         {"end", QVariantMap{{"label", "End"}, {"lat", stop.x()}, {"lon", stop.y()}}},
-        {"stops", QVariantList{}}, {"path", span}, {"spans", QVariantList{span}},
+        {"stops", QVariantList{
+            QVariantMap{{"id", "S1"}, {"label", "First"}, {"lat", depot.x()}, {"lon", depot.y()}},
+            QVariantMap{{"id", "S2"}, {"label", "Second"}, {"lat", stop.x()}, {"lon", stop.y()}}}},
+        {"path", span}, {"spans", QVariantList{span}},
         {"gaps", QVariantList{}}, {"access", QVariantList{}}};
     const QVariantMap routes{{"vehicles", QVariantList{vehicle}},
                              {"unassigned", QVariantList{}},
                              {"timeline", QVariantMap{{"model", QVariantMap{{"lanes", QVariantList{}}}}}},
                              {"title", "Routes"}, {"subtitle", QString("")}};
     QQuickWindow window;
-    window.resize(1024, 640);
+    window.resize(1440, 900);
     auto *map = qobject_cast<QQuickItem *>(component.createWithInitialProperties(
         {{"routes", desktopData(engine, routes)}, {"canRank", false}, {"app", app}}));
     if (!map) qFatal("%s", qPrintable(component.errorString()));
@@ -351,11 +356,15 @@ void exerciseMapStyles(QQuickWindow *desktop) {
         }, 5000) && item->property("styleError").toString().isEmpty();
     };
     if (!ready(map)) qFatal("Could not load the project style");
+    map->setProperty("routeId", "A");
+    QSignalSpy frames(&window, &QQuickWindow::frameSwapped);
     const auto paths = map->property("paths").value<QJSValue>().toVariant();
     const auto gaps = map->property("gaps").value<QJSValue>().toVariant();
     auto *tiles = map->findChild<QQuickItem *>("streetTiles");
     auto *streets = map->findChild<QQuickItem *>("streetLayer");
-    if (!tiles || !streets) qFatal("Missing street layer");
+    auto *background = map->findChild<QQuickItem *>("basemap");
+    auto *grid = map->findChild<QQuickItem *>("perspectiveGrid");
+    if (!tiles || !streets || !background || !grid) qFatal("Missing street layer");
     const QStringList names{"original", "schematic", "hacker", "grid"};
     for (int index = 0; index < names.size(); ++index) {
         if (index) {
@@ -364,12 +373,34 @@ void exerciseMapStyles(QQuickWindow *desktop) {
         }
         if (!ready(map) || map->property("styleIndex").toInt() != index ||
             tiles->property("style").toString() != names[index] ||
-            tiles->isVisible() != (index == 0) || streets->isVisible() != (index != 1) ||
+            tiles->isVisible() != (index != 1) || streets->isVisible() != (index != 1) ||
+            background->property("styled").toBool() != (index >= 2) ||
+            grid->isVisible() != (index == 3) ||
             map->property("mono").toBool() != (index == 2) || map->property("synth").toBool() != (index == 3))
             qFatal("Incorrect map layers for %s", qPrintable(names[index]));
         if (map->property("paths").value<QJSValue>().toVariant() != paths ||
             map->property("gaps").value<QJSValue>().toVariant() != gaps)
             qFatal("Style changed the route");
+        if (index && map->property("stopId").toString() != "S2") qFatal("Style lost the selected stop");
+        QTest::qWait(100);
+        QList<double> feedback, intervals;
+        QElapsedTimer clock;
+        clock.start();
+        qint64 last = 0;
+        for (int i = 0; i < 40; ++i) {
+            frames.clear();
+            const int row = i % 2;
+            const auto start = clock.nsecsElapsed();
+            if (!QMetaObject::invokeMethod(map, "locate", Q_ARG(int, row)) ||
+                map->property("activeStop").toInt() != row) qFatal("Failed to select stop %d", row);
+            if (frames.isEmpty() && !frames.wait(2000)) qFatal("No frame for stop %d", row);
+            const auto end = clock.nsecsElapsed();
+            feedback << (end - start) / 1e6;
+            if (last) intervals << (end - last) / 1e6;
+            last = end;
+        }
+        qInfo() << "Map" << names[index] << window.size() << "p95 ms frame" << p95(intervals)
+                << "selection" << p95(feedback);
     }
     delete map;
     auto *restored = qobject_cast<QQuickItem *>(component.createWithInitialProperties(

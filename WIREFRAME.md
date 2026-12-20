@@ -250,6 +250,9 @@ replays saved snapshots. `PlanDrawing.qml`, `RouteDrawing.qml` and
 the visible map tiles. Use the map style selector or press `M` with the map
 focused to cycle Original, Schematic, Mono and Synthwave. The project saves
 only the drawing choice; switching styles preserves vehicle and stop selection.
+Schematic hides both street layers. Mono and Synthwave apply a viewport-sized
+monochrome effect to the same streets; the Synthwave grid is decorative.
+Software rendering keeps the map interactive and labels the limited effects.
 `DispatchView.qml` links
 load transfers to source rows. `FormulationView.qml` connects source snapshots,
 `CoefficientMatrix.qml`, `CandidateCheck.qml` and `CapacityVolume.qml`.

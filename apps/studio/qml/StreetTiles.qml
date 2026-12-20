@@ -13,7 +13,7 @@ Item {
             style = "original"
         }
     }
-    visible: style === "original"
+    visible: style !== "schematic"
     required property AppController app
     required property real world
     required property real centerX

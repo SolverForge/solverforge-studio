@@ -14,6 +14,11 @@ Studio comes with four ready models: employee scheduling, task scheduling,
 field service routing, and pick-up and delivery routing. Each one carries demo
 datasets, so you can pick a model, choose a dataset and press Solve.
 
+Open a finished run and read **Search** below the score history. Each row
+shows how often a move selector tried a change, how often the solver accepted
+it and which changes it could not use. The phase times separate construction
+from local search. **Not measured** means the run did not record that number.
+
 ## Replay a roster
 
 Open **Datasets → A month of shifts**, set a time limit and press **Solve**.
@@ -105,6 +110,16 @@ In **Inspect plan**, choose a day and zoom in on a route. Switch to
 **Timeline** to see how the stops fit into each driver's shift. **Map**
 takes you back to the same day's routes.
 
+Use the map menu or press **M** with the map focused to change the view.
+**Original** shows streets, **Schematic** hides the background, **Mono**
+highlights routes in green, and **Synthwave** adds a perspective grid. The
+grid is decorative; read the scale below the map for distance. Studio remembers
+the style per project. Switching styles keeps the same plan and selection.
+
+If a leg has no road path, the line stops. Select the warning to locate the
+leg. An unreachable leg has no path between its road points. A leg with
+unavailable geometry lacks enough road data to draw it.
+
 <p align="center">
   <img src="../../assets/screens/timeline.webp" alt="Milan delivery shifts with stops placed by time of day" width="960">
 </p>
@@ -117,10 +132,7 @@ btwn" finds "Rest between shifts".
 
 Search for **engine status** to see the running version, executable, stock models and queue.
 
-Studio ships with the stock engine. Search for **Install** to add a separate copy.
-Studio downloads the release from GitHub, checks its SHA-256 against the
-reviewed value for your platform and uses the verified copy in your Studio
-data folder. Repeat the command to repair a damaged copy.
+Studio ships with its own model engine. Updating Studio updates the engine.
 
 Choose a profile, time limits and priority for the next solve beside the dataset.
 Use Profiles to change the default for one model.
