@@ -72,25 +72,38 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `workbench.runs` / `workbench.run` / `workbench.view` | no | Run history, score trajectory and plan drawing. A `snapshot_ms` lookup identifies a saved plan within that run. |
 | `workbench.fill` / `workbench.fill_apply` | no / yes | Rank possible placements, then apply one to a child dataset |
 | `workbench.experiments` / `workbench.experiment` | no | Experiment catalog, individual results and progress |
-| `conversation.current` / `reserve` / `bind` | no / yes / yes | Gateway session ↔ project association, reservation precedes session creation |
+| `project.context` / `project.rename` | no / yes | Current project snapshot; change the display name |
+| `conversation.current` / `conversation.list` | no | Active association and saved sessions |
+| `conversation.reserve` / `conversation.bind` / `conversation.title` | yes | Reserve before session creation, bind the gateway ID, update the title |
 | `events.replay` | no | Journal replay from `(attempt, cursor)` |
-| `dispatch.inspect` / `dispatch.current` | yes / no | Run the `studio-dispatch` worker on the exact stored formulation; cached dossier per revision |
-| `dispatch.capture` | yes | Store the counterexample as a regression artifact |
-| `dispatch.focus` / `dispatch.import` | no / yes | Select a mapped business ID in the dossier; import an assignment as the checked plan |
-| `preview_move` | yes | Restricted repair bound to actor + revision + parent digest + expiry; returns a proposal id + digest |
-| `apply` / `discard` | yes | Consume a proposal; apply moves to a child plan, discard keeps the parent digest unchanged |
-| `formulation.review` / `save_candidate` / `capture` / `replay` / `compare` / `current` / `source` | yes / yes / yes / no / no / no / no | Inspect a formulation against its mapping, save a candidate, store a regression, replay a stored report, compare two plans, read the active dossier or the exact source snapshot |
-| `study.plan` / `select` / `sources` / `preview` / `freeze` / `run` / `trial` / `cancel` / `evaluate` / `compare` / `findings` / `save_finding` / `export` | mostly yes | The old routing-benchmark comparison (see `study*` below). `study.evaluate` and `study.run` execute; the rest read, save or seal |
-| `workbench.edits` / `changes` / `dataset_check` / `dataset_delete` | yes | Editable fields, lineage, check-without-saving, deletion with token |
-| `workbench.move_preview` / `move_apply` | yes | Proposal and child application for any dataset, same receipt shape as `preview_move` |
-| `workbench.variant_source` / `variant_create` | yes | Read and branch a registered model's source without touching the practitioner's checkout |
-| `workbench.optimizer_preview` / `export` / `export_optimizer` / `export_dispatch` | yes / yes / yes / yes | Preview and write the self-contained source handoff |
-| `workbench.model_preview` | no | Dry-run of a registration |
-| `workbench.watch` | no | Per-desktop cursor: polling one window never consumes another's events |
-| `workbench.cancel` / `run_update` | yes / yes | Stop a run keeping its best plan; rename a run |
-| `workbench.roads` / `roads_allow` / `tile` | mixed | Road status/measure/download grant and one visible map tile per request |
-| `workbench.trends` | no | Finished-solve score history for one model |
-| `settings.get` / `settings.set` / `settings.reset` / `settings.road_revoke` / `settings.roads_clear` | no / yes / yes / yes / yes | Network preferences, road grants, parallel-solve slots, local cache management |
+| `dispatch.inspect` / `dispatch.current` | yes / no | Inspect the stored formulation; read the cached dossier |
+| `dispatch.capture` / `dispatch.focus` / `dispatch.import` | yes | Save a regression, select a mapped ID, import an assignment |
+| `preview_move` / `apply` / `discard` | yes | Reserve a revision-bound repair, create a child plan or discard the proposal |
+| `formulation.review` / `formulation.save_candidate` / `formulation.capture` | yes | Inspect against the mapping, save a candidate or capture a regression |
+| `formulation.replay` / `formulation.compare` | yes | Replay a report or compare plans with a command receipt |
+| `formulation.current` / `formulation.source` | no | Active dossier and exact source snapshot |
+| `study.plan` / `study.sources` / `study.preview` | no | Routing trial plan, source inventory and proposed matrix |
+| `study.select` / `study.freeze` | yes | Choose inputs and freeze the comparison |
+| `study.run` / `study.trial` / `study.cancel` / `study.evaluate` | yes | Run, execute one trial, cancel, evaluate reserved cases |
+| `study.compare` / `study.findings` | no | Paired results and saved findings |
+| `study.save_finding` / `study.export` | yes | Record or export evidence |
+| `workbench.explain` / `workbench.compare` | no | Constraint matches and run differences |
+| `workbench.dataset` / `workbench.edits` / `workbench.changes` / `workbench.dataset_check` | no | Stored data, editable fields, lineage, validation without saving |
+| `workbench.dataset_create` / `workbench.dataset_update` / `workbench.dataset_patch` / `workbench.dataset_delete` | yes | Save data, edit metadata, create a child or remove a dataset |
+| `workbench.profile_save` / `workbench.profile_default` / `workbench.profile_delete` | yes | Store, choose or delete a settings profile |
+| `workbench.profile_export` / `workbench.profile_import` | yes | Write or read a profile file |
+| `workbench.experiment_create` / `workbench.experiment_cancel` / `workbench.experiment_delete` | yes | Queue, stop or remove a comparison |
+| `workbench.move_preview` / `workbench.move_apply` | no / yes | Compute a proposed move; apply it to a child |
+| `workbench.variant_source` / `workbench.variant_create` | no / yes | Read source and branch a registered model |
+| `workbench.optimizer_preview` | no | Show files to be exported |
+| `workbench.export` / `workbench.export_optimizer` / `workbench.export_dispatch` | yes | Export data, an optimizer or the dispatch case |
+| `workbench.model_preview` / `workbench.watch` | no | Preview registration; poll with a per-desktop cursor |
+| `workbench.cancel` / `workbench.run_update` | yes | Stop a run keeping its best plan; rename a run |
+| `workbench.roads` / `workbench.roads_allow` / `workbench.tile` | no / yes / no | Road status, download grant and one visible map tile |
+| `workbench.trends` | no | Score history by model |
+| `settings.get` | no | Network keys `network.offline`, `network.openstreetmap`, solve slots and cache usage |
+| `settings.set` / `settings.reset` / `settings.road_revoke` / `settings.roads_clear` | yes | Edit or reset settings, revoke a grant or clear cached roads |
+| `settings.map_style` / `settings.set_map_style` | no / yes | Read or store the project's map appearance |
 
 ### workbench modules — the model engine surface
 
@@ -103,7 +116,8 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `experiments.rs` | Experiments: model × datasets × profiles × repeats; the pinned host alone evaluates candidate plans |
 | `ranking.rs` | Order host-reported results; no plan evaluation here |
 | `insight.rs` | A plan drawn for people; what a replan changed (`view`, `compare`) |
-| `geometry.rs` | The pinned host flattens failed legs into endpoint pairs; this recovers the actual road spans and gaps per route |
+| `engine/host/src/roads.rs` / `inspect.rs` | Build route `spans`, `access` and `gaps` (leg, endpoints and reason) at the source. Only a continuous road has a `path`. |
+| `engine/host/src/solve.rs` | `progress` and `best` carry search totals; `done` adds phase times, move selector counts and timing in `telemetry`. |
 | `tables.rs` / `patching.rs` / `projection.rs` | The dataset editor's reading of a plan; JSON Patch by record id; execute a complete one-hot assignment against a CLI model |
 | `guards.rs` | Path guards: JSON only, canonicalized, no hidden directories; same rules for every caller |
 | `handoff.rs` / `handoff/variant.rs` | Export the pinned stock workspace or a model's reviewed inputs; branch a registered model into a variant folder with before/after hashes |
@@ -114,6 +128,21 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `dispatch/investigation.rs` | Proposals bound to actor + revision + plan digest; the capacity recount from the mapping and its reduction; the study commands |
 | `mcp.rs` / `mcp_catalog.json` | One stdio MCP adapter exposing the catalog to Hermes (`serve`, `operation`); `studio-service --data-dir DIR --mcp PROJECT` |
 | `process.rs` | `background(program)`: launch a long-lived child with a cleared environment |
+
+### Service module entry points
+
+| Item | Kind | Notes |
+|---|---|---|
+| `Queue::new`, `set_parallel`, `slots` | methods | Create the run queue, configure concurrency and read capacity |
+| `Job`, `Service::resume_workbench` | struct, method | Live worker handle and startup recovery |
+| `guards::read`, `write`, `check_path`, `project_dir` | functions | Resolve import, export and project paths outside service storage |
+| `patching::apply`, `PatchError` | function, error | Apply JSON edits or report the failed operation |
+| `settings::MAX_WEIGHT`, `standard`, `check`, `check_weight_names`, `check_params` | constant, functions | Profile defaults, bounds and model-specific validation |
+| `settings::merge`, `merge_traced`, `apply_solve`, `with_params` | functions | Resolve precedence, retain origins and apply overrides to the request or plan |
+| `mcp::serve` | function | Dispatch JSON-RPC requests from standard input using `mcp_catalog.json` |
+| `optimizer::export_dispatch` | function | Write the sample optimizer package |
+| `TrialBudget::open`, `receipts`, `run`, `Attempt` | methods, struct | Open the trial journal, read charges and execute one bounded attempt |
+| `Service::run_route_trial` | method | Stage a routing case and record its result |
 
 ### ipc / server / client
 
@@ -182,6 +211,15 @@ CLI-generated (`solverforge new dispatch --shell cli`). Managed
 | `secret` | module | The WebSocket ticket is the connection's only credential; OS credential storage, never logged |
 | `fake` | module | A scripted fake Hermes gateway for tests and the desktop dev loop |
 | `error::AgentError` | enum + `code()` | Stable codes for the UI; messages never include secrets |
+| `Connection::open`, `call`, `next_frame`, `reply`, `close`, `Frame` | methods, enum | Send requests, receive frames, answer server calls and disconnect |
+| `Gateway::connect`, `open_direct`, `has_capability`, `close` | methods | Establish and inspect a gateway connection |
+| `Gateway::create_session`, `resume`, `stage_image`, `submit`, `respond` | methods | Manage session input, attachments and replies |
+| `Gateway::change_approvals`, `model_catalog`, `mutate`, `call`, `next_event`, `SessionEvent` | methods, struct | Gateway settings, requests and event delivery |
+| `protocol::Fences::new`, `adopt_receipt`, `interrupt`, `correction`, `generation`, `admit`, `Admission` | methods, enum | Attribute submissions and interruptions to the correct turn |
+| `Fences::snapshot`, `answer`, `mutation`, `applied`, `refused`, `protocol::undelivered_correction` | methods, function | Reconcile events, answers and rejected changes |
+| `secret::Ticket::new`, `ssh::valid_host`, `Gateway::connect_ssh` | constructor, functions | Ticket wrapper and current tunnel setup |
+| `fake::serve`, `attach_verdict`, `Script::new`, `calls`, `turn`, `stamp`, `stamp_later` | test helpers | Script gateway events and inspect requests |
+| `Script::competing_approvals`, `lose_next_queue_reply`, `refuse_interrupts`, `busy_input_mode`, `auto_turn` | test helpers | Exercise concurrent prompts, lost replies and interruption handling |
 
 ## apps/studio — the desktop shell (CXX-Qt)
 
@@ -209,7 +247,10 @@ comparison. `VariantEditor.qml` edits and reviews a model variant;
 `PlanInspector.qml` follows solver updates, holds a drawing for inspection and
 replays saved snapshots. `PlanDrawing.qml`, `RouteDrawing.qml` and
 `SearchTrace.qml` present the plan and its history. `StreetTiles.qml` fetches
-the visible map tiles. `DispatchView.qml` links
+the visible map tiles. Use the map style selector or press `M` with the map
+focused to cycle Original, Schematic, Mono and Synthwave. The project saves
+only the drawing choice; switching styles preserves vehicle and stop selection.
+`DispatchView.qml` links
 load transfers to source rows. `FormulationView.qml` connects source snapshots,
 `CoefficientMatrix.qml`, `CandidateCheck.qml` and `CapacityVolume.qml`.
 `Theme.qml` provides the shared typography, spacing and colors.

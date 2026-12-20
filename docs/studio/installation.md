@@ -84,7 +84,11 @@ next to the worker and checks the decisions without calling either solver's scor
 - `workers/highs`: a safe Rust wrapper over HiGHS 1.12.0.
 - `workers/solverforge/dispatch`: the dispatch model, generated with the
   SolverForge CLI. SolverForge does all construction and search.
-- The bundled Rust engine runs the four ready models.
+- `engine/` builds the model engine shipped beside the service. `host/` runs
+  the four stock models in `models/` and user models, reports search phases
+  and move counts, and supplies road paths and gaps for the map. The source
+  workspace under `share/solverforge-studio/workbench` supports local builds.
+  Reinstall the bundle if its executable is missing.
 - `crates/agent`: the Hermes client, with sessions, approvals and recovery.
 
 Contributors and coding agents start with [AGENTS.md](../../AGENTS.md) for the

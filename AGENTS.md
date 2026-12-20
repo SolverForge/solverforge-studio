@@ -64,6 +64,8 @@ then `export QMAKE=/usr/bin/qmake6`.
 - `workers/solverforge/dispatch/` — CLI-generated SolverForge model. Only edit inside
   the managed blocks the generators own; never rewrite `@solverforge:begin/end` by hand.
   Verify with `(cd workers/solverforge/dispatch && solverforge check)`.
+- `engine/` — independent Cargo workspace: `app/`, `host/`, `models/`, `testkit/`.
+  Build from source; package tracked sources for custom model builds.
 - `workers/highs/` — owned HiGHS wrapper over `highs-sys` (discover mode, pinned 1.12.0,
   32-bit HighsInt verified at job creation).
 - `evidence/` — per-revision/case proof (gitignored); `dist/` — package output.
