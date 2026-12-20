@@ -72,7 +72,7 @@ Item {
     function runOrigin(run: var): string {
         if (!run.submitted_by) return ""
         return (run.project_name || run.submitted_project || qsTr("No project")) + "  ·  "
-            + (run.submitted_by === "ui" ? qsTr("Desktop") : qsTr("Hermes"))
+            + Theme.actorLabel(run.submitted_by)
     }
     function runDetail(run: var, includeScore = true) {
         const parts = run.submitted_by ? [runOrigin(run)] : []

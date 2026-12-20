@@ -69,6 +69,15 @@ QtObject {
         return sequences?.length ? label + "  ( " + keyText(sequences[0]) + " )" : label
     }
 
+    function actorLabel(actor: var): string {
+        switch (actor) {
+        case "ui": return qsTr("Desktop")
+        case "cli": return qsTr("Terminal")
+        case "mcp:hermes": return qsTr("Hermes")
+        default: return qsTr("Unknown")
+        }
+    }
+
     /// A service timestamp (Unix seconds) as people read it: "13 Dec 06:45".
     function when(seconds: var): string {
         return seconds ? Qt.formatDateTime(new Date(seconds * 1000), "d MMM hh:mm") : ""

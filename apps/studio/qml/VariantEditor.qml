@@ -172,7 +172,7 @@ WorkPage {
                 enabled: !editor.busy && editor.names.length > 0
                 Layout.fillWidth: true
                 Accessible.name: qsTr("Draft")
-                model: editor.drafts.map(d => (d.proposed_by === "ui" ? qsTr("You") : d.proposed_by)
+                model: editor.drafts.map(d => Theme.actorLabel(d.proposed_by)
                     + "  ·  " + Object.keys(d.edits).join(", ") + "  ·  " + d.id.slice(0, 8)).concat([qsTr("New draft")])
                 onActivated: index => editor.loadDraft(index)
             }
