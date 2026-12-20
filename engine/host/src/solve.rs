@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::json;
 use solverforge::config::SolverConfigOverride;
-use solverforge::{SolverEvent, SolverEventMetadata, SolverTelemetry};
+use solverforge::{Score, SolverEvent, SolverEventMetadata, SolverTelemetry};
 
 use crate::analysis::analyze;
 use crate::model::{Kpi, Model, ScoreOf};
@@ -55,16 +55,23 @@ pub fn solve<M: Model, W: Write>(
 
     let mut last_progress: Option<Instant> = None;
     let mut last_best: Option<Instant> = None;
+    let mut first_feasible_ms = None;
     while let Some(event) = receiver.blocking_recv() {
+        // Observe solver events before throttling the desktop stream. This is
+        // search feasibility, distinct from the independent experiment verdict.
+        let metadata = event.metadata();
+        if first_feasible_ms.is_none() && metadata.best_score.is_some_and(|s| s.is_feasible()) {
+            first_feasible_ms = Some(metadata.telemetry.elapsed.as_millis() as u64);
+        }
         match event {
             SolverEvent::Progress { metadata } => {
                 if due(&mut last_progress, PROGRESS_INTERVAL) {
-                    out.event("progress", progress::<M>(&metadata));
+                    out.event("progress", progress::<M>(&metadata, first_feasible_ms));
                 }
             }
             SolverEvent::BestSolution { metadata, solution } => {
                 if due(&mut last_best, BEST_INTERVAL) {
-                    let mut fields = progress::<M>(&metadata);
+                    let mut fields = progress::<M>(&metadata, first_feasible_ms);
                     fields["plan"] = M::present(&solution);
                     out.event("best", fields);
                 }
@@ -77,6 +84,7 @@ pub fn solve<M: Model, W: Write>(
                     out,
                     "completed",
                     &metadata.telemetry,
+                    first_feasible_ms,
                     solution,
                     &request.max_matches,
                 );
@@ -91,6 +99,7 @@ pub fn solve<M: Model, W: Write>(
                     out,
                     "cancelled",
                     &metadata.telemetry,
+                    first_feasible_ms,
                     snapshot.solution,
                     &request.max_matches,
                 );
@@ -135,11 +144,14 @@ fn due(last: &mut Option<Instant>, interval: Duration) -> bool {
     true
 }
 
-fn progress<M: Model>(metadata: &SolverEventMetadata<ScoreOf<M>>) -> serde_json::Value {
+fn progress<M: Model>(
+    metadata: &SolverEventMetadata<ScoreOf<M>>,
+    first_feasible_ms: Option<u64>,
+) -> serde_json::Value {
     json!({
         "best_score": metadata.best_score.map(|score| score.to_string()),
         "current_score": metadata.current_score.map(|score| score.to_string()),
-        "telemetry": telemetry(&metadata.telemetry, false),
+        "telemetry": telemetry(&metadata.telemetry, false, first_feasible_ms),
     })
 }
 
@@ -159,7 +171,11 @@ fn whole_units_per_second(count: u64, elapsed: std::time::Duration) -> u64 {
 /// The totals every event carries. `full` adds phases and selectors: the
 /// per-phase and per-selector books SolverForge kept, copied field for field,
 /// plus the time building this object took.
-fn telemetry(telemetry: &SolverTelemetry, full: bool) -> serde_json::Value {
+fn telemetry(
+    telemetry: &SolverTelemetry,
+    full: bool,
+    first_feasible_ms: Option<u64>,
+) -> serde_json::Value {
     let started = std::time::Instant::now();
     let mut out = json!({
         "elapsed_ms": telemetry.elapsed.as_millis() as u64,
@@ -175,7 +191,10 @@ fn telemetry(telemetry: &SolverTelemetry, full: bool) -> serde_json::Value {
         "score_calculations": telemetry.score_calculations,
         "generation_ms": telemetry.generation_time.as_millis() as u64,
         "evaluation_ms": telemetry.evaluation_time.as_millis() as u64,
-        "moves_per_second": whole_units_per_second(telemetry.moves_evaluated, telemetry.elapsed),
+        "first_feasible_ms": first_feasible_ms,
+        "moves_applied_improving": telemetry.moves_applied_improving,
+        "improvements_per_second": (!telemetry.elapsed.is_zero()).then(|| telemetry.moves_applied_improving as f64 / telemetry.elapsed.as_secs_f64()),
+        "moves_per_second": (!telemetry.elapsed.is_zero()).then(|| whole_units_per_second(telemetry.moves_evaluated, telemetry.elapsed)),
         "acceptance_rate": if telemetry.moves_evaluated == 0 {
             0.0
         } else {
@@ -235,6 +254,7 @@ fn finish<M: Model, W: Write>(
     out: &mut Output<W>,
     status: &str,
     stats: &SolverTelemetry,
+    first_feasible_ms: Option<u64>,
     solution: M::Plan,
     max_matches: &usize,
 ) {
@@ -247,7 +267,7 @@ fn finish<M: Model, W: Write>(
             "status": status,
             "score": analysis.score,
             "feasible": analysis.feasible,
-            "telemetry": telemetry(stats, true),
+            "telemetry": telemetry(stats, true, first_feasible_ms),
             "plan": plan,
             "analysis": analysis.constraints,
             "kpis": kpis,

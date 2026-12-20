@@ -227,6 +227,12 @@ fn done_reports_phases_and_selectors() {
     let report = &done["telemetry"];
     assert!(report["elapsed_ms"].as_u64().unwrap_or(0) > 0, "{report}");
     assert!(
+        report["first_feasible_ms"].as_u64().unwrap() <= report["elapsed_ms"].as_u64().unwrap()
+    );
+    assert!(report["moves_applied_improving"].is_u64());
+    assert!(report["improvements_per_second"].is_number());
+    assert!(report["moves_per_second"].is_u64());
+    assert!(
         report["moves_generated"].as_u64().unwrap_or(0)
             >= report["moves_evaluated"].as_u64().unwrap_or(1)
     );
