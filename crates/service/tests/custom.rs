@@ -375,6 +375,61 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
 }
 
 #[test]
+#[ignore = "builds the registered parent with cargo"]
+fn review_shows_the_diff_and_writes_nothing() {
+    use sha2::{Digest, Sha256};
+    let mut wb = bench("variant-review");
+    let root = wb.project("crew-tasks");
+    let (_, parent) = wb.register(json!({"path":root}));
+    assert_eq!(parent["status"], "done", "{parent}");
+    let model = json!({"model":"crew-tasks"});
+    let source = wb.call("workbench.variant_source", model.clone());
+    let file = "src/constraints/spread_hours.rs";
+    let original = source["sources"][file].as_str().unwrap();
+    let edited = original.replace("left.hours * right.hours", "2 * left.hours * right.hours");
+    let path = root.with_file_name("preview");
+    let mut args = json!({"model":"crew-tasks","revision":source["revision"],
+        "edits":{(file):edited},"path":path});
+    let op = "workbench.variant_review";
+    let review = wb.call(op, args.clone());
+    assert_eq!(review["network"], "none");
+    assert_eq!(review["dependencies"], "unchanged");
+    let change = &review["changes"][0];
+    assert_eq!(change["file"], file);
+    assert_eq!(
+        change["before_sha256"],
+        format!("{:x}", Sha256::digest(original))
+    );
+    assert_eq!(
+        change["after_sha256"],
+        format!("{:x}", Sha256::digest(&edited))
+    );
+    let lines = change["hunks"].as_array().unwrap();
+    let old: Vec<_> = original.split_inclusive('\n').collect();
+    let at = old
+        .iter()
+        .position(|l| l.contains("left.hours * right.hours"))
+        .unwrap();
+    let mut expected: Vec<_> = old[at.saturating_sub(3)..at]
+        .iter()
+        .map(|l| format!(" {l}"))
+        .collect();
+    expected.push(format!("-{}", old[at]));
+    expected.push(format!(
+        "+{}",
+        edited.split_inclusive('\n').nth(at).unwrap()
+    ));
+    expected.extend(old.iter().skip(at + 1).take(3).map(|l| format!(" {l}")));
+    assert_eq!(lines, &expected);
+    args["edits"] = json!({"Cargo.toml":"changed"});
+    assert_eq!(wb.refused(op, args.clone()), "invalid_argument");
+    args["revision"] = json!("stale");
+    assert_eq!(wb.refused(op, args), "stale");
+    assert!(!path.exists());
+    assert_eq!(wb.call("workbench.variant_source", model), source);
+}
+
+#[test]
 #[ignore = "builds the parent and a changed optimizer with cargo"]
 fn variants_of_one_parent_compare_on_the_same_datasets() {
     let mut wb = bench("variant-comparison");

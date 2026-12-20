@@ -17,7 +17,9 @@ WorkPage {
     property string notice
     property string pending
     property int serial
-    property bool reviewing
+    property var review: null
+    readonly property bool reviewing: review !== null
+    readonly property var change: review?.changes.find(item => item.file === selected) ?? null
     property bool confirming
     readonly property var changed: Object.keys(edits)
     readonly property var names: Object.keys(sources).sort()
@@ -36,7 +38,7 @@ WorkPage {
         selected = ""
         sources = ({})
         edits = ({})
-        reviewing = false
+        review = null
         confirming = false
         folder.text = path + "-variant"
         open()
@@ -47,17 +49,7 @@ WorkPage {
         files.currentIndex = files.model.indexOf(name)
         code.text = edits[name] ?? sources[name] ?? ""
         code.cursorPosition = 0
-        before.cursorPosition = 0
-        if (reviewing) {
-            const oldText = sources[name]
-            const newText = edits[name]
-            let start = 0
-            while (start < oldText.length && oldText[start] === newText[start]) ++start
-            let end = 0
-            while (end < Math.min(oldText.length, newText.length) - start && oldText[oldText.length - end - 1] === newText[newText.length - end - 1]) ++end
-            before.select(oldText.length - end, start)
-            code.select(newText.length - end, start)
-        }
+        diff.positionViewAtBeginning()
     }
     Connections {
         target: editor.app
@@ -67,6 +59,9 @@ WorkPage {
             const reply = JSON.parse(text)
             if (!reply.ok) {
                 editor.notice = reply.error ?? qsTr("Could not open project")
+            } else if (reply.changes) {
+                editor.review = reply
+                editor.select(reply.changes[0].file)
             } else if (reply.path) {
                 editor.edits = ({})
                 editor.close()
@@ -93,13 +88,14 @@ WorkPage {
             Meta { text: editor.pending ? qsTr("Working…") : qsTr("Files changed: %1").arg(editor.changed.length) }
             StudioButton {
                 enabled: !editor.pending
+                visible: !editor.reviewing
                 text: editor.confirming ? qsTr("Discard edits") : qsTr("Close")
                 onClicked: {
                     if (editor.changed.length && !editor.confirming) editor.confirming = true
                     else { editor.edits = ({}); editor.close() }
                 }
             }
-            StudioButton { visible: editor.confirming; text: qsTr("Keep editing"); onClicked: editor.confirming = false }
+            StudioButton { visible: editor.confirming && !editor.reviewing; text: qsTr("Keep editing"); onClicked: editor.confirming = false }
         }
         RowLayout {
             ComboBox {
@@ -117,10 +113,25 @@ WorkPage {
             }
             StudioButton {
                 enabled: !editor.pending && editor.changed.length > 0
-                text: editor.reviewing ? qsTr("Back to editing") : qsTr("Review changes")
+                text: editor.reviewing ? qsTr("Revise") : qsTr("Review")
                 onClicked: {
-                    editor.reviewing = !editor.reviewing
-                    editor.select(editor.reviewing ? editor.changed[0] : editor.selected)
+                    if (editor.reviewing) {
+                        editor.review = null
+                        editor.select(editor.selected)
+                    } else {
+                        editor.confirming = false
+                        editor.send("variant_review", {model: editor.original, revision: editor.revision, edits: editor.edits})
+                    }
+                }
+            }
+            StudioButton {
+                visible: editor.reviewing
+                enabled: !editor.pending
+                text: qsTr("Discard")
+                onClicked: {
+                    editor.review = null
+                    editor.edits = ({})
+                    editor.close()
                 }
             }
         }
@@ -129,33 +140,57 @@ WorkPage {
             ColumnLayout {
                 visible: editor.reviewing
                 Layout.fillWidth: true
-                Layout.preferredWidth: 1
-                Caption { text: qsTr("Original · %1").arg(editor.revision.slice(0, 12)) }
-                ScrollView {
+                RowLayout {
+                    Meta { text: editor.change?.before_sha256.slice(0, 12) ?? ""; color: Theme.coral }
+                    Meta { text: "→" }
+                    Meta { text: editor.change?.after_sha256.slice(0, 12) ?? ""; color: Theme.mint }
+                    Item { Layout.fillWidth: true }
+                    Caption { text: qsTr("Dependencies unchanged · No network") }
+                }
+                Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    TextArea {
-                        id: before
-                        persistentSelection: true
-                        textFormat: TextEdit.PlainText
-                        readOnly: true
-                        selectByMouse: true
-                        font.family: editor.app.monoFamily
-                        text: editor.sources[editor.selected] ?? ""
-                        Accessible.name: qsTr("Original source")
+                    color: Theme.canvas
+                    border.color: Theme.separator
+                    ListView {
+                        id: diff
+                        anchors.fill: parent
+                        anchors.margins: 1
+                        clip: true
+                        model: editor.change?.hunks ?? []
+                        ScrollBar.vertical: ScrollBar {}
+                        delegate: Rectangle {
+                            id: line
+                            required property string modelData
+                            readonly property color ink: modelData.startsWith("+") ? Theme.mint
+                                : modelData.startsWith("-") ? Theme.coral : Theme.muted
+                            width: diff.width
+                            height: sourceLine.implicitHeight + 6
+                            color: modelData.startsWith(" ") ? "transparent" : Qt.alpha(ink, 0.1)
+                            Text {
+                                id: sourceLine
+                                x: 12
+                                y: 3
+                                width: Math.max(1, line.width - 30)
+                                text: line.modelData.replace(/\r?\n$/, "")
+                                textFormat: Text.PlainText
+                                wrapMode: Text.WrapAnywhere
+                                font.family: editor.app.monoFamily
+                                color: line.ink
+                            }
+                        }
                     }
                 }
             }
             ColumnLayout {
+                visible: !editor.reviewing
                 Layout.fillWidth: true
-                Layout.preferredWidth: 1
-                Caption { text: editor.reviewing ? qsTr("Proposed source") : qsTr("Edit a separate copy. The registered project stays unchanged.") }
+                Caption { text: qsTr("Variant source") }
                 ScrollView {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     TextArea {
                         id: code
-                        persistentSelection: editor.reviewing
                         readOnly: editor.reviewing || !!editor.pending || !editor.selected
                         selectByMouse: true
                         font.family: editor.app.monoFamily
@@ -180,7 +215,7 @@ WorkPage {
             TextField { id: folder; Layout.fillWidth: true; Accessible.name: qsTr("New project folder") }
             StudioButton { text: qsTr("Choose parent…"); onClicked: destination.open() }
             StudioButton {
-                text: qsTr("Create and register…")
+                text: qsTr("Accept")
                 enabled: !!folder.text.trim()
                 onClicked: editor.send("variant_create", {model: editor.original, revision: editor.revision, path: folder.text.trim(), edits: editor.edits})
             }

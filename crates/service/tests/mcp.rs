@@ -520,6 +520,7 @@ fn catalog_uses_project_relative_paths_and_shared_file_checks() {
     advertised.sort_unstable();
     assert_eq!(advertised, expected);
     assert!(names.contains(&"solverforge_studio_variant_source"));
+    assert!(names.contains(&"solverforge_studio_variant_review"));
     assert!(names.contains(&"solverforge_studio_variant_create"));
     assert!(names.contains(&"solverforge_studio_dataset_patch"));
     assert!(names.contains(&"solverforge_studio_experiment_create"));
@@ -938,6 +939,10 @@ fn every_catalog_tool_answers_through_the_adapter() {
     for (tool, args) in [
         ("variant_source", json!({"model":model})),
         (
+            "variant_review",
+            json!({"model":model,"revision":"stock","edits":{}}),
+        ),
+        (
             "variant_create",
             json!({"model":model,"revision":"stock","path":"variant","edits":{},"request_id":"stock-variant"}),
         ),
@@ -1060,7 +1065,14 @@ fn an_agent_builds_and_removes_a_custom_model() {
     assert_eq!(mcp.call("variant_create", args.clone())["code"], "stale");
     args["revision"] = source["revision"].clone();
     args["request_id"] = json!("branch");
+    let review = mcp.call(
+        "variant_review",
+        json!({"model":model,"revision":source["revision"],"edits":args["edits"]}),
+    );
+    assert_eq!(review["changes"][0]["file"], file, "{review}");
+    assert!(!bench.folder.join("alternate").exists());
     let result = mcp.call("variant_create", args.clone());
+    assert_eq!(result["record"]["variant"], review["variant"]);
     assert_eq!(result["ok"], true, "{result}");
     assert_eq!(mcp.call("variant_create", args), result);
     assert_eq!(

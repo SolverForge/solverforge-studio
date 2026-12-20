@@ -2646,8 +2646,9 @@ impl Service {
             "workbench.dataset_table" => self.dataset_table(args),
             op if op.starts_with("workbench.dataset") => self.datasets_op(op, args),
             op if op.starts_with("workbench.profile_") => self.profiles_op(op, args),
-            "workbench.variant_source" => self.variant(args, false),
-            "workbench.variant_create" => self.variant(args, true),
+            op @ ("workbench.variant_source"
+            | "workbench.variant_review"
+            | "workbench.variant_create") => self.variant(args, op),
             "workbench.model_preview"
             | "workbench.model_register"
             | "workbench.model_build"

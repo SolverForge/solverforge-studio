@@ -15,6 +15,11 @@
   "inputSchema":{"type":"object","properties":{"model":{"type":"string"}},"required":["model"],"additionalProperties":false}
  },
  {
+  "name":"solverforge_studio_variant_review","op":"workbench.variant_review",
+  "description":"Preview changed lines and file hashes against the source revision without creating or building a variant. Send complete replacement text keyed by editable file name.",
+  "inputSchema":{"type":"object","properties":{"model":{"type":"string"},"revision":{"type":"string"},"edits":{"type":"object"}},"required":["model","revision","edits"],"additionalProperties":false}
+ },
+ {
   "name":"solverforge_studio_variant_create","op":"workbench.variant_create",
   "description":"Create a separate CLI project in a new folder. Provide changed files as a map from exact source names to complete replacement text. Review and register under a new model ID to build it.",
   "inputSchema":{"type":"object","properties":{"model":{"type":"string"},"revision":{"type":"string"},"edits":{"type":"object"},"path":{"type":"string"},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["model","revision","edits","path","request_id"],"additionalProperties":false}

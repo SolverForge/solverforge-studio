@@ -5,7 +5,7 @@ impl Service {
     pub(in crate::workbench) fn variant(
         &self,
         args: &Value,
-        create: bool,
+        op: &str,
     ) -> Result<Value, ServiceError> {
         let id = args["model"]
             .as_str()
@@ -28,7 +28,7 @@ impl Service {
             .map_err(|e| ServiceError::new("unsupported_source", e.to_string()))?;
         let revision = source::digest(&files);
         let editable = |name: &str| name.ends_with(".rs") || name == "solver.toml";
-        if !create {
+        if op == "workbench.variant_source" {
             let mut sources = serde_json::Map::new();
             for (key, bytes) in files {
                 let name = &key["model/".len()..];
@@ -50,21 +50,11 @@ impl Service {
                 "Model files changed. Reopen the source before creating a variant.",
             ));
         }
-        let path = args["path"]
-            .as_str()
-            .filter(|s| Path::new(s).is_absolute())
-            .ok_or_else(|| invalid_argument("a new absolute folder path"))?;
-        let parent = Path::new(path)
-            .parent()
-            .and_then(Path::to_str)
-            .ok_or_else(|| invalid_argument("a parent directory"))?;
-        if guards::project_dir(parent, data.as_deref())?.starts_with(&root) {
-            return Err(invalid_argument("a folder outside the original project"));
-        }
         let edits = args["edits"]
             .as_object()
             .ok_or_else(|| invalid_argument("a map of changed files"))?;
         let mut changes = Vec::new();
+        let review = op == "workbench.variant_review";
         let mut patch = String::new();
         for (name, value) in edits {
             let old = files
@@ -81,13 +71,31 @@ impl Service {
                 let diff = similar::TextDiff::configure()
                     .timeout(Duration::from_secs(1))
                     .diff_lines(before, text);
-                patch.push_str(
-                    &diff
-                        .unified_diff()
-                        .header(&format!("a/{name}"), &format!("b/{name}"))
-                        .to_string(),
-                );
-                changes.push(json!({"file":name,"before":hex_digest(old),"after":hex_digest(text.as_bytes())}));
+                if review {
+                    let mut hunks = Vec::new();
+                    for group in diff.grouped_ops(3) {
+                        for op in group {
+                            for change in diff.iter_changes(&op) {
+                                let prefix = match change.tag() {
+                                    similar::ChangeTag::Equal => ' ',
+                                    similar::ChangeTag::Delete => '-',
+                                    similar::ChangeTag::Insert => '+',
+                                };
+                                hunks.push(format!("{prefix}{}", change.value()));
+                            }
+                        }
+                    }
+                    changes.push(json!({"file":name,"before_sha256":hex_digest(old),
+                        "after_sha256":hex_digest(text.as_bytes()),"hunks":hunks}));
+                } else {
+                    patch.push_str(
+                        &diff
+                            .unified_diff()
+                            .header(&format!("a/{name}"), &format!("b/{name}"))
+                            .to_string(),
+                    );
+                    changes.push(json!({"file":name,"before":hex_digest(old),"after":hex_digest(text.as_bytes())}));
+                }
                 *old = text.as_bytes().to_vec();
             }
         }
@@ -95,6 +103,21 @@ impl Service {
             return Err(invalid_argument("a changed model of at most 32 MiB"));
         }
         let candidate = source::digest(&files);
+        if review {
+            return Ok(json!({"ok":true,"revision":revision,"variant":candidate,
+                "changes":changes,"dependencies":"unchanged","network":"none"}));
+        }
+        let path = args["path"]
+            .as_str()
+            .filter(|s| Path::new(s).is_absolute())
+            .ok_or_else(|| invalid_argument("a new absolute folder path"))?;
+        let parent = Path::new(path)
+            .parent()
+            .and_then(Path::to_str)
+            .ok_or_else(|| invalid_argument("a parent directory"))?;
+        if guards::project_dir(parent, data.as_deref())?.starts_with(&root) {
+            return Err(invalid_argument("a folder outside the original project"));
+        }
         let record = json!({"parent":id,"revision":revision,"variant":candidate,"changes":changes});
         let provenance = record.to_string();
         let mut output: Vec<_> = files
