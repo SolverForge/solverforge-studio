@@ -7,7 +7,32 @@ use std::{error::Error, path::Path};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 fn main() -> Result<()> {
-    let arg = std::env::args_os().nth(1).ok_or("missing snapshot")?;
+    let Some(arg) = std::env::args_os().nth(1) else {
+        // The constrained workbench launcher sends one request over stdin.
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Experiment {
+            snapshot: std::path::PathBuf,
+            mapping: Value,
+            assignments: Value,
+            variable: String,
+        }
+        let request: Experiment = serde_json::from_reader(std::io::stdin().lock())?;
+        let result = studio_validation::check::experiment(
+            &request.snapshot,
+            &serde_json::to_vec(&request.mapping)?,
+            &request.assignments,
+            &request.variable,
+        );
+        let event = match result {
+            Ok(report) => json!({"event":"judged","report":report}),
+            Err(error) => {
+                json!({"event":"error","error":{"code":"validation_unknown","message":error.to_string()}})
+            }
+        };
+        println!("{event}");
+        return Ok(());
+    };
     let path = Path::new(&arg);
     if std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("routes")) {
         use studio_validation::routing::{Instance, Tours, full, pool};

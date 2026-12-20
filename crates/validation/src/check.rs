@@ -166,6 +166,68 @@ impl Snapshot<'_> {
     }
 }
 
+/// Evaluate an experiment output, fixing every business decision. Only declared
+/// auxiliary columns may be completed, and their optimum must be certified.
+pub fn experiment(
+    path: &Path,
+    mapping: &[u8],
+    assignments: &Value,
+    variable: &str,
+) -> Result<Value> {
+    let source = std::fs::read(path)?;
+    let digest = format!("{:x}", Sha256::digest(&source));
+    let snapshot = Snapshot {
+        path,
+        source,
+        digest,
+        mapping,
+    };
+    let original = formulation::review(path, &json!({"mode":"inspect"}))?;
+    let table = snapshot.project(&original)?;
+    let entries = table["decisions"].as_array().ok_or("Missing mapping")?;
+    if table["unmapped"] != json!([])
+        || variable.is_empty()
+        || entries.iter().any(|d| d["variable"] != variable)
+        || assignments.as_array().map(Vec::len) != Some(entries.len())
+    {
+        return Err("The plan must cover every mapped decision".into());
+    }
+    let auxiliary = table["auxiliaries"] != json!([]);
+    let values = if auxiliary {
+        let pins = one_hot::encode(&table, assignments)?;
+        let completed = formulation::review(path, &json!({"mode":"completion","pins":pins}))?;
+        if completed["status"] == "infeasible" {
+            if std::fs::read(path)? != snapshot.source {
+                return Err("Source changed during check".into());
+            }
+            return Ok(
+                json!({"digest":snapshot.digest,"sense":original["sense"],"auxiliary_completion":true,
+                "original_feasibility":"fail","domain_feasibility":"unknown","objective":null}),
+            );
+        }
+        if completed["status"] != "optimal" || completed["check"]["consistent"] != true {
+            return Err("Auxiliary completion was not certified".into());
+        }
+        completed["values"].clone()
+    } else {
+        let count = original["columns"]
+            .as_array()
+            .ok_or("Missing columns")?
+            .len();
+        one_hot::correct(&table, assignments, &json!(vec![0; count]))?
+    };
+    let audit = formulation::review(path, &json!({"mode":"check","values":values}))?;
+    let checked = snapshot.checked(&audit)?;
+    if std::fs::read(path)? != snapshot.source {
+        return Err("Source changed during check".into());
+    }
+    Ok(
+        json!({"digest":snapshot.digest,"sense":original["sense"],"auxiliary_completion":auxiliary,
+        "original_feasibility":checked["original_feasibility"],"domain_feasibility":checked["domain_feasibility"],
+        "objective":checked["objective"],"violations":checked["violations"]}),
+    )
+}
+
 /// Check a complete assignment, or the original optimum when none is supplied.
 pub fn inspect(path: &Path, mapping: &[u8], request: &Value) -> Result<Value> {
     evaluate(path, mapping, request, true)

@@ -2,6 +2,44 @@ use serde_json::{Value, json};
 use std::{path::Path, process::Command};
 use studio_validation::check::inspect;
 
+#[test]
+fn experiment_worker_preserves_decisions_and_completes_only_auxiliaries() {
+    use std::process::Stdio;
+    let run = |file: &str, assignments: Value| {
+        let path = format!("../../docs/studio/case/{file}.lp");
+        let mapping: Value =
+            serde_json::from_slice(&std::fs::read(format!("{path}.mapping.json")).unwrap())
+                .unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_studio-check"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        serde_json::to_writer(child.stdin.take().unwrap(),&json!({"snapshot":path,"mapping":mapping,"assignments":assignments,"variable":"resource_idx"})).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let plan = json!([{"id":"wire","value":"ben"},{"id":"pipe","value":"ada"}]);
+    for (name, cost, aux) in [("crew", 10., false), ("crew-finish", 9., true)] {
+        let result = run(name, plan.clone());
+        assert_eq!(result["event"], "judged", "{result}");
+        assert_eq!(result["report"]["objective"], cost);
+        assert_eq!(result["report"]["sense"], "minimize");
+        assert_eq!(result["report"]["auxiliary_completion"], aux);
+        let conflict = run(
+            name,
+            json!([{"id":"wire","value":"ben"},{"id":"pipe","value":"ben"}]),
+        );
+        assert_eq!(
+            conflict["report"]["original_feasibility"], "fail",
+            "{conflict}"
+        );
+        let partial = run(name, json!([plan[0]]));
+        assert_eq!(partial["error"]["code"], "validation_unknown");
+    }
+}
+
 fn sample(request: Value) -> Result<Value, Box<dyn std::error::Error>> {
     inspect(
         Path::new("../../samples/van-loading/load.lp"),
