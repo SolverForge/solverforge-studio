@@ -7,7 +7,8 @@ import ai.solverforge.studio
 AbstractButton {
     id: toggle
     property string subject: qsTr("Inspector")
-    readonly property bool collapsed: Theme.desktop?.inspectorCollapsed ?? false
+    property InspectorSplit split: null
+    readonly property bool collapsed: split?.compact ? !split.inspecting : Theme.desktop?.inspectorCollapsed ?? false
     text: collapsed ? qsTr("Show %1").arg(subject) : qsTr("Hide %1").arg(subject)
     Accessible.name: text
     ToolTip.visible: hovered || visualFocus
@@ -15,7 +16,10 @@ AbstractButton {
     hoverEnabled: true
     implicitWidth: 34
     implicitHeight: 34
-    onClicked: Theme.desktop.collapseInspector(!collapsed)
+    onClicked: {
+        if (split?.compact) split.inspecting = !split.inspecting
+        else Theme.desktop.collapseInspector(!collapsed)
+    }
     background: Rectangle {
         radius: Theme.radius
         color: toggle.hovered ? Theme.hover : "transparent"

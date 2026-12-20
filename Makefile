@@ -120,7 +120,7 @@ qmltest:
 	mkdir -p "$$m"
 	printf '%s\n' 'module ai.solverforge.studio' 'singleton Theme 1.0 Theme.qml' > "$$m/qmldir"
 	cp apps/studio/qml/Theme.qml "$$m/"
-	for component in ScoreReadout EquationText; do
+	for component in ScoreReadout EquationText InspectorSplit; do
 	    cp "apps/studio/qml/$$component.qml" "$$m/"
 	    printf '%s 1.0 %s.qml\n' "$$component" "$$component" >> "$$m/qmldir"
 	done

@@ -1033,7 +1033,7 @@ Item {
                             medium: modelRow.modelData.levels.medium
                             soft: modelRow.modelData.levels.soft
                         }
-                        Cell { Layout.preferredWidth: view.narrowCatalog ? 108 : 80; text: view.narrowCatalog ? qsTr("%1 datasets").arg(modelRow.modelData.datasets) : modelRow.modelData.datasets }
+                        Cell { Layout.preferredWidth: view.narrowCatalog ? 108 : 80; text: view.narrowCatalog ? view.count(modelRow.modelData.datasets, qsTr("dataset"), qsTr("datasets")) : modelRow.modelData.datasets }
                         ScoreReadout {
                             Layout.preferredWidth: Math.max(240, implicitWidth)
                             value: modelRow.modelData.latest_run?.score ?? "—"

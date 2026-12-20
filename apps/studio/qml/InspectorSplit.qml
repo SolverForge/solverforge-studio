@@ -13,7 +13,12 @@ Item {
     property int minimumSide: 320
     property int minimumCanvas: 560
     property int inset: Theme.space(4)
-    readonly property bool expanded: available && !Theme.desktop?.inspectorCollapsed
+    // When stacking leaves too little room for either surface, switch between
+    // them without destroying the editor or changing the desktop preference.
+    property int minimumStackHeight: 0
+    readonly property bool compact: stacked && height < minimumStackHeight
+    property bool inspecting: false
+    readonly property bool expanded: available && (compact ? inspecting : !Theme.desktop?.inspectorCollapsed)
     readonly property bool stacked: width < minimumCanvas + minimumSide + 16
     readonly property real maximumSide: Math.min(800, width - minimumCanvas - 16)
     readonly property real extent: Math.min(maximumSide, Math.max(minimumSide, handle.pressed ? handle.preview : Theme.desktop?.inspectorWidth || 420))
@@ -23,6 +28,7 @@ Item {
     Layout.minimumHeight: 0
     Control {
         id: canvas
+        visible: !split.compact || !split.expanded
         padding: 0
         background: Rectangle { color: Theme.surface }
         clip: true
@@ -34,7 +40,7 @@ Item {
         visible: split.expanded
         clip: true
         width: split.stacked ? split.width : Math.max(0, split.extent)
-        height: split.stacked ? Math.round(split.height * 0.44) : split.height
+        height: split.stacked && !split.compact ? Math.round(split.height * 0.44) : split.height
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         padding: split.inset
@@ -42,7 +48,7 @@ Item {
     }
     MouseArea {
         id: handle
-        visible: split.expanded
+        visible: split.expanded && !split.compact
         width: split.stacked ? split.width : 16
         height: split.stacked ? 12 : split.height
         x: split.stacked ? 0 : side.x - width

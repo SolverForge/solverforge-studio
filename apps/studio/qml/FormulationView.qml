@@ -37,7 +37,8 @@ Rectangle {
         app.investigate("formulation.source", JSON.stringify({file: source.currentText, digest: record?.digest, line, part, input: input ?? undefined}))
     }
     function revealInspector() {
-        if (Theme.desktop.inspectorCollapsed) Theme.desktop.collapseInspector(false)
+        if (instruments.compact) instruments.inspecting = true
+        else if (Theme.desktop.inspectorCollapsed) Theme.desktop.collapseInspector(false)
     }
     function selectRow(i: int) {
         view.revealInspector()
@@ -170,7 +171,7 @@ Rectangle {
             Item { Layout.fillWidth: true }
             StudioButton { visible: view.checkedLoads; text: qsTr("3D"); kind: "quiet"; onClicked: { view.volume = !view.volume; view.showFlow = true } Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: view.volume } }
             StudioButton { visible: view.mapped; text: qsTr("Flow"); kind: "quiet"; onClicked: { view.showFlow = view.volume || !view.showFlow; view.volume = false } Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: view.showFlow && !view.volume } }
-            InspectorToggle { subject: qsTr("formulation inspector") }
+            InspectorToggle { split: instruments; subject: qsTr("formulation inspector") }
             StudioButton { text: qsTr("Console"); kind: "quiet"; onClicked: consolePane.visible = !consolePane.visible; Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: consolePane.visible } }
         }
         GridLayout {
@@ -232,6 +233,8 @@ Rectangle {
         orientation: Qt.Vertical
         handle: Divider {}
         InspectorSplit {
+            id: instruments
+            minimumStackHeight: 540
             SplitView.fillHeight: true
             SplitView.minimumHeight: 230
             minimumSide: 510

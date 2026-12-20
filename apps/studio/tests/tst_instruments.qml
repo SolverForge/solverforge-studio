@@ -7,6 +7,32 @@ TestCase {
     EquationText { id: equation }
     ScoreReadout { id: score }
 
+    InspectorSplit {
+        id: split
+        width: 690
+        height: 260
+        minimumStackHeight: 540
+        primary: Item {}
+        details: Item { property string draft: "" }
+    }
+
+    function test_compact_inspection() {
+        verify(split.compact)
+        verify(!split.expanded)
+        compare(split.primary.height, split.height)
+        split.inspecting = true
+        verify(split.expanded)
+        compare(split.details.height, split.height - 2 * split.inset)
+        split.details.draft = "pending edit"
+        split.width = 1200
+        verify(!split.compact)
+        verify(!split.stacked)
+        split.width = 690
+        split.inspecting = false
+        compare(split.primary.height, split.height)
+        compare(split.details.draft, "pending edit")
+    }
+
     function test_scores() {
         score.value = "-1hard/0medium/-2.5soft"
         compare(score.levels.length, 3)
