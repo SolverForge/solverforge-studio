@@ -4,6 +4,17 @@ use std::sync::{Arc, Mutex};
 use studio_service::{dispatch::Service, server};
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--engine-scope")
+    {
+        if let Err(error) = studio_service::limits::enter() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let mut data_dir = std::env::var_os("STUDIO_DATA_DIR")
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("XDG_DATA_HOME").map(Into::into))

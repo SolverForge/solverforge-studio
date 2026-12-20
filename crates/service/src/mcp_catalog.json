@@ -34,10 +34,11 @@
   "description":"Re-evaluate and save the exact move as a child roster. Repeat the preview arguments and supply its review token. Reuse request_id only for identical retries.",
   "inputSchema":{"type":"object","properties":{"dataset":{"type":"string"},"run":{"type":"string"},"item":{"type":"string"},"lane":{"type":"string"},"expected_revision":{"type":"string"},"review":{"type":"string"},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["item","lane","expected_revision","review","request_id"],"additionalProperties":false}
  },
+ {"name":"solverforge_studio_experiment_plan","op":"workbench.experiment_plan","description":"Preview matrix, maximum CPU seconds and estimated wall time for the selected budget without starting runs.","inputSchema":{"type":"object","properties":{"memory_mb_per_run":{"type":"integer","minimum":32,"maximum":1048576},"disk_mb":{"type":"integer","minimum":1},"datasets":{"type":"array","items":{"type":"string"},"minItems":1},"profiles":{"type":"array","items":{"type":"string"},"minItems":1},"judge":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":10},"name":{"type":"string"},"overrides":{"type":"object"},"repeats":{"type":"integer","minimum":1,"maximum":20},"budget_cpu_s":{"type":"integer","minimum":1},"budget_wall_s":{"type":"integer","minimum":1}},"required":["datasets","profiles","budget_cpu_s","budget_wall_s"],"additionalProperties":false}},
  {
   "name":"solverforge_studio_experiment_create","op":"workbench.experiment_create",
   "description":"Queue every dataset × profile combination with one common evaluation profile. Up to 200 runs.",
-  "inputSchema":{"type":"object","properties":{"datasets":{"type":"array","items":{"type":"string"},"minItems":1},"profiles":{"type":"array","items":{"type":"string"},"minItems":1},"judge":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":10},"name":{"type":"string"},"overrides":{"type":"object"},"repeats":{"type":"integer","minimum":1,"maximum":20},"request_id":{"type":"string"}},"required":["datasets","profiles","request_id"],"additionalProperties":false}
+  "inputSchema":{"type":"object","properties":{"memory_mb_per_run":{"type":"integer","minimum":32,"maximum":1048576},"disk_mb":{"type":"integer","minimum":1},"budget_cpu_s":{"type":"integer","minimum":1},"budget_wall_s":{"type":"integer","minimum":1},"datasets":{"type":"array","items":{"type":"string"},"minItems":1},"profiles":{"type":"array","items":{"type":"string"},"minItems":1},"judge":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":10},"name":{"type":"string"},"overrides":{"type":"object"},"repeats":{"type":"integer","minimum":1,"maximum":20},"request_id":{"type":"string"}},"required":["datasets","profiles","budget_cpu_s","budget_wall_s","request_id"],"additionalProperties":false}
  },
  {
   "name":"solverforge_studio_experiment","op":"workbench.experiment","description":"Read experiment progress, common-profile results and ranking.",
@@ -46,6 +47,10 @@
  {
   "name":"solverforge_studio_experiments","op":"workbench.experiments","description":"List experiments newest first, optionally for one model.",
   "inputSchema":{"type":"object","properties":{"model":{"type":"string"}},"required":[],"additionalProperties":false}
+ },
+ {
+  "name":"solverforge_studio_experiment_final","op":"workbench.experiment_final","description":"Run the finished experiment once on held-out datasets using its remaining budget.",
+  "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"request_id":{"type":"string"}},"required":["experiment","request_id"],"additionalProperties":false}
  },
  {
   "name":"solverforge_studio_experiment_cancel","op":"workbench.experiment_cancel","description":"Cancel pending and running solves of an experiment.",
@@ -343,7 +348,7 @@
  {
   "name": "solverforge_studio_dataset_update",
   "op": "workbench.dataset_update",
-  "description": "Rename a dataset or replace its tags. Pass its edit_token as expected_edit to prevent overwriting concurrent edits.",
+  "description": "Rename a dataset, replace tags or mark it held out for final runs. Pass its edit_token as expected_edit to prevent overwriting concurrent edits.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -352,6 +357,9 @@
     },
     "dataset": {
      "type": "string"
+    },
+    "held_out": {
+     "type": "boolean"
     },
     "name": {
      "type": "string"

@@ -15,6 +15,7 @@ pub(super) struct Dataset {
     pub model: String,
     pub name: String,
     pub tags: Value,
+    pub held_out: bool,
     pub config: Value,
     pub plan_digest: Option<String>,
     pub parent: Option<String>,
@@ -25,8 +26,7 @@ pub(super) struct Dataset {
     pub created_at: String,
 }
 
-const DATASET_COLUMNS: &str =
-    "id, model, name, tags, settings, plan_digest, parent, demo, origin, size, patch, created_at";
+const DATASET_COLUMNS: &str = "id, model, name, tags, settings, plan_digest, parent, demo, origin, size, patch, created_at, held_out";
 
 pub(super) fn parse(text: Option<String>, fallback: Value) -> Value {
     text.and_then(|t| serde_json::from_str(&t).ok())
@@ -49,6 +49,7 @@ fn dataset_row(r: &rusqlite::Row) -> rusqlite::Result<Dataset> {
             .and_then(|s| serde_json::from_str(&s).ok()),
         patch: parse(r.get(10)?, Value::Null),
         created_at: r.get(11)?,
+        held_out: r.get(12)?,
     })
 }
 
@@ -197,9 +198,15 @@ const UNREADABLE: [&str; 3] = ["invalid_plan", "invalid_dataset", "missing_plan"
 impl Dataset {
     fn edit_token(&self) -> String {
         hex_digest(
-            json!([self.id, self.plan_digest, self.name, self.tags])
-                .to_string()
-                .as_bytes(),
+            json!([
+                self.id,
+                self.plan_digest,
+                self.name,
+                self.tags,
+                self.held_out
+            ])
+            .to_string()
+            .as_bytes(),
         )
     }
 }
@@ -336,6 +343,7 @@ impl Service {
             "model_id": dataset.model,
             "name": dataset.name,
             "tags": dataset.tags,
+            "held_out": dataset.held_out,
             "origin": dataset.origin,
             "parent_id": dataset.parent,
             "parent_name": parent_name,
@@ -858,6 +866,12 @@ impl Service {
                     .as_str()
                     .ok_or_else(|| invalid_argument("a dataset id"))?;
                 let dataset = self.dataset_record(id)?;
+                if dataset.held_out {
+                    self.conn.execute(
+                        "UPDATE wb_datasets SET held_out_opened_at=?1 WHERE id=?2",
+                        params![now(), id],
+                    )?;
+                }
                 let mut view =
                     self.dataset_view(&dataset, args["include_plan"].as_bool().unwrap_or(false))?;
                 let mut stmt = self.conn.prepare(
@@ -882,6 +896,19 @@ impl Service {
                         .collect(),
                 );
                 view["lineage"] = lineage;
+                view["held_out_opened_at"] = self
+                    .conn
+                    .query_row(
+                        "SELECT held_out_opened_at FROM wb_datasets WHERE id=?1",
+                        [id],
+                        |r| r.get::<_, Option<String>>(0),
+                    )?
+                    .into();
+                view["held_out_runs"] = json!(self.conn.query_row(
+                    "SELECT held_out_runs FROM wb_datasets WHERE id=?1",
+                    [id],
+                    |r| r.get::<_, u64>(0)
+                )?);
                 view["deletion_token"] = json!(self.deletion_token(&dataset)?);
                 Ok(json!({"ok": true, "dataset": view}))
             }
@@ -897,6 +924,15 @@ impl Service {
                         "stale",
                         "The dataset changed. Review its current name and tags before saving.",
                     ));
+                }
+                if let Some(value) = args.get("held_out") {
+                    let held = value
+                        .as_bool()
+                        .ok_or_else(|| invalid_argument("held_out"))?;
+                    self.conn.execute(
+                        "UPDATE wb_datasets SET held_out=?1 WHERE id=?2",
+                        params![held, id],
+                    )?;
                 }
                 if let Some(name) = args["name"].as_str() {
                     let name = name.trim();

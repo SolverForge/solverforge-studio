@@ -12,7 +12,7 @@ fn program(threads: bool) -> io::Result<Vec<libc::sock_filter>> {
     let arch = match std::env::consts::ARCH {
         "x86_64" => 0xc000003e,
         "aarch64" if cfg!(target_endian = "little") => 0xc00000b7,
-        _ => return Err(io::Error::other("Unsupported study sandbox architecture")),
+        _ => return Err(io::Error::other("Unsupported worker architecture")),
     };
     let mut rules = Vec::new();
     let mut emit = |code, jt, jf, k| rules.push(libc::sock_filter { code, jt, jf, k });
@@ -54,8 +54,12 @@ fn program(threads: bool) -> io::Result<Vec<libc::sock_filter>> {
 }
 
 /// Allocate before fork; the judge's pre-exec hook can only use syscalls.
-pub(super) fn judge() -> io::Result<impl FnMut() -> io::Result<()>> {
-    let mut rules = program(false)?;
+pub(crate) fn judge() -> io::Result<impl FnMut() -> io::Result<()>> {
+    isolate(false)
+}
+
+pub(super) fn isolate(threads: bool) -> io::Result<impl FnMut() -> io::Result<()>> {
+    let mut rules = program(threads)?;
     Ok(move || {
         let filter = libc::sock_fprog {
             len: rules.len() as _,
@@ -76,7 +80,7 @@ pub(super) fn judge() -> io::Result<impl FnMut() -> io::Result<()>> {
 
 /// systemd-run --pipe passes the three standard descriptors to bubblewrap.
 /// Keep stdin for the case and stdout for results. Descriptor 2 is input-only.
-pub(super) fn filter() -> io::Result<File> {
+pub(crate) fn filter() -> io::Result<File> {
     let mut fds = [-1; 2];
     // SAFETY: pipe2 initializes two fresh descriptors, each owned exactly once.
     let (reader, mut writer) = unsafe {

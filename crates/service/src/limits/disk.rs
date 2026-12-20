@@ -16,13 +16,13 @@ impl Disk {
         let reserve = database * 3 + 16 * block;
         if database < 24 * 4096 || reserve >= available {
             return Err(io::Error::other(
-                "Study disk limit cannot fit the trial journal",
+                "Worker disk limit cannot fit the run journal",
             ));
         }
         Ok(Self { database, reserve })
     }
 
-    pub(super) fn configure(&self, db: &Connection) -> io::Result<()> {
+    pub(crate) fn configure(&self, db: &Connection) -> io::Result<()> {
         // max_page_count is connection-local. Reapply on every writer, including
         // recovery. Disabling spill keeps a single rollback header per transaction.
         db.execute_batch("PRAGMA temp_store=MEMORY; PRAGMA cache_spill=OFF;")
@@ -39,13 +39,13 @@ impl Disk {
             .map_err(io::Error::other)?;
         if mode != "delete" || effective != pages {
             return Err(io::Error::other(
-                "Study disk limit cannot contain the existing journal",
+                "Worker disk limit cannot contain the existing journal",
             ));
         }
         Ok(())
     }
 
-    pub(super) fn room(&self, db: &Connection) -> io::Result<u64> {
+    pub(crate) fn room(&self, db: &Connection) -> io::Result<u64> {
         let used: u64 = db
             .query_row(
                 "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size",

@@ -71,6 +71,7 @@ ColumnLayout {
             }
             switch (tag) {
             case "loaded:" + pane.datasetId: pane.dataset = reply.dataset; break
+            case "holdout": pane.dataset = reply.dataset; pane.notice = ""; pane.opened(pane.datasetId); break
             case "renamed": pane.renaming = false; pane.notice = ""; pane.load(); pane.opened(pane.datasetId); break
             case "copied": pane.opened(reply.dataset.id); break
             case "deleted": pane.opened(""); break
@@ -92,6 +93,30 @@ ColumnLayout {
 
     Caption { visible: !pane.dataset; text: qsTr("Reading the dataset…") }
 
+    RowLayout {
+        Layout.fillWidth: true
+        visible: !!pane.dataset && !pane.renaming && !pane.confirming
+        CheckBox {
+            text: qsTr("Hold out for final runs")
+            checked: pane.dataset?.held_out === true
+            onClicked: {
+                const requested = checked
+                checked = Qt.binding(() => pane.dataset?.held_out === true)
+                pane.call("holdout", "workbench.dataset_update", {
+                    dataset: pane.datasetId, expected_edit: pane.dataset.edit_token, held_out: requested
+                })
+            }
+        }
+        Caption {
+            visible: !!pane.dataset?.held_out_runs
+            text: qsTr("Held-out solves: %1").arg(pane.dataset?.held_out_runs ?? 0)
+        }
+        Caption {
+            Layout.fillWidth: true
+            visible: !!pane.dataset?.held_out_opened_at
+            text: qsTr("Opened while held out: %1").arg(new Date(Number(pane.dataset?.held_out_opened_at ?? 0) * 1000).toLocaleString())
+        }
+    }
     // Name and actions, or the rename form.
     RowLayout {
         Layout.fillWidth: true

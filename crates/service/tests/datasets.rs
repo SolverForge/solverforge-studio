@@ -1086,7 +1086,7 @@ fn a_profile_cannot_win_by_switching_off_the_rule_used_to_compare_it() {
     let trial = wb.call(
         "workbench.experiment_create",
         json!({
-            "datasets":[first["id"],second["id"]],"profiles":["Standard","Blind"],"repeats":2,
+            "budget_wall_s":300,"budget_cpu_s":300,"datasets":[first["id"],second["id"]],"profiles":["Standard","Blind"],"repeats":2,
             "overrides":{"solve":{"seconds":30,"best_score":"0hard/0soft"}}
         }),
     );

@@ -500,7 +500,9 @@ fn catalog_uses_project_relative_paths_and_shared_file_checks() {
         .collect();
     let study_tools = if cfg!(target_os = "linux") { 13 } else { 3 };
     assert!(names.contains(&"solverforge_studio_check_focus"));
-    assert_eq!(names.len(), 50 + study_tools);
+    assert!(names.contains(&"solverforge_studio_experiment_plan"));
+    assert!(names.contains(&"solverforge_studio_experiment_final"));
+    assert_eq!(names.len(), 52 + study_tools);
     assert_eq!(
         names
             .iter()
@@ -856,9 +858,24 @@ fn every_catalog_tool_answers_through_the_adapter() {
         json!({"run":long["run"]["id"],"request_id":"cancel"}),
     );
 
+    let held = call(
+        "dataset_patch",
+        json!({"dataset":dataset,"operations":[],"name":"Final week","request_id":"hold-copy"}),
+    );
+    let held = &held["dataset"]["id"];
+    call(
+        "dataset_update",
+        json!({"dataset":held,"held_out":true,"request_id":"hold"}),
+    );
+    let preview = call(
+        "experiment_plan",
+        json!({"datasets":[dataset],"profiles":["Standard"],"budget_cpu_s":10,"budget_wall_s":10,"overrides":{"solve":{"seconds":2}}}),
+    );
+    assert_eq!(preview["plan"]["cpu_s"], 2);
+    assert_eq!(preview["plan"]["fits"], true);
     let matrix = call(
         "experiment_create",
-            json!({"datasets":[dataset,dataset],"profiles":["Standard","employee-scheduling-standard"],"name":"Agent trial","overrides":{"solve":{"seconds":2}},"request_id":"matrix"}),
+        json!({"budget_wall_s":300,"budget_cpu_s":300,"datasets":[dataset,dataset,held],"profiles":["Standard","employee-scheduling-standard"],"name":"Agent trial","overrides":{"solve":{"seconds":2}},"request_id":"matrix"}),
     );
     let experiment = &matrix["experiment"]["id"];
     assert_eq!(matrix["experiment"]["cells"][0]["runs"], 1);
@@ -883,6 +900,19 @@ fn every_catalog_tool_answers_through_the_adapter() {
         call("experiments", json!({"model":model}))["experiments"][0]["id"],
         *experiment
     );
+    call(
+        "experiment_final",
+        json!({"experiment":experiment,"request_id":"final"}),
+    );
+    loop {
+        let report = call("experiment", json!({"experiment":experiment}));
+        if report["experiment"]["done"] == true {
+            assert_eq!(report["experiment"]["final"]["cells"][0]["finished"], 1);
+            break;
+        }
+        assert!(begin.elapsed().as_secs() < 60, "{report}");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     call(
         "experiment_cancel",
         json!({"experiment":experiment,"request_id":"cancel-matrix"}),

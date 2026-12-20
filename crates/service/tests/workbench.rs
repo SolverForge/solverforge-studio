@@ -320,8 +320,132 @@ fn watch_reports_each_transition_once_per_window_even_when_scores_repeat() {
 }
 
 #[test]
-fn matrix_compares_two_profiles_on_two_datasets_with_repeats() {
+fn opening_a_held_out_dataset_is_recorded() {
+    let mut f = fixture("held-out");
+    let first = f.first_demo_dataset("employee-scheduling");
+    let copy = f.call(
+        "copy",
+        "workbench.dataset_patch",
+        json!({"dataset":first,"operations":[],"name":"Final week"}),
+    );
+    let id = &copy["dataset"]["id"];
+    let marked = f.call(
+        "mark",
+        "workbench.dataset_update",
+        json!({"dataset":id,"held_out":true}),
+    );
+    assert_eq!(marked["dataset"]["held_out"], true);
+    let args = json!({"datasets":[first,id],"profiles":["Standard"],"budget_cpu_s":120,"budget_wall_s":120,"overrides":{"solve":{"seconds":1}}});
+    let plan = f.call("plan", "workbench.experiment_plan", args);
+    assert_eq!(plan["plan"]["held_out_count"], 1);
+    assert_eq!(plan["plan"]["runs"], 1);
+    let db = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
+    let access = || {
+        db.query_row(
+            "SELECT held_out_opened_at FROM wb_datasets WHERE id=?1",
+            [id.as_str().unwrap()],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(access(), None);
+    let opened = f.call(
+        "open",
+        "workbench.dataset",
+        json!({"dataset":id,"include_plan":true}),
+    );
+    assert!(opened["dataset"]["held_out_opened_at"].is_string());
+    assert_eq!(opened["dataset"]["held_out_opened_at"], json!(access()));
+}
+#[test]
+fn held_out_datasets_run_only_in_the_final_run() {
+    let mut f = fixture("held-final");
+    let first = f.first_demo_dataset("employee-scheduling");
+    let copy = f.call(
+        "copy",
+        "workbench.dataset_patch",
+        json!({"dataset":first,"operations":[],"name":"Final week"}),
+    );
+    let id = &copy["dataset"]["id"];
+    let marked = f.call(
+        "mark",
+        "workbench.dataset_update",
+        json!({"dataset":id,"held_out":true}),
+    );
+    assert_eq!(marked["dataset"]["held_out"], true);
+    let args = json!({"datasets":[first,id],"profiles":["Standard"],"budget_cpu_s":120,"budget_wall_s":120,"overrides":{"solve":{"seconds":1}}});
+    let created = f.call("create", "workbench.experiment_create", args);
+    let args = json!({"experiment":created["experiment"]["id"]});
+    let wait = |f: &mut Fixture| {
+        let start = Instant::now();
+        loop {
+            let result = f.call("poll", "workbench.experiment", args.clone());
+            assert_eq!(result["experiment"]["judge_errors"], json!([]));
+            if result["experiment"]["done"] == true {
+                return result;
+            }
+            assert!(start.elapsed().as_secs() < 30, "{result}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let before = wait(&mut f);
+    assert!(before["experiment"]["final_run_at"].is_null());
+    assert_eq!(before["experiment"]["cells"].as_array().unwrap().len(), 1);
+    assert_eq!(before["experiment"]["cells"][0]["dataset_id"], first);
+    f.call(
+        "release",
+        "workbench.dataset_update",
+        json!({"dataset":id,"held_out":false}),
+    );
+    assert_eq!(
+        f.service
+            .dispatch(&cmd("stale", "workbench.experiment_final", args.clone()))["code"],
+        "stale_experiment"
+    );
+    f.call(
+        "restore",
+        "workbench.dataset_update",
+        json!({"dataset":id,"held_out":true}),
+    );
+    let db = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
+    db.execute("UPDATE wb_experiments SET budget_cpu_s=charged_cpu_s", [])
+        .unwrap();
+    assert_eq!(
+        f.service
+            .dispatch(&cmd("spent", "workbench.experiment_final", args.clone()))["code"],
+        "budget_spent"
+    );
+    assert!(wait(&mut f)["experiment"]["final_run_at"].is_null());
+    db.execute("UPDATE wb_experiments SET budget_cpu_s=120", [])
+        .unwrap();
+    let receipt = f.call("final", "workbench.experiment_final", args.clone());
+    let after = wait(&mut f);
+    let e = &after["experiment"];
+    assert!(e["final_run_at"].is_string());
+    assert_eq!(e["cells"], before["experiment"]["cells"]);
+    assert_eq!(e["final"]["cells"][0]["dataset_id"], *id);
+    assert_eq!(e["final"]["cells"][0]["finished"], 1);
+    assert_eq!(e["budget"]["spent_cpu_s"], 2);
+    f.service = Service::open(&f.dir).unwrap();
+    assert_eq!(
+        f.call("final", "workbench.experiment_final", args.clone()),
+        receipt
+    );
+    assert_eq!(
+        f.service
+            .dispatch(&cmd("again", "workbench.experiment_final", args))["code"],
+        "already_final"
+    );
+    assert_eq!(
+        f.call("usage", "workbench.dataset", json!({"dataset":id}))["dataset"]["held_out_runs"],
+        1
+    );
+}
+#[test]
+fn experiment_runs_in_parallel_within_its_budget() {
     let mut f = fixture("matrix-repeats");
+    f.service.set_parallel_solves(4);
+    let mut peak = 0;
     let model = "employee-scheduling";
     let first = f.first_demo_dataset(model);
     let second = f.call(
@@ -334,7 +458,7 @@ fn matrix_compares_two_profiles_on_two_datasets_with_repeats() {
         "workbench.profile_save",
         json!({"model":model,"name":"Variant","copy_from":"Standard"}),
     );
-    let created=f.call("admit","workbench.experiment_create",json!({"datasets":[first,second["dataset"]["id"]],"profiles":["Standard",variant["profile"]["id"]],"repeats":2,"overrides":{"solve":{"seconds":2}}}));
+    let created=f.call("admit","workbench.experiment_create",json!({"budget_wall_s":300,"budget_cpu_s":16,"datasets":[first,second["dataset"]["id"]],"profiles":["Standard",variant["profile"]["id"]],"repeats":2,"overrides":{"solve":{"seconds":2}}}));
     let start = Instant::now();
     let report = loop {
         let report = f.call(
@@ -344,12 +468,22 @@ fn matrix_compares_two_profiles_on_two_datasets_with_repeats() {
         );
         let e = &report["experiment"];
         assert_eq!(e["judge_errors"], json!([]));
+        let active = e["statuses"]["solving"].as_u64().unwrap_or(0);
+        peak = peak.max(active);
+        assert!(active <= 4);
+        assert!(
+            e["budget"]["spent_cpu_s"].as_u64().unwrap()
+                + e["budget"]["reserved_cpu_s"].as_u64().unwrap()
+                <= 16
+        );
         if e["done"] == true {
             break e.clone();
         }
         assert!(start.elapsed().as_secs() < 120, "{report}");
         std::thread::sleep(Duration::from_millis(200));
     };
+    assert!(peak > 1, "experiment did not overlap any solves");
+    assert_eq!(report["budget"]["spent_cpu_s"], 16);
     assert_eq!(report["ranking"].as_array().unwrap().len(), 2);
     assert_eq!(report["ranking"][0]["finished"], 4);
     let cells = report["cells"].as_array().unwrap();
@@ -396,7 +530,7 @@ fn restart_recovers_evaluation_without_running_search_again() {
     let created = f.call(
         "create",
         "workbench.experiment_create",
-        json!({"datasets":[dataset],"profiles":["Standard"],"overrides":{"solve":{"seconds":2}}}),
+        json!({"budget_wall_s":300,"budget_cpu_s":300,"datasets":[dataset],"profiles":["Standard"],"overrides":{"solve":{"seconds":2}}}),
     );
     let args = json!({"experiment":created["experiment"]["id"]});
     let wait = |f: &mut Fixture| {
@@ -438,6 +572,189 @@ fn restart_recovers_evaluation_without_running_search_again() {
     db.execute_batch("COMMIT").unwrap();
     assert_eq!(wait(&mut f), original);
     assert_eq!(f.call("run", "workbench.run", json!({"run":run})), before);
+}
+
+#[test]
+fn restart_releases_unstarted_reservations() {
+    let mut f = fixture("restart-budget");
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let created=f.call("create","workbench.experiment_create",json!({"datasets":[dataset],"profiles":["Standard"],"repeats":2,"overrides":{"solve":{"seconds":2}},"budget_cpu_s":2,"budget_wall_s":120}));
+    let args = json!({"experiment":created["experiment"]["id"]});
+    let begin = Instant::now();
+    loop {
+        let e = f.call("read", "workbench.experiment", args.clone());
+        if e["experiment"]["done"] == true && e["experiment"]["budget"]["reserved_memory_mb"] == 0 {
+            break;
+        }
+        assert!(begin.elapsed() < Duration::from_secs(60), "{e}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let db = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
+    let plan: String = db
+        .query_row(
+            "SELECT plan_digest FROM wb_runs WHERE charged_cpu_s=2",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    // Crash with one charged worker and another between claim and start.
+    db.execute_batch("UPDATE wb_experiments SET budget_cpu_s=4;
+        UPDATE wb_runs SET status='solving',judged_score=NULL,judged_feasible=NULL,termination=NULL,error=NULL,finished_at=NULL,reserved_memory_mb=4096,reserved_cpu_s=2-charged_cpu_s;").unwrap();
+    f.service = Service::open(&f.dir).unwrap();
+    let e = f.call("read", "workbench.experiment", args.clone());
+    let report = &e["experiment"];
+    assert_eq!(report["statuses"]["queued"], 1);
+    assert_eq!(
+        report["awaiting_judge"], 0,
+        "an interrupted run cannot leave the matrix waiting forever"
+    );
+    assert_eq!(report["budget"]["reserved_cpu_s"], 0);
+    assert_eq!(report["budget"]["reserved_memory_mb"], 0);
+    assert_eq!(report["budget"]["spent_cpu_s"], 2);
+    assert_eq!(
+        db.query_row(
+            "SELECT plan_digest FROM wb_runs WHERE termination='interrupted' AND charged_cpu_s=2",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        plan
+    );
+    f.service.resume_workbench();
+    loop {
+        let e = f.call("read", "workbench.experiment", args.clone());
+        if e["experiment"]["done"] == true {
+            assert_eq!(e["experiment"]["budget"]["spent_cpu_s"], 4);
+            assert_eq!(e["experiment"]["statuses"]["completed"], 1);
+            break;
+        }
+        assert!(begin.elapsed() < Duration::from_secs(90), "{e}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let list = f.call("list", "workbench.experiments", json!({}));
+    assert_eq!(list["experiments"][0]["done"], true);
+    f.call(
+        "delete",
+        "workbench.experiment_delete",
+        json!({"experiment":args["experiment"],"confirmed":true}),
+    );
+}
+#[test]
+fn experiment_output_limit_survives_reopen_and_stops_admission() {
+    let mut f = fixture("disk-budget");
+    f.service.set_parallel_solves(1);
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let created = f.call(
+        "start",
+        "workbench.experiment_create",
+        json!({
+            "datasets":[dataset],"profiles":["Standard"],"repeats":3,
+            "overrides":{"solve":{"seconds":4}},"budget_cpu_s":12,"budget_wall_s":90,"disk_mb":64
+        }),
+    );
+    let args = json!({"experiment":created["experiment"]["id"]});
+    let db = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
+    let start = Instant::now();
+    loop {
+        let report = f.call("read", "workbench.experiment", args.clone());
+        if report["experiment"]["budget"]["disk_used_bytes"]
+            .as_u64()
+            .unwrap()
+            > 0
+        {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(30), "{report}");
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    // Leave a single byte for the next event from the running engine.
+    db.execute(
+        "UPDATE wb_experiments SET disk_used_bytes=disk_mb*1048576-1",
+        [],
+    )
+    .unwrap();
+    loop {
+        let report = f.call("read", "workbench.experiment", args.clone());
+        let e = &report["experiment"];
+        if e["done"] == true && e["budget"]["reserved_memory_mb"] == 0 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(45), "{e}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    f.service = Service::open(&f.dir).unwrap();
+    let report = f.call("reopened", "workbench.experiment", args);
+    let e = &report["experiment"];
+    assert_eq!(e["status"], "budget_spent");
+    assert_eq!(e["statuses"]["incomplete"], 3);
+    assert_eq!(e["budget"]["disk_used_bytes"], 64 * 1048576 - 1);
+    assert_eq!(e["budget"]["spent_cpu_s"], 4);
+}
+#[test]
+fn budget_spent_stops_admission_and_keeps_results() {
+    let mut f = fixture("budget-stop");
+    f.service.set_parallel_solves(4);
+    let a = f.first_demo_dataset("employee-scheduling");
+    let mut args = json!({"datasets":[a],"profiles":["Standard"],"repeats":4,"overrides":{"solve":{"seconds":2}},"budget_cpu_s":1,"budget_wall_s":120});
+    let op = "workbench.experiment_create";
+    assert_eq!(
+        f.service.dispatch(&cmd("small", op, args.clone()))["code"],
+        "budget_too_small"
+    );
+    args["budget_cpu_s"] = json!(2);
+    let created = f.call("create", op, args);
+    let id = &created["experiment"]["id"];
+    let start = Instant::now();
+    loop {
+        let report = f.call("read", "workbench.experiment", json!({"experiment":id}));
+        let e = &report["experiment"];
+        let budget = &e["budget"];
+        assert_eq!(
+            budget["spent_cpu_s"].as_u64().unwrap()
+                + budget["reserved_cpu_s"].as_u64().unwrap()
+                + budget["left_cpu_s"].as_u64().unwrap(),
+            2
+        );
+        if e["done"] == true {
+            assert_eq!(e["status"], "budget_spent");
+            assert_eq!(e["statuses"]["completed"], 1, "{e}");
+            assert_eq!(e["statuses"]["incomplete"], 3);
+            assert_eq!(budget["spent_cpu_s"], 2);
+            assert_eq!(e["ranking"][0]["finished"], 1);
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "{e}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+#[test]
+fn plan_reports_cost_before_start() {
+    let mut f = fixture("preview-budget");
+    f.service.set_parallel_solves(1);
+    let a = f.first_demo_dataset("employee-scheduling");
+    let mut args = json!({"datasets":[a,a],"profiles":["Standard","employee-scheduling-standard"],"repeats":3,"overrides":{"solve":{"seconds":7}},"budget_cpu_s":21,"budget_wall_s":21});
+    let op = "workbench.experiment_plan";
+    let response = f.call("preview", op, args.clone());
+    let plan = &response["plan"];
+    assert_eq!(plan["matrix"].as_array().unwrap().len(), 1);
+    assert_eq!(plan["runs"], 3);
+    assert_eq!(plan["cpu_s"], 21);
+    assert_eq!(plan["estimated_wall_s"], 21);
+    assert_eq!(plan["fits"], true);
+    for key in ["budget_cpu_s", "budget_wall_s"] {
+        args[key] = json!(20);
+        assert_eq!(f.call("preview", op, args.clone())["plan"]["fits"], false);
+        args[key] = json!(21);
+    }
+    let conn = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
+    for table in ["wb_runs", "wb_experiments"] {
+        assert_eq!(
+            conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                .get::<_, usize>(0))
+                .unwrap(),
+            0
+        );
+    }
 }
 
 #[test]
@@ -492,7 +809,7 @@ fn experiments_admit_atomically_cancel_and_require_confirmation() {
         f.call("runs", "workbench.runs", json!({}))["runs"],
         json!([])
     );
-    let args = json!({"datasets":[a],"profiles":["Standard"],"repeats":3,"overrides":{"solve":{"seconds":30}}});
+    let args = json!({"budget_wall_s":300,"budget_cpu_s":300,"datasets":[a],"profiles":["Standard"],"repeats":3,"overrides":{"solve":{"seconds":30}}});
     let receipt = f.call("create", op, args.clone());
     assert_eq!(receipt, f.call("create", op, args));
     let id = &receipt["experiment"]["id"];
@@ -1432,6 +1749,151 @@ fn cancel_keeps_the_best_plan_as_incomplete() {
         .to_string();
     let next = f.wait_finished(&next, Duration::from_secs(60));
     assert_eq!(next["previous"]["id"], *run, "{next}");
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+#[cfg_attr(target_os = "linux", ignore = "requires a user systemd manager")]
+fn a_run_that_exceeds_its_memory_is_stopped_and_marked_failed() {
+    let mut f = fixture("memory-cap");
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    for (name, mb, expected) in [("small", 32, "failed"), ("normal", 4096, "completed")] {
+        let result = f.call(
+            name,
+            "workbench.solve",
+            json!({"dataset":dataset,"overrides":{"solve":{"seconds":1,"memory_mb":mb}}}),
+        );
+        let run = f.wait_finished(
+            result["run"]["id"].as_str().unwrap(),
+            Duration::from_secs(30),
+        );
+        assert_eq!(run["status"], expected, "{}", run["error"]);
+        if expected == "failed" {
+            assert_eq!(run["error"]["code"], "engine_failed");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn engine_masks() -> Vec<usize> {
+    use std::{fs, path::Path};
+    let engine = Path::new(ENGINE).canonicalize().unwrap();
+    let mut masks = Vec::new();
+    for task in fs::read_dir("/proc/self/task").unwrap().flatten() {
+        for pid in fs::read_to_string(task.path().join("children"))
+            .unwrap_or_default()
+            .split_whitespace()
+        {
+            let root = Path::new("/proc").join(pid);
+            if fs::read_link(root.join("exe")).ok().as_ref() != Some(&engine) {
+                continue;
+            }
+            let Ok(status) = fs::read_to_string(root.join("status")) else {
+                continue;
+            };
+            let mask = status
+                .lines()
+                .find_map(|s| s.strip_prefix("Cpus_allowed_list:"))
+                .unwrap()
+                .trim()
+                .parse::<usize>()
+                .unwrap();
+            masks.push(mask);
+        }
+    }
+    masks
+}
+
+#[cfg(windows)]
+fn engine_masks() -> Vec<usize> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        System::{Diagnostics::ToolHelp::*, Threading::*},
+    };
+    let mut masks = Vec::new();
+    let engine = std::path::Path::new(ENGINE)
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    // SAFETY: the snapshot and process handles are owned during each query;
+    // entries and masks are writable for the duration of the API calls.
+    unsafe {
+        let raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        assert_ne!(raw, INVALID_HANDLE_VALUE);
+        let snapshot = OwnedHandle::from_raw_handle(raw);
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut found = Process32FirstW(snapshot.as_raw_handle(), &mut entry);
+        while found != 0 {
+            if entry.th32ParentProcessID == std::process::id() {
+                let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap();
+                if String::from_utf16_lossy(&entry.szExeFile[..len]).eq_ignore_ascii_case(engine) {
+                    let raw = OpenProcess(PROCESS_QUERY_INFORMATION, 0, entry.th32ProcessID);
+                    if !raw.is_null() {
+                        let child = OwnedHandle::from_raw_handle(raw);
+                        let (mut mask, mut system) = (0, 0);
+                        if GetProcessAffinityMask(child.as_raw_handle(), &mut mask, &mut system)
+                            != 0
+                        {
+                            assert_eq!(mask.count_ones(), 1);
+                            masks.push(mask.trailing_zeros() as usize);
+                        }
+                    }
+                }
+            }
+            found = Process32NextW(snapshot.as_raw_handle(), &mut entry);
+        }
+    }
+    masks
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "requires a user systemd manager and two CPUs"
+)]
+fn runs_are_pinned_to_distinct_cores() {
+    let mut f = fixture("core-mask");
+    f.service.set_parallel_solves(2);
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let ids = ["first", "second"].map(|key| {
+        f.call(
+            key,
+            "workbench.solve",
+            json!({"dataset":dataset,"overrides":{"solve":{"seconds":12}}}),
+        )["run"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    });
+    let start = Instant::now();
+    loop {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "did not observe concurrent engines"
+        );
+        std::thread::sleep(Duration::from_millis(40));
+        if !ids.iter().all(|id| f.points(id) > 0) {
+            continue;
+        }
+        let masks = engine_masks();
+        if masks.len() == 2 {
+            assert_ne!(masks[0], masks[1]);
+            break;
+        }
+    }
+    for id in ids {
+        f.call(&format!("stop-{id}"), "workbench.cancel", json!({"run":id}));
+        assert_eq!(
+            f.wait_finished(&id, Duration::from_secs(15))["status"],
+            "incomplete"
+        );
+    }
 }
 
 #[test]

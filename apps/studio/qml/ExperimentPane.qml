@@ -18,11 +18,33 @@ ColumnLayout {
     property bool removing: false
     property bool frontierOnly: false
     readonly property var visibleCells: {
-        const cells = report?.cells ?? []
+        const cells = (report?.cells ?? []).concat(report?.final?.cells ?? [])
         return frontierOnly ? cells.filter(cell => (cell.samples ?? []).some(sample => sample.frontier === true)) : cells
     }
     onFrontierOnlyChanged: results.positionViewAtBeginning()
     readonly property int total: datasets.length * profiles.length * repeats.value
+    property var preview: null
+    property string previewTag: ""
+    readonly property var budget: report?.budget ?? null
+    readonly property string proposal: !card || report || !total || total > 200 || judge.currentIndex < 0 || !card.profiles[judge.currentIndex] ? "" : JSON.stringify({
+        datasets, profiles, judge: card.profiles[judge.currentIndex].id, repeats: repeats.value,
+        priority: priority.value, overrides: {solve: {seconds: seconds.value}},
+        budget_wall_s: wall.value, budget_cpu_s: cpu.value, memory_mb_per_run: memory.value, disk_mb: disk.value
+    })
+    onProposalChanged: {
+        preview = null
+        previewTag = ""
+        planTimer.restart()
+    }
+    Timer {
+        id: planTimer
+        interval: 180
+        onTriggered: {
+            if (!pane.proposal || pane.pending) return
+            pane.previewTag = "matrix:" + (++pane.serial)
+            pane.app.workbench(pane.previewTag, "workbench.experiment_plan", pane.proposal)
+        }
+    }
     readonly property bool active: !!report && !!(report.statuses.queued || report.statuses.solving || report.awaiting_judge)
     signal closed()
     signal inspect(string modelId, string runId)
@@ -55,6 +77,13 @@ ColumnLayout {
     Connections {
         target: pane.app
         function onWorkbenchReply(tag: string, text: string) {
+            if (pane.previewTag && tag === pane.previewTag) {
+                pane.previewTag = ""
+                const estimate = JSON.parse(text)
+                pane.error = estimate.ok ? "" : estimate.error
+                pane.preview = estimate.plan ?? null
+                return
+            }
             if (tag !== pane.pending) return
             pane.pending = ""
             const reply = JSON.parse(text)
@@ -79,9 +108,15 @@ ColumnLayout {
     }
     RowLayout {
         visible: !!pane.report
+        StudioButton {
+            visible: !!pane.report?.held_out_datasets?.length && !pane.report?.final_run_at && !pane.removing
+            enabled: !pane.pending && pane.report?.status === "completed" && pane.report?.budget?.left_cpu_s > 0
+            text: qsTr("Run held-out datasets (%1)").arg(pane.report?.held_out_datasets?.length ?? 0)
+            onClicked: pane.request("experiment_final", {experiment:pane.report.id})
+        }
         Item { Layout.fillWidth: true }
         StudioButton { visible: !!pane.report; enabled: !pane.pending; text: qsTr("Refresh"); onClicked: pane.request("experiment", {experiment:pane.report.id}) }
-        StudioButton { visible: pane.active; enabled: !pane.pending; text: qsTr("Cancel solves"); onClicked: pane.request("experiment_cancel", {experiment:pane.report.id}) }
+        StudioButton { visible: pane.active; enabled: !pane.pending; text: qsTr("Stop"); onClicked: pane.request("experiment_cancel", {experiment:pane.report.id}) }
         StudioButton { visible: !!pane.report && !pane.active; enabled: !pane.pending; text: pane.removing ? qsTr("Keep") : qsTr("Delete…"); onClicked: pane.removing = !pane.removing }
         StudioButton { visible: pane.removing; enabled: !pane.pending; text: qsTr("Delete experiment and runs"); onClicked: pane.request("experiment_delete", {experiment:pane.report.id,confirmed:true}) }
     }
@@ -119,7 +154,7 @@ ColumnLayout {
                 delegate: CheckBox {
                     required property var modelData
                     width: options.width
-                    text: modelData.name
+                    text: modelData.held_out ? qsTr("%1 · held out").arg(modelData.name) : modelData.name
                     checked: choices.selected.includes(modelData.id)
                     onClicked: choices.picked(modelData.id)
                 }
@@ -139,6 +174,14 @@ ColumnLayout {
         SpinBox { id: seconds; from: 1; to: 86400; value: 5; editable: true; Accessible.name: qsTr("Seconds per solve") }
         Meta { text: qsTr("Priority") }
         SpinBox { id: priority; from: 0; to: 10; value: 3; Accessible.name: qsTr("Priority") }
+        Meta { text: qsTr("Wall seconds") }
+        SpinBox { id: wall; from: 1; to: 2147483647; value: 3600; editable: true; Accessible.name: qsTr("Wall seconds") }
+        Meta { text: qsTr("CPU seconds") }
+        SpinBox { id: cpu; from: 1; to: 2147483647; value: 3600; editable: true; Accessible.name: qsTr("CPU seconds") }
+        Meta { text: qsTr("MiB per run") }
+        SpinBox { id: memory; from: 32; to: 1048576; value: 4096; editable: true; Accessible.name: qsTr("Memory per run in MiB") }
+        Meta { text: qsTr("Disk MiB") }
+        SpinBox { id: disk; from: 1; to: 1048576; value: 1024; editable: true; Accessible.name: qsTr("Disk in MiB") }
     }
     RowLayout {
         visible: !pane.report
@@ -146,17 +189,28 @@ ColumnLayout {
         spacing: Theme.space(6)
         Meter {
             Layout.fillWidth: true
-            label: qsTr("Datasets %1  ×  Profiles %2  ×  Repeats %3").arg(pane.datasets.length).arg(pane.profiles.length).arg(repeats.value)
-            used: pane.total
+            label: qsTr("Datasets %1  ×  Profiles %2  ×  Repeats %3").arg(pane.datasets.length - (pane.preview?.held_out_count ?? 0)).arg(pane.profiles.length).arg(repeats.value)
+                   + (pane.preview?.held_out_count ? qsTr(" · %1 held out").arg(pane.preview.held_out_count) : "")
+            detail: !pane.preview ? "" : qsTr("%1 CPU s · about %2 s elapsed · %3").arg(pane.preview.cpu_s).arg(pane.preview.estimated_wall_s).arg(pane.preview.fits ? qsTr("fits") : qsTr("partial results only"))
+            used: pane.preview?.runs ?? pane.total
             limit: 200
             unit: qsTr("solves")
         }
         StudioButton {
             kind: "primary"
-            text: pane.total > 200 ? qsTr("Limit: 200 solves") : qsTr("Queue %1").arg(pane.total)
-            enabled: !pane.pending && pane.total > 0 && pane.total <= 200 && judge.currentIndex >= 0
-            onClicked: pane.request("experiment_create", {name:name.text,datasets:pane.datasets,profiles:pane.profiles,judge:pane.card.profiles[judge.currentIndex].id,repeats:repeats.value,priority:priority.value,overrides:{solve:{seconds:seconds.value}}})
+            text: pane.total > 200 ? qsTr("Limit: 200 solves") : !pane.preview ? qsTr("Start") : qsTr("Start %1 runs, at most %2 CPU-minutes").arg(pane.preview.runs).arg(Math.ceil(Math.min(cpu.value, pane.preview.cpu_s) / 60))
+            enabled: !pane.pending && !!pane.preview && !!pane.proposal
+            onClicked: pane.request("experiment_create", Object.assign(JSON.parse(pane.proposal), {name: name.text}))
         }
+    }
+    Meter {
+        Layout.fillWidth: true
+        visible: !!pane.budget
+        label: pane.report?.status === "budget_spent" ? qsTr("Budget spent") : qsTr("CPU budget")
+        used: (pane.budget?.spent_cpu_s ?? 0) + (pane.budget?.reserved_cpu_s ?? 0)
+        limit: pane.budget?.budget_cpu_s ?? 0
+        unit: qsTr("s")
+        detail: !pane.budget ? "" : qsTr("%1 s spent · %2 s reserved · %3 s left").arg(pane.budget.spent_cpu_s).arg(pane.budget.reserved_cpu_s).arg(pane.budget.left_cpu_s)
     }
     Caption {
         visible: !!pane.report
@@ -196,6 +250,13 @@ ColumnLayout {
             width: results.width
             Caption {
                 width: parent.width
+                visible: !!pane.report?.final_run_at
+                text: qsTr("Held-out run started %1 · Results shown separately from the working ranking.").arg(new Date(Number(pane.report?.final_run_at ?? 0) * 1000).toLocaleString())
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
+            }
+            Caption {
+                width: parent.width
                 visible: pane.frontierOnly && !pane.visibleCells.length
                 wrapMode: Text.Wrap
                 elide: Text.ElideNone
@@ -216,7 +277,7 @@ ColumnLayout {
             width: results.width - Theme.space(5)
             Rule {}
             RowLayout {
-                Caption { Layout.fillWidth: true; text: (pane.report?.dataset_names[ cell.modelData.dataset_id ] ?? cell.modelData.dataset_id) + "  ·  " + (pane.report?.profile_names[cell.modelData.profile_id] ?? cell.modelData.profile_id) }
+                Caption { Layout.fillWidth: true; text: (pane.report?.held_out_datasets?.includes(cell.modelData.dataset_id) ? qsTr("Held out · ") : "") + (pane.report?.dataset_names[ cell.modelData.dataset_id ] ?? cell.modelData.dataset_id) + "  ·  " + (pane.report?.profile_names[cell.modelData.profile_id] ?? cell.modelData.profile_id) }
                 Meta { visible: !pane.frontierOnly; text: qsTr("%1/%2 evaluated").arg(cell.modelData.finished).arg(cell.modelData.runs) }
                 StudioButton { visible: !pane.frontierOnly; text: qsTr("Open best"); enabled: !!cell.modelData.best; onClicked: pane.inspect(pane.report.model_id,cell.modelData.best.run_id) }
             }

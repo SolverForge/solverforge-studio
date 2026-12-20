@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 29;
+pub const SCHEMA_VERSION: u32 = 33;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -359,6 +359,28 @@ pub fn migrations() -> &'static [&'static str] {
          INSERT INTO proposals SELECT id,revision,'',actor,parent,proposal,expires,state FROM old_proposals;
          DROP TABLE old_proposals;
          DROP TABLE old_investigations;",
+        // v30: keep charges even if a dataset and its runs are deleted.
+        "ALTER TABLE wb_experiments ADD COLUMN budget_wall_s INTEGER;
+         ALTER TABLE wb_experiments ADD COLUMN budget_cpu_s INTEGER;
+         ALTER TABLE wb_experiments ADD COLUMN memory_mb_per_run INTEGER;
+         ALTER TABLE wb_experiments ADD COLUMN disk_mb INTEGER;
+         ALTER TABLE wb_experiments ADD COLUMN deadline_ms INTEGER;
+         ALTER TABLE wb_experiments ADD COLUMN charged_cpu_s INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE wb_runs ADD COLUMN reserved_cpu_s INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE wb_runs ADD COLUMN reserved_memory_mb INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE wb_runs ADD COLUMN charged_cpu_s INTEGER NOT NULL DEFAULT 0;",
+        // v31: concurrent workers share one durable output allowance.
+        "ALTER TABLE wb_experiments ADD COLUMN disk_used_bytes INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE wb_experiments ADD COLUMN disk_exhausted INTEGER NOT NULL DEFAULT 0;",
+        // v32: the holdout is visible and access is recorded, never restricted.
+        "ALTER TABLE wb_runs ADD COLUMN judge_bytes INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE wb_datasets ADD COLUMN held_out INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE wb_datasets ADD COLUMN held_out_opened_at TEXT;
+         ALTER TABLE wb_experiments ADD COLUMN held_out_datasets TEXT NOT NULL DEFAULT '[]';",
+        // v33: one explicit final phase, with durable per-dataset usage.
+        "ALTER TABLE wb_experiments ADD COLUMN final_run_at TEXT;
+         ALTER TABLE wb_experiments ADD COLUMN version_digest TEXT;
+         ALTER TABLE wb_datasets ADD COLUMN held_out_runs INTEGER NOT NULL DEFAULT 0;",
     ]
 }
 

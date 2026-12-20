@@ -3,6 +3,7 @@
 //! state the S04 operations answer from. Engine semantics are upstream's;
 //! nothing here reformulates a model or re-scores a plan (PLAN §3).
 
+mod budget;
 mod custom;
 mod datasets;
 mod experiments;
@@ -21,6 +22,7 @@ mod trends;
 mod watch;
 
 use crate::dispatch::{Command, Service, ServiceError, now};
+use crate::limits::Allocation;
 use crate::preferences::road_network_block;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Map, Value, json};
@@ -49,6 +51,22 @@ pub struct Queue {
 }
 
 impl Queue {
+    fn reserve(&self, solve: &Value) -> Result<Option<Allocation>, ServiceError> {
+        let busy = self
+            .jobs
+            .lock()
+            .unwrap()
+            .values()
+            .flat_map(|job| job.cores.iter().copied())
+            .collect::<Vec<_>>();
+        Allocation::reserve(solve, &busy)
+    }
+
+    fn immediate(&self, solve: &Value) -> Result<Allocation, ServiceError> {
+        self.reserve(solve)?
+            .ok_or_else(|| ServiceError::new("busy", "No free cores for evaluation"))
+    }
+
     pub fn new(parallel: usize) -> Arc<Self> {
         Arc::new(Self {
             jobs: Mutex::new(HashMap::new()),
@@ -130,7 +148,7 @@ fn read_events(
     stdout: impl Read,
     budget: u64,
     streaming: bool,
-    mut accept: impl FnMut(Value),
+    mut accept: impl FnMut(Value, u64) -> Result<(), ServiceError>,
 ) -> Result<(), ServiceError> {
     let mut reader = BufReader::new(stdout);
     let mut remaining = budget;
@@ -157,7 +175,7 @@ fn read_events(
         if let Ok(value) = serde_json::from_slice::<Value>(&line)
             && value.get("event").is_some_and(Value::is_string)
         {
-            accept(value);
+            accept(value, bytes)?;
         }
     }
 }
@@ -196,14 +214,24 @@ fn run_sync(
     request: Option<&Value>,
     timeout: Duration,
 ) -> Result<EngineRun, ServiceError> {
-    let mut child = spawn_engine(exe, args)?;
+    collect_engine(spawn_engine(exe, args)?, request, timeout)
+}
+
+fn collect_engine(
+    mut child: Child,
+    request: Option<&Value>,
+    timeout: Duration,
+) -> Result<EngineRun, ServiceError> {
     let mut stdin = child.stdin.take().ok_or_else(engine_missing)?;
     let stdout = child.stdout.take().ok_or_else(engine_missing)?;
     let start = Instant::now();
     let (send, receive) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut events = Vec::new();
-        let result = read_events(stdout, MAX_OUTPUT_BYTES, false, |e| events.push(e));
+        let result = read_events(stdout, MAX_OUTPUT_BYTES, false, |e, _| {
+            events.push(e);
+            Ok(())
+        });
         let _ = send.send(result.map(|()| events));
     });
     // Drain stdout while sending the plan. A worker can print before reading stdin.
@@ -751,6 +779,7 @@ fn run_view(
 /// measurement runs first for datasets that travel).
 #[derive(Default)]
 pub struct Job {
+    cores: Vec<usize>,
     cancelled: bool,
     stdin: Option<ChildStdin>,
 }
@@ -1112,10 +1141,18 @@ impl RunStore<'_> {
 
     /// Ends a run that produced no result, with the reason.
     fn fail(&self, run_id: &str, status: &str, error: &ServiceError) {
+        let exhausted = error.code == "budget_spent";
         let error = json!({"code": error.code, "message": error.message});
         let _ = self.conn.execute(
-            "UPDATE wb_runs SET status=?1, error=?2, finished_at=?3 WHERE id=?4",
-            params![status, error.to_string(), now(), run_id],
+            "UPDATE wb_runs SET status=?1,error=?2,finished_at=?3,reserved_cpu_s=0,
+             termination=CASE WHEN ?5 THEN 'budget_spent' ELSE termination END WHERE id=?4",
+            params![
+                if exhausted { "incomplete" } else { status },
+                error.to_string(),
+                now(),
+                run_id,
+                exhausted
+            ],
         );
     }
 }
@@ -1147,7 +1184,13 @@ const PLAN_WRITE_INTERVAL: Duration = Duration::from_secs(2);
 /// then runs the engine and records its events as they arrive on its own
 /// connection (WAL keeps readers live); it never touches the service
 /// mutex. When the run ends the worker drops the run's job.
-fn run_worker(queue: Arc<Queue>, db_path: PathBuf, run_id: String, evaluate_only: bool) {
+fn run_worker(
+    mut limits: Allocation,
+    queue: Arc<Queue>,
+    db_path: PathBuf,
+    run_id: String,
+    evaluate_only: bool,
+) {
     // A synchronous evaluation may own the writer for its entire engine
     // deadline. Keep the computed result on this worker until it can commit;
     // never rerun the engine or extend the desktop connection's timeout.
@@ -1164,18 +1207,36 @@ fn run_worker(queue: Arc<Queue>, db_path: PathBuf, run_id: String, evaluate_only
     if let (Some(conn), Some(artifacts)) = (&conn, &artifacts) {
         let store = RunStore { conn, artifacts };
         if !evaluate_only {
-            let _ = store.conn.execute(
-                "UPDATE wb_runs SET started_at=?1 WHERE id=?2",
-                params![now(), run_id],
-            );
-            run_now(&store, &run_id, &queue);
+            match budget::start(conn, &run_id) {
+                Ok(true) => run_now(&limits, &store, &run_id, &queue),
+                Ok(false) => (),
+                Err(error) => store.fail(&run_id, "failed", &error.into()),
+            }
         }
-        if let Err(error) = experiments::judge(&store, &run_id) {
+        // A recovery can be requested while the caller owns the SQLite writer.
+        // Reserve on this worker, never on the synchronous command path.
+        let admitted = if evaluate_only {
+            budget::recover(conn, &run_id, &mut limits).map_err(ServiceError::from)
+        } else {
+            Ok(())
+        };
+        if let Err(error) = admitted.and_then(|()| experiments::judge(&limits, &store, &run_id)) {
+            if error.code == "budget_spent" || limits.expired() {
+                store.fail(
+                    &run_id,
+                    "incomplete",
+                    &ServiceError::new("budget_spent", error.message.clone()),
+                );
+            }
             let _ = conn.execute(
                 "UPDATE wb_runs SET judge_error=?1 WHERE id=?2 AND judge_config IS NOT NULL",
                 params![error.to_json().to_string(), run_id],
             );
         }
+        let _ = conn.execute(
+            "UPDATE wb_runs SET reserved_memory_mb=0 WHERE id=?1 AND reserved_memory_mb>0",
+            [&run_id],
+        );
     }
     queue.jobs.lock().unwrap().remove(&run_id);
     kick(&queue, &db_path);
@@ -1187,8 +1248,10 @@ fn run_worker(queue: Arc<Queue>, db_path: PathBuf, run_id: String, evaluate_only
 pub(crate) use custom::interrupt_builds;
 
 pub(crate) fn interrupt_orphans(conn: &rusqlite::Connection) -> Result<(), ServiceError> {
+    conn.execute_batch("UPDATE wb_runs SET status='queued',reserved_cpu_s=0,reserved_memory_mb=0 WHERE status='solving' AND started_at IS NULL AND reserved_cpu_s>0;
+        UPDATE wb_runs SET reserved_memory_mb=0 WHERE reserved_memory_mb>0;")?;
     conn.execute(
-        "UPDATE wb_runs SET status='failed', error=?1, finished_at=?2 WHERE status='solving'",
+        "UPDATE wb_runs SET status='failed', termination='interrupted', error=?1, finished_at=?2 WHERE status='solving'",
         params![
             json!({"code": "solve_interrupted",
                    "message": "the solve stopped before it finished"})
@@ -1206,47 +1269,84 @@ fn kick(queue: &Arc<Queue>, db_path: &Path) {
     let Ok(conn) = crate::store::open(db_path) else {
         return;
     };
-    let active = queue.jobs.lock().unwrap().len();
     let mut pending = match conn.prepare("SELECT id FROM wb_runs WHERE status IN ('completed','incomplete') AND score IS NOT NULL AND judge_config IS NOT NULL AND judge_error IS NULL AND judged_score IS NULL ORDER BY rowid") {
         Ok(mut stmt)=>match stmt.query_map([],|r|r.get::<_,String>(0)).and_then(|rows|rows.collect::<rusqlite::Result<Vec<_>>>()) {Ok(ids)=>ids.into_iter(),Err(_)=>return},
         Err(_)=>return,
     };
-    for _ in active..queue.slots() {
+    while queue.jobs.lock().unwrap().len() < queue.slots() {
         let recovery = pending.find(|id| !queue.jobs.lock().unwrap().contains_key(id));
         let evaluate_only = recovery.is_some();
-        let claimed: Option<String> = recovery.or_else(|| {
-            conn.query_row(
-                "UPDATE wb_runs SET status='solving'
-                 WHERE id = (SELECT id FROM wb_runs WHERE status='queued' AND kind='solve'
-                             ORDER BY priority DESC, created_at, rowid LIMIT 1)
-                 RETURNING id",
-                [],
-                |r| r.get(0),
-            )
-            .optional()
-            .ok()
-            .flatten()
-        });
-        let Some(run_id) = claimed else {
+        let Some(run_id) = recovery.or_else(|| conn.query_row(
+            "SELECT id FROM wb_runs WHERE status='queued' AND kind='solve' ORDER BY priority DESC, created_at, rowid LIMIT 1",
+            [], |r|r.get(0)).ok()) else {return};
+        let Ok(raw) = conn.query_row("SELECT config FROM wb_runs WHERE id=?1", [&run_id], |r| {
+            r.get::<_, String>(0)
+        }) else {
             return;
         };
-        queue
-            .jobs
-            .lock()
-            .unwrap()
-            .insert(run_id.clone(), Job::default());
+        let Ok(config) = serde_json::from_str::<Value>(&raw) else {
+            return;
+        };
+        let mut limits = match queue.reserve(&config["solve"]) {
+            Ok(Some(limits)) => limits,
+            Ok(None) => return,
+            Err(error) => {
+                let statement = if evaluate_only {
+                    "UPDATE wb_runs SET judge_error=?1 WHERE id=?2"
+                } else {
+                    "UPDATE wb_runs SET status='failed',error=?1,finished_at=?3 WHERE id=?2 AND status='queued'"
+                };
+                let detail = json!({"code":error.code,"message":error.message}).to_string();
+                let result = if evaluate_only {
+                    conn.execute(statement, params![detail, run_id])
+                } else {
+                    conn.execute(statement, params![detail, run_id, now()])
+                };
+                if result.is_err() {
+                    return;
+                }
+                continue;
+            }
+        };
+        if !evaluate_only {
+            match budget::claim(
+                &conn,
+                &run_id,
+                &mut limits,
+                config["solve"]["seconds"].as_u64().unwrap_or(0),
+            ) {
+                Ok(true) => (),
+                Ok(false) => continue,
+                Err(_) => return,
+            }
+        }
+        queue.jobs.lock().unwrap().insert(
+            run_id.clone(),
+            Job {
+                cores: limits.cores.clone(),
+                ..Job::default()
+            },
+        );
         let (queue, db_path) = (Arc::clone(queue), db_path.to_path_buf());
-        std::thread::spawn(move || run_worker(queue, db_path, run_id, evaluate_only));
+        std::thread::spawn(move || run_worker(limits, queue, db_path, run_id, evaluate_only));
     }
 }
 
 /// Drives one run to its end on `store`, recording any failure.
-fn run_now(store: &RunStore, run_id: &str, queue: &Queue) {
+fn run_now(limits: &Allocation, store: &RunStore, run_id: &str, queue: &Queue) {
     let outcome = RunWork::load(store, run_id)
         .map_err(|e| ("failed", e))
-        .and_then(|mut work| drive_run(&mut work, store, queue));
+        .and_then(|mut work| drive_run(limits, &mut work, store, queue));
     if let Err((status, error)) = outcome {
-        store.fail(run_id, status, &error);
+        if limits.expired() {
+            store.fail(
+                run_id,
+                "incomplete",
+                &ServiceError::new("budget_spent", "Experiment wall deadline reached"),
+            );
+        } else {
+            store.fail(run_id, status, &error);
+        }
     }
 }
 
@@ -1254,12 +1354,13 @@ type RunFailure = (&'static str, ServiceError);
 
 /// One engine answer that must carry `event`; a refusal is the error.
 fn answer(
+    limits: &Allocation,
     exe: &Path,
     request: &Value,
     event: &str,
     timeout: Duration,
 ) -> Result<Value, ServiceError> {
-    let mut run = run_sync(exe, &[], Some(request), timeout)?;
+    let mut run = collect_engine(limits.spawn(exe, timeout)?, Some(request), timeout)?;
     if let Some(error) = run.refusal() {
         return Err(error);
     }
@@ -1271,7 +1372,12 @@ fn answer(
     Ok(run.events.swap_remove(index))
 }
 
-fn drive_run(work: &mut RunWork, store: &RunStore, queue: &Queue) -> Result<(), RunFailure> {
+fn drive_run(
+    limits: &Allocation,
+    work: &mut RunWork,
+    store: &RunStore,
+    queue: &Queue,
+) -> Result<(), RunFailure> {
     let run_id = work.run_id.as_str();
     if let Some((cache_dir, demo)) = &work.roads {
         work.request["roads"] = json!({"cache_dir": cache_dir});
@@ -1295,8 +1401,10 @@ fn drive_run(work: &mut RunWork, store: &RunStore, queue: &Queue) -> Result<(), 
             });
             // The dataset's travel cannot be measured: the run is invalid
             // with the engine's own reason.
-            let mut measured =
-                answer(&work.exe, &measure, "roads", ROADS_TIMEOUT).map_err(|e| ("invalid", e))?;
+            let mut measured = answer(limits, &work.exe, &measure, "roads", ROADS_TIMEOUT)
+                .map_err(|e| ("invalid", e))?;
+            budget::charge(store.conn, run_id, measured.to_string().len() as u64)
+                .map_err(|e| ("failed", e))?;
             let plan = measured["plan"].take();
             // Measured once and kept with the dataset, so later solves read
             // travel instead of the road network.
@@ -1324,8 +1432,16 @@ fn drive_run(work: &mut RunWork, store: &RunStore, queue: &Queue) -> Result<(), 
         .request
         .as_object_mut()
         .and_then(|r| r.remove("termination"));
-    let evaluated = answer(&work.exe, &work.request, "evaluated", EVALUATE_TIMEOUT)
-        .map_err(|e| (refusal_status(&e), e))?;
+    let evaluated = answer(
+        limits,
+        &work.exe,
+        &work.request,
+        "evaluated",
+        EVALUATE_TIMEOUT,
+    )
+    .map_err(|e| (refusal_status(&e), e))?;
+    budget::charge(store.conn, run_id, evaluated.to_string().len() as u64)
+        .map_err(|e| ("failed", e))?;
     work.request["command"] = command;
     if let Some(termination) = termination {
         work.request["termination"] = termination;
@@ -1358,8 +1474,12 @@ fn drive_run(work: &mut RunWork, store: &RunStore, queue: &Queue) -> Result<(), 
             run_id
         ],
     );
-    let mut child = spawn_engine(&work.exe, &[])
-        .map_err(|e| ("failed", ServiceError::new("engine_unavailable", e.message)))?;
+    let seconds = work.request["termination"]["seconds"]
+        .as_u64()
+        .unwrap_or(86400);
+    let mut child = limits
+        .spawn(&work.exe, Duration::from_secs(seconds.saturating_add(5)))
+        .map_err(|e| ("failed", e))?;
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         let _ = child.kill();
         let _ = child.wait();
@@ -1468,11 +1588,9 @@ fn record_solve(
 ) -> Result<Option<Value>, ServiceError> {
     let mut last_plan_write: Option<Instant> = None;
     let mut outcome = None;
-    read_events(
-        stdout,
-        MAX_OUTPUT_BYTES,
-        true,
-        |event| match event["event"].as_str() {
+    read_events(stdout, MAX_OUTPUT_BYTES, true, |event, bytes| {
+        budget::charge(store.conn, run_id, bytes)?;
+        match event["event"].as_str() {
             Some(kind @ ("progress" | "best")) => {
                 let score = event["best_score"].as_str();
                 let due = kind == "best"
@@ -1498,8 +1616,9 @@ fn record_solve(
             }
             Some("error") => outcome = Some(event),
             _ => {}
-        },
-    )?;
+        }
+        Ok(())
+    })?;
     Ok(outcome)
 }
 
@@ -1729,7 +1848,13 @@ impl Service {
             "plan": plan,
             "roads": {"cache_dir": cache},
         });
-        let mut measured = answer(&exe, &measure, "roads", ROADS_TIMEOUT)?;
+        let mut measured = answer(
+            &self.queue.immediate(&Value::Null)?,
+            &exe,
+            &measure,
+            "roads",
+            ROADS_TIMEOUT,
+        )?;
         Ok(measured["plan"].take())
     }
 
@@ -1792,7 +1917,12 @@ impl Service {
                     "weights": comparison_weights(&judge,&run["config"]["weights"]),
                     "max_matches": 0,
                 });
-                let mut judged = run_sync(&exe, &[], Some(&request), EVALUATE_TIMEOUT)?;
+                let limits = self.queue.immediate(&run["config"]["solve"])?;
+                let mut judged = collect_engine(
+                    limits.spawn(&exe, EVALUATE_TIMEOUT)?,
+                    Some(&request),
+                    EVALUATE_TIMEOUT,
+                )?;
                 if let Some(error) = judged.refusal() {
                     return Err(error);
                 }
@@ -1989,7 +2119,12 @@ impl Service {
                 conn: &self.conn,
                 artifacts: &self.artifacts,
             };
-            run_now(&store, &run_id, &self.queue);
+            run_now(
+                &self.queue.immediate(&config["solve"])?,
+                &store,
+                &run_id,
+                &self.queue,
+            );
             let run = run_view(self, &run_id, false, 3)?;
             // Commit the failed evaluation and its receipt, but report the refusal to the caller.
             if let Some(code) = run["error"]["code"].as_str() {
@@ -2055,6 +2190,7 @@ impl Service {
         }
         // Run creation needs the submitting envelope, not fields in the plan.
         match cmd.op.as_str() {
+            "workbench.experiment_final" => return self.final_experiment(cmd),
             "workbench.experiment_create" => return self.create_experiment(cmd),
             "workbench.solve" | "workbench.evaluate" => {
                 let args = &cmd.args;
@@ -2093,6 +2229,7 @@ impl Service {
         match op {
             "workbench.watch" => watch::poll(&self.conn, args),
             "workbench.trends" => self.trends(args),
+            "workbench.experiment_plan" => self.experiment_plan(args),
 
             "workbench.experiment"
             | "workbench.experiment_cancel"
@@ -2658,15 +2795,19 @@ mod tests {
         let bytes = b"banner\n\xff\n{\"event\":\"started\"}\n{\"other\":1}\n{\"event\":\"done\"}";
         let mut events = Vec::new();
         let limit = bytes.len() as u64;
-        super::read_events(&bytes[..], limit, false, |e| events.push(e)).unwrap();
+        super::read_events(&bytes[..], limit, false, |e, _| {
+            events.push(e);
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(
             events,
             [json!({"event":"started"}), json!({"event":"done"})]
         );
-        let err = super::read_events(&bytes[..], limit - 1, false, |_| {}).unwrap_err();
+        let err = super::read_events(&bytes[..], limit - 1, false, |_, _| Ok(())).unwrap_err();
         assert_eq!(err.code, "engine_output_too_large");
-        super::read_events(&bytes[..], 20, true, |_| {}).unwrap();
-        let err = super::read_events(&bytes[..], 19, true, |_| {}).unwrap_err();
+        super::read_events(&bytes[..], 20, true, |_, _| Ok(())).unwrap();
+        let err = super::read_events(&bytes[..], 19, true, |_, _| Ok(())).unwrap_err();
         assert_eq!(err.code, "engine_output_too_large");
     }
 

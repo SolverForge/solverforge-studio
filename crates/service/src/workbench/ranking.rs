@@ -230,7 +230,8 @@ pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
         *statuses
             .entry(run["status"].as_str().unwrap_or("unknown"))
             .or_insert(0usize) += 1;
-        if run["score"].is_string()
+        if matches!(run["status"].as_str(), Some("completed" | "incomplete"))
+            && run["score"].is_string()
             && (!run["judged_score"].is_string() || !run["judged_feasible"].is_boolean())
         {
             if run["judge_error"].is_null() {

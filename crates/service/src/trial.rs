@@ -1,8 +1,8 @@
 //! Serial Linux investigation worker. A worker sees its input stream, its
 //! configuration and runtime libraries. No writable project or agent channel.
-mod address_space;
+use crate::limits::{address_space, manager};
 mod checker;
-pub(crate) mod disk;
+pub(crate) use crate::limits::disk;
 mod journal;
 mod matrix;
 mod staging;
@@ -10,24 +10,11 @@ use std::{
     fs::File,
     io::{self, Read},
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 use studio_project::RequestId;
-
-// The desktop intentionally starts the service with a cleared environment.
-// Only the manager client needs the local user runtime directory.
-fn manager(tool: &str) -> io::Result<Command> {
-    use std::os::unix::fs::MetadataExt;
-    let uid = std::fs::metadata("/proc/self")?.uid();
-    let mut command = Command::new(tool);
-    command
-        .env_clear()
-        .env("XDG_RUNTIME_DIR", format!("/run/user/{uid}"));
-    Ok(command)
-}
-
 enum Adapter<'a> {
     SolverForge { config: &'a Path, input: File },
     Hgs { case: &'a Path, fleet: usize },
@@ -555,7 +542,7 @@ fn delayed_submission_cannot_reuse_a_revoked_permit() {
     let permit = Permit::issue(&usage).unwrap();
     let condition = permit.condition();
     let submit = || {
-        Command::new("/usr/bin/systemd-run")
+        std::process::Command::new("/usr/bin/systemd-run")
             .args([
                 "--user",
                 "--wait",

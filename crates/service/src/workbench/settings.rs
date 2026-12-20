@@ -7,7 +7,9 @@ use crate::dispatch::ServiceError;
 use serde_json::{Map, Value, json};
 
 const SECTIONS: [&str; 3] = ["weights", "params", "solve"];
-const SOLVE_KEYS: [&str; 6] = [
+const SOLVE_KEYS: [&str; 8] = [
+    "cores",
+    "memory_mb",
     "seconds",
     "unimproved_seconds",
     "step_count",
@@ -84,6 +86,12 @@ pub fn check(settings: Option<&Value>) -> Result<Value, ServiceError> {
         let fits = match key.as_str() {
             "best_score" => value.is_null() || value.is_string(),
             "freeze_before" => value.is_null() || value.as_str().is_some_and(local_date_time),
+            "memory_mb" => {
+                value.is_null()
+                    || value
+                        .as_u64()
+                        .is_some_and(|v| (32..=1_048_576).contains(&v))
+            }
             key if SOLVE_KEYS.contains(&key) => {
                 value.is_null() || value.as_u64().is_some_and(|v| v > 0)
             }
@@ -97,6 +105,7 @@ pub fn check(settings: Option<&Value>) -> Result<Value, ServiceError> {
                     "freeze_before" => {
                         "freeze_before is a local date-time such as 2027-03-03T06:00".into()
                     }
+                    "memory_mb" => "memory_mb must be between 32 and 1048576 MiB".into(),
                     key => format!("{key} must be a positive whole number"),
                 },
             ));

@@ -26,16 +26,182 @@ fn too_many() -> ServiceError {
     )
 }
 
+fn repetitions(args: &Value) -> Result<u64, ServiceError> {
+    args.get("repeats")
+        .map_or(Some(1), Value::as_u64)
+        .filter(|n| (1..=20).contains(n))
+        .ok_or_else(|| ServiceError::new("invalid_repeats", "Choose 1–20 repeats"))
+}
+
+struct MatrixColumns<'a> {
+    profiles: &'a [String],
+    overrides: &'a Value,
+    priority: i64,
+}
 impl Service {
+    fn experiment_selection(
+        &self,
+        args: &Value,
+    ) -> Result<(Vec<String>, Vec<String>), ServiceError> {
+        let requested = selection(&args["datasets"], "invalid_datasets")?;
+        let mut active = Vec::new();
+        let mut held = Vec::new();
+        let mut model = None;
+        for id in requested {
+            let dataset = self.dataset_record(&id)?;
+            if model.as_ref().is_some_and(|m| m != &dataset.model) {
+                return Err(ServiceError::new(
+                    "mixed_models",
+                    "Use datasets from one model",
+                ));
+            }
+            model = Some(dataset.model);
+            if dataset.held_out {
+                held.push(id);
+            } else {
+                active.push(id);
+            }
+        }
+        if active.is_empty() {
+            return Err(ServiceError::new(
+                "all_held_out",
+                format!(
+                    "All {} selected datasets are held out. Include a working dataset.",
+                    held.len()
+                ),
+            ));
+        }
+        Ok((active, held))
+    }
+    /// Preview only: read stored profiles without seeding the Standard row.
+    pub(super) fn experiment_plan(&self, args: &Value) -> Result<Value, ServiceError> {
+        let (datasets, held) = self.experiment_selection(args)?;
+        self.matrix_plan(args, &datasets, held.len())
+    }
+
+    fn matrix_plan(
+        &self,
+        args: &Value,
+        datasets: &[String],
+        held_count: usize,
+    ) -> Result<Value, ServiceError> {
+        let references = selection(&args["profiles"], "invalid_profiles")?;
+        let repeats = repetitions(args)?;
+        let model = self.wb_dataset(&datasets[0])?.0;
+        let stored = self.profiles_of(&model)?;
+        let standard = format!("{model}-standard");
+        let resolve = |name: &str| -> Result<(String, Value), ServiceError> {
+            if let Some(record) = stored
+                .iter()
+                .find(|p| p.id == name)
+                .or_else(|| stored.iter().find(|p| p.name == name))
+            {
+                Ok((record.id.clone(), record.settings.clone()))
+            } else if name == "Standard" || name == standard {
+                Ok((standard.clone(), settings::standard()))
+            } else {
+                Err(ServiceError::new(
+                    "unknown_profile",
+                    format!("Unknown profile: {name}"),
+                ))
+            }
+        };
+        if let Some(judge) = args["judge"].as_str().filter(|s| !s.is_empty()) {
+            resolve(judge)?;
+        }
+        let mut versions = Vec::new();
+        for name in references {
+            let version = resolve(&name)?;
+            if !versions.iter().any(|(id, _)| id == &version.0) {
+                versions.push(version);
+            }
+        }
+        let count = datasets.len() * versions.len() * repeats as usize;
+        if count > 200 {
+            return Err(too_many());
+        }
+        let overrides = settings::check(args.get("overrides"))?;
+        let budget = |key: &str| {
+            args[key]
+                .as_u64()
+                .filter(|v| (1..=i32::MAX as u64).contains(v))
+                .ok_or_else(|| invalid_argument(key))
+        };
+        let wall = budget("budget_wall_s")?;
+        let cpu = budget("budget_cpu_s")?;
+        let memory = if args.get("memory_mb_per_run").is_some() {
+            budget("memory_mb_per_run")?
+        } else {
+            4096
+        };
+        if !(32..=1048576).contains(&memory) {
+            return Err(invalid_argument("memory_mb_per_run"));
+        }
+        let disk = if args.get("disk_mb").is_some() {
+            budget("disk_mb")?
+        } else {
+            1024
+        };
+        let mut matrix = Vec::new();
+        let mut total = 0u64;
+        let overflow = || invalid_argument("a representable experiment duration");
+        let mut widths = Vec::new();
+        for dataset in datasets {
+            let (current, _, own, _) = self.wb_dataset(dataset)?;
+            if current != model {
+                return Err(ServiceError::new(
+                    "mixed_models",
+                    "Use datasets from one model",
+                ));
+            }
+            for (id, settings) in &versions {
+                let (config, _) = self.layered(dataset, settings, &overrides, &own)?;
+                let solve = &config["solve"];
+                let seconds = solve["seconds"]
+                    .as_u64()
+                    .ok_or_else(|| invalid_argument("a time limit for every run"))?;
+                let cores = solve["cores"].as_u64().unwrap_or(1);
+                let cost = seconds
+                    .checked_mul(cores)
+                    .and_then(|n| n.checked_mul(repeats))
+                    .ok_or_else(overflow)?;
+                total = total.checked_add(cost).ok_or_else(overflow)?;
+                matrix.push(json!({"dataset":dataset,"profile":id,"cores":cores,"seconds":seconds,"repeats":repeats,"cpu_s":cost}));
+                widths.push((cores, seconds));
+            }
+        }
+        // Estimate on an idle queue with the same FIFO order and slot limit.
+        let cores = Allocation::available()?.len();
+        let mut free = vec![0u64; cores];
+        let mut slots = vec![0u64; self.queue.slots().min(cores)];
+        let mut last_start = 0;
+        for _ in 0..repeats {
+            for &(width, seconds) in &widths {
+                if width == 0 || width > cores as u64 {
+                    return Err(ServiceError::new(
+                        "limits_unavailable",
+                        format!("Requested {width} cores, {cores} available"),
+                    ));
+                }
+                free.sort_unstable();
+                slots.sort_unstable();
+                last_start = last_start.max(free[width as usize - 1]).max(slots[0]);
+                let end = last_start.checked_add(seconds).ok_or_else(overflow)?;
+                slots[0] = end;
+                free[..width as usize].fill(end);
+            }
+        }
+        let elapsed = slots.into_iter().max().unwrap_or(0);
+        Ok(
+            json!({"ok":true,"plan":{"held_out_count":held_count,"disk_mb":disk,"memory_mb_per_run":memory,"matrix":matrix,"runs":count,"cpu_s":total,"estimated_wall_s":elapsed,"fits":total<=cpu && elapsed<=wall}}),
+        )
+    }
+
     pub(super) fn create_experiment(&mut self, cmd: &Command) -> Result<Value, ServiceError> {
         let args = &cmd.args;
-        let datasets = selection(&args["datasets"], "invalid_datasets")?;
+        let (datasets, held) = self.experiment_selection(args)?;
         let references = selection(&args["profiles"], "invalid_profiles")?;
-        let repeats = args
-            .get("repeats")
-            .map_or(Some(1), Value::as_u64)
-            .filter(|n| (1..=20).contains(n))
-            .ok_or_else(|| ServiceError::new("invalid_repeats", "Choose 1–20 repeats"))?;
+        let repeats = repetitions(args)?;
         let priority = args
             .get("priority")
             .map_or(Some(3), Value::as_i64)
@@ -83,33 +249,194 @@ impl Service {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(&default);
-        self.conn.execute("INSERT INTO wb_experiments (id,model,name,datasets,profiles,judge,repeats,overrides,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![id,model,name,json!(datasets).to_string(),json!(profiles).to_string(),judge.id,repeats,overrides.to_string(),now()])?;
+        let preview = self.experiment_plan(args)?;
+        let wall = args["budget_wall_s"].as_u64().unwrap();
+        let cpu = args["budget_cpu_s"].as_u64().unwrap();
+        if !preview["plan"]["matrix"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cell| {
+                cell["seconds"].as_u64().unwrap() <= wall
+                    && cell["cpu_s"].as_u64().unwrap() / repeats <= cpu
+            })
+        {
+            return Err(ServiceError::new(
+                "budget_too_small",
+                "Allow enough CPU and wall time for at least one run",
+            ));
+        }
+        let memory = preview["plan"]["memory_mb_per_run"].as_u64().unwrap();
+        let disk = preview["plan"]["disk_mb"].as_u64().unwrap();
+        self.conn.execute("INSERT INTO wb_experiments (id,model,name,datasets,profiles,judge,repeats,overrides,created_at,budget_wall_s,budget_cpu_s,memory_mb_per_run,disk_mb,deadline_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,CAST(unixepoch('subsec')*1000 AS INTEGER)+?10*1000)",params![id,model,name,json!(datasets).to_string(),json!(profiles).to_string(),judge.id,repeats,overrides.to_string(),now(),wall,cpu,memory,disk])?;
+        if !held.is_empty() {
+            let digest = self.experiment_digest(&judge, &profiles, &held)?;
+            self.conn.execute(
+                "UPDATE wb_experiments SET held_out_datasets=?1,version_digest=?2 WHERE id=?3",
+                params![json!(held).to_string(), digest, id],
+            )?;
+        }
         // The enclosing command transaction makes admission all-or-nothing. Workers
         // only start after commit, even if a later combination fails validation.
         for _ in 0..repeats {
-            for dataset in &datasets {
-                let own = self.wb_dataset(dataset)?.2;
-                let (frozen, _) = self.layered(dataset, &judge.settings, &json!({}), &own)?;
-                for profile in &profiles {
-                    let receipt =
-                        self.start_run(cmd, dataset, true, Some(&overrides), profile, priority)?;
-                    self.conn.execute(
-                        "UPDATE wb_runs SET experiment=?1,judge_config=?2 WHERE id=?3",
-                        params![id, frozen.to_string(), receipt["run"]["id"].as_str()],
-                    )?;
-                }
-            }
+            self.queue_matrix(
+                cmd,
+                &id,
+                &datasets,
+                &judge,
+                MatrixColumns {
+                    profiles: &profiles,
+                    overrides: &overrides,
+                    priority,
+                },
+            )?;
         }
         self.experiment("workbench.experiment", &json!({"experiment":id}))
     }
 
+    fn experiment_digest(
+        &self,
+        judge: &profiles::Profile,
+        profiles: &[String],
+        held: &[String],
+    ) -> Result<String, ServiceError> {
+        let build = engine_digest(&engine_for(&self.conn, &judge.model)?)?;
+        let settings = profiles
+            .iter()
+            .map(|key| {
+                self.profile_record(&judge.model, Some(key))
+                    .map(|p| p.settings)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut inputs = Vec::new();
+        for id in held {
+            let (model, _, config, digest) = self.wb_dataset(id)?;
+            if model != judge.model || !self.dataset_record(id)?.held_out {
+                return Err(ServiceError::new(
+                    "stale_experiment",
+                    "The held-out selection changed",
+                ));
+            }
+            inputs.push((config, digest));
+        }
+        Ok(hex_digest(
+            json!([build, settings, judge.settings, inputs])
+                .to_string()
+                .as_bytes(),
+        ))
+    }
+
+    fn queue_matrix(
+        &mut self,
+        cmd: &Command,
+        id: &str,
+        datasets: &[String],
+        judge: &profiles::Profile,
+        columns: MatrixColumns<'_>,
+    ) -> Result<(), ServiceError> {
+        let MatrixColumns {
+            profiles,
+            overrides,
+            priority,
+        } = columns;
+        for dataset in datasets {
+            let own = self.wb_dataset(dataset)?.2;
+            let (frozen, _) = self.layered(dataset, &judge.settings, &json!({}), &own)?;
+            for profile in profiles {
+                let receipt =
+                    self.start_run(cmd, dataset, true, Some(overrides), profile, priority)?;
+                self.conn.execute(
+                    "UPDATE wb_runs SET experiment=?1,judge_config=?2 WHERE id=?3",
+                    params![id, frozen.to_string(), receipt["run"]["id"].as_str()],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn final_experiment(&mut self, cmd: &Command) -> Result<Value, ServiceError> {
+        let result = self.experiment("workbench.experiment", &cmd.args)?;
+        let report = &result["experiment"];
+        let id = report["id"].as_str().unwrap();
+        if !report["final_run_at"].is_null() {
+            return Err(ServiceError::new(
+                "already_final",
+                "The held-out run has already been requested",
+            ));
+        }
+        let held = selection(&report["held_out_datasets"], "no_held_out")?;
+        let profiles = selection(&report["profiles"], "invalid_profiles")?;
+        if held.len() * profiles.len() > 200 {
+            return Err(too_many());
+        }
+        if report["done"] != true
+            || !report["cells"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|cell| cell["finished"] == report["repeats"])
+        {
+            return Err(ServiceError::new(
+                "unfinished_experiment",
+                "Finish and judge all working runs first",
+            ));
+        }
+        let judge = self.profile_record(
+            report["model_id"].as_str().unwrap(),
+            report["judge"].as_str(),
+        )?;
+        let digest = self.experiment_digest(&judge, &profiles, &held)?;
+        let expected: Option<String> = self.conn.query_row(
+            "SELECT version_digest FROM wb_experiments WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        if expected.as_ref() != Some(&digest) {
+            return Err(ServiceError::new(
+                "stale_experiment",
+                "The optimizer, judge or held-out inputs changed. Start a new experiment.",
+            ));
+        }
+        let mut proposal = report["budget"].clone();
+        proposal["profiles"] = report["profiles"].clone();
+        proposal["overrides"] = report["overrides"].clone();
+        let estimate = self.matrix_plan(&proposal, &held, 0)?;
+        let cpu = estimate["plan"]["cpu_s"].as_u64().unwrap();
+        let wall = estimate["plan"]["estimated_wall_s"].as_u64().unwrap();
+        if self.conn.execute(
+            "UPDATE wb_experiments SET final_run_at=?1
+            WHERE id=?2 AND final_run_at IS NULL AND budget_cpu_s-charged_cpu_s>=?3
+            AND deadline_ms-unixepoch('subsec')*1000>=?4*1000 AND disk_exhausted=0",
+            params![now(), id, cpu, wall],
+        )? != 1
+        {
+            return Err(ServiceError::new(
+                "budget_spent",
+                format!(
+                    "The held-out run needs {cpu} CPU seconds and about {wall} seconds of wall time"
+                ),
+            ));
+        }
+        self.queue_matrix(
+            cmd,
+            id,
+            &held,
+            &judge,
+            MatrixColumns {
+                profiles: &profiles,
+                overrides: &report["overrides"],
+                priority: 3,
+            },
+        )?;
+        self.experiment("workbench.experiment", &cmd.args)
+    }
     pub(super) fn experiment(&mut self, op: &str, args: &Value) -> Result<Value, ServiceError> {
         let id = args["experiment"]
             .as_str()
             .ok_or_else(|| invalid_argument("experiment"))?;
-        let mut report=self.conn.query_row("SELECT e.name,e.model,e.datasets,e.profiles,e.judge,e.repeats,e.overrides,e.created_at,p.name FROM wb_experiments e LEFT JOIN wb_profiles p ON p.id=e.judge WHERE e.id=?1",[id],|r|{
+        let mut report=self.conn.query_row("SELECT e.name,e.model,e.datasets,e.profiles,e.judge,e.repeats,e.overrides,e.created_at,p.name,e.held_out_datasets,e.final_run_at FROM wb_experiments e LEFT JOIN wb_profiles p ON p.id=e.judge WHERE e.id=?1",[id],|r|{
             let parse=|i:usize| ->rusqlite::Result<Value>{let raw:String=r.get(i)?;serde_json::from_str(&raw).map_err(|e|rusqlite::Error::FromSqlConversionFailure(i,rusqlite::types::Type::Text,Box::new(e)))};
-            Ok(json!({"id":id,"name":r.get::<_,String>(0)?,"model_id":r.get::<_,String>(1)?,"datasets":parse(2)?,"profiles":parse(3)?,"judge":r.get::<_,Option<String>>(4)?,"repeats":r.get::<_,i64>(5)?,"overrides":parse(6)?,"created_at":r.get::<_,String>(7)?,"judge_name":r.get::<_,Option<String>>(8)?}))
+            Ok(json!({"id":id,"name":r.get::<_,String>(0)?,"model_id":r.get::<_,String>(1)?,"final_run_at":r.get::<_,Option<String>>(10)?,"datasets":parse(2)?,"held_out_datasets":parse(9)?,"profiles":parse(3)?,"judge":r.get::<_,Option<String>>(4)?,"repeats":r.get::<_,i64>(5)?,"overrides":parse(6)?,"created_at":r.get::<_,String>(7)?,"judge_name":r.get::<_,Option<String>>(8)?}))
         }).optional()?.ok_or_else(||ServiceError::new("unknown_experiment","Experiment not found"))?;
         let ids = self
             .conn
@@ -123,7 +450,7 @@ impl Service {
                     "Confirm removal of this experiment and its runs",
                 ));
             }
-            if self.conn.query_row("SELECT EXISTS(SELECT 1 FROM wb_runs WHERE experiment=?1 AND (status='solving' OR (score IS NOT NULL AND judged_score IS NULL AND judge_config IS NOT NULL AND judge_error IS NULL)))",[id],|r|r.get::<_,bool>(0))?{return Err(ServiceError::new("busy","Cancel active solves and wait for evaluation before deleting"));}
+            if self.conn.query_row("SELECT EXISTS(SELECT 1 FROM wb_runs WHERE experiment=?1 AND (status='solving' OR (status IN ('completed','incomplete') AND score IS NOT NULL AND judged_score IS NULL AND judge_config IS NOT NULL AND judge_error IS NULL)))",[id],|r|r.get::<_,bool>(0))?{return Err(ServiceError::new("busy","Cancel active solves and wait for evaluation before deleting"));}
             self.conn.execute("DELETE FROM wb_run_points WHERE run IN (SELECT id FROM wb_runs WHERE experiment=?1)",[id])?;
             self.conn
                 .execute("DELETE FROM wb_runs WHERE experiment=?1", [id])?;
@@ -143,13 +470,28 @@ impl Service {
             runs.push(record);
         }
         super::ranking::summarize(&mut report, &runs);
+        if !report["final_run_at"].is_null() {
+            let held = &report["held_out_datasets"];
+            let finals = runs
+                .into_iter()
+                .filter(|r| held.as_array().unwrap().contains(&r["dataset"]))
+                .collect::<Vec<_>>();
+            let mut section = json!({"datasets":held,"profiles":report["profiles"],"repeats":1});
+            super::ranking::summarize(&mut section, &finals);
+            report["final"] = section;
+        }
+        budget::attach(&self.conn, id, &mut report)?;
         Ok(json!({"ok":true,"experiment":report}))
     }
 }
 
 /// The solve worker retains its slot until the host has evaluated the output
 /// under the shared settings. This is profile comparison, not business validation.
-pub(super) fn judge(store: &RunStore<'_>, id: &str) -> Result<(), ServiceError> {
+pub(super) fn judge(
+    limits: &Allocation,
+    store: &RunStore<'_>,
+    id: &str,
+) -> Result<(), ServiceError> {
     let Some((model,config,judge,digest))=store.conn.query_row("SELECT model,config,judge_config,plan_digest FROM wb_runs WHERE id=?1 AND status IN ('completed','incomplete') AND score IS NOT NULL AND judged_score IS NULL AND judge_config IS NOT NULL",[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional()? else{return Ok(())};
     let parse = |bytes: &[u8]| {
         serde_json::from_slice::<Value>(bytes)
@@ -173,7 +515,21 @@ pub(super) fn judge(store: &RunStore<'_>, id: &str) -> Result<(), ServiceError> 
         request["roads"] = json!({"cache_dir":cache});
     }
     let exe = config["engine"].as_str().ok_or_else(engine_missing)?;
-    let result = answer(Path::new(exe), &request, "evaluated", EVALUATE_TIMEOUT)?;
+    if let Some(expected) = config["build_digest"].as_str()
+        && engine_digest(Path::new(exe))? != expected
+    {
+        return Err(ServiceError::new(
+            "engine_changed",
+            "The model engine changed. Run again to check the plan.",
+        ));
+    }
+    let result = answer(
+        limits,
+        Path::new(exe),
+        &request,
+        "evaluated",
+        EVALUATE_TIMEOUT,
+    )?;
     let (Some(score), Some(feasible)) = (result["score"].as_str(), result["feasible"].as_bool())
     else {
         return Err(ServiceError::new(
@@ -181,9 +537,24 @@ pub(super) fn judge(store: &RunStore<'_>, id: &str) -> Result<(), ServiceError> 
             "No comparable evaluation",
         ));
     };
-    store.conn.execute(
-        "UPDATE wb_runs SET judged_score=?1,judged_feasible=?2 WHERE id=?3",
-        params![score, feasible, id],
+    // A replay replaces the saved verdict. Charge only additional output,
+    // atomically with the verdict, even if the service dies during judging.
+    let tx =
+        rusqlite::Transaction::new_unchecked(store.conn, rusqlite::TransactionBehavior::Immediate)?;
+    let prior: u64 = tx.query_row("SELECT judge_bytes FROM wb_runs WHERE id=?1", [id], |r| {
+        r.get(0)
+    })?;
+    let bytes = score.len() as u64 + 1;
+    if bytes > prior
+        && let Err(error) = budget::charge(&tx, id, bytes - prior)
+    {
+        tx.commit()?;
+        return Err(error);
+    }
+    tx.execute(
+        "UPDATE wb_runs SET reserved_memory_mb=0,judged_score=?1,judged_feasible=?2,judge_bytes=max(judge_bytes,?4) WHERE id=?3",
+        params![score, feasible, id, bytes],
     )?;
+    tx.commit()?;
     Ok(())
 }

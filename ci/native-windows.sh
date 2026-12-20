@@ -40,6 +40,11 @@ cargo build --locked --release -p studio -p studio-service
 cargo build --locked --release -p studio-validation --bin studio-check
 bash packaging/model-host.sh target/host-runtime
 cargo build --locked --release --manifest-path target/host-runtime/Cargo.toml --target-dir target/model-build -p solverforge-workbench
+mkdir -p target/workbench
+cp target/model-build/release/solverforge-workbench.exe target/highs/bin/*.dll target/workbench/
+cargo test --locked --release -p studio-service --test workbench -- \
+    experiment_ budget_spent plan_reports_cost restart_releases restart_recovers \
+    runs_are_pinned a_run_that_exceeds --test-threads=1
 mkdir -p dist
 cp target/release/{studio,studio-service,studio-check}.exe target/model-build/release/solverforge-workbench.exe target/highs/bin/*.dll dist/
 windeployqt --release --qmldir apps/studio/qml --no-translations dist/studio.exe

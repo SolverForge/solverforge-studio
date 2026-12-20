@@ -142,6 +142,7 @@ impl Service {
         // the writer slot. Mutations reserve it before checking receipts.
         let begin = match cmd.op.as_str() {
             "workbench.experiment"
+            | "workbench.experiment_plan"
             | "workbench.experiments"
             | "workbench.run"
             | "workbench.runs"
@@ -236,6 +237,7 @@ impl Service {
             | "workbench.compare"
             | "workbench.trends"
             | "workbench.experiment"
+            | "workbench.experiment_plan"
             | "workbench.roads"
             | "workbench.datasets"
             | "workbench.dataset"
