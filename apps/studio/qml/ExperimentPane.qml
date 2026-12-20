@@ -557,7 +557,7 @@ ColumnLayout {
             visible: !pane.focusCell || (!!pane.report?.final_run_at
                 && !!pane.report?.held_out_datasets?.includes(pane.focusCell.dataset_id))
             height: visible ? 24 : 0
-            color: Theme.heldOut
+            color: Theme.muted
             text: !pane.focusCell ? qsTr("No matching run") : qsTr("Held out · %1 · Unranked").arg(new Date(Number(pane.report?.final_run_at ?? 0)*1000).toLocaleString(Qt.locale(), Locale.ShortFormat))
         }
         delegate: ColumnLayout {
@@ -580,7 +580,8 @@ ColumnLayout {
             }
             GridLayout {
                 Layout.fillWidth: true
-                columns: cell.width >= 850 ? 4 : 2
+                id: summaryGrid
+                columns: cell.width >= 920 ? 4 : cell.width >= 460 ? 2 : 1
                 uniformCellWidths: true
                 columnSpacing: Theme.space(3)
                 visible: !pane.frontierOnly
@@ -604,6 +605,7 @@ ColumnLayout {
                         id: stat
                         required property var modelData
                         Layout.fillWidth: true
+                        Layout.preferredWidth: (cell.width + summaryGrid.columnSpacing) / summaryGrid.columns - summaryGrid.columnSpacing
                         spacing: Theme.space(1)
                         Meta { text: stat.modelData[0] }
                         ScoreReadout { Layout.fillWidth: true; difference: stat.modelData[2] === true; value: String(stat.modelData[1] ?? "—") }
@@ -645,13 +647,12 @@ ColumnLayout {
                     spacing: Theme.space(2)
                     RowLayout {
                         Layout.fillWidth: true
-                        StudioButton {
-                            text: sample.record.repeat ? qsTr("Run %1").arg(sample.record.repeat) : qsTr("Open run")
-                            Accessible.name: text + " · " + sample.record.run_id
-                            onClicked: pane.inspect(cell.modelData.version.model, sample.record.run_id, null)
+                        Caption {
+                            text: cell.modelData.runs > 1 && sample.record.repeat
+                                ? qsTr("Repeat %1 of %2").arg(sample.record.repeat).arg(cell.modelData.runs)
+                                : qsTr("Selected run")
                         }
                         ScoreReadout {
-                            Layout.fillWidth: true
                             value: sample.record.score ?? qsTr("No comparison score")
                         }
                         Meta {
@@ -661,6 +662,7 @@ ColumnLayout {
                                 : sample.record.feasible === false ? qsTr("Infeasible") : sample.record.feasible === true ? qsTr("Feasible") : qsTr("Unknown")
                         }
                         Meta { visible: sample.record.frontier === true; color: Theme.mint; text: qsTr("Observed frontier") }
+                        Item { Layout.fillWidth: true }
                         StudioButton {
                             visible: !!sample.record.baseline_run
                             kind: "quiet"
@@ -679,6 +681,11 @@ ColumnLayout {
                                 const current = runs.findIndex(s => s.run_id === pane.searchRun)
                                 pane.searchRun = runs[(current + 1) % runs.length].run_id
                             }
+                        }
+                        StudioButton {
+                            text: qsTr("Open run")
+                            Accessible.name: text + " · " + sample.record.run_id
+                            onClicked: pane.inspect(cell.modelData.version.model, sample.record.run_id, null)
                         }
                     }
                     GridLayout {

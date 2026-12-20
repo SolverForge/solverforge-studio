@@ -21,6 +21,13 @@ Item {
     TestCase {
         name: "ExperimentMatrix"
         when: windowShown
+        function test_wide_matrix_uses_available_width() {
+            const previous = matrix.parent.width
+            matrix.parent.width = 1600
+            tryCompare(matrix, "width", 1600)
+            compare(matrix.contentWidth, 1600)
+            matrix.parent.width = previous
+        }
         function test_selected_score_and_frontier() {
             const best = {run_id: "a", score: "0hard/-50soft", quality_place: 1, status: "completed", feasible: true, frontier: true}
             const other = {run_id: "b", score: "-1hard/0soft", quality_place: 2, status: "completed", feasible: false}

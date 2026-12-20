@@ -19,7 +19,7 @@ Flickable {
     signal selectRun(string key)
     signal inspect(string model, string run)
     readonly property int labelWidth: Math.min(256, Math.floor(width * 0.33))
-    readonly property int pitch: Math.max(284, Math.min(540, Math.floor((width - labelWidth - 14) / Math.max(1, datasets.length))))
+    readonly property int pitch: Math.max(284, Math.floor((width - labelWidth - 12) / Math.max(1, datasets.length)))
     readonly property int rowHeight: report ? 128 : 92
     readonly property int header: 58
     readonly property var cells: (report?.cells ?? []).concat(report?.final?.cells ?? [])
@@ -60,10 +60,10 @@ Flickable {
                 width: parent.width
                 height: Math.max(0, grid.rowHeight * grid.versions.length - 8)
                 color: Theme.canvas
-                border.color: Theme.heldOut
+                border.color: Theme.separator
                 Column {
-                    x: 16; y: 12; spacing: 6
-                    Caption { color: Theme.heldOut; text: qsTr("Held out") }
+                    x: 12; y: 12; spacing: 6
+                    Caption { color: Theme.text; text: qsTr("Held out") }
                     Meta { text: qsTr("Final run only") }
                 }
             }
@@ -93,7 +93,7 @@ Flickable {
                     Keys.onReturnPressed: if (grid.report) click()
                     background: Rectangle {
                         color: grid.report && tile.hovered ? Theme.hover : tile.selected ? Theme.raised : Theme.surface
-                        border.color: tile.visualFocus || tile.selected ? Theme.seriesColor(tile.index) : dataset.held ? Theme.heldOut : Theme.separator
+                        border.color: tile.visualFocus || tile.selected ? Theme.seriesColor(tile.index) : Theme.separator
                     }
                     contentItem: ColumnLayout {
                         spacing: 4
@@ -170,13 +170,20 @@ Flickable {
             }
             Rectangle {
                 width: parent.width; height: grid.header; y: grid.contentY; color: Theme.canvas
+                Rectangle {
+                    visible: dataset.held
+                    width: 3; height: 34
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: Theme.heldOut
+                }
                 RowLayout {
                     anchors.fill: parent
-                    anchors.margins: 8
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 3
-                        Caption { Layout.fillWidth: true; color: dataset.held ? Theme.heldOut : Theme.text; text: dataset.modelData.name }
+                        Caption { Layout.fillWidth: true; color: Theme.text; text: dataset.modelData.name }
                         Meta { Layout.fillWidth: true; text: dataset.held ? qsTr("Held out · runs to date: %1").arg(dataset.modelData.held_out_runs ?? "—") : qsTr("Working dataset") }
                     }
                     Meta {
@@ -230,7 +237,7 @@ Flickable {
         Rectangle {
             y: grid.contentY; width: grid.labelWidth; height: grid.header; color: Theme.canvas
             Column {
-                padding: 8; spacing: 3
+                anchors.verticalCenter: parent.verticalCenter; spacing: 3
                 Caption { color: Theme.muted; font.weight: Font.Medium; text: qsTr("Versions") }
                 Meta { text: grid.versions.length + " × " + grid.datasets.length }
             }
