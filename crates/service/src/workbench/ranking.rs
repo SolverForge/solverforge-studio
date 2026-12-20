@@ -139,6 +139,38 @@ fn evaluated(run: &Value) -> bool {
         && run["judged_feasible"].is_boolean()
 }
 
+/// Keep the matrix payload independent of plan and trace size. Full score
+/// histories are fetched by run id when inspecting an individual search.
+fn search_summary(stats: &Value) -> Value {
+    let selectors = stats["selectors"].as_array().map(|rows| {
+        rows.iter().map(|r| json!({
+        "label":r["label"],"accepted":r["moves_accepted"],"rejected":r["moves_acceptor_rejected"],
+        "not_doable":r["moves_not_doable"],"ignored":r["moves_forager_ignored"]
+    })).collect::<Vec<_>>()
+    });
+    let phases = stats["phases"].as_array().map(|rows| {
+        rows.iter()
+            .map(|r| {
+                json!({
+                    "phase":r["phase_type"], "elapsed_ms":r["elapsed_ms"]
+                })
+            })
+            .collect::<Vec<_>>()
+    });
+    json!({"first_feasible_ms":stats["first_feasible_ms"],"moves_per_second":stats["moves_per_second"],
+        "improvements_per_second":stats["improvements_per_second"],"selectors":selectors,"phases":phases})
+}
+
+#[test]
+fn search_summary_does_not_invent_zeroes_for_older_runs() {
+    let stats = search_summary(&json!({"selectors":[{"moves_accepted":0}]}));
+    assert_eq!(stats["selectors"][0]["accepted"], 0);
+    assert!(stats["selectors"][0]["rejected"].is_null());
+    assert!(stats["phases"].is_null());
+    assert!(stats["moves_per_second"].is_null());
+    assert!(stats["first_feasible_ms"].is_null());
+}
+
 /// Rows arrive newest first. Pair by admission order within a dataset and
 /// version, never by finish order or by an assumed random seed.
 fn observations(group: &mut [Value], runs: &[Value], repeats: u64) {
@@ -152,6 +184,7 @@ fn observations(group: &mut [Value], runs: &[Value], repeats: u64) {
             let judged = evaluated(r);
             json!({"run_id":r["id"],"status":r["status"],"repeat":(cell["runs"] == repeats).then_some(i+1),
                 "elapsed_ms":r["telemetry"]["elapsed_ms"].as_u64(),
+                "search":search_summary(&r["telemetry"]),
                 "sense":r["config"]["formulation_check"]["sense"],"formulation_check":r["config"]["formulation_check"],
                 "score":judged.then_some(&r["judged_score"]), "feasible":judged.then_some(&r["judged_feasible"])})
         }).collect::<Vec<_>>());

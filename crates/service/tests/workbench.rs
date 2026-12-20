@@ -512,6 +512,29 @@ fn experiment_runs_in_parallel_within_its_budget() {
             let run = &reply["run"];
             assert_eq!(run["dataset"], cell["dataset_id"]);
             assert_eq!(run["profile"], cell["profile_id"]);
+            let sample = cell["samples"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["run_id"] == *id)
+                .unwrap();
+            let stats = &sample["search"];
+            for key in [
+                "moves_per_second",
+                "improvements_per_second",
+                "first_feasible_ms",
+            ] {
+                assert_eq!(stats[key], run["telemetry"][key]);
+            }
+            assert!(stats["improvements_per_second"].is_number(), "{stats}");
+            assert_eq!(
+                stats["phases"][0]["elapsed_ms"],
+                run["telemetry"]["phases"][0]["elapsed_ms"]
+            );
+            assert_eq!(
+                stats["selectors"][0]["rejected"],
+                run["telemetry"]["selectors"][0]["moves_acceptor_rejected"]
+            );
             assert_eq!(run["score"], run["judged_score"]);
         }
     }

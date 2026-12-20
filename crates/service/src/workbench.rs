@@ -634,6 +634,7 @@ fn run_brief(record: &Value) -> Value {
         "label",
         "initial_score",
         "experiment_id",
+        "formulation_file",
         "check_pending",
         "judged_score",
         "judged_feasible",

@@ -23,6 +23,10 @@ ColumnLayout {
     property string error: ""
     property bool removing: false
     property bool frontierOnly: false
+    property string searchRun: ""
+    function measure(value: var, unit: string): string {
+        return typeof value === "number" ? value.toLocaleString(Qt.locale(), "f", Number.isInteger(value) ? 0 : 2) + unit : qsTr("not measured")
+    }
     readonly property var visibleCells: {
         const cells = (report?.cells ?? []).concat(report?.final?.cells ?? [])
         return frontierOnly ? cells.filter(cell => (cell.samples ?? []).some(sample => sample.frontier === true)) : cells
@@ -62,6 +66,7 @@ ColumnLayout {
         app.workbench(pending, "workbench." + op, JSON.stringify(args))
     }
     function begin(id: string) {
+        searchRun = ""
         frontierOnly = false
         report = null
         card = null
@@ -301,33 +306,69 @@ ColumnLayout {
             Caption { visible: !pane.frontierOnly; Layout.fillWidth: true; wrapMode: Text.Wrap; text: (pane.report?.kpis ?? []).filter(k => cell.modelData.kpis[k.id] !== undefined).map(k => k.label + "  " + cell.modelData.kpis[k.id] + " " + k.unit).join("   ·   ") }
             Repeater {
                 model: cell.modelData.samples ?? []
-                delegate: RowLayout {
+                delegate: ColumnLayout {
                     id: sample
                     required property var modelData
                     readonly property var record: modelData
                     visible: !pane.frontierOnly || record.frontier === true
                     Layout.fillWidth: true
-                    StudioButton {
-                        text: sample.record.repeat ? qsTr("Run %1").arg(sample.record.repeat) : qsTr("Open run")
-                        Accessible.name: text + " · " + sample.record.run_id
-                        onClicked: pane.inspect(cell.modelData.version.model, sample.record.run_id)
+                    readonly property var stats: record.search
+                    readonly property bool expanded: pane.searchRun === record.run_id
+                    RowLayout {
+                        Layout.fillWidth: true
+                        StudioButton {
+                            text: sample.record.repeat ? qsTr("Run %1").arg(sample.record.repeat) : qsTr("Open run")
+                            Accessible.name: text + " · " + sample.record.run_id
+                            onClicked: pane.inspect(cell.modelData.version.model, sample.record.run_id)
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WrapAnywhere
+                            color: sample.record.feasible === false ? Theme.coral : Theme.text
+                            text: [sample.record.score ?? qsTr("No comparison score"), sample.record.status,
+                                sample.record.formulation_check ? qsTr("Original: %1 · Domain: %2").arg(sample.record.formulation_check.original_feasibility).arg(sample.record.formulation_check.domain_feasibility) : "",
+                                sample.record.elapsed_ms != null ? sample.record.elapsed_ms + " ms" : qsTr("Time unavailable"),
+                                sample.record.feasible === false ? qsTr("Infeasible") : ""].filter(Boolean).join("  ·  ")
+                        }
+                        Meta { visible: sample.record.frontier === true; color: Theme.mint; text: qsTr("Observed frontier") }
+                        StudioButton {
+                            visible: !!sample.record.baseline_run
+                            kind: "quiet"
+                            text: qsTr("Δ %1 vs %2").arg(sample.record.delta ?? "—").arg(pane.report?.profile_names?.[pane.report.profiles[0]] ?? "")
+                            Accessible.name: qsTr("Open paired baseline: %1").arg(text)
+                            onClicked: pane.inspect(pane.report.versions[0].model, sample.record.baseline_run)
+                        }
+                        StudioButton {
+                            kind: "quiet"
+                            text: sample.expanded ? qsTr("Hide search") : qsTr("Search details")
+                            Accessible.name: text + " · " + sample.record.run_id
+                            onClicked: pane.searchRun = sample.expanded ? "" : sample.record.run_id
+                        }
                     }
                     Caption {
                         Layout.fillWidth: true
-                        wrapMode: Text.WrapAnywhere
-                        color: sample.record.feasible === false ? Theme.coral : Theme.text
-                        text: [sample.record.score ?? qsTr("No comparison score"), sample.record.status,
-                            sample.record.formulation_check ? qsTr("Original: %1 · Domain: %2").arg(sample.record.formulation_check.original_feasibility).arg(sample.record.formulation_check.domain_feasibility) : "",
-                            sample.record.elapsed_ms != null ? sample.record.elapsed_ms + " ms" : qsTr("Time unavailable"),
-                            sample.record.feasible === false ? qsTr("Infeasible") : ""].filter(Boolean).join("  ·  ")
+                        wrapMode: Text.Wrap
+                        elide: Text.ElideNone
+                        text: qsTr("First feasible: %1   ·   Moves/s: %2   ·   Improving moves/s: %3")
+                            .arg(pane.measure(sample.stats?.first_feasible_ms, " ms"))
+                            .arg(pane.measure(sample.stats?.moves_per_second, ""))
+                            .arg(pane.measure(sample.stats?.improvements_per_second, ""))
                     }
-                    Meta { visible: sample.record.frontier === true; color: Theme.mint; text: qsTr("Observed frontier") }
-                    StudioButton {
-                        visible: !!sample.record.baseline_run
-                        kind: "quiet"
-                        text: qsTr("Δ %1 vs %2").arg(sample.record.delta ?? "—").arg(pane.report?.profile_names?.[pane.report.profiles[0]] ?? "")
-                        Accessible.name: qsTr("Open paired baseline: %1").arg(text)
-                        onClicked: pane.inspect(pane.report.versions[0].model, sample.record.baseline_run)
+                    Caption {
+                        visible: sample.expanded
+                        Layout.fillWidth: true
+                        wrapMode: Text.WrapAnywhere
+                        elide: Text.ElideNone
+                        text: {
+                            if (!sample.expanded) return ""
+                            const phases = (sample.stats?.phases ?? []).map(p => p.phase + ": " + pane.measure(p.elapsed_ms, " ms"))
+                            const selectors = (sample.stats?.selectors ?? []).map(s =>
+                                qsTr("%1 · accepted %2 · rejected %3 · not doable %4 · ignored %5")
+                                    .arg(s.label).arg(pane.measure(s.accepted, "")).arg(pane.measure(s.rejected, ""))
+                                    .arg(pane.measure(s.not_doable, "")).arg(pane.measure(s.ignored, "")))
+                            return (phases.join("   ·   ") || qsTr("Phase times not measured")) + "\n"
+                                + (selectors.join("\n") || qsTr("Move selectors not measured"))
+                        }
                     }
                 }
             }
