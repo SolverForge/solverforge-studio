@@ -23,20 +23,10 @@ if ! command -v jq >/dev/null; then
     curl -fsSL --retry 3 https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-windows-amd64.exe -o target/tools/jq.exe
     printf '%s  target/tools/jq.exe\n' 23cb60a1354eed6bcc8d9b9735e8c7b388cd1fdcb75726b93bc299ef22dd9334 | sha256sum -c -
 fi
-if ! command -v qmake.exe >/dev/null || [[ $(qmake.exe -query QT_VERSION) != 6.9.3 ]]; then
-    python -m venv target/aqt
-    target/aqt/Scripts/python -m pip install -q aqtinstall
-    target/aqt/Scripts/aqt install-qt windows desktop 6.9.3 win64_msvc2022_64 -O target/Qt
-    export PATH="$PWD/target/Qt/6.9.3/msvc2022_64/bin:$PATH"
-fi
-QMAKE=$(cygpath -m "$(command -v qmake.exe)")
-export QMAKE
-"$QMAKE" -query QT_VERSION
 bash ci/highs.sh
 export HIGHS_LIB_DIR="$(cygpath -m "$PWD/target/highs/lib")"
 export PKG_CONFIG_PATH="$HIGHS_LIB_DIR/pkgconfig"
 export PATH="$PWD/target/highs/bin:$PATH"
-cargo build --locked --release -p studio -p studio-service
 cargo build --locked --release -p studio-validation --bin studio-check
 bash packaging/model-host.sh target/host-runtime
 cargo build --locked --release --manifest-path target/host-runtime/Cargo.toml --target-dir target/model-build -p solverforge-workbench
@@ -44,7 +34,20 @@ mkdir -p target/workbench
 cp target/model-build/release/solverforge-workbench.exe target/highs/bin/*.dll target/workbench/
 cargo test --locked --release -p studio-service --test workbench -- \
     experiment_ budget_spent plan_reports_cost restart_releases restart_recovers \
-    runs_are_pinned a_run_that_exceeds --test-threads=1
+    runs_are_pinned a_run_that_exceeds --include-ignored --test-threads=1
+if [[ ${STUDIO_EVENT:-push} == workflow_dispatch ]]; then exit 0; fi
+
+if ! command -v qmake.exe >/dev/null || [[ $(qmake.exe -query QT_VERSION) != 6.9.3 ]]; then
+    python -m venv target/aqt
+    target/aqt/Scripts/python -m pip install -q aqtinstall
+    target/aqt/Scripts/aqt install-qt windows desktop 6.9.3 win64_msvc2022_64 -O target/Qt
+    export PATH="$PWD/target/Qt/6.9.3/msvc2022_64/bin:$PATH"
+fi
+
+QMAKE=$(cygpath -m "$(command -v qmake.exe)")
+export QMAKE
+"$QMAKE" -query QT_VERSION
+cargo build --locked --release -p studio -p studio-service
 mkdir -p dist
 cp target/release/{studio,studio-service,studio-check}.exe target/model-build/release/solverforge-workbench.exe target/highs/bin/*.dll dist/
 windeployqt --release --qmldir apps/studio/qml --no-translations dist/studio.exe
