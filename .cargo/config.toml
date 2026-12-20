@@ -1,6 +1,13 @@
 [env]
 PKG_CONFIG_PATH = { value = "target/highs/lib/pkgconfig", relative = true }
 
+# Qt does not link with GNU ld.bfd. Without a -fuse-ld flag, qt-build-utils
+# falls back to the system's gold, which rustc reports as deprecated. Rust's
+# own lld (shipped with the x86_64 Linux toolchain) links Qt and needs nothing
+# installed.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-Clink-arg=-fuse-ld=lld"]
+
 # Windows build from Linux (make windows): the llvm-mingw toolchain matches the
 # Qt win64_llvm_mingw binaries (libc++, UCRT). The Makefile puts its bin/ first
 # on PATH and points QMAKE at the Windows Qt.
