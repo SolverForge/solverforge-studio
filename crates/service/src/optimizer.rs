@@ -1,4 +1,5 @@
 //! Self-contained source handoff for the van-loading sample.
+pub mod replay;
 use crate::{dispatch::ServiceError, workbench::guards};
 use sha2::{Digest, Sha256};
 use std::{

@@ -547,6 +547,30 @@ fn preview_apply_then_stale_writes_are_refused() {
 }
 
 #[test]
+#[ignore = "builds both sample optimizers and runs the independent checker"]
+fn replay_saved_parent_after_repair() {
+    use serde_json::json;
+    use studio_service::optimizer::replay::compare;
+    let mut f = fixture("model-correction");
+    assert!(compare(&f.call("empty", "check.current", json!({}))).is_err());
+    let saved = f.call("capture", "check.capture", json!({}));
+    let p = f.preview("preview", json!(["C-100"]));
+    let receipt = json!({"preview":p["preview"],"digest":p["digest"]});
+    let applied = f.call("apply", "check.apply", receipt);
+    assert_eq!(applied["applied"], true);
+    let current = f.call("read", "check.current", json!({}));
+    let result = compare(&current).unwrap();
+    assert_eq!(result["regression"], saved["regression"]);
+    assert_eq!(result["before"]["replay"]["hard"], 0);
+    assert_eq!(result["after"]["replay"]["hard"], -1);
+    assert_eq!(result["after"]["free"]["check"]["minutes"], 6);
+    assert_eq!(
+        f.call("again", "check.current", json!({}))["active"],
+        applied["digest"]
+    );
+}
+
+#[test]
 fn reopened_transfer_checks_lineage_and_saved_regression() {
     use serde_json::json;
     let mut f = fixture("reopen-transfer");

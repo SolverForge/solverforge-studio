@@ -925,8 +925,14 @@ impl Service {
                     focus = self.record(&digest)?;
                     focus["sequence"] = json!(sequence);
                 }
+                let sample = source == include_bytes!("../../../../samples/van-loading/load.lp")
+                    && document
+                        == serde_json::from_slice::<Value>(include_bytes!(
+                            "../../../../samples/van-loading/load.lp.mapping.json"
+                        ))
+                        .map_err(storage)?;
                 Ok(
-                    json!({"ok":true,"revision":rev,"active":active,"child":applied,"regression":regression,"dossier":dossier,"mapped_files":mapped,"imported":imported,"focus":focus}),
+                    json!({"ok":true,"sample":sample,"revision":rev,"active":active,"child":applied,"regression":regression,"dossier":dossier,"mapped_files":mapped,"imported":imported,"focus":focus}),
                 )
             }
             "check.import" => {

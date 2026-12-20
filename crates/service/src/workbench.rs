@@ -322,7 +322,7 @@ fn engine_answer(exe: &Path, request: &Value, timeout: Duration) -> Result<Value
     })
 }
 
-fn wait_for(child: &mut Child, timeout: Duration) -> Result<i32, ServiceError> {
+pub(crate) fn wait_for(child: &mut Child, timeout: Duration) -> Result<i32, ServiceError> {
     let start = Instant::now();
     loop {
         match child.try_wait() {

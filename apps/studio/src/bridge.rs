@@ -753,6 +753,7 @@ impl qobject::AppController {
                 | "check.apply"
                 | "check.discard"
                 | "check.capture"
+                | "check.correct_sample"
         ) {
             return;
         }
@@ -783,6 +784,24 @@ impl qobject::AppController {
                 let context = args
                     .get("file")
                     .map_or_else(|| json!({}), |file| json!({"file":file}));
+                if op == "check.correct_sample" {
+                    let current = request("check.current", &context)?;
+                    if current["ok"] != true || current["regression"] != args["regression"] {
+                        return Ok(current);
+                    }
+                    let result = studio_service::optimizer::replay::compare(&current);
+                    let mut now = request("check.current", &context)?;
+                    if now["ok"] == true
+                        && now["regression"] == current["regression"]
+                        && now["revision"] == current["revision"]
+                    {
+                        match result {
+                            Ok(report) => now["comparison"] = report,
+                            Err(error) => now["comparison_error"] = json!(error.to_string()),
+                        }
+                    }
+                    return Ok(now);
+                }
                 let reply = request(&op, &args)?;
                 if op == "check.import" && reply["ok"] != true {
                     let mut now = request("check.current", &context)?;

@@ -30,6 +30,11 @@ ScrollView {
     readonly property var imported: record.imported
     property bool importing: false
     property bool originalPlan: false
+    property bool correcting: false
+    Connections {
+        target: view.app
+        function onInspectingChanged() { if (!view.app.inspecting) view.correcting = false }
+    }
     readonly property var applied: originalPlan ? null : record.child
     readonly property Flickable scroller: contentItem as Flickable
     objectName: "checkView"
@@ -491,6 +496,59 @@ ScrollView {
                 Repeater {
                     model: view.preview?.diff.plan.report.violations ?? []
                     delegate: Caption { required property var modelData; Layout.fillWidth: true; wrapMode: Text.Wrap; color: Theme.coral; text: view.describe(modelData) }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: !!view.record.sample && !!view.record.regression && !view.preview
+                    spacing: Theme.space(2)
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: Theme.space(2)
+                        StudioButton {
+                            id: correctModel
+                            objectName: "correctSampleModel"
+                            enabled: view.ready
+                            text: view.correcting ? qsTr("Building and checking…") : view.record.comparison ? qsTr("Replay again") : qsTr("Correct model and replay")
+                            onClicked: {
+                                view.correcting = true
+                                view.act("check.correct_sample", {regression: view.record.regression})
+                            }
+                        }
+                        Caption {
+                            height: correctModel.height
+                            verticalAlignment: Text.AlignVCenter
+                            color: view.record.comparison ? Theme.mint : Theme.muted
+                            text: view.record.comparison ? qsTr("Passed · overload rejected") : qsTr("Van 3 · remove the extra slot")
+                        }
+                    }
+                    Caption {
+                        Layout.fillWidth: true
+                        visible: !!view.record.comparison_error
+                        wrapMode: Text.Wrap
+                        color: Theme.amber
+                        text: qsTr("Unknown · %1").arg(view.record.comparison_error ?? "")
+                    }
+                    GridLayout {
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 480
+                        Layout.alignment: Qt.AlignLeft
+                        visible: !!view.record.comparison
+                        columns: 3
+                        columnSpacing: Theme.space(3)
+                        Caption { text: qsTr("Capacity rule") }
+                        Caption { text: qsTr("Before") }
+                        Caption { text: qsTr("Corrected") }
+                        Repeater {
+                            model: view.record.comparison ? [qsTr("Pinned"), view.record.comparison.before.benchmark.score, view.record.comparison.after.benchmark.score,
+                                qsTr("Saved overload"), view.record.comparison.before.replay, view.record.comparison.after.replay,
+                                qsTr("Unpinned"), view.record.comparison.before.free.score, view.record.comparison.after.free.score] : []
+                            delegate: ScoreReadout {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                value: typeof modelData === "string" ? modelData : modelData.hard + "hard/" + modelData.soft + "soft"
+                            }
+                        }
+                    }
                 }
                 CapacityVolume {
                     id: volume
