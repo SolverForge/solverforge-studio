@@ -28,6 +28,11 @@ WorkPage {
     readonly property bool running: build?.status === "queued" || build?.status === "building"
 
     function call(tag: string, op: string, args: var) { app.workbench("register:" + tag, op, JSON.stringify(args)) }
+    function buildVariant(candidate: string) {
+        submitting = true
+        call("started", "workbench.model_register", {path: pathField.text.trim(),
+            model: idField.text.trim(), name: nameField.text.trim(), candidate: candidate})
+    }
     function start() {
         notice = ""
         build = null
@@ -119,13 +124,7 @@ WorkPage {
 
     body: ColumnLayout {
         spacing: Theme.space(3)
-        Heading { text: qsTr("Register a project") }
-        Caption {
-            Layout.fillWidth: true
-            wrapMode: Text.WordWrap
-            elide: Text.ElideNone
-            text: qsTr("Made with solverforge new · the first build takes minutes")
-        }
+
         RowLayout {
             enabled: !popup.locked && !popup.review
             Layout.fillWidth: true

@@ -430,6 +430,54 @@ fn review_shows_the_diff_and_writes_nothing() {
 }
 
 #[test]
+#[ignore = "builds the draft's parent with cargo"]
+fn drafts_survive_reopen_and_record_the_proposer() {
+    let mut wb = bench("variant-drafts");
+    let root = wb.project("crew-tasks");
+    let (_, parent) = wb.register(json!({"path":root}));
+    assert_eq!(parent["status"], "done", "{parent}");
+    let model = json!({"model":"crew-tasks"});
+    let source = wb.call("workbench.variant_source", model.clone());
+    let mut proposal = json!({"model":"crew-tasks", "revision":source["revision"],
+        "edits":{"solver.toml":"[termination]\nseconds_spent_limit = 5\n"}});
+    let save = "workbench.variant_draft_save";
+    let mine = wb.call(save, proposal.clone());
+    proposal["edits"]["solver.toml"] = json!("[termination]\nseconds_spent_limit = 10\n");
+    let agent = wb.service.dispatch(&Command {
+        v: 1,
+        id: "agent-proposal".into(),
+        project: None,
+        expected_revision: None,
+        op: save.into(),
+        args: proposal.clone(),
+        actor: "mcp:hermes".into(),
+    });
+    assert_eq!(agent["ok"], true, "{agent}");
+    wb.service = Service::open(&wb.dir).unwrap();
+    let list = "workbench.variant_drafts";
+    let drafts = wb.call(list, model.clone());
+    assert_eq!(drafts["drafts"][0]["id"], agent["id"]);
+    assert_eq!(drafts["drafts"][0]["edits"], proposal["edits"]);
+    assert_eq!(drafts["drafts"][1]["id"], mine["id"]);
+    assert_eq!(drafts["drafts"][1]["proposed_by"], "ui");
+    proposal["id"] = agent["id"].clone();
+    proposal["edits"]["solver.toml"] = json!("[termination]\nseconds_spent_limit = 15\n");
+    proposal["id"] = wb.call(save, proposal.clone())["id"].clone();
+    let path = root.with_file_name("accepted");
+    proposal["path"] = json!(path);
+    wb.call("workbench.variant_create", proposal);
+    let record: Value =
+        serde_json::from_slice(&std::fs::read(path.join("studio-variant.json")).unwrap()).unwrap();
+    assert_eq!(record["accepted_by"], "ui");
+    assert_eq!(record["proposed_by"], "mcp:hermes");
+    assert_eq!(
+        wb.call(list, model.clone())["drafts"],
+        json!([drafts["drafts"][1]])
+    );
+    assert_eq!(wb.call("workbench.variant_source", model), source);
+}
+
+#[test]
 #[ignore = "builds the parent and a changed optimizer with cargo"]
 fn variants_of_one_parent_compare_on_the_same_datasets() {
     let mut wb = bench("variant-comparison");
@@ -443,8 +491,15 @@ fn variants_of_one_parent_compare_on_the_same_datasets() {
         .unwrap()
         .replace("left.hours * right.hours", "2 * left.hours * right.hours");
     let path = root.with_file_name("double");
-    wb.call("workbench.variant_create",json!({"model":"crew-tasks","revision":source["revision"],"path":path,"edits":{(file):edited}}));
-    let (_, child) = wb.register(json!({"path":path,"model":"double"}));
+    let copy = wb.call("workbench.variant_create",json!({"model":"crew-tasks","revision":source["revision"],"path":path,"edits":{(file):edited}}));
+    let args = json!({"path":path,"model":"double","candidate":copy["record"]["variant"]});
+    std::fs::write(path.join(file), format!("{edited}\n")).unwrap();
+    assert_eq!(
+        wb.refused("workbench.model_register", args.clone()),
+        "project_changed"
+    );
+    std::fs::write(path.join(file), edited).unwrap();
+    let (_, child) = wb.register(args);
     assert_eq!(child["status"], "done", "{child}");
     assert_eq!(child["parent_model"], "crew-tasks");
     assert!(child["domain_digest"].is_string());

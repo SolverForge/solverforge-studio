@@ -8,7 +8,7 @@ import ai.solverforge.studio
 WorkPage {
     id: editor
     required property AppController app
-    signal created(string folder, string modelId)
+    signal created(string folder, string modelId, string candidate)
     property string original
     property string revision
     property string selected
@@ -20,7 +20,44 @@ WorkPage {
     property var review: null
     readonly property bool reviewing: review !== null
     readonly property var change: review?.changes.find(item => item.file === selected) ?? null
-    property bool confirming
+    property var drafts: []
+    property string draftId
+    readonly property bool outdated: !!draftId && drafts.some(d => d.id === draftId && d.revision !== revision)
+    property bool dirty: false
+    property bool loading: false
+    property string afterSave
+    readonly property bool saving: pending.endsWith(":variant_draft_save")
+    readonly property bool busy: pending !== "" || dirty
+    Timer { id: autosave; interval: 1000; onTriggered: editor.flush("") }
+    function flush(action: string) {
+        autosave.stop()
+        afterSave = action
+        if (pending) return
+        if (dirty && changed.length) {
+            dirty = false
+            const args = {model: original, revision: revision, edits: edits}
+            if (draftId) args.id = draftId
+            send("variant_draft_save", args)
+            return
+        }
+        if (draftId && !changed.length) {
+            send("variant_draft_discard", {id: draftId})
+            return
+        }
+        dirty = false
+        afterSave = ""
+        if (action === "close") close()
+        if (action === "review") send("variant_review", {model: original, revision: revision, edits: edits})
+    }
+    function loadDraft(index: int) {
+        const draft = drafts[index]
+        draftChoice.currentIndex = index
+        draftId = draft?.id ?? ""
+        edits = draft?.edits ?? ({})
+        review = null
+        notice = outdated ? qsTr("Source changed · Read only") : ""
+        select(Object.keys(edits)[0] ?? (names.includes("solver.toml") ? "solver.toml" : names[0]))
+    }
     readonly property var changed: Object.keys(edits)
     readonly property var names: Object.keys(sources).sort()
     function send(op: string, args: var) {
@@ -29,7 +66,7 @@ WorkPage {
         app.workbench(pending, "workbench." + op, JSON.stringify(args))
     }
     function begin(model: string, path: string) {
-        if (changed.length || pending) {
+        if (busy) {
             open()
             if (original !== model) notice = qsTr("Finish or discard the edits to %1 before opening another variant.").arg(original)
             return
@@ -39,15 +76,20 @@ WorkPage {
         sources = ({})
         edits = ({})
         review = null
-        confirming = false
+        drafts = []
+        draftId = ""
+        afterSave = ""
         folder.text = path + "-variant"
+        modelId.text = original.slice(0, 40) + "-variant"
         open()
         send("variant_source", {model})
     }
     function select(name: string) {
         selected = name
         files.currentIndex = files.model.indexOf(name)
+        loading = true
         code.text = edits[name] ?? sources[name] ?? ""
+        loading = false
         code.cursorPosition = 0
         diff.positionViewAtBeginning()
     }
@@ -55,27 +97,42 @@ WorkPage {
         target: editor.app
         function onWorkbenchReply(tag: string, text: string) {
             if (!editor.pending || tag !== editor.pending) return
+            const wasSaving = editor.saving
             editor.pending = ""
             const reply = JSON.parse(text)
             if (!reply.ok) {
+                if (wasSaving || tag.endsWith(":variant_draft_discard")) editor.dirty = true
+                editor.afterSave = ""
                 editor.notice = reply.error ?? qsTr("Could not open project")
+            } else if (reply.drafts) {
+                editor.drafts = reply.drafts
+                editor.loadDraft(0)
+            } else if (wasSaving || reply.discarded) {
+                const prior = editor.drafts.find(d => d.id === editor.draftId)
+                const others = editor.drafts.filter(d => d.id !== editor.draftId)
+                editor.draftId = reply.id ?? ""
+                editor.drafts = reply.discarded ? others : [{id: reply.id, edits: editor.edits, revision: editor.revision,
+                    proposed_by: prior?.proposed_by ?? "ui"}, ...others]
+                draftChoice.currentIndex = reply.discarded ? others.length : 0
+                if (reply.discarded) editor.dirty = false
+                if (editor.afterSave || (editor.dirty && !autosave.running)) editor.flush(editor.afterSave)
             } else if (reply.changes) {
                 editor.review = reply
                 editor.select(reply.changes[0].file)
             } else if (reply.path) {
                 editor.edits = ({})
                 editor.close()
-                editor.created(reply.path, editor.original.slice(0, 40) + "-variant")
+                editor.created(reply.path, modelId.text.trim(), reply.record.variant)
             } else {
                 editor.revision = reply.revision
                 editor.sources = reply.sources
-                editor.select(editor.names.includes("solver.toml") ? "solver.toml" : editor.names[0])
+                editor.send("variant_drafts", {model: editor.original})
             }
         }
     }
     origin: qsTr("Models")
     destinationName: editor.original
-    guarded: !!editor.pending || editor.changed.length > 0
+    guarded: editor.busy
     FolderDialog {
         id: destination
         title: qsTr("Choose the parent folder")
@@ -84,34 +141,50 @@ WorkPage {
     body: ColumnLayout {
         spacing: 12
         RowLayout {
-            Heading { Layout.fillWidth: true; text: qsTr("Model variant · %1").arg(editor.original) }
-            Meta { text: editor.pending ? qsTr("Working…") : qsTr("Files changed: %1").arg(editor.changed.length) }
+            ComboBox {
+                id: draftChoice
+                visible: !editor.reviewing
+                enabled: !editor.busy && editor.names.length > 0
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Draft")
+                model: editor.drafts.map(d => (d.proposed_by === "ui" ? qsTr("You") : d.proposed_by)
+                    + "  ·  " + Object.keys(d.edits).join(", ") + "  ·  " + d.id.slice(0, 8)).concat([qsTr("New draft")])
+                onActivated: index => editor.loadDraft(index)
+            }
+            Meta { text: editor.saving ? qsTr("Saving…") : editor.dirty ? qsTr("Unsaved") : qsTr("Files: %1").arg(editor.changed.length) }
+            StudioButton {
+                visible: editor.dirty && !!editor.notice && !editor.pending
+                text: qsTr("Abandon local edits")
+                onClicked: {
+                    autosave.stop()
+                    editor.dirty = false
+                    editor.edits = ({})
+                    editor.close()
+                }
+            }
             StudioButton {
                 enabled: !editor.pending
                 visible: !editor.reviewing
-                text: editor.confirming ? qsTr("Discard edits") : qsTr("Close")
-                onClicked: {
-                    if (editor.changed.length && !editor.confirming) editor.confirming = true
-                    else { editor.edits = ({}); editor.close() }
-                }
+                text: qsTr("Close")
+                onClicked: editor.flush("close")
             }
-            StudioButton { visible: editor.confirming && !editor.reviewing; text: qsTr("Keep editing"); onClicked: editor.confirming = false }
         }
         RowLayout {
             ComboBox {
                 id: files
                 Layout.fillWidth: true
-                model: editor.reviewing ? editor.changed : editor.names
+                model: editor.reviewing || editor.outdated ? editor.changed : editor.names
                 Accessible.name: qsTr("Model source file")
                 onActivated: editor.select(currentText)
             }
             StudioButton {
-                visible: !editor.reviewing
+                visible: !editor.reviewing && !editor.outdated
                 text: qsTr("Restore file")
-                enabled: editor.changed.includes(editor.selected)
+                enabled: !editor.pending && editor.changed.includes(editor.selected)
                 onClicked: code.text = editor.sources[editor.selected]
             }
             StudioButton {
+                visible: !editor.outdated
                 enabled: !editor.pending && editor.changed.length > 0
                 text: editor.reviewing ? qsTr("Revise") : qsTr("Review")
                 onClicked: {
@@ -119,19 +192,18 @@ WorkPage {
                         editor.review = null
                         editor.select(editor.selected)
                     } else {
-                        editor.confirming = false
-                        editor.send("variant_review", {model: editor.original, revision: editor.revision, edits: editor.edits})
+                        editor.flush("review")
                     }
                 }
             }
             StudioButton {
-                visible: editor.reviewing
+                visible: editor.reviewing || editor.outdated
                 enabled: !editor.pending
                 text: qsTr("Discard")
                 onClicked: {
                     editor.review = null
                     editor.edits = ({})
-                    editor.close()
+                    editor.flush("close")
                 }
             }
         }
@@ -145,7 +217,7 @@ WorkPage {
                     Meta { text: "→" }
                     Meta { text: editor.change?.after_sha256.slice(0, 12) ?? ""; color: Theme.mint }
                     Item { Layout.fillWidth: true }
-                    Caption { text: qsTr("Dependencies unchanged · No network") }
+                    Caption { text: qsTr("Dependencies unchanged · Local diff") }
                 }
                 Rectangle {
                     Layout.fillWidth: true
@@ -191,33 +263,45 @@ WorkPage {
                     Layout.fillHeight: true
                     TextArea {
                         id: code
-                        readOnly: editor.reviewing || !!editor.pending || !editor.selected
+                        readOnly: editor.reviewing || editor.outdated || (!!editor.pending && !editor.saving) || !!editor.afterSave || !editor.selected
                         selectByMouse: true
                         font.family: editor.app.monoFamily
                         textFormat: TextEdit.PlainText
                         Accessible.name: qsTr("Variant source")
                         onTextChanged: {
-                            if (!editor.selected || readOnly) return
+                            if (editor.loading || !editor.selected || readOnly) return
                             const copy = Object.assign({}, editor.edits)
                             if (text === editor.sources[editor.selected]) delete copy[editor.selected]
                             else copy[editor.selected] = text
                             editor.edits = copy
-                            editor.confirming = false
+                            editor.dirty = true
+                            autosave.restart()
                         }
                     }
                 }
             }
         }
         Caption { visible: !!editor.notice; Layout.fillWidth: true; wrapMode: Text.Wrap; text: editor.notice; color: Theme.coral }
+        Caption {
+            visible: editor.reviewing
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: qsTr("Accept runs cargo build --release. Cargo may contact registries and Git hosts.")
+        }
         RowLayout {
             visible: editor.reviewing
             enabled: !editor.pending
+            TextField {
+                id: modelId
+                Accessible.name: qsTr("Variant model id")
+                validator: RegularExpressionValidator { regularExpression: /[a-z][a-z0-9-]{1,47}/ }
+            }
             TextField { id: folder; Layout.fillWidth: true; Accessible.name: qsTr("New project folder") }
             StudioButton { text: qsTr("Choose parent…"); onClicked: destination.open() }
             StudioButton {
                 text: qsTr("Accept")
-                enabled: !!folder.text.trim()
-                onClicked: editor.send("variant_create", {model: editor.original, revision: editor.revision, path: folder.text.trim(), edits: editor.edits})
+                enabled: !!folder.text.trim() && modelId.acceptableInput && modelId.text !== editor.original
+                onClicked: editor.send("variant_create", {id: editor.draftId, model: editor.original, revision: editor.revision, path: folder.text.trim(), edits: editor.edits})
             }
         }
     }

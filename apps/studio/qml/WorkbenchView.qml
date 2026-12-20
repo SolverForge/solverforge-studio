@@ -569,11 +569,12 @@ Item {
         id: variantEditor
         deck: tools
         app: view.app
-        onCreated: (folder, modelId) => {
+        onCreated: (folder, modelId, candidate) => {
             registerPopup.path = folder
             registerPopup.modelId = modelId
             registerPopup.suggestedName = qsTr("%1 · Variant").arg(variantEditor.original)
             registerPopup.open()
+            registerPopup.buildVariant(candidate)
         }
     }
     RegisterPopup {
@@ -869,7 +870,7 @@ Item {
                 onClicked: { registerPopup.path = ""; registerPopup.modelId = ""; registerPopup.open() }
             }
             StudioButton {
-                visible: variantEditor.changed.length > 0
+                visible: variantEditor.busy
                 text: qsTr("Resume edits")
                 onClicked: variantEditor.open()
             }

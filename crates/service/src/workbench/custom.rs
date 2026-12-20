@@ -1470,6 +1470,16 @@ impl Service {
                 .map_or_else(|| title(&project.crate_name), |e| e.0.clone()),
         };
         let version = custom_version(&project.root)?;
+        if let Some(candidate) = args.get("candidate") {
+            let (current, _) = super::handoff::source::identities(&project.root)
+                .map_err(|e| ServiceError::new("unsupported_source", e.to_string()))?;
+            if candidate != &current {
+                return Err(ServiceError::new(
+                    "project_changed",
+                    "Variant files differ from the accepted changes.",
+                ));
+            }
+        }
         let review = json!({"path": project.root, "version":version, "model":model, "name":name});
         if preview {
             return Ok(json!({"review":review, "warnings":project.warnings}));
