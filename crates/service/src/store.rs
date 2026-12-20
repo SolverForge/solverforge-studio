@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 36;
+pub const SCHEMA_VERSION: u32 = 37;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -402,6 +402,10 @@ pub fn migrations() -> &'static [&'static str] {
          );
          ALTER TABLE wb_builds ADD COLUMN parent_model TEXT REFERENCES wb_models(id) ON DELETE SET NULL;
          ALTER TABLE wb_builds ADD COLUMN domain_digest TEXT;",
+        // v37: keep the exact change even when a variant directory is reused.
+        "ALTER TABLE wb_variants ADD COLUMN patch TEXT;
+         ALTER TABLE wb_builds ADD COLUMN variant_patch TEXT;
+         ALTER TABLE wb_builds ADD COLUMN parent_revision TEXT;",
     ]
 }
 

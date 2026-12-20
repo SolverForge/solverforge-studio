@@ -1328,7 +1328,7 @@ fn run_build(db_path: PathBuf, build_id: String, expected: String) {
             .execute(
                 "UPDATE wb_builds SET status='done', phase='Ready', finished_at=?1,
              engine=?2, build_digest=?3, source_version=?4, domain_digest=?6,
-             parent_model=(SELECT parent FROM wb_variants WHERE path=wb_builds.path AND candidate=?7)
+             (parent_model,parent_revision,variant_patch)=(SELECT parent,revision,patch FROM wb_variants WHERE path=wb_builds.path AND candidate=?7)
              WHERE id=?5 AND status='building'",
                 params![now(), engine.to_string_lossy(), digest, version, build_id, domain, candidate],
             )

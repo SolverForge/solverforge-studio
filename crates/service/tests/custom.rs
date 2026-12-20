@@ -417,6 +417,17 @@ fn variants_of_one_parent_compare_on_the_same_datasets() {
         std::thread::sleep(Duration::from_millis(200));
     };
     assert_eq!(report["model_id"], "crew-tasks");
+    let preview = wb.call(
+        "workbench.experiment",
+        json!({"experiment":report["id"],"include_report":true}),
+    );
+    let markdown = preview["markdown"].as_str().unwrap();
+    assert!(
+        markdown.contains("+++ b/src/constraints/spread_hours.rs"),
+        "{markdown}"
+    );
+    assert!(markdown.contains("2 * left.hours * right.hours"));
+    assert!(markdown.contains(source["revision"].as_str().unwrap()));
     for (i, pin) in versions.iter().enumerate() {
         let cell = &report["cells"][i];
         assert_eq!(cell["finished"], 1, "{report}");

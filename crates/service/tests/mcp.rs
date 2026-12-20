@@ -917,6 +917,18 @@ fn every_catalog_tool_answers_through_the_adapter() {
         assert!(begin.elapsed().as_secs() < 60, "{report}");
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+    let preview = call(
+        "experiment",
+        json!({"experiment":experiment,"include_report":true}),
+    );
+    let markdown = preview["markdown"].as_str().unwrap();
+    assert!(markdown.contains("## Held-out datasets"), "{markdown}");
+    let path = bench.folder.join("report.md");
+    call(
+        "experiment_export",
+        json!({"experiment":experiment,"report_digest":preview["report_digest"],"path":path,"request_id":"export-matrix"}),
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), markdown);
     call(
         "experiment_cancel",
         json!({"experiment":experiment,"request_id":"cancel-matrix"}),

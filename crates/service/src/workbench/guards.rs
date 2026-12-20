@@ -1,5 +1,5 @@
 //! Which files Workbench operations may read and write (PLAN §4.6, catalog
-//! behavior `path_guards`): JSON files only, judged after canonicalization
+//! behavior `path_guards`): JSON files and Markdown reports, judged after canonicalization
 //! so a symlink cannot lead out, never hidden directories (credentials,
 //! tool state), system roots or the service's own data.
 
@@ -40,17 +40,17 @@ fn check(real: &Path, service_dir: Option<&Path>) -> Result<(), ServiceError> {
     Ok(())
 }
 
-fn json_only(path: &Path, what: &str) -> Result<(), ServiceError> {
+fn require_extension(path: &Path, what: &str, extension: &str) -> Result<(), ServiceError> {
     if path
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_lowercase)
         .as_deref()
-        != Some("json")
+        != Some(extension)
     {
         return Err(ServiceError::new(
             "invalid_path",
-            format!("{what} paths end in .json"),
+            format!("{what} paths end in .{extension}"),
         ));
     }
     Ok(())
@@ -59,11 +59,11 @@ fn json_only(path: &Path, what: &str) -> Result<(), ServiceError> {
 /// The real path of a JSON file to read, refused when it is protected.
 pub fn read(path: &str, service_dir: Option<&Path>) -> Result<PathBuf, ServiceError> {
     let given = Path::new(path);
-    json_only(given, "import")?;
+    require_extension(given, "import", "json")?;
     let real = given
         .canonicalize()
         .map_err(|_| ServiceError::new("not_found", format!("no file at {path}")))?;
-    json_only(&real, "import")?;
+    require_extension(&real, "import", "json")?;
     check(&real, service_dir)?;
     if !real.is_file() {
         return Err(ServiceError::new("not_found", format!("no file at {path}")));
@@ -74,8 +74,20 @@ pub fn read(path: &str, service_dir: Option<&Path>) -> Result<PathBuf, ServiceEr
 /// The real path a JSON file may be written to, refused when it is
 /// protected. The directory must exist; the file itself need not.
 pub fn write(path: &str, service_dir: Option<&Path>) -> Result<PathBuf, ServiceError> {
+    destination(path, service_dir, "json")
+}
+
+pub fn write_markdown(path: &str, service_dir: Option<&Path>) -> Result<PathBuf, ServiceError> {
+    destination(path, service_dir, "md")
+}
+
+fn destination(
+    path: &str,
+    service_dir: Option<&Path>,
+    extension: &str,
+) -> Result<PathBuf, ServiceError> {
     let given = Path::new(path);
-    json_only(given, "export")?;
+    require_extension(given, "export", extension)?;
     if given
         .components()
         .any(|c| matches!(c, Component::ParentDir))
@@ -95,7 +107,7 @@ pub fn write(path: &str, service_dir: Option<&Path>) -> Result<PathBuf, ServiceE
     let real = real_parent.join(name);
     // An existing file that is a symlink is judged by where it leads.
     let real = real.canonicalize().unwrap_or(real);
-    json_only(&real, "export")?;
+    require_extension(&real, "export", extension)?;
     check(&real, service_dir)?;
     Ok(real)
 }

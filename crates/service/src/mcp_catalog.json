@@ -41,8 +41,12 @@
   "inputSchema":{"type":"object","properties":{"memory_mb_per_run":{"type":"integer","minimum":32,"maximum":1048576},"disk_mb":{"type":"integer","minimum":1},"budget_cpu_s":{"type":"integer","minimum":1},"budget_wall_s":{"type":"integer","minimum":1},"datasets":{"type":"array","items":{"type":"string"},"minItems":1},"versions":{"type":"array","minItems":1,"maxItems":200,"items":{"type":"object","properties":{"model":{"type":"string"},"profile":{"type":"string"},"build":{"type":"string"}},"required":["model","build","profile"],"additionalProperties":false}},"profiles":{"type":"array","items":{"type":"string"},"minItems":1},"judge":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":10},"name":{"type":"string"},"overrides":{"type":"object"},"repeats":{"type":"integer","minimum":1,"maximum":20},"request_id":{"type":"string"}},"required":["datasets","budget_cpu_s","budget_wall_s","request_id"],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_experiment","op":"workbench.experiment","description":"Read experiment progress, common-profile results and ranking.",
-  "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"}},"required":["experiment"],"additionalProperties":false}
+  "name":"solverforge_studio_experiment","op":"workbench.experiment","description":"Read progress and ranking. Set include_report to preview Markdown and obtain report_digest for export.",
+  "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"include_report":{"type":"boolean"}},"required":["experiment"],"additionalProperties":false}
+ },
+ {
+  "name":"solverforge_studio_experiment_export","op":"workbench.experiment_export","description":"Save the previewed experiment report to a new .md file. Preview again if results changed.",
+  "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"path":{"type":"string"},"report_digest":{"type":"string"},"request_id":{"type":"string"}},"required":["experiment","path","report_digest","request_id"],"additionalProperties":false}
  },
  {
   "name":"solverforge_studio_experiments","op":"workbench.experiments","description":"List experiments newest first, optionally for one model.",

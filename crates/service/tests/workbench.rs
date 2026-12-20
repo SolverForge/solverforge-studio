@@ -724,9 +724,7 @@ fn experiment_output_limit_survives_reopen_and_stops_admission() {
     assert_eq!(e["budget"]["disk_used_bytes"], 64 * 1048576 - 1);
     assert_eq!(e["budget"]["spent_cpu_s"], 4);
 }
-#[test]
-fn budget_spent_stops_admission_and_keeps_results() {
-    let mut f = fixture("budget-stop");
+fn spent_experiment(f: &mut Fixture) -> Value {
     f.service.set_parallel_solves(4);
     let a = f.first_demo_dataset("employee-scheduling");
     let mut args = json!({"datasets":[a],"profiles":["Standard"],"repeats":4,"overrides":{"solve":{"seconds":2}},"budget_cpu_s":1,"budget_wall_s":120});
@@ -750,16 +748,75 @@ fn budget_spent_stops_admission_and_keeps_results() {
             2
         );
         if e["done"] == true {
-            assert_eq!(e["status"], "budget_spent");
-            assert_eq!(e["statuses"]["completed"], 1, "{e}");
-            assert_eq!(e["statuses"]["incomplete"], 3);
-            assert_eq!(budget["spent_cpu_s"], 2);
-            assert_eq!(e["ranking"][0]["finished"], 1);
-            break;
+            return e.clone();
         }
         assert!(start.elapsed() < Duration::from_secs(60), "{e}");
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+#[test]
+fn budget_spent_stops_admission_and_keeps_results() {
+    let e = spent_experiment(&mut fixture("budget-stop"));
+    let budget = &e["budget"];
+    assert_eq!(e["status"], "budget_spent");
+    assert_eq!(e["statuses"]["completed"], 1, "{e}");
+    assert_eq!(e["statuses"]["incomplete"], 3);
+    assert_eq!(budget["spent_cpu_s"], 2);
+    assert_eq!(e["ranking"][0]["finished"], 1);
+}
+
+#[test]
+fn report_lists_every_run_and_the_budget() {
+    let mut f = fixture("report-export");
+    let e = spent_experiment(&mut f);
+    let id = &e["id"];
+    let preview = f.call(
+        "preview-report",
+        "workbench.experiment",
+        json!({"experiment":id,"include_report":true}),
+    );
+    let md = preview["markdown"].as_str().unwrap();
+    assert!(md.contains("CPU: 2 / 2 s charged"), "{md}");
+    assert!(md.contains("budget_spent"));
+    for run in e["cells"][0]["run_ids"].as_array().unwrap() {
+        assert!(md.contains(run.as_str().unwrap()), "{md}");
+    }
+    let plan = md
+        .lines()
+        .find_map(|s| s.strip_prefix("    solverforge_studio_experiment_plan "))
+        .unwrap();
+    let replay = f.call(
+        "replan",
+        "workbench.experiment_plan",
+        serde_json::from_str(plan).unwrap(),
+    );
+    assert_eq!(replay["plan"]["versions"], e["versions"]);
+    let export = "workbench.experiment_export";
+    let path = f.exports().join("matrix.md");
+    let digest = &preview["report_digest"];
+    for (reason, target, hash) in [
+        ("stale_report", path.clone(), json!("old")),
+        ("protected_path", f.dir.join("matrix.md"), digest.clone()),
+        ("invalid_path", path.with_extension("json"), digest.clone()),
+    ] {
+        let error = f.service.dispatch(&cmd(
+            reason,
+            export,
+            json!({"path":target,"experiment":id,"report_digest":hash}),
+        ));
+        assert_eq!(error["code"], reason, "{error}");
+        assert!(!target.exists());
+    }
+    let request = json!({"path":path,"experiment":id,"report_digest":digest});
+    let saved = f.call("save", export, request.clone());
+    assert_eq!(saved, f.call("save", export, request.clone()));
+    assert_eq!(
+        f.service.dispatch(&cmd("overwrite", export, request))["code"],
+        "export_failed"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), md);
+    std::fs::remove_file(path).unwrap();
 }
 #[test]
 fn plan_reports_cost_before_start() {

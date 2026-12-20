@@ -14,6 +14,7 @@ mod patching;
 mod profiles;
 mod projection;
 mod ranking;
+mod report;
 mod settings;
 mod streets;
 mod tables;
@@ -2251,6 +2252,7 @@ impl Service {
             "workbench.experiment_plan" => self.experiment_plan(args),
 
             "workbench.experiment"
+            | "workbench.experiment_export"
             | "workbench.experiment_cancel"
             | "workbench.experiment_delete" => self.experiment(op, args),
             "workbench.status" => {

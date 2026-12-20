@@ -461,7 +461,8 @@ impl Service {
                 )?;
                 self.conn.execute(
                     "UPDATE wb_runs SET experiment=?1,judge_config=?2,
-                     config=json_set(config,'$.expected_build',?4,'$.engine',?5,'$.column',?6) WHERE id=?3",
+                     config=json_set(config,'$.expected_build',?4,'$.engine',?5,'$.column',?6,
+                        '$.build_record',(SELECT b.id FROM wb_builds b WHERE b.model=wb_runs.model AND b.build_digest=?4 AND b.status='done' ORDER BY b.rowid DESC LIMIT 1)) WHERE id=?3",
                     params![id, frozen.to_string(), receipt["run"]["id"].as_str(), version.build, plan.engines[&version.build].to_string_lossy(),column],
                 )?;
             }
@@ -595,14 +596,50 @@ impl Service {
         if !report["final_run_at"].is_null() {
             let held = &report["held_out_datasets"];
             let finals = runs
-                .into_iter()
+                .iter()
                 .filter(|r| held.as_array().unwrap().contains(&r["dataset"]))
+                .cloned()
                 .collect::<Vec<_>>();
             let mut section = json!({"datasets":held,"versions":report["versions"],"profiles":report["profiles"],"repeats":1});
             super::ranking::summarize(&mut section, &finals);
             report["final"] = section;
         }
         budget::attach(&self.conn, id, &mut report)?;
+        if op == "workbench.experiment_export"
+            || (op == "workbench.experiment" && args["include_report"] == true)
+        {
+            let markdown = super::report::markdown(&self.conn, &report, &runs)?;
+            let digest = hex_digest(markdown.as_bytes());
+            if op == "workbench.experiment_export" {
+                use std::io::Write;
+                if args["report_digest"] != digest {
+                    return Err(ServiceError::new(
+                        "stale_report",
+                        "Results changed. Open the report again before exporting.",
+                    ));
+                }
+                let path = guards::write_markdown(
+                    args["path"]
+                        .as_str()
+                        .ok_or_else(|| invalid_argument("path"))?,
+                    self.service_dir().as_deref(),
+                )?;
+                let mut file = std::fs::File::create_new(&path)
+                    .map_err(|e| ServiceError::new("export_failed", e.to_string()))?;
+                if let Err(e) = file
+                    .write_all(markdown.as_bytes())
+                    .and_then(|_| file.sync_all())
+                {
+                    drop(file);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(ServiceError::new("export_failed", e.to_string()));
+                }
+                return Ok(json!({"ok":true,"path":path,"report_digest":digest}));
+            }
+            return Ok(
+                json!({"ok":true,"experiment":report,"markdown":markdown,"report_digest":digest}),
+            );
+        }
         Ok(json!({"ok":true,"experiment":report}))
     }
 }

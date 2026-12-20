@@ -65,6 +65,7 @@ impl Service {
             .as_object()
             .ok_or_else(|| invalid_argument("a map of changed files"))?;
         let mut changes = Vec::new();
+        let mut patch = String::new();
         for (name, value) in edits {
             let old = files
                 .get_mut(&format!("model/{name}"))
@@ -75,6 +76,17 @@ impl Service {
                 .filter(|s| !s.contains('\0'))
                 .ok_or_else(|| invalid_argument("source text"))?;
             if old != text.as_bytes() {
+                let before =
+                    std::str::from_utf8(old).map_err(|_| invalid_argument("UTF-8 source"))?;
+                let diff = similar::TextDiff::configure()
+                    .timeout(Duration::from_secs(1))
+                    .diff_lines(before, text);
+                patch.push_str(
+                    &diff
+                        .unified_diff()
+                        .header(&format!("a/{name}"), &format!("b/{name}"))
+                        .to_string(),
+                );
                 changes.push(json!({"file":name,"before":hex_digest(old),"after":hex_digest(text.as_bytes())}));
                 *old = text.as_bytes().to_vec();
             }
@@ -92,8 +104,8 @@ impl Service {
         output.push(("studio-variant.json", provenance.as_bytes()));
         let destination = crate::optimizer::export_files(path, data.as_deref(), &output)?;
         self.conn.execute(
-            "INSERT OR REPLACE INTO wb_variants(path,parent,revision,candidate,changes) VALUES (?1,?2,?3,?4,?5)",
-            params![destination,id,revision,candidate,record["changes"].to_string()],
+            "INSERT OR REPLACE INTO wb_variants(path,parent,revision,candidate,changes,patch) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![destination,id,revision,candidate,record["changes"].to_string(),patch],
         )?;
         Ok(json!({"ok":true,"path":destination,"record":record}))
     }
