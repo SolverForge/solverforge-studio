@@ -72,9 +72,9 @@ The native HiGHS probe for the sample runs with `make case` and must match `obse
 ```text
 Qt Quick desktop ─ CXX-Qt view models ─ crates/agent ──── any Hermes gateway (by address)
                                           │                 sessions, skills, permissions
-                                   owner-only IPC                     │
-                                          │                  Studio MCP tools
-                                          └──────────┬────────────────┘
+                                   session tools via agent
+                                          │
+                                   owner-only IPC ───┐
                                          crates/service: project truth
                          revisions · operations · runs · experiments · artifacts
                              │                     │                         │
@@ -97,7 +97,7 @@ Qt Quick desktop ─ CXX-Qt view models ─ crates/agent ──── any Hermes
 |---|---|---|
 | `apps/studio/` | The executable, CXX-Qt objects and list models, QML, accessibility, window state, native dialogs | SQL, solver logic, credentials in QML |
 | `crates/project/` | Typed IDs, revisions, candidates, check reports, comparison rules | Qt, network, process launch |
-| `crates/service/` | SQLite, artifacts, command dispatch, event journal, run queue, resource limits, experiments, MCP tools | Scoring code, agent permissions |
+| `crates/service/` | SQLite, artifacts, command dispatch, event journal, run queue, resource limits, experiments, project operations | Scoring code, agent permissions |
 | `crates/agent/` | Gateway discovery, address connection, sign-in, resume, capability checks | A second agent loop, provider setup, permission rules |
 | `crates/validation/` | The judge: mapping recount, formulation checks, reduction of failing cases, the `studio-check` worker | Calling an optimizer's score function |
 | `workers/highs/` | Safe wrapper over pinned HiGHS: reading, solving, bounds, completion, restricted repair | UI callbacks, shared handles across jobs |
@@ -137,7 +137,7 @@ Events are stored as `(job, attempt, sequence, monotonic time, kind, payload)`; 
 
 1. **Connect to any gateway.** Either local discovery through `hermes gateway attach`, or an address the user enters (`ws`, `wss`, `http`, `https`, any host). Sign-in is the gateway's own: session token or username and password; OAuth is refused clearly until supported. Remote tokens stay in memory by default. Only **Remember me** saves a verified token in OS credential storage for that gateway and profile. Never save a password. There is no SSH. The status bar shows gateway, profile, where solves run (always this computer) and connection state. Without a connection, everything local keeps working.
 2. **Sessions.** Test real `session.create`, `prompt.submit`, streaming, tool progress, approval, clarification, cancellation and `session.resume`. Request, input, admission and session IDs stay distinct. An unanswered submission is resolved before anything is resent. A dropped connection never authorizes resending a write.
-3. **Tools.** One Rust stdio MCP adapter exposes the project service to Hermes, registered once as the `studio` server through the `hermes mcp` CLI; the project is a tool argument, so a session without a project can find or open one. Studio's tool list is the list of operations; Hermes enables, disables, isolates, approves or refuses them, including approvals off. Studio adds no permission of its own: no grants, no prompts, no project-only rule, no agent-only limits. The adapter runs on this computer, so a gateway at another address chats without Studio tools and says so.
+3. **Tools.** Studio binds project operations to each Studio chat over its authenticated Hermes connection. Create, resume and reconnect negotiate the tools for that session only. A chat without a project can find or open one. No global MCP server, profile edits or manual setup. Calls return through the owning session, even when the user changes tabs. Disconnect detaches the tools. Hermes alone controls availability, isolation and approvals. Gateways without this capability still support chat.
 4. **Persistence.** Sessions, drafts, attachments, search, rename and resumable work survive restarts. Switching profiles never mixes sessions. Deleting a session never deletes a project. Auto-resume is opt-in per project.
 5. **Agent workflow.** Inspect the sources and findings, state the change and the hypothesis, propose a diff in a separate folder, build, run and check, and attach the evidence to a finding. The user reviews, accepts, revises or discards in the same screen. The trusted side (formulation, mapping, judge, parent model) is never edited to make a check pass.
 6. **Integrity.** The same path checks apply to every caller, including symlinks. Imported projects, build scripts and tool output are treated as untrusted. Studio shows the real host, path, command and any data leaving the machine, and strips inherited secrets from child processes.
@@ -324,7 +324,8 @@ Never drive the user's own project. Check names, clipping, focus, fonts and the 
 | 4 | #8 Check any formulation | The Check screen works on any LP or MPS with a mapping; the van case becomes the sample project |
 | 5 | #2 One comparison: Experiments | Compare optimizer versions on the user's datasets, in parallel, inside one budget, on Linux and Windows; Studies removed |
 | 6 | #3 Author an optimizer | Change source, review it, build with identity, check it against its parent before comparing |
-| 7 | #6 Ship and qualify | Export runs without Studio; installed Linux and Windows builds pass every screen and speed check; no release |
+| 7 | #10 Session tools | Studio chats can operate on projects without adding tools to other Hermes chats |
+| 8 | #6 Ship and qualify | Export runs without Studio; installed Linux and Windows builds pass every screen and speed check; no release |
 
 Each issue states what already exists, the steps with exact files and tests, and the commands that prove it is done. Every issue that changes code also updates `WIREFRAME.md`, the architecture diagram (`assets/studio-architecture.svg`) and the user documents it affects, in the same branch.
 
@@ -350,6 +351,7 @@ Every item is proven by building and running the installed software on this comp
 - [ ] A practitioner project in its own toolchain is inspected, run, tested with another assignment and corrected without the user reading Rust. Both a complete mapping and an honest partial mapping are shown.
 - [ ] An optimizer is built from a user project, changed as reviewed source, checked against its parent and compared in an experiment under a budget, with search measurements.
 - [ ] Desktop and Hermes operations produce the same records, checks and history.
+- [ ] Studio chats can inspect a model and run it without setup. Other Hermes chats on the same gateway receive no Studio tools. The profile stays unchanged.
 - [ ] Studio connects to a gateway by address. Killing the client, switching profiles, dropping the connection, declining a tool and reopening lose no work, duplicate no write and never switch gateways.
 - [ ] Every scientific surface supports selection, keyboard access, direct edits where meaningful and a link to its source, within the speed limits, on Linux and Windows.
 - [ ] The exported optimizer builds and runs from its own README without Studio, the conversation or a model-provider account. It rejects an invalid plan, reproduces a known result, and its new results are checked back in Studio.

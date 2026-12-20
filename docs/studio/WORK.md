@@ -27,7 +27,8 @@ Development CI does not replace the local checks below.
 | 4 | #8 | The Check screen works on any formulation with a mapping; the van case is a sample project. |
 | 5 | #2 | One Experiments screen compares optimizer versions in parallel inside one budget, on Linux and Windows. |
 | 6 | #3 | A user can change their optimizer's source, review it, build it and check it against the original. |
-| 7 | #6 | The exported optimizer and the installed app are checked on Linux, then on Windows. |
+| 7 | #10 | Studio chats get project tools automatically, scoped to the owning session. Other Hermes chats are unchanged. |
+| 8 | #6 | The exported optimizer and the installed app are checked on Linux, then on Windows. |
 
 When #6 is merged, stop (section 8).
 
@@ -72,15 +73,16 @@ When #6 is merged, stop (section 8).
     - #8: formulation source, linked terms, judgments and repair previews.
     - #2: experiment composition and results, held-out data and budget meters.
     - #3: version lineage, source changes, build records and comparison.
+    - #10: inspect and run a model from chat; verify session isolation and reconnect.
     - #6: exported and installed workflows; repeat the full screen sweep.
 
 ## 3. Words used in the issues
 
 - **Service**: the background program `studio-service`. It owns the project
-  database and answers the desktop and the MCP adapter.
+  database and executes operations for the desktop and its chats.
 - **Desktop**: the Qt app `studio` (`apps/studio`).
-- **MCP adapter**: the part of the service that Hermes calls as tools
-  (`crates/service/src/mcp.rs`, tool list in `mcp_catalog.json`).
+- **Session tools**: project operations available to the owning Studio chat.
+  #10 replaces the global MCP adapter used by earlier issues.
 - **Hermes gateway**: the Hermes program Studio chats with
   (`crates/agent`).
 - **Judge**: the independent checker in `crates/validation`. It recounts
