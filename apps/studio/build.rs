@@ -26,8 +26,6 @@ fn main() {
                 "qml/TrendsPane.qml",
                 "qml/ExperimentPane.qml",
                 "qml/ExperimentMatrix.qml",
-                "qml/StudyEditor.qml",
-                "qml/StudyEvidence.qml",
                 "qml/CheckView.qml",
                 "qml/LoadCheck.qml",
                 "qml/FormulationView.qml",

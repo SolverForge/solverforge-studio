@@ -837,32 +837,12 @@ impl qobject::AppController {
         );
         // The shared catalog outlives each workspace. Attribute the command at
         // submission, even if the user switches projects before the reply.
-        let study = matches!(
-            op.as_str(),
-            "study.sources"
-                | "study.preview"
-                | "study.freeze"
-                | "study.select"
-                | "study.compare"
-                | "study.plan"
-                | "study.findings"
-                | "study.save_finding"
-                | "study.export"
-                | "study.trial"
-                | "study.run"
-                | "study.evaluate"
-                | "study.cancel"
-        );
-        let revision = self.project_revision.to_string();
-        let project = if study {
-            Some(self.project_id.to_string())
-        } else if op.starts_with("workbench.") {
+        let project = if op.starts_with("workbench.") {
             Some(self.workbench_project.to_string()).filter(|id| !id.is_empty())
         } else {
             None
         };
         if !(registration
-            || study
             || matches!(
                 op.as_str(),
                 "project.list"
@@ -885,13 +865,7 @@ impl qobject::AppController {
         std::thread::spawn(move || {
             let reply = match workbench_args(&op, &args) {
                 Err(message) => Ok(json!({"ok":false,"code":"invalid_argument","error":message})),
-                Ok(body @ Value::Object(_)) if study => {
-                    client::ensure_service(&data).and_then(|socket| client::call(&socket,
-                        &json!({"v":1,"actor":"ui","op":op,"project":project,"expected_revision":revision,"id":studio_project::RequestId::generate(),"args":body})))
-                }
-                Ok(Value::Object(_)) if registration => {
-                    crate::registration::tools(&data, &op)
-                }
+                Ok(Value::Object(_)) if registration => crate::registration::tools(&data, &op),
                 Ok(body @ Value::Object(_)) => {
                     client::request(&data, &op, project.as_deref(), body)
                 }
@@ -909,9 +883,6 @@ impl qobject::AppController {
                 .flatten();
             let reply = reply.to_string();
             let _ = thread.queue(move |mut app| {
-                if study && project.is_some_and(|id| app.project_id.to_string() != id) {
-                    return;
-                }
                 if let Some((solving, queued)) = jobs {
                     app.as_mut().set_active_jobs(solving as i32);
                     app.as_mut().set_queued_jobs(queued as i32);

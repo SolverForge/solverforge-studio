@@ -1410,7 +1410,6 @@ ApplicationWindow {
                         }
                         RecordHistory {
                             id: records
-                            workspace: root.focused
                             property int generation: 0
                             anchors.fill: parent
                             app: controller

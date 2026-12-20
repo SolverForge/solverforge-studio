@@ -8,11 +8,8 @@ import ai.solverforge.studio
 Item {
     id: view
     required property AppController app
-    required property AppController workspace
-    readonly property bool vacant: !tools.current && !trial.visible && !digest && history.count === 0
+    readonly property bool vacant: !experiment.visible && !digest && history.count === 0
                                    && !error && !pending && !filter.text
-    WorkDeck { id: tools }
-    StudyEditor { id: study; deck: tools; app: view.workspace }
     required property bool artifacts
     property var records: []
     property bool more: false
@@ -36,9 +33,9 @@ Item {
         return (bytes / 1048576).toFixed(1) + " MiB"
     }
     property bool detail: false
-    function openTrial(id: string) {
+    function openExperiment(id: string) {
         detail = true
-        trial.begin(id)
+        experiment.begin(id)
     }
     readonly property var searchKeys: JSON.parse(view.app.keymap || "{}")["page.search"] ?? []
     Shortcut {
@@ -68,7 +65,6 @@ Item {
         history.positionViewAtBeginning()
     }
     function arrive() {
-        if (artifacts) tools.leave()
         detail = false
         filter.clear()
         load(0)
@@ -88,7 +84,6 @@ Item {
         anchors.leftMargin: Theme.space(6)
         anchors.rightMargin: Theme.space(6)
         anchors.bottomMargin: Theme.space(6)
-        visible: !tools.current
         spacing: Theme.space(3)
         PageHeader {
             Layout.leftMargin: -Theme.space(6)
@@ -96,8 +91,8 @@ Item {
             Crumb {
                 id: rootTitle
                 text: view.artifacts ? qsTr("Artifacts") : qsTr("Experiments")
-                enabled: !trial.pending || !trial.visible
-                current: !trial.visible && !view.digest
+                enabled: !experiment.pending || !experiment.visible
+                current: !experiment.visible && !view.digest
                 onClicked: view.arrive()
             }
             Meta { visible: !rootTitle.current; text: "›" }
@@ -105,20 +100,12 @@ Item {
                 visible: !rootTitle.current
                 Layout.maximumWidth: view.width * 0.5
                 elide: Text.ElideMiddle
-                text: view.digest || trial.report?.name || qsTr("New experiment")
+                text: view.digest || experiment.report?.name || qsTr("New experiment")
             }
             Item { Layout.fillWidth: true }
             RowLayout {
-                visible: !trial.visible && !view.digest
-                StudioButton { visible: !view.artifacts; kind: "primary"; text: qsTr("New experiment"); onClicked: view.openTrial("") }
-                StudioButton {
-                    visible: !view.artifacts
-                    enabled: !!view.workspace.projectRevision
-                    text: qsTr("Plan investigation")
-                    ToolTip.visible: hovered && !enabled
-                    ToolTip.text: qsTr("Open a project with source files first")
-                    onClicked: study.begin()
-                }
+                visible: !experiment.visible && !view.digest
+                StudioButton { visible: !view.artifacts; kind: "primary"; text: qsTr("New experiment"); onClicked: view.openExperiment("") }
                 StudioButton {
                     kind: "secondary"
                     text: qsTr("Refresh")
@@ -127,7 +114,7 @@ Item {
             }
         }
         ExperimentPane {
-            id: trial
+            id: experiment
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: view.detail && !view.artifacts
@@ -136,7 +123,7 @@ Item {
             onInspect: (modelId, runId, point) => view.inspect(modelId, runId, point)
         }
         RowLayout {
-            visible: !trial.visible && !view.digest
+            visible: !experiment.visible && !view.digest
             TextField {
                 id: filter
                 Layout.fillWidth: true
@@ -147,7 +134,7 @@ Item {
         }
         // Keep loading and filter feedback distinct from an empty collection.
         Caption {
-            visible: !trial.visible && !view.digest && history.count === 0 && !view.vacant
+            visible: !experiment.visible && !view.digest && history.count === 0 && !view.vacant
             text: view.error || (view.pending ? qsTr("Loading…") : qsTr("No matches"))
         }
         Vacancy {
@@ -155,9 +142,8 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             title: view.artifacts ? qsTr("No artifacts") : qsTr("No experiments")
-            actions: view.artifacts ? [] : [{ text: qsTr("New experiment"), kind: "primary" },
-                                           { text: qsTr("Plan investigation"), enabled: !!view.workspace.projectRevision }]
-            onTriggered: index => index === 0 ? view.openTrial("") : study.begin()
+            actions: view.artifacts ? [] : [{ text: qsTr("New experiment"), kind: "primary" }]
+            onTriggered: view.openExperiment("")
         }
         RowLayout {
             visible: !!view.digest
@@ -188,7 +174,7 @@ Item {
         }
         ListView {
             id: history
-            visible: !trial.visible && !view.digest
+            visible: !experiment.visible && !view.digest
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
@@ -208,7 +194,7 @@ Item {
                 hoverEnabled: true
                 Accessible.name: view.artifacts ? qsTr("Inspect %1, %2").arg(modelData.sha256).arg(view.size(modelData.size))
                                                 : qsTr("Open %1").arg(modelData.name)
-                onClicked: if (view.artifacts) view.inspectArtifact(row.modelData.sha256); else view.openTrial(row.modelData.id)
+                onClicked: if (view.artifacts) view.inspectArtifact(row.modelData.sha256); else view.openExperiment(row.modelData.id)
                 Keys.onReturnPressed: click()
                 background: Rectangle {
                     color: row.hovered ? Theme.hover : Theme.surface
