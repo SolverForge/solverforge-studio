@@ -14,6 +14,4 @@ pub mod preferences;
 mod process;
 pub mod server;
 pub mod store;
-#[cfg(target_os = "linux")]
-pub mod trial;
 pub mod workbench;

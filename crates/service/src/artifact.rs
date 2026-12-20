@@ -78,12 +78,6 @@ impl ArtifactStore {
         Ok(bytes)
     }
 
-    pub(crate) fn contains(&self, sha: &str) -> Result<bool, ArtifactError> {
-        Ok(sha.len() == 64
-            && sha.bytes().all(|b| b.is_ascii_hexdigit())
-            && self.path(sha).try_exists()?)
-    }
-
     fn path(&self, sha: &str) -> PathBuf {
         self.root.join(sha)
     }

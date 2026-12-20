@@ -1,8 +1,6 @@
 //! Resources reserved for one run from initial evaluation through judging.
 #[cfg(target_os = "linux")]
-pub(crate) mod address_space;
-#[cfg(target_os = "linux")]
-pub(crate) mod disk;
+mod address_space;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(windows)]

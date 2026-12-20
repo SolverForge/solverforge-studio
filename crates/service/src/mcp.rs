@@ -65,29 +65,9 @@ pub(crate) fn operation(op: &str) -> bool {
             | "check.apply"
             | "check.discard"
             | "check.capture"
-            | "study.sources"
-            | "study.preview"
-            | "study.freeze"
-            | "study.select"
-            | "study.compare"
-            | "study.plan"
-            | "study.findings"
-            | "study.save_finding"
-            | "study.export"
-            | "study.trial"
-            | "study.run"
-            | "study.evaluate"
-            | "study.cancel"
     ) || catalog().iter().any(|tool| tool["op"] == op)
 }
 fn project_tools() -> impl Iterator<Item = Tool> {
-    #[cfg(target_os = "linux")]
-    let control: &'static [(&str, &str)] = &[
-        ("revision", "string"),
-        ("review", "string"),
-        ("ordinal", "integer"),
-        ("request_id", "string"),
-    ];
     let receipt: &'static [(&str, &str)] = &[
         ("revision", "string"),
         ("file", "string"),
@@ -96,29 +76,6 @@ fn project_tools() -> impl Iterator<Item = Tool> {
         ("request_id", "string"),
     ];
     [
-        Tool {suffix:"study_sources",description:"Read the current project revision, investigation draft, available files, frozen matrix and execution coverage. Sealed inputs are excluded.",fields:&[],required:&[]},
-        Tool {suffix:"study_preview",description:"Check a complete edited investigation contract against the revision from study_sources. Review the matrix and capacity before freezing.",fields:&[("revision","string"),("contract","object")],required:&["revision","contract"]},
-        Tool {suffix:"study_freeze",description:"Freeze the exact previewed contract using its review digest. This does not start workers.",fields:&[("revision","string"),("contract","object"),("review","string"),("request_id","string")],required:&["revision","contract","review","request_id"]},
-        #[cfg(target_os = "linux")]
-        Tool {suffix:"study_plan",description:"Inspect an independently judged final plan by ordinal. Optional target cost returns first reported attainment in milliseconds, not a certificate of intermediate feasibility.",fields:&[("revision","string"),("review","string"),("ordinal","integer"),("target","integer")],required:&["revision","review","ordinal"]},
-        #[cfg(target_os = "linux")]
-        Tool {suffix:"study_export",description:"Export the exact reviewed comparison to a SHA-256 named JSON file in Studio's reports directory. Returns the path and checksum.",fields:&[("revision","string"),("review","string"),("candidate","string"),("evidence","string"),("request_id","string")],required:&["revision","review","candidate","evidence","request_id"]},
-        #[cfg(target_os = "linux")]
-        Tool {suffix:"study_findings",description:"List project findings newest first, including superseded evidence.",fields:&[("revision","string")],required:&["revision"]},
-        #[cfg(target_os = "linux")]
-        Tool {suffix:"study_save_finding",description:"Save a conditional finding against the evidence digest returned by study_compare. Supersede by prior finding artifact, never overwrite.",fields:&[("revision","string"),("review","string"),("candidate","string"),("evidence","string"),("claim","string"),("conditions","string"),("counterevidence","string"),("supersedes","string"),("request_id","string")],required:&["revision","review","candidate","evidence","claim","conditions","counterevidence","request_id"]},
-        #[cfg(target_os = "linux")]
-        Tool {suffix:"study_compare",description:"Compare a reviewed variant with the baseline and optional competitor. Only the frozen candidate includes local reserved observations. Failures remain in the denominator. Negative cost changes favor the variant.",fields:&[("revision","string"),("review","string"),("candidate","string")],required:&["revision","review","candidate"]},
-        #[cfg(target_os = "linux")]
-        Tool {suffix:"study_select",description:"Irreversibly freeze one reviewed variant after open trials. Commits the sealed case digests to this selection without opening them or promoting the build.",fields:&[("revision","string"),("review","string"),("candidate","string"),("request_id","string")],required:&["revision","review","candidate","request_id"]},
-        #[cfg(target_os = "linux")]
-        Tool {suffix:"study_trial",description:"Start one open trial using frozen.review and ordinal = coverage.attempted + 1. Poll study_sources.",fields:control,required:&["revision","review","ordinal","request_id"]},
-        #[cfg(target_os = "linux")]
-        Tool {suffix:"study_evaluate",description:"Run the frozen candidate and references on local reserved cases using the original budget. Pass selection.artifact and reserved.next. Poll study_sources. This does not certify external secrecy.",fields:&[("revision","string"),("review","string"),("ordinal","integer"),("selection","string"),("request_id","string")],required:&["revision","review","ordinal","selection","request_id"]},
-        #[cfg(target_os = "linux")]
-        Tool {suffix:"study_run",description:"Start the remaining open trials using frozen.review and ordinal = coverage.attempted + 1. Poll study_sources. Never opens sealed cases.",fields:control,required:&["revision","review","ordinal","request_id"]},
-        #[cfg(target_os = "linux")]
-        Tool {suffix:"study_cancel",description:"Stop the active investigation using frozen.review and execution.ordinal (the starting ordinal). Cancellation closes the budget.",fields:control,required:&["revision","review","ordinal","request_id"]},
         Tool {suffix:"check_inspect",description:"Specify file for a non-default mapping and repeat it for subsequent operations. Inspect a mapped formulation, its active plan, violations with all contributors, and restricted repair bounds. Use child.plan when present, otherwise dossier.parent.",fields:&[("file","string")],required:&[]},
         Tool {suffix:"check_focus",description:"Select a mapped business_id in Check. Use the revision and active digest from check_inspect. Does not change the plan.",fields:&[("file","string"),("revision","string"),("entity","string"),("parent","string"),("request_id","string")],required:&["revision","entity","parent","request_id"]},
         Tool {suffix:"check_preview",description:"Preview moving an item to a mapped resource. Supply the active digest and pinned item IDs. Return changed source rows and checks without applying.",fields:&[("file","string"),("revision","string"),("item","string"),("destination","string"),("parent","string"),("pins","array"),("request_id","string")],required:&["revision","item","destination","parent","pins","request_id"]},
@@ -182,7 +139,7 @@ impl Adapter<'_> {
             .map(Value::take)
             .unwrap_or_else(|| json!({}));
         if !tool.valid(&args) {
-            return json!({"ok":false,"code":"invalid_argument","error":"Use the declared fields and the revision returned by study_sources or check_inspect"});
+            return json!({"ok":false,"code":"invalid_argument","error":"Use the declared fields and the revision returned by check_inspect"});
         }
         let key = args.as_object_mut().and_then(|o| o.remove("request_id"));
         let request = RequestId::generate();
@@ -191,20 +148,6 @@ impl Adapter<'_> {
             .and_then(Value::as_str)
             .unwrap_or(request.as_str());
         let op = match tool.suffix {
-            "study_sources" => "study.sources",
-            "study_preview" => "study.preview",
-            "study_freeze" => "study.freeze",
-            "study_compare" => "study.compare",
-            "study_plan" => "study.plan",
-            "study_findings" => "study.findings",
-            "study_save_finding" => "study.save_finding",
-            "study_export" => "study.export",
-
-            "study_select" => "study.select",
-            "study_trial" => "study.trial",
-            "study_run" => "study.run",
-            "study_evaluate" => "study.evaluate",
-            "study_cancel" => "study.cancel",
             "check_inspect" => "check.inspect",
             "check_focus" => "check.focus",
             "check_preview" => "check.preview",

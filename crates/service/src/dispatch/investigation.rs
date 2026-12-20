@@ -2,7 +2,6 @@
 use studio_validation::{capacity, one_hot as mapping};
 mod impact;
 mod provenance;
-mod study;
 mod transfer;
 use super::{Command, Result, Service, ServiceError, now};
 use rusqlite::{OptionalExtension, params};
@@ -169,20 +168,6 @@ impl Service {
             return Err(stale());
         }
         let manifest = self.record(&digest)?;
-        if matches!(
-            cmd.op.as_str(),
-            "study.sources"
-                | "study.preview"
-                | "study.freeze"
-                | "study.select"
-                | "study.compare"
-                | "study.plan"
-                | "study.findings"
-                | "study.save_finding"
-                | "study.export"
-        ) {
-            return self.study(cmd, &manifest);
-        }
         if cmd.op.starts_with("formulation.") {
             let name = cmd.args["file"].as_str().ok_or_else(invalid)?;
             let extension = match name

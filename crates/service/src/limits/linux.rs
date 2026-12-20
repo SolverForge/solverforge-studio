@@ -135,7 +135,7 @@ pub fn enter() -> io::Result<()> {
     if max.trim() != "64" {
         return Err(io::Error::other("TasksMax was not enforced"));
     }
-    let mut constrain = address_space::isolate(true)?;
+    let mut constrain = address_space::isolate()?;
     // SAFETY: every CPU index is checked; the mask and limit live through
     // their respective syscalls. This process is the single-threaded helper.
     unsafe {
