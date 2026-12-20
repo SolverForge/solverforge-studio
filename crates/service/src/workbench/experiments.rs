@@ -33,6 +33,52 @@ fn repetitions(args: &Value) -> Result<u64, ServiceError> {
         .ok_or_else(|| ServiceError::new("invalid_repeats", "Choose 1–20 repeats"))
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Version {
+    model: String,
+    build: String,
+    profile: String,
+}
+
+fn version_profiles(args: &Value, model: &str, build: &str) -> Result<Vec<String>, ServiceError> {
+    let Some(input) = args.get("versions") else {
+        return selection(&args["profiles"], "invalid_profiles");
+    };
+    let invalid = || ServiceError::new("invalid_versions", "Select profiles or pinned versions");
+    if args.get("profiles").is_some() {
+        return Err(invalid());
+    }
+    let entries = input
+        .as_array()
+        .filter(|v| !v.is_empty())
+        .ok_or_else(invalid)?;
+    if entries.len() > 200 {
+        return Err(too_many());
+    }
+    entries
+        .iter()
+        .map(|entry| {
+            let version: Version = serde_json::from_value(entry.clone()).map_err(|_| invalid())?;
+            if version.model != model || version.build != build {
+                return Err(ServiceError::new(
+                    "incompatible_versions",
+                    "The selected build does not match the dataset model. Preview again.",
+                ));
+            }
+            if version.profile.trim().is_empty() {
+                return Err(invalid());
+            }
+            Ok(version.profile)
+        })
+        .collect()
+}
+
+struct MatrixPlan {
+    response: Value,
+    versions: Vec<Version>,
+}
+
 struct MatrixColumns<'a> {
     profiles: &'a [String],
     build: &'a str,
@@ -77,7 +123,7 @@ impl Service {
     /// Preview only: read stored profiles without seeding the Standard row.
     pub(super) fn experiment_plan(&self, args: &Value) -> Result<Value, ServiceError> {
         let (datasets, held) = self.experiment_selection(args)?;
-        self.matrix_plan(args, &datasets, held.len())
+        Ok(self.matrix_plan(args, &datasets, held.len())?.response)
     }
 
     fn matrix_plan(
@@ -85,10 +131,11 @@ impl Service {
         args: &Value,
         datasets: &[String],
         held_count: usize,
-    ) -> Result<Value, ServiceError> {
-        let references = selection(&args["profiles"], "invalid_profiles")?;
+    ) -> Result<MatrixPlan, ServiceError> {
         let repeats = repetitions(args)?;
         let model = self.wb_dataset(&datasets[0])?.0;
+        let build = engine_digest(&engine_for(&self.conn, &model)?)?;
+        let references = version_profiles(args, &model, &build)?;
         let stored = self.profiles_of(&model)?;
         let standard = format!("{model}-standard");
         let resolve = |name: &str| -> Result<(String, Value), ServiceError> {
@@ -193,40 +240,36 @@ impl Service {
             }
         }
         let elapsed = slots.into_iter().max().unwrap_or(0);
-        Ok(
-            json!({"ok":true,"plan":{"held_out_count":held_count,"disk_mb":disk,"memory_mb_per_run":memory,"matrix":matrix,"runs":count,"cpu_s":total,"estimated_wall_s":elapsed,"fits":total<=cpu && elapsed<=wall}}),
-        )
+        let versions: Vec<_> = versions
+            .into_iter()
+            .map(|(profile, _)| Version {
+                model: model.clone(),
+                build: build.clone(),
+                profile,
+            })
+            .collect();
+        Ok(MatrixPlan {
+            response: json!({"ok":true,"plan":{"versions":versions,"held_out_count":held_count,"disk_mb":disk,"memory_mb_per_run":memory,"matrix":matrix,"runs":count,"cpu_s":total,"estimated_wall_s":elapsed,"fits":total<=cpu && elapsed<=wall}}),
+            versions,
+        })
     }
 
     pub(super) fn create_experiment(&mut self, cmd: &Command) -> Result<Value, ServiceError> {
         let args = &cmd.args;
         let (datasets, held) = self.experiment_selection(args)?;
-        let references = selection(&args["profiles"], "invalid_profiles")?;
         let repeats = repetitions(args)?;
         let priority = args
             .get("priority")
             .map_or(Some(3), Value::as_i64)
             .filter(|n| (0..=10).contains(n))
             .ok_or_else(|| ServiceError::new("invalid_priority", "Choose priority 0–10"))?;
-        let model = self.wb_dataset(&datasets[0])?.0;
-        for dataset in &datasets[1..] {
-            if self.wb_dataset(dataset)?.0 != model {
-                return Err(ServiceError::new(
-                    "mixed_models",
-                    "Use datasets from one model",
-                ));
-            }
-        }
-        let mut profiles = Vec::new();
-        for reference in references {
-            let profile = self.profile_record(&model, Some(&reference))?;
-            if !profiles.contains(&profile.id) {
-                profiles.push(profile.id);
-            }
-        }
-        if datasets.len() * profiles.len() * repeats as usize > 200 {
-            return Err(too_many());
-        }
+        let MatrixPlan {
+            response: preview,
+            versions,
+        } = self.matrix_plan(args, &datasets, held.len())?;
+        let model = versions[0].model.clone();
+        let build = versions[0].build.clone();
+        let profiles: Vec<_> = versions.iter().map(|v| v.profile.clone()).collect();
         let standard = format!("{model}-standard");
         let judge = self.profile_record(
             &model,
@@ -250,7 +293,6 @@ impl Service {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(&default);
-        let preview = self.experiment_plan(args)?;
         let wall = args["budget_wall_s"].as_u64().unwrap();
         let cpu = args["budget_cpu_s"].as_u64().unwrap();
         if !preview["plan"]["matrix"]
@@ -269,11 +311,7 @@ impl Service {
         }
         let memory = preview["plan"]["memory_mb_per_run"].as_u64().unwrap();
         let disk = preview["plan"]["disk_mb"].as_u64().unwrap();
-        let build = engine_digest(&engine_for(&self.conn, &model)?)?;
-        let versions: Vec<_> = profiles
-            .iter()
-            .map(|profile| json!({"model":model,"profile":profile,"build":build}))
-            .collect();
+
         self.conn.execute("INSERT INTO wb_experiments (id,model,name,datasets,versions,judge,repeats,overrides,created_at,budget_wall_s,budget_cpu_s,memory_mb_per_run,disk_mb,deadline_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,CAST(unixepoch('subsec')*1000 AS INTEGER)+?10*1000)",params![id,model,name,json!(datasets).to_string(),json!(versions).to_string(),judge.id,repeats,overrides.to_string(),now(),wall,cpu,memory,disk])?;
         if !held.is_empty() {
             let digest = self.experiment_digest(&judge, &profiles, &held, &build)?;
@@ -410,7 +448,7 @@ impl Service {
         let mut proposal = report["budget"].clone();
         proposal["profiles"] = report["profiles"].clone();
         proposal["overrides"] = report["overrides"].clone();
-        let estimate = self.matrix_plan(&proposal, &held, 0)?;
+        let estimate = self.matrix_plan(&proposal, &held, 0)?.response;
         let cpu = estimate["plan"]["cpu_s"].as_u64().unwrap();
         let wall = estimate["plan"]["estimated_wall_s"].as_u64().unwrap();
         if self.conn.execute(

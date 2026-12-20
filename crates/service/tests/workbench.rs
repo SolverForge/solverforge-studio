@@ -763,6 +763,45 @@ fn plan_reports_cost_before_start() {
 }
 
 #[test]
+fn incompatible_versions_are_refused() {
+    let mut f = fixture("version-pins");
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let mut args = json!({"datasets":[dataset],"profiles":["Standard"],"budget_cpu_s":10,"budget_wall_s":10,"overrides":{"solve":{"seconds":2}}});
+    let op = "workbench.experiment_plan";
+    let preview = f.call("preview", op, args.clone());
+    let pin = &preview["plan"]["versions"][0];
+    assert_eq!(pin["profile"], "employee-scheduling-standard");
+    args["versions"] = json!([pin]);
+    assert_eq!(
+        f.service.dispatch(&cmd("both", op, args.clone()))["code"],
+        "invalid_versions"
+    );
+    args.as_object_mut().unwrap().remove("profiles");
+    assert_eq!(f.call("pinned", op, args.clone()), preview);
+    for (field, value) in [
+        ("model", json!("task-scheduling")),
+        ("build", json!("0".repeat(64))),
+    ] {
+        args["versions"] = json!([pin, pin]);
+        args["versions"][1][field] = value;
+        for action in [op, "workbench.experiment_create"] {
+            let result =
+                f.service
+                    .dispatch(&cmd(&format!("{field}-{action}"), action, args.clone()));
+            assert_eq!(result["code"], "incompatible_versions", "{result}");
+        }
+    }
+    assert_eq!(
+        f.call("list", "workbench.experiments", json!({}))["experiments"],
+        json!([])
+    );
+    assert_eq!(
+        f.call("runs", "workbench.runs", json!({}))["runs"],
+        json!([])
+    );
+}
+
+#[test]
 fn experiments_admit_atomically_cancel_and_require_confirmation() {
     let mut f = fixture("matrix");
     f.service.set_parallel_solves(1);

@@ -875,7 +875,11 @@ fn every_catalog_tool_answers_through_the_adapter() {
     assert_eq!(preview["plan"]["fits"], true);
     let matrix = call(
         "experiment_create",
-        json!({"budget_wall_s":300,"budget_cpu_s":300,"datasets":[dataset,dataset,held],"profiles":["Standard","employee-scheduling-standard"],"name":"Agent trial","overrides":{"solve":{"seconds":2}},"request_id":"matrix"}),
+        json!({"budget_wall_s":300,"budget_cpu_s":300,"datasets":[dataset,dataset,held],"versions":preview["plan"]["versions"],"name":"Agent trial","overrides":{"solve":{"seconds":2}},"request_id":"matrix"}),
+    );
+    assert_eq!(
+        matrix["experiment"]["versions"],
+        preview["plan"]["versions"]
     );
     let experiment = &matrix["experiment"]["id"];
     assert_eq!(matrix["experiment"]["cells"][0]["runs"], 1);
