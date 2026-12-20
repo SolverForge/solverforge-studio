@@ -1939,7 +1939,19 @@ fn cancel_keeps_the_best_plan_as_incomplete() {
 #[cfg_attr(target_os = "linux", ignore = "requires a user systemd manager")]
 fn a_run_that_exceeds_its_memory_is_stopped_and_marked_failed() {
     let mut f = fixture("memory-cap");
-    let dataset = f.first_demo_dataset("employee-scheduling");
+    // Windows charges private committed pages, not the mapped executable.
+    // Make the input alone exceed the cap, independent of the worker build.
+    let plan = json!({
+        "schedule":{"start":"2027-03-01T00:00","end":"2027-03-02T00:00"},
+        "employees":[{"id":"ann","name":"a".repeat(33 * 1024 * 1024)},{"id":"bob"}],
+        "shifts":[{"id":"a","start":"2027-03-01T07:00","end":"2027-03-01T15:00"}]
+    });
+    let dataset = f.call(
+        "create",
+        "workbench.dataset_create",
+        json!({"model":"employee-scheduling","plan":plan}),
+    )["dataset"]["id"]
+        .clone();
     for (name, mb, expected) in [("small", 32, "failed"), ("normal", 4096, "completed")] {
         let result = f.call(
             name,
