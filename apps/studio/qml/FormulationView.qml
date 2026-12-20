@@ -1065,14 +1065,13 @@ Rectangle {
             if (tab.currentIndex === 0) matrix.column = index
             else matrix.highlight(index)
         }
-        TextField {
+        SearchField {
             id: findName
             Layout.fillWidth: true
             Layout.minimumWidth: 80
             placeholderText: tab.currentIndex === 0 ? qsTr("Find variable") : qsTr("Find constraint")
             Accessible.name: placeholderText
             onAccepted: lookup.navigate(1)
-            Keys.onEscapePressed: clear()
             Connections {
                 target: source
                 function onCurrentTextChanged() { findName.clear() }

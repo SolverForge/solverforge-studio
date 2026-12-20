@@ -23,6 +23,9 @@ RowLayout {
 
     Text {
         visible: score.levels.length === 0
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        elide: Text.ElideRight
         color: Theme.text
         font.family: "JetBrains Mono"
         font.pixelSize: score.pixelSize

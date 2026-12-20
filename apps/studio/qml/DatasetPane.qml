@@ -93,6 +93,18 @@ ColumnLayout {
 
     Caption { visible: !pane.dataset; text: qsTr("Reading the dataset…") }
 
+    // Name and actions, or the rename form.
+    RowLayout {
+        Layout.fillWidth: true
+        visible: !!pane.dataset && !pane.renaming && !pane.confirming
+        spacing: Theme.space(2)
+        Heading { Layout.fillWidth: true; Layout.minimumWidth: 0; text: pane.dataset?.name ?? "" }
+        Caption { visible: pane.dataset?.held_out === true; color: Theme.heldOut; text: qsTr("Held out") }
+        StudioButton { kind: "quiet"; text: qsTr("Rename"); onClicked: pane.beginRename() }
+        StudioButton { kind: "quiet"; text: qsTr("Duplicate"); onClicked: pane.call("copied", "workbench.dataset_patch", {dataset: pane.datasetId, operations: []}) }
+        StudioButton { kind: "quiet"; text: qsTr("Export…"); onClicked: exportDialog.open() }
+        StudioButton { kind: "quiet"; text: qsTr("Delete…"); onClicked: { pane.notice = ""; pane.confirming = true } }
+    }
     RowLayout {
         Layout.fillWidth: true
         visible: !!pane.dataset && !pane.renaming && !pane.confirming
@@ -116,17 +128,6 @@ ColumnLayout {
             visible: !!pane.dataset?.held_out_opened_at
             text: qsTr("Opened while held out: %1").arg(new Date(Number(pane.dataset?.held_out_opened_at ?? 0) * 1000).toLocaleString())
         }
-    }
-    // Name and actions, or the rename form.
-    RowLayout {
-        Layout.fillWidth: true
-        visible: !!pane.dataset && !pane.renaming && !pane.confirming
-        spacing: Theme.space(2)
-        Heading { Layout.fillWidth: true; text: pane.dataset?.name ?? "" }
-        StudioButton { kind: "quiet"; text: qsTr("Rename"); onClicked: pane.beginRename() }
-        StudioButton { kind: "quiet"; text: qsTr("Duplicate"); onClicked: pane.call("copied", "workbench.dataset_patch", {dataset: pane.datasetId, operations: []}) }
-        StudioButton { kind: "quiet"; text: qsTr("Export…"); onClicked: exportDialog.open() }
-        StudioButton { kind: "quiet"; text: qsTr("Delete…"); onClicked: { pane.notice = ""; pane.confirming = true } }
     }
     RowLayout {
         visible: pane.renaming

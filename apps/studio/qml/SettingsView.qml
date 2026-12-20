@@ -182,24 +182,15 @@ Item {
                 Layout.fillWidth: true
             }
 
-            TextField {
+            SearchField {
                 id: search
 
                 Layout.preferredWidth: 280
                 Accessible.name: qsTr("Search settings")
-                color: Theme.text
-                placeholderText: qsTr("Search settings")
-                placeholderTextColor: Theme.faint
+                placeholderText: Accessible.name
                 text: settings.query
                 onTextEdited: settings.query = text
                 Keys.onEscapePressed: settings.query = ""
-
-                background: Rectangle {
-                    border.color: search.activeFocus ? Theme.mint : Theme.separator
-                    border.width: 1
-                    color: Theme.surface
-                    radius: Theme.radius
-                }
             }
 
             StudioButton {

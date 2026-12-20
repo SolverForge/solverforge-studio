@@ -37,11 +37,12 @@ ColumnLayout {
     }
     RowLayout {
         visible: changes.rows.length > 0
-        TextField {
+        SearchField {
             id: query
             Layout.fillWidth: true
             Accessible.name: qsTr("Filter by assignment or holder")
-            placeholderText: Theme.searchHint(Accessible.name, changes.searchKeys)
+            placeholderText: Accessible.name
+            sequences: changes.searchKeys
             Shortcut {
                 sequences: changes.searchKeys
                 enabled: query.visible && !query.activeFocus

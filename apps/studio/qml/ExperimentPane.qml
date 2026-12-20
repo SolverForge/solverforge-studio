@@ -275,7 +275,8 @@ ColumnLayout {
                 ListView {
                     id: options
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(148, Math.max(72, pane.height * 0.18))
+                    // As tall as its choices, up to a fifth of the pane: no dead rows.
+                    Layout.preferredHeight: Math.min(contentHeight, Math.max(72, pane.height * 0.2))
                     clip: true
                     model: choices.entries
                     ScrollBar.vertical: ScrollBar {}
@@ -363,7 +364,8 @@ ColumnLayout {
                             Layout.fillWidth: true; label: qsTr("CPU"); unit: "s"
                             limit: cpu.value; used: pane.preview?.cpu_s ?? 0
                             segments: Math.max(1, Math.min(40,pane.total))
-                            detail: qsTr("%1 solves × %2 seconds").arg(pane.total).arg(solveSeconds.value)
+                            detail: pane.total === 1 ? qsTr("1 solve × %1 s").arg(solveSeconds.value)
+                                                    : qsTr("%1 solves × %2 s").arg(pane.total).arg(solveSeconds.value)
                         }
                         Meter {
                             Layout.fillWidth: true; label: qsTr("Wall"); unit: "s"
@@ -604,13 +606,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         spacing: Theme.space(1)
                         Meta { text: stat.modelData[0] }
-                        Caption {
-                            Layout.fillWidth: true
-                            wrapMode: Text.WrapAnywhere
-                            font.family: pane.app.monoFamily
-                            color: Theme.text
-                            text: stat.modelData[1] ?? "—"
-                        }
+                        ScoreReadout { value: String(stat.modelData[1] ?? "—") }
                     }
                 }
             }
@@ -654,12 +650,9 @@ ColumnLayout {
                             Accessible.name: text + " · " + sample.record.run_id
                             onClicked: pane.inspect(cell.modelData.version.model, sample.record.run_id, null)
                         }
-                        Caption {
+                        ScoreReadout {
                             Layout.fillWidth: true
-                            wrapMode: Text.WrapAnywhere
-                            color: sample.record.feasible === false ? Theme.coral : Theme.text
-                            font.family: pane.app.monoFamily
-                            text: sample.record.score ?? qsTr("No comparison score")
+                            value: sample.record.score ?? qsTr("No comparison score")
                         }
                         Meta {
                             color: sample.record.feasible === false ? Theme.coral : sample.record.feasible === true ? Theme.mint : Theme.muted
@@ -771,10 +764,10 @@ ColumnLayout {
                             Layout.preferredWidth: 2
                             RowLayout {
                                 Heading { text: qsTr("Moves"); Layout.fillWidth: true }
-                                Meta { color: Theme.mint; text: qsTr("Accepted"); Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
-                                Meta { color: Theme.coral; text: qsTr("Rejected"); Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
-                                Meta { text: qsTr("Not doable"); Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
-                                Meta { text: qsTr("Ignored"); Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
+                                Meta { color: Theme.mint; text: qsTr("Accepted"); Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight; visible: !!sample.stats?.selectors?.length }
+                                Meta { color: Theme.coral; text: qsTr("Rejected"); Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight; visible: !!sample.stats?.selectors?.length }
+                                Meta { text: qsTr("Not doable"); Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight; visible: !!sample.stats?.selectors?.length }
+                                Meta { text: qsTr("Ignored"); Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight; visible: !!sample.stats?.selectors?.length }
                             }
                             Meta { visible: !sample.stats?.selectors?.length; text: qsTr("Not measured") }
                             Repeater {

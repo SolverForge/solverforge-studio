@@ -123,11 +123,13 @@ Item {
             onInspect: (modelId, runId, point) => view.inspect(modelId, runId, point)
         }
         RowLayout {
-            visible: !experiment.visible && !view.digest
-            TextField {
+            // Nothing to filter in an empty collection.
+            visible: !experiment.visible && !view.digest && !view.vacant
+            SearchField {
                 id: filter
                 Layout.fillWidth: true
-                placeholderText: Theme.searchHint(Accessible.name, view.searchKeys)
+                placeholderText: Accessible.name
+                sequences: view.searchKeys
                 Accessible.name: view.artifacts ? qsTr("Filter by SHA-256") : qsTr("Filter by name, model or ID")
                 onTextEdited: if (view.artifacts && view.visible) view.load(0)
             }
@@ -190,7 +192,7 @@ Item {
                 id: row
                 required property var modelData
                 width: ListView.view.width - Theme.space(4)
-                implicitHeight: 44
+                implicitHeight: view.artifacts ? 44 : 52
                 hoverEnabled: true
                 Accessible.name: view.artifacts ? qsTr("Inspect %1, %2").arg(modelData.sha256).arg(view.size(modelData.size))
                                                 : qsTr("Open %1").arg(modelData.name)
@@ -202,23 +204,36 @@ Item {
                 }
                 contentItem: RowLayout {
                     spacing: Theme.space(4)
-                    Meta { Layout.leftMargin: Theme.space(3); Layout.preferredWidth: 96; text: Theme.when(row.modelData.created_at) }
+                    // Identity first, then what it is about; time is a fact after them.
                     Digest {
+                        Layout.leftMargin: Theme.space(3)
                         visible: view.artifacts
                         digest: row.modelData.sha256 ?? ""
                         color: Theme.text
                         pixelSize: Theme.sizeUi
                     }
-                    Text {
+                    Column {
                         visible: !view.artifacts
-                        color: Theme.text
-                        font.pixelSize: Theme.sizeUi
-                        text: row.modelData.name ?? ""
-                        textFormat: Text.PlainText
-                        elide: Text.ElideRight
+                        Layout.leftMargin: Theme.space(3)
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: 2
+                        Text {
+                            width: parent.width
+                            color: Theme.text
+                            font.pixelSize: Theme.sizeUi
+                            font.weight: Font.Medium
+                            text: row.modelData.name ?? ""
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                        }
+                        Meta {
+                            width: parent.width
+                            text: [row.modelData.model, Theme.when(row.modelData.created_at)].filter(Boolean).join("  ·  ")
+                        }
                     }
-                    Meta { visible: !view.artifacts; text: row.modelData.model ?? "" }
-                    Item { Layout.fillWidth: true }
+                    Item { visible: view.artifacts; Layout.fillWidth: true }
+                    Meta { visible: view.artifacts; text: Theme.when(row.modelData.created_at) }
                     Row {
                         visible: !view.artifacts
                         spacing: 3

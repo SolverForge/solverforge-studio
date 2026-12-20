@@ -12,6 +12,7 @@ Text {
     Keys.onSpacePressed: if (!current) clicked()
     Accessible.onPressAction: if (!current) clicked()
     font.underline: !current && activeFocus
+    font.weight: current ? Font.DemiBold : Font.Normal
     color: current ? Theme.text : activeFocus || crumbHover.hovered ? Theme.mint : Theme.muted
     font.pixelSize: Theme.sizeUi
     textFormat: Text.PlainText

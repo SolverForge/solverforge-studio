@@ -164,6 +164,69 @@ ScrollView {
     component Caption: Text { color: Theme.muted; font.pixelSize: Theme.sizeUi; textFormat: Text.PlainText }
     component Heading: Text { color: Theme.text; font.pixelSize: Theme.sizeTitle; font.weight: Font.DemiBold }
     component Rule: Rectangle { Layout.fillWidth: true; height: 1; color: Theme.separator }
+    // One decision or violation as a record: what, where it sits, and the
+    // reading on the right in mono. The selected one carries the rail's edge.
+    component RecordRow: AbstractButton {
+        id: record
+        property bool selected
+        property color tone: Theme.mint
+        property string lead
+        property string subject
+        property string reading
+        property string note
+        property color readingTone: Theme.text
+        Layout.fillWidth: true
+        implicitHeight: 40
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        opacity: enabled ? 1 : 0.45
+        Accessible.role: Accessible.Button
+        background: Rectangle {
+            color: record.selected ? Theme.raised : record.hovered ? Theme.hover : Theme.surface
+            border.color: record.visualFocus ? Theme.mint : "transparent"
+            Behavior on color { ColorAnimation { duration: Theme.motion; easing.type: Easing.OutCubic } }
+            Rectangle { width: 2; height: parent.height; color: record.tone; visible: record.selected || record.tone === Theme.coral }
+            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.separator }
+        }
+        contentItem: RowLayout {
+            spacing: Theme.space(3)
+            Text {
+                Layout.leftMargin: Theme.space(3)
+                color: Theme.text
+                font.pixelSize: Theme.sizeUi
+                font.weight: record.selected ? Font.DemiBold : Font.Medium
+                text: record.lead
+                textFormat: Text.PlainText
+            }
+            Text {
+                Layout.fillWidth: true
+                color: Theme.muted
+                elide: Text.ElideRight
+                font.family: "JetBrains Mono"
+                font.pixelSize: Theme.sizeUi
+                text: record.subject
+                textFormat: Text.PlainText
+            }
+            Text {
+                visible: text.length > 0
+                color: record.readingTone
+                font.family: "JetBrains Mono"
+                font.pixelSize: Theme.sizeUi
+                text: record.reading
+                textFormat: Text.PlainText
+            }
+            Text {
+                Layout.rightMargin: Theme.space(3)
+                Layout.preferredWidth: 96
+                horizontalAlignment: Text.AlignRight
+                color: Theme.faint
+                font.family: "JetBrains Mono"
+                font.pixelSize: Theme.sizeMeta
+                text: record.note
+                textFormat: Text.PlainText
+            }
+        }
+    }
     ColumnLayout {
         width: view.availableWidth
         spacing: 16
@@ -315,31 +378,67 @@ ScrollView {
                     Caption { visible: !!view.record.import_error; text: view.record.import_error ?? ""; color: Theme.coral; Layout.fillWidth: true; wrapMode: Text.Wrap }
                     Digest { visible: !!view.imported; prefix: qsTr("Imported · objective %1").arg(view.imported?.objective ?? ""); digest: view.imported?.digest ?? "" }
                 }
-                Flow {
+                // The two authorities and the objective, side by side: each
+                // verdict keeps its own plate so they are never read as one.
+                RowLayout {
                     Layout.fillWidth: true
-                    spacing: 10
-                    StudioButton { visible: !!view.record.child; text: view.originalPlan ? qsTr("Show applied plan") : qsTr("Show original"); onClicked: view.showPlan(!view.originalPlan) }
+                    spacing: Theme.space(2)
                     Repeater {
-                        model: ["original_feasibility", "domain_feasibility"]
-                        delegate: Caption {
-                            required property string modelData
-                            color: view.tone(modelData)
-                            text: (modelData === "original_feasibility" ? qsTr("Formulation · ") : qsTr("Business rules · ")) + view.verdict(modelData)
+                        model: [["original_feasibility", qsTr("Formulation")], ["domain_feasibility", qsTr("Business rules")]]
+                        delegate: Witness {
+                            required property var modelData
+                            readonly property var steps: view.verdict(modelData[0]).split(" → ")
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            verdict: steps[steps.length - 1]
+                            authority: modelData[1]
+                            detail: steps.length > 1 ? qsTr("was %1").arg(steps[0]) : ""
                         }
                     }
-                    Caption { text: qsTr("Objective · %1").arg(view.plan?.objective ?? "—") + (view.preview ? " → " + view.preview.diff.plan.objective : "") }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        Layout.fillHeight: true
+                        color: Theme.surface
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: qsTr("Objective %1").arg(objective.text)
+                        ColumnLayout {
+                            anchors.left: parent.left
+                            anchors.leftMargin: Theme.space(5)
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: Theme.space(2)
+                            Text {
+                                id: objective
+                                color: Theme.text
+                                font.family: "JetBrains Mono"
+                                font.pixelSize: Theme.sizeTitle
+                                text: (view.plan?.objective ?? "—") + (view.preview ? "  →  " + view.preview.diff.plan.objective : "")
+                                textFormat: Text.PlainText
+                            }
+                            Text { color: Theme.muted; font.pixelSize: Theme.sizeUi; text: qsTr("Objective") }
+                        }
+                    }
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: Theme.space(2)
+                    visible: !!view.record.child || !!view.report?.unmapped?.length
+                    StudioButton { visible: !!view.record.child; text: view.originalPlan ? qsTr("Show applied plan") : qsTr("Show original"); onClicked: view.showPlan(!view.originalPlan) }
                     Caption { visible: !!view.report?.unmapped?.length; text: qsTr("Unmapped columns: %1").arg(view.report?.unmapped?.join(", ") ?? ""); color: Theme.amber }
                 }
                 Repeater {
                     model: view.failures
-                    delegate: StudioButton {
+                    delegate: RecordRow {
                         required property int index
                         required property var modelData
                         objectName: "violation-" + index
-                        Layout.fillWidth: true
-                        kind: view.violation === index ? "primary" : "secondary"
-                        text: view.describe(modelData)
+                        tone: Theme.coral
+                        selected: view.violation === index
                         enabled: !view.preview
+                        lead: modelData.constraint ?? ""
+                        subject: [modelData.detail?.bin ?? modelData.resource, modelData.contributors.join(", ")].filter(Boolean).join("  ·  ")
+                        reading: modelData.quantity == null ? "" : modelData.quantity + (modelData.limit == null ? "" : (modelData.quantity > modelData.limit ? " > " : modelData.quantity < modelData.limit ? " < " : " = ") + modelData.limit)
+                        Accessible.name: view.describe(modelData)
                         onClicked: view.choose(modelData.contributors[0] ?? "", index)
                     }
                 }
@@ -404,21 +503,28 @@ ScrollView {
                         else if (view.destinations.includes(bin)) target.chosen = bin
                     }
                 }
-                Heading { text: view.applied ? qsTr("Assignments") : qsTr("Assignments and restricted repairs") }
-                Repeater {
-                    model: view.decisions
-                    delegate: StudioButton {
-                        required property var modelData
-                        readonly property bool locked: view.record.child ? Object.keys(view.record.child.plan.candidate.pins).includes(modelData.id) : view.pins.includes(modelData.id)
-                        readonly property var best: view.applied || locked ? null : view.dossier?.repairs?.[modelData.id]
-                        Layout.fillWidth: true
-                        kind: view.selection === modelData.id ? "primary" : "secondary"
-                        text: modelData.entity + " · " + modelData.decoded + (locked ? qsTr(" · pinned") : !best ? "" : best.destination ? "    →    " + best.destination + qsTr(" · bound %1").arg(best.restricted_bound ?? "—") : " · " + best.status)
-                        onClicked: view.choose(modelData.id, -1)
+                Heading { Layout.topMargin: Theme.space(4); text: view.applied ? qsTr("Assignments") : qsTr("Assignments and restricted repairs") }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+                    Repeater {
+                        model: view.decisions
+                        delegate: RecordRow {
+                            required property var modelData
+                            readonly property bool locked: view.record.child ? Object.keys(view.record.child.plan.candidate.pins).includes(modelData.id) : view.pins.includes(modelData.id)
+                            readonly property var best: view.applied || locked ? null : view.dossier?.repairs?.[modelData.id]
+                            selected: view.selection === modelData.id
+                            lead: modelData.entity
+                            subject: modelData.decoded
+                            reading: locked ? qsTr("pinned") : !best ? "" : best.destination ? "→  " + best.destination : best.status
+                            note: best?.destination ? qsTr("bound %1").arg(best.restricted_bound ?? "—") : ""
+                            readingTone: best && !best.destination ? Theme.faint : Theme.text
+                            Accessible.name: [lead, subject, reading, note].filter(Boolean).join(", ")
+                            onClicked: view.choose(modelData.id, -1)
+                        }
                     }
                 }
-                Heading { text: qsTr("Formulation and source") }
-                Caption { visible: !view.links.length; text: qsTr("Select a decision to see its source.") }
+                Heading { Layout.topMargin: Theme.space(4); visible: view.links.length > 0; text: qsTr("Formulation and source") }
                 ListView {
                     id: sources
                     Layout.fillWidth: true

@@ -15,6 +15,11 @@ ColumnLayout {
     /// Segments drawn; each is one countable unit of the limit.
     property int segments: 20
 
+    /// Grouped like the fields that set it; fractions keep their precision.
+    function figure(value: real): string {
+        const places = Number.isInteger(value) ? 0 : Math.abs(value) < 10 ? 2 : Math.abs(value) < 100 ? 1 : 0
+        return Number(value).toLocaleString(Qt.locale(), "f", places)
+    }
     readonly property real share: limit > 0 ? Math.min(1, used / limit) : 0
     readonly property bool over: limit > 0 && used > limit
 
@@ -29,7 +34,9 @@ ColumnLayout {
             color: meter.over ? Theme.coral : Theme.text
             font.family: "JetBrains Mono"
             font.pixelSize: Theme.sizeUi
-            text: meter.limit > 0 ? meter.used + " / " + meter.limit + (meter.unit ? " " + meter.unit : "") : qsTr("no limit")
+            // Grouped the way the fields that set the limit group it.
+            text: meter.limit > 0 ? meter.figure(meter.used) + " / " + meter.figure(meter.limit) + (meter.unit ? " " + meter.unit : "")
+                                  : qsTr("no limit")
             textFormat: Text.PlainText
         }
     }

@@ -19,6 +19,15 @@ Item {
 
     Layout.fillWidth: true
     implicitHeight: Math.max(about.implicitHeight, slot.implicitHeight) + Theme.space(6)
+    // A setting the user changed carries the rail's mark for "this one".
+    Rectangle {
+        x: -Theme.space(3)
+        y: about.y + 2
+        width: 2
+        height: 16
+        color: Theme.mint
+        visible: row.source === "user"
+    }
 
     ColumnLayout {
         id: about
@@ -62,13 +71,13 @@ Item {
 
         RowLayout {
             spacing: Theme.space(2)
-            visible: row.source !== ""
+            // A default says nothing; only a changed or inherited value is named.
+            visible: row.source !== "" && row.source !== "default"
 
             Text {
                 color: row.source === "user" ? Theme.mint : Theme.faint
                 font.pixelSize: Theme.sizeMeta
-                text: row.source === "user" ? qsTr("Changed by you")
-                      : row.source === "default" ? qsTr("Default") : row.source
+                text: row.source === "user" ? qsTr("Changed") : row.source
                 textFormat: Text.PlainText
             }
 
@@ -77,7 +86,7 @@ Item {
                 Accessible.role: Accessible.Button
                 color: resetArea.containsMouse ? Theme.text : Theme.muted
                 font.pixelSize: Theme.sizeMeta
-                font.underline: true
+                font.underline: resetArea.containsMouse
                 text: qsTr("Reset")
                 visible: row.source === "user"
 

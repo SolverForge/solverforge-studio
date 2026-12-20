@@ -237,6 +237,11 @@ WorkPage {
                         }
                     }
 
+                    Keycap {
+                        sequence: entry.modelData.item.shortcut ?? ""
+                        visible: sequence !== ""
+                    }
+
                     Text {
                         color: entry.current ? Theme.mint : Theme.faint
                         font.pixelSize: Theme.sizeMeta

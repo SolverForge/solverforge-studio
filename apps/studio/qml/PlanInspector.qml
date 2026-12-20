@@ -254,16 +254,13 @@ WorkPage {
         }
         RowLayout {
             enabled: !inspector.saving && !inspector.redrawing
-            Repeater {
-                model: [{op:"view", label:qsTr("Plan")}, {op:"fill", label:qsTr("Fill")}, {op:"edits", label:qsTr("Replan")}, {op:"changes", label:qsTr("Changes")}]
-                delegate: StudioButton {
-                    required property var modelData
-                    visible: modelData.op !== "changes" || !!inspector.run
-                    enabled: inspector.following || modelData.op === "view"
-                    kind: inspector.mode === modelData.op ? "primary" : "quiet"
-                    text: modelData.label
-                    onClicked: { inspector.following = true; inspector.show(modelData.op, "") }
-                }
+            Segments {
+                current: inspector.mode
+                options: [{key: "view", label: qsTr("Plan")},
+                          {key: "fill", label: qsTr("Fill"), enabled: inspector.following},
+                          {key: "edits", label: qsTr("Replan"), enabled: inspector.following},
+                          {key: "changes", label: qsTr("Changes"), enabled: inspector.following, visible: !!inspector.run}]
+                onPicked: key => { inspector.following = true; inspector.show(key, "") }
             }
             ComboBox {
                 visible: inspector.mode === "fill"
@@ -462,7 +459,7 @@ WorkPage {
                             Layout.fillWidth: true
                             spacing: Theme.space(2)
                             Rule {}
-                            Caption { text: groupBlock.modelData.label; color: Theme.mint }
+                            Caption { text: groupBlock.modelData.label; color: Theme.muted; font.weight: Font.Medium }
                             Meta { visible: !groupBlock.modelData.rows.length; text: qsTr("None") }
                             Repeater {
                                 model: groupBlock.modelData.rows
@@ -477,17 +474,30 @@ WorkPage {
                                         elide: Text.ElideNone
                                         text: setting.modelData[1] === "seconds" ? qsTr("Time limit (s)")
                                             : setting.modelData[1] === "unimproved_seconds" ? qsTr("No improvement (s)")
-                                            : setting.modelData.slice(0, 2).filter(Boolean).join(" · ")
+                                            : setting.modelData.slice(0, 2).filter(Boolean).map(k => {
+                                                const words = String(k).replace(/_/g, " ")
+                                                return words.charAt(0).toUpperCase() + words.slice(1)
+                                            }).join(" · ")
+                                    }
+                                    // Values as values: a digest shows its sigil, nothing is quoted.
+                                    readonly property var raw: setting.modelData[2]
+                                    readonly property bool hash: typeof raw === "string" && /^[0-9a-f]{40,}$/.test(raw)
+                                    Digest {
+                                        visible: setting.hash
+                                        digest: setting.hash ? setting.raw : ""
+                                        color: Theme.text
                                     }
                                     TextEdit {
+                                        visible: !setting.hash
                                         Layout.maximumWidth: runSettings.availableWidth * 0.48
                                         readOnly: true
                                         selectByMouse: true
                                         wrapMode: TextEdit.WrapAnywhere
-                                        color: Theme.text
+                                        color: setting.raw === null || setting.raw === undefined ? Theme.faint : Theme.text
                                         font.family: inspector.app.monoFamily
                                         textFormat: TextEdit.PlainText
-                                        text: JSON.stringify(setting.modelData[2])
+                                        text: setting.raw === null || setting.raw === undefined ? "—"
+                                            : typeof setting.raw === "string" ? setting.raw : JSON.stringify(setting.raw)
                                     }
                                 }
                             }
@@ -503,7 +513,7 @@ WorkPage {
             enabled: !inspector.pending && !inspector.stale
             RowLayout {
                 visible: !!inspector.answer?.items
-                TextField {
+                SearchField {
                     id: fillFilter
                     Shortcut {
                         sequences: inspector.searchKeys
@@ -511,12 +521,9 @@ WorkPage {
                         onActivated: fillFilter.forceActiveFocus()
                     }
                     Layout.fillWidth: true
-                    placeholderText: Theme.searchHint(Accessible.name, inspector.searchKeys)
+                    placeholderText: Accessible.name
+                    sequences: inspector.searchKeys
                     Accessible.name: qsTr("Find an open item by name or ID")
-                    Keys.onEscapePressed: event => {
-                        if (!text) { event.accepted = false; return }
-                        clear()
-                    }
                     onTextChanged: rankings.positionViewAtBeginning()
                 }
                 Caption {

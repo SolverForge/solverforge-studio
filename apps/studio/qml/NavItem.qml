@@ -13,6 +13,9 @@ AbstractButton {
     property bool collapsed: false
     property int indent: 0
     property string detail: ""
+    /// The key sequence that reaches this destination, drawn as caps while
+    /// the item is under the pointer or focused.
+    property string shortcut: ""
     /// A file name in assets/icons, without the extension.
     property string iconName: ""
     /// When set, the digest's sigil stands in for the icon (the open project).
@@ -26,7 +29,7 @@ AbstractButton {
     hoverEnabled: true
 
     ToolTip.delay: 400
-    ToolTip.text: detail ? text + "   " + detail : text
+    ToolTip.text: [text, detail, Theme.keyText(shortcut)].filter(Boolean).join("   ")
     ToolTip.visible: collapsed && hovered
 
     background: Rectangle {
@@ -83,7 +86,15 @@ AbstractButton {
             font.weight: control.selected ? Font.DemiBold : Font.Normal
             text: control.text
             visible: !control.collapsed
-            width: parent.width - x - Theme.space(3) - detailText.width
+            width: parent.width - x - Theme.space(3) - Math.max(detailText.width, keycap.visible ? keycap.width + Theme.space(2) : 0)
+        }
+        Keycap {
+            id: keycap
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.space(2)
+            anchors.verticalCenter: parent.verticalCenter
+            sequence: control.shortcut
+            visible: !control.collapsed && control.detail === "" && sequence !== "" && (control.hovered || control.visualFocus)
         }
 
         Text {

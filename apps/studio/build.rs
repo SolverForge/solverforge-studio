@@ -73,6 +73,9 @@ fn main() {
                 "qml/EquationText.qml",
                 "qml/ConstraintMix.qml",
                 "qml/RuleList.qml",
+                "qml/Keycap.qml",
+                "qml/SearchField.qml",
+                "qml/Segments.qml",
             ]),
     )
     .files(["src/bridge.rs", "src/conversation.rs", "src/native.rs"])

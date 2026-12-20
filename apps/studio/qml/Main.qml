@@ -536,7 +536,7 @@ ApplicationWindow {
                               action: {kind: "project", project: project}})
             }
             entries.push({title: qsTr("New project"), detail: qsTr("Create a workspace"), icon: "folder", group: qsTr("Create"), action: {kind: "new"}},
-                         {title: qsTr("Open folder"), detail: root.keyLabel("project.open"), icon: "hard-drive", group: qsTr("Open"), action: {kind: "open"}},
+                         {title: qsTr("Open folder"), shortcut: root.keys("project.open")[0] ?? "", icon: "hard-drive", group: qsTr("Open"), action: {kind: "open"}},
                          {title: qsTr("Open the sample project"), detail: qsTr("Van loading · 100 per van"), icon: "box", group: qsTr("Example"), action: {kind: "dispatch"}})
             if (root.hasProject) entries.push(...root.projectActions({id: root.focused.projectId, name: root.workspaceName, data_dir: root.focused.projectPath}))
             return entries
@@ -856,8 +856,7 @@ ApplicationWindow {
                 }
             }
             RowLayout {
-                NavItem { collapsed: true; iconName: "search"; text: qsTr("Search sessions"); onClicked: historySearch.forceActiveFocus() }
-                TextField {
+                SearchField {
                     id: historySearch
                     Layout.fillWidth: true
                     placeholderText: qsTr("Search sessions")
@@ -989,10 +988,10 @@ ApplicationWindow {
         app: controller
         deck: globalPages
         commands: {
-            const place = (key, title, icon) => ({title: title, group: qsTr("Go to"), detail: root.keyLabel("go." + key), icon: icon,
+            const place = (key, title, icon) => ({title: title, group: qsTr("Go to"), shortcut: root.keys("go." + key)[0] ?? "", icon: icon,
                                                   action: {kind: "section", section: key}})
-            const command = (kind, title, icon, detail) => ({title: title, group: qsTr("Command"), detail: detail ?? "",
-                                                             icon: icon, action: {kind: kind}})
+            const command = (kind, title, icon, shortcut) => ({title: title, group: qsTr("Command"), detail: "",
+                                                               shortcut: shortcut ?? "", icon: icon, action: {kind: kind}})
             const setting = (page, title, icon) => ({title: title, group: qsTr("Settings"), detail: "", icon: icon,
                                                      action: {kind: "settings", section: page}})
             let entries = [place("sessions", qsTr("Sessions"), "messages-square"),
@@ -1000,7 +999,7 @@ ApplicationWindow {
             if (root.focused.dispatchCase) {
                 entries.push(place("dispatch", qsTr("Check"), "box"))
                 if (root.currentSpace?.analysis?.trail.length)
-                    entries.push(command("loadBack", qsTr("Back to previous load selection"), "box", root.keyLabel("analysis.back")))
+                    entries.push(command("loadBack", qsTr("Back to previous load selection"), "box", root.keys("analysis.back")[0]))
             }
             if (root.focused.projectFiles) entries.push(place("formulation", qsTr("Formulation"), "sliders-horizontal"))
             entries = entries.concat([place("models", qsTr("Models"), "shapes"),
@@ -1017,7 +1016,7 @@ ApplicationWindow {
                 entries.push({title: project.name, group: qsTr("Projects"), detail: project.data_dir,
                               icon: "folder", action: {kind: "project", project: project}})
             return entries.concat([
-                command("open", qsTr("Open folder…"), "folder", root.keyLabel("project.open")),
+                command("open", qsTr("Open folder…"), "folder", root.keys("project.open")[0]),
                 command("new", qsTr("New project"), "folder"),
                 command("newModel", qsTr("New model with Hermes"), "shapes"),
                 command("engineStatus", qsTr("Model engine status"), "activity"),
@@ -1025,10 +1024,10 @@ ApplicationWindow {
                 command("dispatch", qsTr("Open the sample project"), "box"),
                 command("beside", qsTr("Open models beside the chat"), "panel-left-open"),
                 command("rail", controller.railCollapsed ? qsTr("Expand sidebar") : qsTr("Collapse sidebar"),
-                        controller.railCollapsed ? "panel-left-open" : "panel-left-close", root.keyLabel("sidebar.toggle")),
-                Object.assign(setting("appearance", qsTr("Settings"), "settings"), {group: qsTr("Go to"), detail: root.keyLabel("settings.open")}),
+                        controller.railCollapsed ? "panel-left-open" : "panel-left-close", root.keys("sidebar.toggle")[0]),
+                Object.assign(setting("appearance", qsTr("Settings"), "settings"), {group: qsTr("Go to"), shortcut: root.keys("settings.open")[0] ?? ""}),
                 setting("appearance", qsTr("Appearance"), "palette"),
-                Object.assign(setting("keyboard", qsTr("Keyboard shortcuts"), "keyboard"), {detail: root.keyLabel("settings.keyboard")}),
+                Object.assign(setting("keyboard", qsTr("Keyboard shortcuts"), "keyboard"), {shortcut: root.keys("settings.keyboard")[0] ?? ""}),
                 setting("network", qsTr("Network"), "globe"),
                 setting("data", qsTr("Data"), "hard-drive"),
                 setting("connections", qsTr("Connections"), "plug"),
@@ -1186,7 +1185,7 @@ ApplicationWindow {
                             digest: root.hasProject ? String(root.focused.projectRevision) : ""
                             collapsed: rail.collapsed
                             text: root.hasProject ? root.workspaceName : qsTr("Switch project")
-                            detail: root.keyLabel("projects.switch")
+                            shortcut: root.keys("projects.switch")[0] ?? ""
                             selected: finder.visible
                             onClicked: root.findProjects()
                         }
@@ -1194,7 +1193,7 @@ ApplicationWindow {
                         NavItem {
                             Layout.fillWidth: true
                             collapsed: rail.collapsed
-                            detail: root.keyLabel("palette.open")
+                            shortcut: root.keys("palette.open")[0] ?? ""
                             selected: commandPalette.visible
                             iconName: "search"
                             text: qsTr("Search")
@@ -1243,7 +1242,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 collapsed: rail.collapsed
                                 iconName: modelData.icon
-                                detail: root.keyLabel("go." + modelData.key)
+                                shortcut: root.keys("go." + modelData.key)[0] ?? ""
                                 Shortcut {
                                     sequences: root.keys("go." + destination.modelData.key)
                                     enabled: (workbench.visible || records.visible) && !(root.activeFocusItem instanceof TextInput) && !(root.activeFocusItem instanceof TextEdit)
@@ -1268,7 +1267,7 @@ ApplicationWindow {
                             iconName: "messages-square"
                             collapsed: rail.collapsed
                             text: qsTr("Sessions")
-                            detail: root.keyLabel("sessions.open")
+                            shortcut: root.keys("sessions.open")[0] ?? ""
                             selected: switcher.visible || (!globalPages.current && rail.collapsed && root.chatMode === "full")
                             onClicked: root.showSessions()
                         }
@@ -1306,7 +1305,7 @@ ApplicationWindow {
                         NavItem {
                             Layout.fillWidth: true
                             collapsed: rail.collapsed
-                            detail: root.keyLabel("settings.open")
+                            shortcut: root.keys("settings.open")[0] ?? ""
                             iconName: "settings"
                             selected: !globalPages.current && root.chatMode !== "full" && root.section === "settings"
                             text: qsTr("Settings")
@@ -1318,7 +1317,7 @@ ApplicationWindow {
                             collapsed: rail.collapsed
                             iconName: rail.collapsed ? "panel-left-open" : "panel-left-close"
                             text: rail.collapsed ? qsTr("Expand sidebar") : qsTr("Collapse sidebar")
-                            detail: root.keyLabel("sidebar.toggle")
+                            shortcut: root.keys("sidebar.toggle")[0] ?? ""
                             onClicked: controller.collapseRail(!rail.collapsed)
                         }
                     }
@@ -1485,7 +1484,7 @@ ApplicationWindow {
                                             else focus = false
                                         }
                                     }
-                                    Meta { text: root.keyLabel("palette.open") }
+                                    Keycap { sequence: root.keys("palette.open")[0] ?? "" }
                                 }
                             }
                             RowLayout {

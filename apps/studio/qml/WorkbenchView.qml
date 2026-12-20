@@ -58,6 +58,13 @@ Item {
     }
     readonly property var shownRecords: found(records.filter(item => profiles || !selectedTag || (item.tags ?? []).includes(selectedTag)),
                                               recordSearch.text, item => [item.name, item.model_name, [item.detail, item.id, ...(item.tags ?? [])].join(" ")])
+    /// Unsearched, records group under their model; a search keeps its ranking.
+    readonly property bool groupedRecords: recordSearch.text.trim() === ""
+    readonly property var listedRecords: groupedRecords
+        ? shownRecords.slice().sort((a, b) => (a.model_name ?? "").localeCompare(b.model_name ?? "")) : shownRecords
+    function modelTone(id: string): color {
+        return Theme.seriesColor(Math.max(0, models.findIndex(m => m.id === id)))
+    }
     property string selectedTag: ""
     property var allRuns: []
     property string allRunQuery: ""
@@ -742,13 +749,28 @@ Item {
                 else row2.clicked()
             }
         }
+        /// A run's state as a shape, the witnesses' vocabulary: a ring once
+        /// settled, a filled dot while moving, a square when it failed.
+        property string phase: ""
+        Rectangle {
+            id: mark
+            visible: row2.phase !== ""
+            x: Theme.space(3)
+            y: titleText.y + titleText.parent.y + (titleText.height - height) / 2
+            width: 8
+            height: 8
+            radius: row2.phase === "failed" ? 0 : 4
+            color: row2.phase === "ring" ? "transparent" : row2.tone
+            border.width: 1.5
+            border.color: row2.tone
+        }
         Column {
             anchors.verticalCenter: parent.verticalCenter
-            x: Theme.space(3)
-            width: parent.width - Theme.space(6) - (row2.pickable ? 28 : 0)
+            x: Theme.space(3) + (mark.visible ? 8 + Theme.space(2) : 0)
+            width: parent.width - x - Theme.space(3) - (row2.pickable ? 28 : 0)
                    - (row2.showScore ? resultScore.implicitWidth + Theme.space(3) : 0)
             spacing: 2
-            Text { id: titleText; width: parent.width; color: row2.tone; font.pixelSize: Theme.sizeUi; elide: Text.ElideRight; textFormat: Text.PlainText }
+            Text { id: titleText; width: parent.width; color: Theme.text; font.pixelSize: Theme.sizeUi; elide: Text.ElideRight; textFormat: Text.PlainText }
             Text { id: detailText; width: parent.width; color: Theme.faint; font.pixelSize: Theme.sizeMeta; elide: Text.ElideRight; textFormat: Text.PlainText }
         }
         ScoreReadout {
@@ -782,6 +804,10 @@ Item {
              : status === "solving" || status === "queued" ? Theme.amber
              : status === "incomplete" ? Theme.blue : Theme.coral
     }
+    function shape(status: string): string {
+        return status === "completed" || status === "incomplete" ? "ring"
+             : status === "solving" || status === "queued" ? "moving" : "failed"
+    }
     function count(n: int, one: string, many: string): string { return n + " " + (n === 1 ? one : many) }
     function seconds(ms: var): string { return ms === null || ms === undefined ? "" : (ms / 1000).toFixed(1) + " s" }
 
@@ -797,15 +823,12 @@ Item {
         function grab() { searchField.forceActiveFocus() }
         Layout.fillWidth: true
         spacing: Theme.space(2)
-        TextField {
+        SearchField {
             id: searchField
             Layout.fillWidth: true
-            placeholderText: Theme.searchHint(Accessible.name, view.keymap["page.search"])
             Accessible.name: qsTr("Search %1").arg(search.nouns)
-            Keys.onEscapePressed: event => {
-                if (text === "") { event.accepted = false; return }
-                clear()
-            }
+            placeholderText: Accessible.name
+            sequences: view.keymap["page.search"] ?? []
         }
         Meta {
             text: search.filtered || searchField.text.trim() ? qsTr("%1 of %2").arg(search.shown).arg(search.total)
@@ -893,7 +916,7 @@ Item {
             spacing: 0
             RowLayout {
                 Layout.topMargin: Theme.space(3)
-                visible: view.listing
+                visible: view.listing && view.records.length > 0
                 ListSearch {
                     id: recordSearch
                     noun: view.profiles ? qsTr("profile") : qsTr("dataset")
@@ -927,13 +950,49 @@ Item {
                 Layout.fillHeight: true
                 visible: view.listing && view.shownRecords.length > 0
                 clip: true
-                model: view.shownRecords
+                model: view.listedRecords
                 ScrollBar.vertical: ScrollBar {}
+                section.property: view.groupedRecords ? "model_name" : ""
+                section.delegate: Item {
+                    id: group
+                    required property string section
+                    readonly property var first: view.listedRecords.find(r => r.model_name === section)
+                    width: ListView.view.width
+                    height: 44
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.space(3)
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 10
+                        width: 8
+                        height: 8
+                        color: view.modelTone(group.first?.model_id ?? "")
+                    }
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.space(3) + 8 + Theme.space(2)
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 6
+                        text: group.section
+                        color: Theme.muted
+                        font.pixelSize: Theme.sizeMeta
+                        font.weight: Font.Medium
+                        textFormat: Text.PlainText
+                    }
+                    Meta {
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.space(3)
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 6
+                        text: view.listedRecords.filter(r => r.model_name === group.section).length
+                        font.family: "JetBrains Mono"
+                    }
+                }
                 delegate: Row2 {
                     required property var modelData
                     width: ListView.view.width
                     title: modelData.name + (modelData.is_default ? qsTr("  ·  Default") : "")
-                    detail: [modelData.model_name, Theme.when(modelData.time), modelData.detail, ...(modelData.tags ?? [])].filter(Boolean).join("  ·  ")
+                    detail: [view.groupedRecords ? "" : modelData.model_name, Theme.when(modelData.time), modelData.detail, ...(modelData.tags ?? [])].filter(Boolean).join("  ·  ")
                     onClicked: {
                         view.openModel(modelData.model_id)
                         if (view.profiles) profileEditor.selected = modelData.id
@@ -945,7 +1004,7 @@ Item {
             ListSearch {
                 id: allRunSearch
                 Layout.topMargin: Theme.space(3)
-                visible: view.everyRun
+                visible: view.everyRun && view.allRuns.length > 0
                 noun: qsTr("run")
                 nouns: qsTr("runs")
                 shown: view.shownAllRuns.length
@@ -976,6 +1035,7 @@ Item {
                     required property var modelData
                     width: ListView.view.width
                     tone: view.tone(modelData.status)
+                    phase: view.shape(modelData.status)
                     title: (modelData.dataset_name ?? qsTr("Dataset")) + "  ·  " + (modelData.label || modelData.kind) + "  ·  " + modelData.status
                     score: modelData.score ?? ""
                     detail: [view.models.find(m => m.id === modelData.model)?.name ?? modelData.model,
@@ -988,7 +1048,7 @@ Item {
             }
             ListSearch {
                 id: modelSearch
-                visible: view.place === "models"
+                visible: view.place === "models" && view.models.length > 0
                 Layout.topMargin: Theme.space(3)
                 noun: qsTr("model")
                 nouns: qsTr("models")
@@ -1042,14 +1102,24 @@ Item {
                         columnSpacing: Theme.space(4)
                         rowSpacing: 0
                         Column {
+                            id: nameColumn
                             Layout.columnSpan: view.narrowCatalog ? 3 : 1
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             Layout.preferredWidth: 0
                             leftPadding: Theme.space(3)
                             spacing: 2
-                            Text { width: parent.width - Theme.space(3); color: Theme.text; font.pixelSize: Theme.sizeUi; elide: Text.ElideRight; textFormat: Text.PlainText; text: modelRow.modelData.name }
-                            Text { width: parent.width - Theme.space(3); color: Theme.faint; font.pixelSize: Theme.sizeMeta; elide: Text.ElideRight; textFormat: Text.PlainText; text: modelRow.modelData.summary ?? "" }
+                            Row {
+                                spacing: Theme.space(2)
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 8
+                                    height: 8
+                                    color: view.modelTone(modelRow.modelData.id)
+                                }
+                                Text { width: nameColumn.width - Theme.space(3) - 8 - Theme.space(2); color: Theme.text; font.pixelSize: Theme.sizeUi; font.weight: Font.Medium; elide: Text.ElideRight; textFormat: Text.PlainText; text: modelRow.modelData.name }
+                            }
+                            Text { leftPadding: 8 + Theme.space(2); width: parent.width - Theme.space(3); color: Theme.faint; font.pixelSize: Theme.sizeMeta; elide: Text.ElideRight; textFormat: Text.PlainText; text: modelRow.modelData.summary ?? "" }
                         }
                         ConstraintMix {
                             Layout.preferredWidth: view.narrowCatalog ? 148 : 260
@@ -1319,6 +1389,7 @@ Item {
                                 picked: view.picked.includes(modelData.id)
                                 onPickToggled: view.pick(modelData.id)
                                 tone: view.tone(modelData.status)
+                    phase: view.shape(modelData.status)
                                 title: (modelData.label || modelData.kind) + "  ·  " + modelData.status
                                 score: modelData.score ?? ""
                                 detail: view.runDetail(modelData, !showScore)
@@ -1496,7 +1567,14 @@ Item {
                                     const check = result.config?.formulation_check
                                     if (check) return qsTr("%1 · %2 %3 · Original: %4 · Domain: %5").arg(check.file).arg(check.sense).arg(result.judged_score).arg(check.original_feasibility).arg(check.domain_feasibility)
                                     const verdict = result.judged_feasible ? qsTr("Feasible") : qsTr("Infeasible")
-                                    return (mismatch ? qsTr("Score mismatch · ") : "") + verdict + " · " + result.judged_score
+                                    return (mismatch ? qsTr("Score mismatch · ") : "") + verdict
+                                }
+                                // The judged score itself reads as levels beside the verdict.
+                                ScoreReadout {
+                                    x: checkResult.contentWidth + Theme.space(3)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: !!view.run?.judged_score && !view.run?.config?.formulation_check && !view.run?.check_pending && !view.run?.judge_error
+                                    value: view.run?.judged_score ?? ""
                                 }
                                 Layout.maximumWidth: 420
                                 wrapMode: Text.Wrap
@@ -1558,7 +1636,7 @@ Item {
                             visible: !!view.run
                             readonly property var dataRecord: view.run?.telemetry ?? null
                             function count(n: var): string {
-                                return typeof n === "number" ? n.toLocaleString(Qt.locale(), "f", 0) : qsTr("not measured")
+                                return typeof n === "number" ? n.toLocaleString(Qt.locale(), "f", 0) : "—"
                             }
                             Heading { text: qsTr("Search") }
                             Caption { visible: !searchStats.dataRecord; text: qsTr("Search statistics not measured") }
@@ -1587,9 +1665,10 @@ Item {
                                         horizontalAlignment: Text.AlignRight
                                         elide: Text.ElideNone
                                         wrapMode: Text.Wrap
-                                        font.family: view.app.monoFamily
-                                        color: moveRow.header ? Theme.muted : Theme.text
-                                        text: moveRow.header ? modelData : searchStats.count(moveRow.counts?.[field])
+                                        readonly property var value: moveRow.counts?.[field]
+                                        font.family: moveRow.header ? view.app.bodyFamily : view.app.monoFamily
+                                        color: moveRow.header ? Theme.muted : typeof value === "number" ? Theme.text : Theme.faint
+                                        text: moveRow.header ? modelData : searchStats.count(value)
                                     }
                                 }
                             }
@@ -1661,7 +1740,7 @@ Item {
                                     anchors.rightMargin: Theme.space(2)
                                     Caption { Layout.fillWidth: true; text: cost.modelData.name }
                                     Meta { text: cost.modelData.match_count !== undefined ? view.count(cost.modelData.match_count, qsTr("match"), qsTr("matches")) : "" }
-                                    Text { color: Theme.muted; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeMeta; text: cost.modelData.score }
+                                    ScoreReadout { value: cost.modelData.score; pixelSize: Theme.sizeMeta }
                                 }
                             }
                         }

@@ -203,11 +203,12 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         Heading { Layout.fillWidth: true; text: drawing.planData.title ?? "" }
-        TextField {
+        SearchField {
             id: boardFilter
             visible: !drawing.mapShown
             Layout.preferredWidth: 260
-            placeholderText: Theme.searchHint(Accessible.name, drawing.searchKeys)
+            placeholderText: Accessible.name
+            sequences: drawing.searchKeys
             Accessible.name: drawing.board ? qsTr("Filter items") : qsTr("Filter lanes for this day")
             Shortcut {
                 sequences: drawing.searchKeys

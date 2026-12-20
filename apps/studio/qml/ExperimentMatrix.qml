@@ -121,11 +121,9 @@ Flickable {
                             }
                             Item { Layout.fillWidth: true }
                         }
-                        Caption {
+                        ScoreReadout {
                             Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.fillWidth: true
-                            font.family: "JetBrains Mono"
-                            color: Theme.text
-                            text: !grid.report ? qsTr("%1 × %2 s").arg(grid.repeats).arg(grid.seconds) : tile.cell?.best?.score ?? tile.pick?.status ?? "—"
+                            value: !grid.report ? qsTr("%1 × %2 s").arg(grid.repeats).arg(grid.seconds) : tile.cell?.best?.score ?? tile.pick?.status ?? "—"
                         }
                         Item {
                             id: strip
@@ -182,7 +180,7 @@ Flickable {
                     contentItem: Column {
                         padding: 8; spacing: 3
                         Caption { width: dataset.width - 16; color: dataset.held ? Theme.heldOut : Theme.text; text: dataset.modelData.name }
-                        Meta { text: dataset.held ? qsTr("Held out · runs to date: %1").arg(dataset.modelData.held_out_runs ?? "—") : grid.report ? qsTr("Working dataset") : qsTr("Remove column ×") }
+                        Meta { text: dataset.held ? qsTr("Held out · runs to date: %1").arg(dataset.modelData.held_out_runs ?? "—") : grid.report ? qsTr("Working dataset") : columnTitle.hovered ? qsTr("Remove column ×") : "" }
                     }
                 }
             }
@@ -216,7 +214,11 @@ Flickable {
         }
         Rectangle {
             y: grid.contentY; width: grid.labelWidth; height: grid.header; color: Theme.canvas
-            Heading { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Versions") }
+            Column {
+                padding: 8; spacing: 3
+                Caption { color: Theme.muted; font.weight: Font.Medium; text: qsTr("Versions") }
+                Meta { text: grid.versions.length + " × " + grid.datasets.length }
+            }
         }
     }
 }

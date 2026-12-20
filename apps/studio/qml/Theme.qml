@@ -70,10 +70,6 @@ QtObject {
         return sequence.replace(/Ctrl\+/g, "⌘").replace(/Meta\+/g, "⌃").replace(/Alt\+/g, "⌥").replace(/Shift\+/g, "⇧")
     }
 
-    function searchHint(label: string, sequences: var): string {
-        return sequences?.length ? label + "  ( " + keyText(sequences[0]) + " )" : label
-    }
-
     function actorLabel(actor: var): string {
         switch (actor) {
         case "ui": return qsTr("Desktop")
