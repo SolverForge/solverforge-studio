@@ -478,6 +478,59 @@ fn drafts_survive_reopen_and_record_the_proposer() {
 }
 
 #[test]
+#[ignore = "builds the parent and a variant with a doubled skill penalty"]
+fn changed_penalty_is_caught_on_fixed_plans() {
+    let mut wb = bench("penalty");
+    let root = wb.project("crew-tasks");
+    let (_, parent) = wb.register(json!({"path": root}));
+    assert_eq!(parent["status"], "done", "{parent}");
+    let source = wb.call("workbench.variant_source", json!({"model":"crew-tasks"}));
+    let path = root.with_file_name("double");
+    let file = "src/constraints/skill_match.rs";
+    let one = "<HardSoftScore as Score>::one_hard()";
+    let edit = source["sources"][file]
+        .as_str()
+        .unwrap()
+        .replace(one, &format!("{one} + {one}"));
+    let copy = wb.call("workbench.variant_create",json!({"model":"crew-tasks","revision":source["revision"],"path":path,"edits":{(file):edit}}));
+    let (_, build) =
+        wb.register(json!({"path":path,"model":"double","candidate":copy["record"]["variant"]}));
+    assert_eq!(build["status"], "done", "{build}");
+    let demo = wb.call(
+        "workbench.dataset_create",
+        json!({"model":"crew-tasks","demo":"SMALL"}),
+    );
+    let operations: Vec<_> = (0..8)
+        .map(|i| json!({"op":"replace","path":format!("/tasks/{i}/resource_idx"),"value":0}))
+        .collect();
+    let assigned = wb.call(
+        "workbench.dataset_patch",
+        json!({"dataset":demo["dataset"]["id"],"operations":operations}),
+    );
+    let id = &assigned["dataset"]["id"];
+    let result = wb.call(
+        "workbench.variant_check",
+        json!({"model":"double","datasets":[id]}),
+    );
+    let fixed = &result["results"][0]["fixed"];
+    assert_eq!(fixed["status"], "mismatch", "{result}");
+    assert_eq!(fixed["differences"][0]["name"], "skill_match");
+    let saved = wb.call(
+        "workbench.dataset",
+        json!({"dataset":fixed["regression"],"include_plan":true}),
+    );
+    assert_eq!(saved["dataset"]["parent_id"], *id);
+    let tasks = saved["dataset"]["plan"]["tasks"].as_array().unwrap();
+    assert_eq!(
+        tasks
+            .iter()
+            .filter(|t| !t["resource_idx"].is_null())
+            .count(),
+        1
+    );
+}
+
+#[test]
 #[ignore = "builds the parent and accepted variant with cargo"]
 fn accepted_variant_builds_with_identity() {
     use sha2::{Digest, Sha256};

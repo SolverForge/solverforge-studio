@@ -612,7 +612,7 @@ impl Service {
     /// A new dataset made from `dataset`: its plan (or a run's) with the
     /// model's edits and then `operations` applied; `in_place` changes the
     /// dataset itself, which only one no run has used may do.
-    fn patch_dataset(&mut self, args: &Value) -> Result<Value, ServiceError> {
+    pub(super) fn patch_dataset(&mut self, args: &Value) -> Result<Value, ServiceError> {
         let id = args["dataset"]
             .as_str()
             .ok_or_else(|| invalid_argument("a dataset id"))?;

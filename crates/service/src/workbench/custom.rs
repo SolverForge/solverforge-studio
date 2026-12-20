@@ -135,7 +135,7 @@ pub(super) fn engine_sources() -> Option<PathBuf> {
         .and_then(|d| d.canonicalize().ok())
 }
 
-fn sources() -> Result<PathBuf, CustomError> {
+pub(super) fn sources() -> Result<PathBuf, CustomError> {
     engine_sources().ok_or_else(|| {
         refuse(
             "engine_sources_missing",

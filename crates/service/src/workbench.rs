@@ -20,6 +20,7 @@ mod streets;
 mod tables;
 pub(crate) mod tiles;
 mod trends;
+mod variant_check;
 mod watch;
 
 use crate::dispatch::{Command, Service, ServiceError, now};
@@ -2240,6 +2241,7 @@ impl Service {
             | "workbench.variant_draft_discard"
             | "workbench.variant_review"
             | "workbench.variant_create") => return self.variant(&cmd.args, op, &cmd.actor),
+            "workbench.variant_check" => return self.variant_check(&cmd.args),
             "workbench.experiment_final" => return self.final_experiment(cmd),
             "workbench.experiment_create" => return self.create_experiment(cmd),
             "workbench.solve" | "workbench.evaluate" => {

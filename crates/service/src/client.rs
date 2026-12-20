@@ -325,6 +325,7 @@ fn reply_timeout(op: &str) -> Duration {
         "workbench.variant_review",
         "workbench.variant_draft_save",
         "workbench.variant_create",
+        "workbench.variant_check",
         "workbench.profile_import",
     ];
     if SLOW.contains(&op) {
