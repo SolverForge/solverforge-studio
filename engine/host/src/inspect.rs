@@ -11,10 +11,9 @@ use crate::model::{Kpi, Level, Model};
 use crate::output::Output;
 use crate::plan::{apply_weights, measured, parse};
 use crate::protocol::{EngineError, Request};
-use solverforge_maps::{encode_polyline, Coord};
 
-use crate::roads::{unique, GapReason as RoadsGapReason, Roads, RoadsConfig, SnapPoint as RoadsSnap};
-use crate::view::{Route, Routes, View};
+use crate::roads::{GapReason, Roads, RoadsConfig, unique};
+use crate::view::{Gap, GapEnd, GapEndKind, Route, Routes, View};
 
 pub fn describe<M: Model, W: Write>(out: &mut Output<W>) {
     let catalog = M::catalog();
@@ -120,7 +119,7 @@ pub fn view<M: Model, W: Write>(request: Request, out: &mut Output<W>) -> Result
     })?;
     if let View::Routes(routes) = &mut view {
         let places: Vec<[f64; 2]> = M::places(&plan).into_iter().map(|p| p.point).collect();
-        along_roads(routes, &places, roads.as_ref())?;
+        along_roads(routes, &places, roads.as_ref());
     }
     out.event("view", json!({ "view": view }));
     Ok(())
@@ -128,80 +127,108 @@ pub fn view<M: Model, W: Write>(request: Request, out: &mut Output<W>) -> Result
 
 /// Draws every route along the roads, from its start through its stops to its
 /// end, on the network of the plan's places: the one its travel was measured on.
-fn along_roads(
-    routes: &mut Routes,
-    places: &[[f64; 2]],
-    config: Option<&RoadsConfig>,
-) -> Result<(), EngineError> {
-    let hops = |route: &Route| -> Vec<[f64; 2]> {
-        std::iter::once([route.start.lat, route.start.lon])
-            .chain(route.stops.iter().map(|s| [s.lat, s.lon]))
-            .chain(std::iter::once([route.end.lat, route.end.lon]))
-            .collect()
-    };
-    if places.is_empty() || routes.vehicles.is_empty() {
-        return Ok(());
+fn along_roads(routes: &mut Routes, places: &[[f64; 2]], config: Option<&RoadsConfig>) {
+    if routes.vehicles.is_empty() {
+        return;
     }
-    let drawn = Roads::load(config, &unique(places))
-        .map(|roads| {
-            routes
-                .vehicles
-                .iter()
-                .map(|route| roads.route_geometry(&hops(route)))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_else(|_| routes.vehicles.iter().map(|route| failed(&hops(route))).collect());
-    for (route, geometry) in routes.vehicles.iter_mut().zip(drawn) {
-        let hops = hops(route);
-        route.spans = geometry.spans;
-        route.access = geometry
-            .access
-            .into_iter()
-            .map(|snap| {
-                snap.map(|RoadsSnap { lat, lon, meters }| crate::view::SnapPoint { lat, lon, meters })
-            })
-            .collect();
-        let end = |j: usize| crate::view::GapEnd {
-            kind: if j == 0 {
-                crate::view::GapEndKind::Start
-            } else if j + 1 == hops.len() {
-                crate::view::GapEndKind::End
-            } else {
-                crate::view::GapEndKind::Stop
-            },
-            id: if j == 0 || j + 1 == hops.len() {
-                None
-            } else {
-                Some(route.stops[j - 1].id.clone())
-            },
-            label: if j == 0 {
-                route.start.label.clone()
-            } else if j + 1 == hops.len() {
-                route.end.label.clone()
-            } else {
-                route.stops[j - 1].label.clone()
-            },
+    let roads = (!places.is_empty())
+        .then(|| Roads::load(config, &unique(places)).ok())
+        .flatten();
+    for route in &mut routes.vehicles {
+        draw_route(route, roads.as_ref());
+    }
+}
+
+fn draw_route(route: &mut Route, roads: Option<&Roads>) {
+    let hops: Vec<_> = std::iter::once([route.start.lat, route.start.lon])
+        .chain(route.stops.iter().map(|s| [s.lat, s.lon]))
+        .chain(std::iter::once([route.end.lat, route.end.lon]))
+        .collect();
+    let geometry = roads.map_or_else(|| failed(&hops), |roads| roads.route_geometry(&hops));
+    let endpoint = |j: usize| {
+        let (kind, id, label) = if j == 0 {
+            (GapEndKind::Start, None, &route.start.label)
+        } else if j + 1 == hops.len() {
+            (GapEndKind::End, None, &route.end.label)
+        } else {
+            let stop = &route.stops[j - 1];
+            (GapEndKind::Stop, Some(stop.id.clone()), &stop.label)
+        };
+        GapEnd {
+            kind,
+            id,
+            label: label.clone(),
             lat: hops[j][0],
             lon: hops[j][1],
-        };
-        for gap in geometry.gaps {
-            route.gaps.push(crate::view::Gap {
-                leg: gap.leg,
-                reason: match gap.reason {
-                    RoadsGapReason::Unreachable => crate::view::GapReason::Unreachable,
-                    RoadsGapReason::GeometryUnavailable => {
-                        crate::view::GapReason::GeometryUnavailable
-                    }
-                },
-                from: end(gap.leg),
-                to: end(gap.leg + 1),
-            });
         }
-        if route.gaps.is_empty() {
-            route.path = route.spans.first().cloned().unwrap_or_default();
-        }
-    }
-    Ok(())
+    };
+    route.gaps = geometry
+        .gaps
+        .into_iter()
+        .map(|gap| Gap {
+            leg: gap.leg,
+            reason: gap.reason,
+            from: endpoint(gap.leg),
+            to: endpoint(gap.leg + 1),
+        })
+        .collect();
+    route.access = geometry.access;
+    route.spans = geometry.spans;
+    route.path = match route.spans.as_slice() {
+        [path] if route.gaps.is_empty() => path.clone(),
+        _ => String::new(),
+    };
+}
+
+#[test]
+fn roads_unavailable_clears_old_paths_and_preserves_endpoint_identity() {
+    use crate::view::{Point, Stop};
+    let mut route = Route {
+        id: "v".into(),
+        label: "Vehicle".into(),
+        color: String::new(),
+        stats: vec![],
+        start: Point {
+            label: "Depot".into(),
+            lat: 45.,
+            lon: 7.,
+        },
+        end: Point {
+            label: "Base".into(),
+            lat: 45.,
+            lon: 8.,
+        },
+        stops: vec![Stop {
+            id: "s".into(),
+            label: "Visit".into(),
+            lat: 45.1,
+            lon: 7.1,
+            arrival: None,
+            departure: None,
+            broken: vec![],
+        }],
+        path: "stale".into(),
+        spans: vec!["stale".into()],
+        access: vec![],
+        gaps: vec![],
+    };
+    draw_route(&mut route, None);
+    draw_route(&mut route, None);
+    let wire = json!(route);
+    assert!(wire.get("path").is_none());
+    assert_eq!(wire["spans"], json!([]));
+    assert_eq!(wire["access"], json!([null, null, null]));
+    let gaps = wire["gaps"].as_array().unwrap();
+    assert_eq!(gaps.len(), 2);
+    assert!(gaps.iter().all(|g| g["reason"] == "geometry_unavailable"));
+    assert_eq!(
+        gaps[0]["from"],
+        json!({"kind":"start","id":null,"label":"Depot","lat":45.,"lon":7.})
+    );
+    assert_eq!(gaps[0]["to"], gaps[1]["from"]);
+    assert_eq!(gaps[0]["to"]["id"], "s");
+    assert_eq!(gaps[1]["to"]["kind"], "end");
+    assert_eq!(gaps[1]["to"].get("id"), Some(&serde_json::Value::Null));
 }
 
 /// Every leg of a route the roads cannot draw at all.
@@ -211,7 +238,7 @@ fn failed(hops: &[[f64; 2]]) -> crate::roads::RouteGeometry {
         gaps: (0..hops.len().saturating_sub(1))
             .map(|leg| crate::roads::LegGap {
                 leg,
-                reason: RoadsGapReason::GeometryUnavailable,
+                reason: GapReason::GeometryUnavailable,
             })
             .collect(),
         access: vec![None; hops.len()],

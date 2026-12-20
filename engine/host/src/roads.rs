@@ -24,7 +24,7 @@ use solverforge_maps::{
 
 use crate::model::Issue;
 use crate::protocol::EngineError;
-use crate::traffic::{map_slowdowns, Traffic, TravelPeriod};
+use crate::traffic::{Traffic, TravelPeriod, map_slowdowns};
 
 /// Where a request keeps road networks between calls.
 #[derive(Debug, Clone, Deserialize)]
@@ -277,15 +277,17 @@ impl Roads {
         let snaps: Vec<Option<SnappedCoord>> = points
             .iter()
             .map(|&point| {
-                coord(point)
-                    .ok()
-                    .and_then(|c| self.network.snap_road_index_with_access(c, SnapAccess::Both).ok())
+                coord(point).ok().and_then(|c| {
+                    self.network
+                        .snap_road_index_with_access(c, SnapAccess::Both)
+                        .ok()
+                })
             })
             .collect();
         let mut spans: Vec<String> = Vec::new();
         let mut gaps: Vec<LegGap> = Vec::new();
         let mut line: Vec<Coord> = Vec::new();
-        let mut flush = |line: &mut Vec<Coord>, spans: &mut Vec<String>| {
+        let flush = |line: &mut Vec<Coord>, spans: &mut Vec<String>| {
             if !line.is_empty() {
                 spans.push(encode_polyline(line));
                 line.clear();
@@ -314,13 +316,11 @@ impl Roads {
         let access = snaps
             .into_iter()
             .map(|snap| {
-                snap.map(
-                    |s| SnapPoint {
-                        lat: s.snapped.lat,
-                        lon: s.snapped.lng,
-                        meters: s.snap_distance_m,
-                    },
-                )
+                snap.map(|s| SnapPoint {
+                    lat: s.snapped.lat,
+                    lon: s.snapped.lng,
+                    meters: s.snap_distance_m,
+                })
             })
             .collect();
         RouteGeometry {
@@ -567,9 +567,16 @@ mod tests {
         );
         let drawn = roads.route_geometry(&[b, a]);
         assert!(drawn.gaps.is_empty(), "{:?}", drawn.gaps);
-        let path = solverforge_maps::decode_polyline(drawn.spans.first().map(String::as_str).unwrap());
-        assert_eq!((path.first(), path.last()), (Some(&Coord::new(b[0], b[1])), Some(&Coord::new(a[0], a[1]))));
-        assert!(path.contains(&Coord::new(c[0], c[1])), "b to a drives through c: {path:?}");
+        let path =
+            solverforge_maps::decode_polyline(drawn.spans.first().map(String::as_str).unwrap());
+        assert_eq!(
+            (path.first(), path.last()),
+            (Some(&Coord::new(b[0], b[1])), Some(&Coord::new(a[0], a[1])))
+        );
+        assert!(
+            path.contains(&Coord::new(c[0], c[1])),
+            "b to a drives through c: {path:?}"
+        );
     }
 
     #[test]
@@ -632,9 +639,27 @@ mod tests {
         assert_eq!(error.code, "roads_unavailable");
     }
 
+    // Several cases share coordinates but have deliberately different connectivity.
+    fn isolated_roads(network: RoadNetwork) -> Roads {
+        Roads {
+            runtime: tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+            network: Network::Provided(Arc::new(network)),
+        }
+    }
+
     #[test]
     fn disconnected_legs_never_join_their_neighbors() {
-        let coords = [[45., 7.6], [45.01, 7.61], [45.02, 7.6], [45.2, 7.9], [45.21, 7.9], [45.21, 7.91]];
+        let coords = [
+            [45., 7.6],
+            [45.01, 7.61],
+            [45.02, 7.6],
+            [45.2, 7.9],
+            [45.21, 7.9],
+            [45.21, 7.91],
+        ];
         let nodes: Vec<(f64, f64)> = coords.iter().map(|p| (p[0], p[1])).collect();
         let edges = [
             (0, 1),
@@ -648,8 +673,7 @@ mod tests {
             (3, 5),
         ]
         .map(|(i, j)| (i, j, 100., 1000.));
-        provide(&coords, RoadNetwork::from_test_data(&nodes, &edges));
-        let roads = Roads::load(None, &coords).unwrap();
+        let roads = isolated_roads(RoadNetwork::from_test_data(&nodes, &edges));
         let at = |i: usize| coords[i];
         let offset = roads.route_geometry(&[at(0), [45.011, 7.61], at(2)]);
         assert!(offset.gaps.is_empty(), "{:?}", offset.gaps);
@@ -664,14 +688,26 @@ mod tests {
         assert!(offset.access[1].as_ref().unwrap().meters > 100.);
         let mixed = roads.route_geometry(&[at(1), at(0), at(3), at(4)]);
         assert_eq!(mixed.spans.len(), 2, "{:?}", mixed);
-        assert_eq!(mixed.gaps, vec![LegGap { leg: 1, reason: GapReason::Unreachable }]);
+        assert_eq!(
+            mixed.gaps,
+            vec![LegGap {
+                leg: 1,
+                reason: GapReason::Unreachable
+            }]
+        );
         let all = roads.route_geometry(&[at(0), at(3), at(0)]);
         assert_eq!(all.spans, Vec::<String>::new());
         assert_eq!(
             all.gaps,
             vec![
-                LegGap { leg: 0, reason: GapReason::Unreachable },
-                LegGap { leg: 1, reason: GapReason::Unreachable },
+                LegGap {
+                    leg: 0,
+                    reason: GapReason::Unreachable
+                },
+                LegGap {
+                    leg: 1,
+                    reason: GapReason::Unreachable
+                },
             ]
         );
         for ids in [[0usize, 3, 4], [3, 4, 0]] {
@@ -696,8 +732,7 @@ mod tests {
         let coords = [[45.0, 7.6], [45.01, 7.61]];
         let nodes: Vec<(f64, f64)> = coords.iter().map(|p| (p[0], p[1])).collect();
         let edges = [(0usize, 1usize)].map(|(i, j)| (i, j, 100., 1000.));
-        provide(&coords, RoadNetwork::from_test_data(&nodes, &edges));
-        let roads = Roads::load(None, &coords).unwrap();
+        let roads = isolated_roads(RoadNetwork::from_test_data(&nodes, &edges));
         let drawn = roads.route_geometry(&[[45.0, 7.6], [95.0, 200.0], [45.01, 7.61]]);
         assert_eq!(drawn.spans, Vec::<String>::new());
         assert_eq!(drawn.gaps.len(), 2);
@@ -715,13 +750,20 @@ mod tests {
     /// line between its ends.
     #[test]
     fn a_failed_leg_is_never_a_straight_line() {
-        let coords = [[45.0, 7.6], [45.01, 7.61], [45.02, 7.6], [45.2, 7.9]];
-        let nodes: Vec<(f64, f64)> = coords.iter().map(|p| (p[0], p[1])).collect();
-        let edges = [(0usize, 1usize), (1, 2), (2, 0)].map(|(i, j)| (i, j, 100., 1000.));
-        provide(&coords, RoadNetwork::from_test_data(&nodes, &edges));
-        let roads = Roads::load(None, &coords).unwrap();
+        // A node with no incident road is not a snap target. Use two
+        // disconnected roads with access in both directions at each end.
+        let nodes = [(45., 7.6), (45.01, 7.61), (45.2, 7.9), (45.21, 7.91)];
+        let edges = [(0, 1), (1, 0), (2, 3), (3, 2)].map(|(i, j)| (i, j, 100., 1000.));
+        let roads = isolated_roads(RoadNetwork::from_test_data(&nodes, &edges));
         let drawn = roads.route_geometry(&[[45.0, 7.6], [45.2, 7.9]]);
+        assert!(drawn.access.iter().all(|s| s.as_ref().unwrap().meters < 1.));
         assert_eq!(drawn.spans, Vec::<String>::new());
-        assert_eq!(drawn.gaps, vec![LegGap { leg: 0, reason: GapReason::Unreachable }]);
+        assert_eq!(
+            drawn.gaps,
+            vec![LegGap {
+                leg: 0,
+                reason: GapReason::Unreachable
+            }]
+        );
     }
 }

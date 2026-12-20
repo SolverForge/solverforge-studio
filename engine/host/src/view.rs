@@ -136,13 +136,7 @@ pub struct Gap {
     pub to: GapEnd,
 }
 
-/// Why a leg has no road.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GapReason {
-    Unreachable,
-    GeometryUnavailable,
-}
+pub use crate::roads::{GapReason, SnapPoint};
 
 /// One end of a gap, named the way the plan names it.
 #[derive(Debug, Clone, Serialize)]
@@ -150,7 +144,6 @@ pub struct GapEnd {
     /// `start`, `stop` or `end`.
     pub kind: GapEndKind,
     /// The record's id in the model's wire format; a start or an end has none.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     pub label: String,
     pub lat: f64,
@@ -164,15 +157,6 @@ pub enum GapEndKind {
     Start,
     Stop,
     End,
-}
-
-/// Where a place meets the road.
-#[derive(Debug, Clone, Serialize)]
-pub struct SnapPoint {
-    pub lat: f64,
-    pub lon: f64,
-    /// Straight-line distance from the place to the snapped point, in meters.
-    pub meters: f64,
 }
 
 /// A named place.
