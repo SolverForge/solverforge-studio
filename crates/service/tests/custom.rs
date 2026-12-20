@@ -571,6 +571,34 @@ fn a_scalar_project_is_a_model_with_weights_that_solves() {
     let current = engine(&revised["run"]);
     assert_ne!(first_build["source_version"], build["source_version"]);
     assert_ne!(first_build["build_digest"], build["build_digest"]);
+    let versions = [&first_build, &build]
+        .map(|b| json!({"model":"crew-tasks","profile":"Standard","build":b["build_digest"]}));
+    let comparison = wb.call("workbench.experiment_create",json!({"datasets":[dataset["id"]],"versions":versions,"budget_cpu_s":60,"budget_wall_s":90,"overrides":{"solve":{"seconds":2}}}));
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let report = loop {
+        let response = wb.call(
+            "workbench.experiment",
+            json!({"experiment":comparison["experiment"]["id"]}),
+        );
+        let report = &response["experiment"];
+        assert_eq!(report["judge_errors"], json!([]), "{report}");
+        if report["done"] == true {
+            break report.clone();
+        }
+        assert!(Instant::now() < deadline, "{report}");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert_eq!(report["cells"].as_array().unwrap().len(), 2);
+    for (i, pin) in versions.iter().enumerate() {
+        let cell = &report["cells"][i];
+        assert_eq!(cell["version"]["build"], pin["build"]);
+        assert_eq!(cell["finished"], 1, "{report}");
+        assert_eq!(cell["samples"].as_array().unwrap().len(), 1);
+        assert_eq!(report["ranking"][i]["runs"], 1);
+        let (actual,judge):(String,String) = db.query_row("SELECT json_extract(config,'$.build_digest'),json_extract(judge_config,'$.expected_build') FROM wb_runs WHERE id=?1",[cell["best"]["run_id"].as_str().unwrap()],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+        assert_eq!(pin["build"], actual);
+        assert_eq!(build["build_digest"], judge);
+    }
     for (record, path) in [(&first_build, &original), (&build, &current)] {
         use sha2::{Digest, Sha256};
         let digest = Sha256::digest(std::fs::read(path).unwrap());

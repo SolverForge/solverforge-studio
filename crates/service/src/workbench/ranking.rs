@@ -133,14 +133,14 @@ fn evaluated(run: &Value) -> bool {
 }
 
 /// Rows arrive newest first. Pair by admission order within a dataset and
-/// profile, never by finish order or by an assumed random seed.
+/// version, never by finish order or by an assumed random seed.
 fn observations(group: &mut [Value], runs: &[Value], repeats: u64) {
     let mut samples = Vec::new();
     for cell in group.iter() {
         let rows = runs
             .iter()
             .rev()
-            .filter(|r| r["dataset"] == cell["dataset_id"] && r["profile"] == cell["profile_id"]);
+            .filter(|r| cell["run_ids"].as_array().unwrap().contains(&r["id"]));
         samples.push(rows.enumerate().map(|(i, r)| {
             let judged = evaluated(r);
             json!({"run_id":r["id"],"status":r["status"],"repeat":(cell["runs"] == repeats).then_some(i+1),
@@ -184,15 +184,18 @@ fn observations(group: &mut [Value], runs: &[Value], repeats: u64) {
         cell["samples"] = Value::Array(rows);
     }
 }
-fn cell(dataset: &Value, profile: &Value, runs: &[Value]) -> Value {
+fn cell(dataset: &Value, profile: &Value, column: usize, runs: &[Value]) -> Value {
     let mut ranked = Vec::new();
     let mut ids = Vec::new();
     let mut elapsed = Vec::new();
     let mut metrics: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
-    for r in runs
-        .iter()
-        .filter(|r| r["dataset"] == *dataset && r["profile"] == *profile)
-    {
+    for r in runs.iter().filter(|r| {
+        r["dataset"] == *dataset
+            && r["profile"] == *profile
+            && r["config"]["column"]
+                .as_u64()
+                .is_none_or(|i| i == column as u64)
+    }) {
         ids.push(&r["id"]);
         if !evaluated(r) {
             continue;
@@ -255,11 +258,19 @@ pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
         }
     }
     let mut cells = Vec::new();
-    let mut places: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut places: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
     for d in report["datasets"].as_array().into_iter().flatten() {
         let start = cells.len();
-        for p in report["profiles"].as_array().into_iter().flatten() {
-            cells.push(cell(d, p, runs));
+        for (column, p) in report["profiles"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let mut item = cell(d, p, column, runs);
+            item["column"] = json!(column);
+            item["version"] = report["versions"][column].clone();
+            cells.push(item);
         }
         observations(
             &mut cells[start..],
@@ -273,21 +284,22 @@ pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
         group.sort_by(|a, b| order(&a["best"], &b["best"]));
         for (i, c) in group.iter().enumerate() {
             places
-                .entry(c["profile_id"].as_str().unwrap_or_default().to_owned())
+                .entry(c["column"].as_u64().unwrap())
                 .or_default()
                 .push(i + 1);
         }
     }
     let mut ranking = Vec::new();
-    for p in report["profiles"]
+    for (column, p) in report["profiles"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
+        .enumerate()
     {
         let mine = cells
             .iter()
-            .filter(|c| c["profile_id"] == p)
+            .filter(|c| c["column"] == column)
             .collect::<Vec<_>>();
         let total = |key: &str| mine.iter().filter_map(|c| c[key].as_u64()).sum::<u64>();
         let finished = total("finished");
@@ -297,7 +309,7 @@ pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
         } else {
             feasible as f64 / finished as f64
         };
-        let avg = places.get(p).map(|v| {
+        let avg = places.get(&(column as u64)).map(|v| {
             (100. * v.iter().sum::<usize>() as f64 / v.len() as f64).round_ties_even() / 100.
         });
         let medians = mine
@@ -305,7 +317,7 @@ pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
             .filter(|c| !c["median"].is_null())
             .map(|c| levels(&c["median"]))
             .collect::<Vec<_>>();
-        ranking.push((share,avg.unwrap_or(f64::INFINITY),medians,json!({"profile_id":p,"profile":profiles.get(p).and_then(Value::as_str).unwrap_or(p),"finished":finished,"feasible":feasible,"runs":total("runs"),"average_place":avg})));
+        ranking.push((share,avg.unwrap_or(f64::INFINITY),medians,json!({"column":column,"version":report["versions"][column],"profile_id":p,"profile":profiles.get(p).and_then(Value::as_str).unwrap_or(p),"finished":finished,"feasible":feasible,"runs":total("runs"),"average_place":avg})));
     }
     ranking.sort_by(|a, b| {
         b.0.total_cmp(&a.0)

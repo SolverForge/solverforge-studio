@@ -33,7 +33,7 @@ fn repetitions(args: &Value) -> Result<u64, ServiceError> {
         .ok_or_else(|| ServiceError::new("invalid_repeats", "Choose 1–20 repeats"))
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(serde::Deserialize, serde::Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Version {
     model: String,
@@ -41,9 +41,20 @@ struct Version {
     profile: String,
 }
 
-fn version_profiles(args: &Value, model: &str, build: &str) -> Result<Vec<String>, ServiceError> {
+fn requested_versions(
+    args: &Value,
+    model: &str,
+    build: &str,
+) -> Result<Vec<Version>, ServiceError> {
     let Some(input) = args.get("versions") else {
-        return selection(&args["profiles"], "invalid_profiles");
+        return Ok(selection(&args["profiles"], "invalid_profiles")?
+            .into_iter()
+            .map(|profile| Version {
+                model: model.to_owned(),
+                build: build.to_owned(),
+                profile,
+            })
+            .collect());
     };
     let invalid = || ServiceError::new("invalid_versions", "Select profiles or pinned versions");
     if args.get("profiles").is_some() {
@@ -60,7 +71,7 @@ fn version_profiles(args: &Value, model: &str, build: &str) -> Result<Vec<String
         .iter()
         .map(|entry| {
             let version: Version = serde_json::from_value(entry.clone()).map_err(|_| invalid())?;
-            if version.model != model || version.build != build {
+            if version.model != model {
                 return Err(ServiceError::new(
                     "incompatible_versions",
                     "The selected build does not match the dataset model. Preview again.",
@@ -69,7 +80,7 @@ fn version_profiles(args: &Value, model: &str, build: &str) -> Result<Vec<String
             if version.profile.trim().is_empty() {
                 return Err(invalid());
             }
-            Ok(version.profile)
+            Ok(version)
         })
         .collect()
 }
@@ -77,11 +88,12 @@ fn version_profiles(args: &Value, model: &str, build: &str) -> Result<Vec<String
 struct MatrixPlan {
     response: Value,
     versions: Vec<Version>,
+    engines: std::collections::BTreeMap<String, PathBuf>,
+    judge_build: String,
 }
 
 struct MatrixColumns<'a> {
-    profiles: &'a [String],
-    build: &'a str,
+    plan: &'a MatrixPlan,
     overrides: &'a Value,
     priority: i64,
 }
@@ -134,8 +146,10 @@ impl Service {
     ) -> Result<MatrixPlan, ServiceError> {
         let repeats = repetitions(args)?;
         let model = self.wb_dataset(&datasets[0])?.0;
-        let build = engine_digest(&engine_for(&self.conn, &model)?)?;
-        let references = version_profiles(args, &model, &build)?;
+        let engine = engine_for(&self.conn, &model)?;
+        let build = engine_digest(&engine)?;
+        let mut engines = std::collections::BTreeMap::from([(build.clone(), engine)]);
+        let references = requested_versions(args, &model, &build)?;
         let stored = self.profiles_of(&model)?;
         let standard = format!("{model}-standard");
         let resolve = |name: &str| -> Result<(String, Value), ServiceError> {
@@ -158,10 +172,28 @@ impl Service {
             resolve(judge)?;
         }
         let mut versions = Vec::new();
-        for name in references {
-            let version = resolve(&name)?;
-            if !versions.iter().any(|(id, _)| id == &version.0) {
-                versions.push(version);
+        for mut version in references {
+            if !engines.contains_key(&version.build) {
+                let unavailable = || {
+                    ServiceError::new(
+                        "incompatible_versions",
+                        "The selected build is unavailable or has changed",
+                    )
+                };
+                let path: String = self.conn.query_row(
+                    "SELECT engine FROM wb_builds WHERE model=?1 AND build_digest=?2 AND status='done' AND engine IS NOT NULL ORDER BY rowid DESC LIMIT 1",
+                    params![model,version.build], |r| r.get(0),
+                ).optional()?.ok_or_else(unavailable)?;
+                let path = PathBuf::from(path);
+                if engine_digest(&path).map_err(|_| unavailable())? != version.build {
+                    return Err(unavailable());
+                }
+                engines.insert(version.build.clone(), path);
+            }
+            let (id, settings) = resolve(&version.profile)?;
+            version.profile = id;
+            if !versions.iter().any(|(v, _)| v == &version) {
+                versions.push((version, settings));
             }
         }
         let count = datasets.len() * versions.len() * repeats as usize;
@@ -202,7 +234,7 @@ impl Service {
                     "Use datasets from one model",
                 ));
             }
-            for (id, settings) in &versions {
+            for (version, settings) in &versions {
                 let (config, _) = self.layered(dataset, settings, &overrides, &own)?;
                 let solve = &config["solve"];
                 let seconds = solve["seconds"]
@@ -214,7 +246,7 @@ impl Service {
                     .and_then(|n| n.checked_mul(repeats))
                     .ok_or_else(overflow)?;
                 total = total.checked_add(cost).ok_or_else(overflow)?;
-                matrix.push(json!({"dataset":dataset,"profile":id,"cores":cores,"seconds":seconds,"repeats":repeats,"cpu_s":cost}));
+                matrix.push(json!({"dataset":dataset,"profile":version.profile,"version":version,"cores":cores,"seconds":seconds,"repeats":repeats,"cpu_s":cost}));
                 widths.push((cores, seconds));
             }
         }
@@ -240,15 +272,10 @@ impl Service {
             }
         }
         let elapsed = slots.into_iter().max().unwrap_or(0);
-        let versions: Vec<_> = versions
-            .into_iter()
-            .map(|(profile, _)| Version {
-                model: model.clone(),
-                build: build.clone(),
-                profile,
-            })
-            .collect();
+        let versions: Vec<_> = versions.into_iter().map(|(version, _)| version).collect();
         Ok(MatrixPlan {
+            engines,
+            judge_build: build,
             response: json!({"ok":true,"plan":{"versions":versions,"held_out_count":held_count,"disk_mb":disk,"memory_mb_per_run":memory,"matrix":matrix,"runs":count,"cpu_s":total,"estimated_wall_s":elapsed,"fits":total<=cpu && elapsed<=wall}}),
             versions,
         })
@@ -263,13 +290,10 @@ impl Service {
             .map_or(Some(3), Value::as_i64)
             .filter(|n| (0..=10).contains(n))
             .ok_or_else(|| ServiceError::new("invalid_priority", "Choose priority 0–10"))?;
-        let MatrixPlan {
-            response: preview,
-            versions,
-        } = self.matrix_plan(args, &datasets, held.len())?;
+        let plan = self.matrix_plan(args, &datasets, held.len())?;
+        let preview = &plan.response;
+        let versions = &plan.versions;
         let model = versions[0].model.clone();
-        let build = versions[0].build.clone();
-        let profiles: Vec<_> = versions.iter().map(|v| v.profile.clone()).collect();
         let standard = format!("{model}-standard");
         let judge = self.profile_record(
             &model,
@@ -314,7 +338,8 @@ impl Service {
 
         self.conn.execute("INSERT INTO wb_experiments (id,model,name,datasets,versions,judge,repeats,overrides,created_at,budget_wall_s,budget_cpu_s,memory_mb_per_run,disk_mb,deadline_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,CAST(unixepoch('subsec')*1000 AS INTEGER)+?10*1000)",params![id,model,name,json!(datasets).to_string(),json!(versions).to_string(),judge.id,repeats,overrides.to_string(),now(),wall,cpu,memory,disk])?;
         if !held.is_empty() {
-            let digest = self.experiment_digest(&judge, &profiles, &held, &build)?;
+            let profiles: Vec<_> = versions.iter().map(|v| v.profile.clone()).collect();
+            let digest = self.experiment_digest(&judge, &profiles, &held, &plan.judge_build)?;
             self.conn.execute(
                 "UPDATE wb_experiments SET held_out_datasets=?1,version_digest=?2 WHERE id=?3",
                 params![json!(held).to_string(), digest, id],
@@ -329,8 +354,7 @@ impl Service {
                 &datasets,
                 &judge,
                 MatrixColumns {
-                    profiles: &profiles,
-                    build: &build,
+                    plan: &plan,
                     overrides: &overrides,
                     priority,
                 },
@@ -380,21 +404,28 @@ impl Service {
         columns: MatrixColumns<'_>,
     ) -> Result<(), ServiceError> {
         let MatrixColumns {
-            profiles,
-            build,
+            plan,
             overrides,
             priority,
         } = columns;
         for dataset in datasets {
             let own = self.wb_dataset(dataset)?.2;
-            let (frozen, _) = self.layered(dataset, &judge.settings, &json!({}), &own)?;
-            for profile in profiles {
-                let receipt =
-                    self.start_run(cmd, dataset, true, Some(overrides), profile, priority)?;
+            let (mut frozen, _) = self.layered(dataset, &judge.settings, &json!({}), &own)?;
+            frozen["engine"] = json!(plan.engines[&plan.judge_build]);
+            frozen["expected_build"] = json!(plan.judge_build);
+            for (column, version) in plan.versions.iter().enumerate() {
+                let receipt = self.start_run(
+                    cmd,
+                    dataset,
+                    true,
+                    Some(overrides),
+                    &version.profile,
+                    priority,
+                )?;
                 self.conn.execute(
                     "UPDATE wb_runs SET experiment=?1,judge_config=?2,
-                     config=json_set(config,'$.expected_build',?4) WHERE id=?3",
-                    params![id, frozen.to_string(), receipt["run"]["id"].as_str(), build],
+                     config=json_set(config,'$.expected_build',?4,'$.engine',?5,'$.column',?6) WHERE id=?3",
+                    params![id, frozen.to_string(), receipt["run"]["id"].as_str(), version.build, plan.engines[&version.build].to_string_lossy(),column],
                 )?;
             }
         }
@@ -412,7 +443,8 @@ impl Service {
             ));
         }
         let held = selection(&report["held_out_datasets"], "no_held_out")?;
-        let profiles = selection(&report["profiles"], "invalid_profiles")?;
+        let profiles: Vec<String> = serde_json::from_value(report["profiles"].clone())
+            .map_err(|_| invalid_argument("profiles"))?;
         if held.len() * profiles.len() > 200 {
             return Err(too_many());
         }
@@ -446,9 +478,10 @@ impl Service {
             ));
         }
         let mut proposal = report["budget"].clone();
-        proposal["profiles"] = report["profiles"].clone();
+        proposal["versions"] = report["versions"].clone();
         proposal["overrides"] = report["overrides"].clone();
-        let estimate = self.matrix_plan(&proposal, &held, 0)?.response;
+        let plan = self.matrix_plan(&proposal, &held, 0)?;
+        let estimate = &plan.response;
         let cpu = estimate["plan"]["cpu_s"].as_u64().unwrap();
         let wall = estimate["plan"]["estimated_wall_s"].as_u64().unwrap();
         if self.conn.execute(
@@ -471,8 +504,7 @@ impl Service {
             &held,
             &judge,
             MatrixColumns {
-                profiles: &profiles,
-                build: &build,
+                plan: &plan,
                 overrides: &report["overrides"],
                 priority: 3,
             },
@@ -565,8 +597,13 @@ pub(super) fn judge(
     if let Some(cache) = config["roads"]["cache_dir"].as_str() {
         request["roads"] = json!({"cache_dir":cache});
     }
-    let exe = config["engine"].as_str().ok_or_else(engine_missing)?;
-    if let Some(expected) = config["build_digest"].as_str()
+    let exe = judge["engine"]
+        .as_str()
+        .or_else(|| config["engine"].as_str())
+        .ok_or_else(engine_missing)?;
+    if let Some(expected) = judge["expected_build"]
+        .as_str()
+        .or_else(|| config["build_digest"].as_str())
         && engine_digest(Path::new(exe))? != expected
     {
         return Err(ServiceError::new(
