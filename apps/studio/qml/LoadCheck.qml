@@ -8,7 +8,7 @@ import ai.solverforge.studio
 ColumnLayout {
     id: check
     required property var analysis
-    readonly property var original: analysis?.data?.parent
+    readonly property var original: analysis?.dossier?.parent
     visible: !!original
     spacing: 2
     component Cells: RowLayout {
@@ -30,7 +30,7 @@ ColumnLayout {
         label: qsTr("Load check")
     }
     Repeater {
-        model: !check.original ? [] : check.analysis.state.child ? [check.original, check.analysis.state.child.plan] : [check.original]
+        model: !check.original ? [] : check.analysis.record.child ? [check.original, check.analysis.record.child.plan] : [check.original]
         delegate: AbstractButton {
             id: row
             required property int index

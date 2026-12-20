@@ -324,7 +324,7 @@ Item {
 
                     SettingRow {
                         detail: qsTr("Source and numbers stay in JetBrains Mono.")
-                        source: settings.app.userSettings.includes("font_family") ? "user" : "default"
+                        source: Array.from(settings.app.userSettings).includes("font_family") ? "user" : "default"
                         title: qsTr("Interface font")
                         visible: settings.sectionShown("appearance") && settings.shows("font_family")
                         onReset: settings.app.resetSetting("font_family")
@@ -333,7 +333,7 @@ Item {
                             Accessible.name: qsTr("Interface font")
                             Layout.preferredWidth: 260
                             currentIndex: settings.app.fontChoice === ""
-                                          ? 0 : 1 + settings.app.fontFamilies.indexOf(settings.app.fontChoice)
+                                          ? 0 : 1 + Array.from(settings.app.fontFamilies).indexOf(settings.app.fontChoice)
                             model: [qsTr("Mona Sans (bundled)")].concat(settings.app.fontFamilies)
                             onActivated: index => settings.app.chooseFont(index === 0 ? "" : currentText)
                         }
@@ -341,7 +341,7 @@ Item {
 
                     SettingRow {
                         detail: qsTr("Compact tightens spacing to fit more rows on screen.")
-                        source: settings.app.userSettings.includes("density") ? "user" : "default"
+                        source: Array.from(settings.app.userSettings).includes("density") ? "user" : "default"
                         title: qsTr("Density")
                         visible: settings.sectionShown("appearance") && settings.shows("density")
                         onReset: settings.app.resetSetting("density")
@@ -357,7 +357,7 @@ Item {
 
                     SettingRow {
                         detail: qsTr("Changes swap in place instead of sliding.")
-                        source: settings.app.userSettings.includes("reduce_motion") ? "user" : "default"
+                        source: Array.from(settings.app.userSettings).includes("reduce_motion") ? "user" : "default"
                         title: qsTr("Reduce motion")
                         visible: settings.sectionShown("appearance") && settings.shows("reduce_motion")
                         onReset: settings.app.resetSetting("reduce_motion")
@@ -371,7 +371,7 @@ Item {
 
                     SettingRow {
                         detail: qsTr("The sidebar shows its icons only.")
-                        source: settings.app.userSettings.includes("rail_collapsed") ? "user" : "default"
+                        source: Array.from(settings.app.userSettings).includes("rail_collapsed") ? "user" : "default"
                         title: qsTr("Collapsed sidebar")
                         visible: settings.sectionShown("appearance") && settings.shows("rail_collapsed")
                         onReset: settings.app.resetSetting("rail_collapsed")
@@ -384,8 +384,8 @@ Item {
                     }
 
                     SettingRow {
-                        detail: qsTr("Give the workspace the full width. Reopen details from the page header.")
-                        source: settings.app.userSettings.includes("inspector_collapsed") ? "user" : "default"
+                        detail: qsTr("The workspace takes the full width.")
+                        source: Array.from(settings.app.userSettings).includes("inspector_collapsed") ? "user" : "default"
                         title: qsTr("Collapsed inspector")
                         visible: settings.sectionShown("appearance") && settings.shows("inspector_collapsed")
                         onReset: settings.app.resetSetting("inspector_collapsed")
@@ -398,7 +398,7 @@ Item {
                     }
                     SettingRow {
                         detail: qsTr("Drag the divider to resize. Double-click to reset.")
-                        source: settings.app.userSettings.includes("inspector_width") ? "user" : "default"
+                        source: Array.from(settings.app.userSettings).includes("inspector_width") ? "user" : "default"
                         title: qsTr("Inspector width")
                         visible: settings.sectionShown("appearance") && settings.shows("inspector_width")
                         onReset: settings.app.resetSetting("inspector_width")
@@ -414,7 +414,7 @@ Item {
 
                     // Keyboard ---------------------------------------------
                     SectionTitle {
-                        detail: qsTr("Add a sequence, then press its keys; Esc cancels. A sequence another action uses is refused.")
+                        detail: qsTr("Esc cancels · a sequence already in use is refused")
                         section: "keyboard"
                         onReset: settings.keyProblem("", settings.app.resetKeys(""))
                     }
@@ -546,13 +546,13 @@ Item {
 
                     // Network ----------------------------------------------
                     SectionTitle {
-                        detail: qsTr("Studio asks before it downloads any road network, and says from where.")
+                        detail: qsTr("Asks before any road download.")
                         section: "network"
                         onReset: settings.call("set", "settings.reset", {section: "network"})
                     }
 
                     SettingRow {
-                        detail: qsTr("No road network is downloaded; roads already on this computer still measure.")
+                        detail: qsTr("No downloads · local roads still measure.")
                         source: settings.value("network.offline")?.source ?? ""
                         title: qsTr("Offline")
                         visible: settings.sectionShown("network") && settings.shows("network.offline")
@@ -566,7 +566,7 @@ Item {
                     }
 
                     SettingRow {
-                        detail: qsTr("Datasets with places of their own, and bicycle or foot travel, read their roads from OpenStreetMap's Overpass service.")
+                        detail: qsTr("Own places, bicycle and foot travel read roads from Overpass.")
                         source: settings.value("network.openstreetmap")?.source ?? ""
                         title: qsTr("OpenStreetMap roads")
                         visible: settings.sectionShown("network") && settings.shows("network.openstreetmap")
@@ -661,7 +661,7 @@ Item {
                         source: settings.app.gatewayHost ? "user" : "default"
                         visible: settings.sectionShown("connections") && settings.shows("hermes")
                         detail: sshHost.invalid ? qsTr("Enter a valid OpenSSH alias.")
-                            : qsTr("New connections: %1. Use a verified OpenSSH alias or leave blank for local Hermes. Existing chats stay on their original host. Remote sessions use the remote workspace.").arg(settings.app.gatewayHost || qsTr("local"))
+                            : qsTr("New connections: %1 · OpenSSH alias, or blank for local Hermes").arg(settings.app.gatewayHost || qsTr("local"))
                         onReset: { settings.app.chooseGateway(""); sshHost.text = ""; sshHost.invalid = false }
                         TextField {
                             id: sshHost
@@ -694,7 +694,7 @@ Item {
                     }
 
                     SettingRow {
-                        readonly property bool automatic: settings.app.userSettings.includes("hermes:" + settings.project.projectId)
+                        readonly property bool automatic: Array.from(settings.app.userSettings).includes("hermes:" + settings.project.projectId)
                         id: hermesRow
                         source: automatic ? "user" : "default"
                         onReset: settings.app.enableHermes(settings.project.projectId, false)
@@ -726,8 +726,8 @@ Item {
                         onLocalChanged: if (visible && local) settings.updateBinding("hermes.tools")
                         detail: !local ? qsTr("Manage tools on the remote Hermes host: %1.").arg(settings.app.gatewayHost)
                               : !settings.project.projectId ? qsTr("Open a project to connect its tools.")
-                              : configured ? qsTr("%1 · Run /reload mcp in each open chat to apply changes and check available tools.").arg(settings.bindingState.server)
-                              : qsTr("Use all models, datasets and runs in local Hermes chats. Relative paths start in %1.").arg(settings.project.projectName)
+                              : configured ? qsTr("%1 · /reload mcp in each open chat applies it").arg(settings.bindingState.server)
+                              : qsTr("Models, datasets and runs in local Hermes chats · paths relative to %1").arg(settings.project.projectName)
                         problem: local ? settings.bindingError : ""
                         RowLayout {
                             visible: toolsRow.local && !!settings.project.projectId
@@ -792,7 +792,7 @@ Item {
                     }
 
                     SettingRow {
-                        detail: qsTr("Mona Sans and JetBrains Mono under the SIL Open Font License; Lucide icons under the ISC license.")
+                        detail: qsTr("Mona Sans, JetBrains Mono and STIX Two Math under the SIL Open Font License; Lucide icons under the ISC license.")
                         title: qsTr("Fonts and icons")
                         visible: settings.sectionShown("about") && settings.shows("fonts")
 

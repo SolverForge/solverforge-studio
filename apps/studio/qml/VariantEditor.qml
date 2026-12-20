@@ -84,7 +84,7 @@ WorkPage {
     FolderDialog {
         id: destination
         title: qsTr("Choose the parent folder")
-        onAccepted: folder.text = editor.app.localPath(selectedFolder).replace(/[\\/]$/, "") + "/" + editor.original + "-variant"
+        onAccepted: folder.text = String(editor.app.localPath(selectedFolder)).replace(/[\\/]$/, "") + "/" + editor.original + "-variant"
     }
     body: ColumnLayout {
         spacing: 12

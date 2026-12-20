@@ -169,7 +169,7 @@ ColumnLayout {
         Caption {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            text: qsTr("Per dataset, a feasible run is on the frontier if no other run improves its score or time without losing on the other measure.")
+            text: qsTr("Frontier: no run is better on both score and time.")
         }
     }
     ListView {
@@ -189,7 +189,7 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 elide: Text.ElideNone
                 text: pane.active ? qsTr("No timed feasible run yet. Results update as each run finishes.")
-                                  : qsTr("No timed feasible runs. Clear the frontier filter to inspect all results.")
+                                  : qsTr("No timed feasible runs.")
             }
             Repeater {
                 model: pane.frontierOnly ? [] : pane.report?.ranking ?? []

@@ -68,7 +68,7 @@ ColumnLayout {
             textFormat: Text.PlainText
             color: cell.ink
             font.family: "JetBrains Mono"
-            font.pixelSize: cell.compact ? 13 : Math.round(13 * grid.zoom / 100)
+            font.pixelSize: cell.compact ? Theme.sizeMeta : Math.round(Theme.sizeUi * grid.zoom / 100)
             horizontalAlignment: cell.flushLeft ? Text.AlignLeft : Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
@@ -152,7 +152,10 @@ ColumnLayout {
                     required property int index
                     readonly property int j: grid.first + index
                     readonly property var value: line.coefficients[j]
-                    color: line.base
+                    // Nonzeros stand on the material ramp by magnitude, so the
+                    // sparsity pattern reads before any number does.
+                    color: value === undefined || value === 0 ? line.base
+                         : Math.abs(value) > 1 ? Theme.hover : Theme.raised
                     ink: value === undefined ? Theme.faint : line.failed ? Theme.coral : Theme.text
                     label: value === undefined ? "·" : String(value)
                     border.width: line.selected && grid.column === j ? 1 : 0

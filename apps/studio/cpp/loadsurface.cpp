@@ -86,6 +86,21 @@ void LoadSurface::projectFaces() {
     auto color = [&](const char *key) { return colors.value(key).value<QColor>(); };
     const auto base = project(shell, shell.d, 0);
     faces.append(Face{{base[0],base[1],base[3],base[2]}, {}, color("surface"), color("separator"), 1});
+    // Floor grid: one hairline per slot row and column, so a schematic bin
+    // reads as counted positions rather than a slab.
+    if (!physical && shell.a <= 64 && shell.b <= 64) {
+        const auto grid = color("separator");
+        const auto foot = project(shell, 0, 0);
+        const QPointF along = foot[1] - foot[0], across = foot[2] - foot[0];
+        for (int i = 1; i < int(shell.a); ++i) {
+            const auto a = foot[0] + along * (double(i) / shell.a);
+            faces.append(Face{{a, a + across, a + across, a}, {}, Qt::transparent, grid, 1});
+        }
+        for (int j = 1; j < int(shell.b); ++j) {
+            const auto a = foot[0] + across * (double(j) / shell.b);
+            faces.append(Face{{a, a + along, a + along, a}, {}, Qt::transparent, grid, 1});
+        }
+    }
     struct Cell { const Box *box; double cut, depth; };
     QList<Cell> cells;
     cells.reserve(instances.size());
@@ -100,32 +115,45 @@ void LoadSurface::projectFaces() {
     using Quad = std::array<int,4>;
     const std::array<Quad,3> sides{s >= 0 ? Quad{1,3,7,5} : Quad{0,2,6,4},
                                    c >= 0 ? Quad{2,3,7,6} : Quad{0,1,5,4}, Quad{4,5,7,6}};
-    const QColor inks[] = {color("muted"), color("mint"), color("coral")};
-    const double brightness[] = {0.44, 0.69, 1};
-    const auto outline = color("canvas"), highlight = color("text");
+    // Anonymous load is graphite so the identified and implicated items carry
+    // the colour: identified mint, contributors amber, the selection lit in
+    // text. Space past capacity is drawn as a coral outline, never a crate,
+    // because the overflow belongs to the total, not to one item.
+    const QColor inks[] = {color("faint"), color("mint"), color("coral")};
+    const double brightness[] = {0.62, 0.8, 1};
+    const double graphite[] = {0.34, 0.44, 0.56};
+    const auto outline = color("canvas"), highlight = color("text"), contributor = color("amber");
     faces.reserve(3*cells.size()+4);
     for (const auto &cell : std::as_const(cells)) {
         const auto &b = *cell.box;
         const auto p = project(b, cell.cut, inset);
-        const auto ink = inks[std::clamp(b.tone,0,2)];
-        const bool lit = !b.id.isEmpty() && (b.id == selected || marked.contains(b.id));
+        const int tone = std::clamp(b.tone,0,2);
+        const bool chosen = !b.id.isEmpty() && b.id == selected;
+        const bool implicated = !b.id.isEmpty() && marked.contains(b.id);
+        const auto ink = implicated && tone != 2 ? contributor : inks[tone];
         for (int j = 0; j < 3; ++j) {
             const auto &q = sides[j];
             QPolygonF path{p[q[0]],p[q[1]],p[q[2]],p[q[3]]};
             const auto rect = path.boundingRect().intersected(boundingRect());
             if (rect.isEmpty()) continue;
-            const auto light = brightness[j];
-            const auto fill = QColor::fromRgbF(ink.redF()*light,ink.greenF()*light,ink.blueF()*light,b.empty ? 0.06 : 1);
+            const auto light = tone == 0 && !implicated ? graphite[j] : brightness[j];
+            const double alpha = b.empty ? 0.06 : tone == 2 ? 0.14 : 1;
+            const auto fill = QColor::fromRgbF(ink.redF()*light,ink.greenF()*light,ink.blueF()*light,alpha);
+            const auto edge = chosen ? highlight : tone == 2 ? inks[2] : outline;
             const int index = faces.size();
-            faces.append(Face{std::move(path), b.id, fill, lit ? highlight : outline, lit ? 2.0 : 0.8});
+            faces.append(Face{std::move(path), b.id, fill, edge, chosen ? 2.0 : tone == 2 ? 1.5 : 0.8});
             for (int y = int(rect.top()/64); y <= int(rect.bottom()/64); ++y)
                 for (int x = int(rect.left()/64); x <= int(rect.right()/64); ++x)
                     tiles[tile(x,y)].append(index);
         }
     }
+    // The shell is the capacity: clear walls, with the rim drawn in text so
+    // the limit reads like the wall on a gauge.
     const auto glass = QColor::fromRgbF(0.7,0.8,0.9,0.035);
+    auto rim = color("text");
+    rim.setAlphaF(0.55);
     for (const auto &q : sides)
-        faces.append(Face{{base[q[0]],base[q[1]],base[q[2]],base[q[3]]}, {}, glass, color("faint"), 1});
+        faces.append(Face{{base[q[0]],base[q[1]],base[q[2]],base[q[3]]}, {}, glass, q == sides[2] ? rim : color("faint"), q == sides[2] ? 1.5 : 1});
 }
 
 QSGNode *LoadSurface::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {

@@ -153,7 +153,7 @@ ColumnLayout {
         visible: !!pane.profile
         wrapMode: Text.WordWrap
         elide: Text.ElideNone
-        text: pane.profile?.read_only ? qsTr("Standard keeps the model's own settings. Change a value, then save it as a new profile.")
+        text: pane.profile?.read_only ? qsTr("Standard is read-only · save changes as a new profile")
                                       : (pane.profile?.description || qsTr("Revision %1, edited %2").arg(pane.profile?.revision ?? 0).arg(Theme.when(pane.profile?.updated_at)))
     }
 

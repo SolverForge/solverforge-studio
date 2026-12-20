@@ -153,7 +153,7 @@ ColumnLayout {
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
         elide: Text.ElideNone
-        text: qsTr("This model's data has no lists of records to edit here. Export it, change the JSON and import it as a new dataset.")
+        text: qsTr("No record lists to edit. Export, edit the JSON, import as a new dataset.")
     }
 
     // One tab per table, with how many rows it has.
@@ -244,7 +244,7 @@ ColumnLayout {
                 }
                 StudioButton { kind: "quiet"; text: editor.stale ? qsTr("Discard and reload") : qsTr("Discard"); onClicked: editor.reloadRows() }
             }
-            Meta { text: qsTr("The model reads the changed data before it is saved; nothing is saved if it cannot.") }
+            Meta { text: qsTr("Saved only if the model reads it.") }
         }
     }
     // The open row: every column with its editor; what the solver wrote

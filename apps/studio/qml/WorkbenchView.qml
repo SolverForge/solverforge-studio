@@ -411,7 +411,7 @@ Item {
         facts: [[qsTr("Profile"), view.card?.default_profile ?? "—"],
                 [qsTr("Existing datasets"), view.card?.datasets?.length ?? 0],
                 [qsTr("Source"), sourcePicker.currentText]]
-        guidance: qsTr("Choose a file, paste JSON or start from a model example. Validation shows which fields need attention before you create the dataset.")
+        guidance: qsTr("A file, pasted JSON or a model example.")
         onOpened: {
             sourcePicker.currentIndex = 0
             filePath.clear()
@@ -482,7 +482,7 @@ Item {
                 elide: Text.ElideNone
                 color: uploadDialog.problem || uploadDialog.report?.valid === false ? Theme.coral : Theme.muted
                 text: uploadDialog.busy ? (uploadDialog.demo ? qsTr("Creating dataset…") : qsTr("Checking with SolverForge…")) : uploadDialog.problem ||
-                      (uploadDialog.demo ? qsTr("Create a fresh dataset from the model’s demo. Existing datasets stay unchanged.") :
+                      (uploadDialog.demo ? qsTr("A new dataset from the model’s demo.") :
                       !uploadDialog.report ? qsTr("Check the dataset before saving. Nothing has been imported.") :
                        !uploadDialog.report.valid ? qsTr("Fix the errors below and check again.") :
                        uploadDialog.report.score ? qsTr("%1 · %2 · %3").arg(uploadDialog.report.profile).arg(uploadDialog.report.feasible ? qsTr("Feasible") : qsTr("Infeasible")).arg(uploadDialog.report.score) : qsTr("Readable dataset · not scored"))
@@ -569,7 +569,7 @@ Item {
         contextNote: qsTr("Reproduce this run")
         facts: [[qsTr("Run"), handoff.saved?.id ?? "—"], [qsTr("Score"), handoff.saved?.score ?? "—"],
                 [qsTr("Include plan"), sharePlan.checked ? qsTr("Yes") : qsTr("No")]]
-        guidance: qsTr("Use a new folder for the optimizer. Review included files before sharing the bundle, then follow the replay instructions on the target machine.")
+        guidance: qsTr("A new folder for the optimizer.")
         onOpened: kitPath.forceActiveFocus()
         Connections {
             target: view.app
@@ -601,7 +601,7 @@ Item {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Theme.muted
-                text: handoff.customModel ? qsTr("Check the files below for private data, including examples embedded in the code. The SolverForge host, adapter, lockfile and replay scripts are included.") : qsTr("Includes the four built-in models, SolverForge host, locked dependencies and replay instructions. Project files and chats stay here.")
+                text: handoff.customModel ? qsTr("Host · adapter · lockfile · replay scripts · check the files for private data") : qsTr("Four built-in models · host · lockfile · replay instructions")
             }
             ListView {
                 visible: !!handoff.review && !handoff.result
@@ -915,7 +915,7 @@ Item {
                 spacing: Theme.space(3)
                 visible: view.everyRun && view.allRuns.length === 0
                 Heading { text: qsTr("No runs yet") }
-                Caption { text: qsTr("Choose a model and solve a dataset. The run and its history will appear here.") }
+                Caption { text: qsTr("No runs") }
                 StudioButton { text: qsTr("Browse models"); kind: "primary"; onClicked: view.browseModels() }
             }
             Caption {
@@ -959,7 +959,7 @@ Item {
                 visible: view.place === "models"
                 spacing: Theme.space(4)
                 Meta { Layout.fillWidth: true; leftPadding: Theme.space(3); text: qsTr("Model") }
-                Meta { Layout.preferredWidth: 220; text: qsTr("Constraints  hard / medium / soft") }
+                Meta { Layout.preferredWidth: 260; text: qsTr("Constraints") }
                 Meta { Layout.preferredWidth: 80; text: qsTr("Datasets") }
                 Meta { Layout.preferredWidth: 240; text: qsTr("Latest solve") }
             }
@@ -976,7 +976,7 @@ Item {
                     required property var modelData
                     Layout.fillWidth: true
                     implicitHeight: 52
-                    color: rowHover.hovered ? Theme.hover : "transparent"
+                    color: rowHover.hovered ? Theme.hover : Theme.surface
                     activeFocusOnTab: true
                     border.color: activeFocus ? Theme.mint : "transparent"
                     Keys.onReturnPressed: view.openModel(modelRow.modelData.id)
@@ -997,17 +997,16 @@ Item {
                             Text { width: parent.width - Theme.space(3); color: Theme.text; font.pixelSize: Theme.sizeUi; elide: Text.ElideRight; textFormat: Text.PlainText; text: modelRow.modelData.name }
                             Text { width: parent.width - Theme.space(3); color: Theme.faint; font.pixelSize: Theme.sizeMeta; elide: Text.ElideRight; textFormat: Text.PlainText; text: modelRow.modelData.summary ?? "" }
                         }
-                        Cell {
-                            Layout.preferredWidth: 220
-                            font.family: view.app.monoFamily
-                            text: modelRow.modelData.constraints + "   " + modelRow.modelData.levels.hard + " / "
-                                  + modelRow.modelData.levels.medium + " / " + modelRow.modelData.levels.soft
+                        ConstraintMix {
+                            Layout.preferredWidth: 260
+                            hard: modelRow.modelData.levels.hard
+                            medium: modelRow.modelData.levels.medium
+                            soft: modelRow.modelData.levels.soft
                         }
                         Cell { Layout.preferredWidth: 80; text: modelRow.modelData.datasets }
-                        Cell {
+                        ScoreReadout {
                             Layout.preferredWidth: 240
-                            font.family: view.app.monoFamily
-                            text: modelRow.modelData.latest_run?.score ?? "—"
+                            value: modelRow.modelData.latest_run?.score ?? "—"
                         }
                     }
                 }
@@ -1635,7 +1634,7 @@ Item {
                             wrapMode: Text.WordWrap
                             elide: Text.ElideNone
                             visible: !!view.comparison?.judged_by
-                            text: qsTr("Scores and feasibility use the first run’s rule weights. Each column shows its original profile.")
+                            text: qsTr("Scored with the first run’s weights")
                         }
                         component CompareRow: RowLayout {
                             id: line

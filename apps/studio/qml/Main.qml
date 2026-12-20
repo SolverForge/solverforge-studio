@@ -44,6 +44,7 @@ ApplicationWindow {
         minimumHeight: 480
         color: Theme.canvas
         font: root.font
+        palette: root.palette
         onClosing: root.detachedAnalysis = null
         header: PageHeader {
             Crumb { Layout.fillWidth: true; text: analysisWindow.title; elide: Text.ElideMiddle }
@@ -121,7 +122,7 @@ ApplicationWindow {
     property var sessions: []
     property var workspaces: []
     property var chats: []
-    property AppController focused: controller
+    property var focused: controller
     property var activeChat: idleChat
     ApprovalPicker { id: approvals; deck: globalPages; chat: root.activeChat }
     readonly property bool hasProject: focused !== controller
@@ -184,9 +185,12 @@ ApplicationWindow {
             if (chatMode !== "hud") chatMode = "full"
         }
     }
+    function hasSetting(key: string): bool {
+        return Array.from(controller.userSettings).includes(key)
+    }
     function syncConnections() {
         for (const space of workspaces) {
-            const enabled = controller.userSettings.includes("hermes:" + space.projectId)
+            const enabled = root.hasSetting("hermes:" + space.projectId)
             if (enabled && !space.automatic)
                 resumeChat(space.projectId, space.projectPath, "", false, false)
             if (!enabled && space.automatic)
@@ -196,6 +200,31 @@ ApplicationWindow {
     }
 
 
+    // Stock controls draw from the palette. Owning every role keeps fields,
+    // menus and spin boxes on graphite whatever the platform palette is.
+    palette {
+        accent: Theme.mint
+        alternateBase: Theme.surface
+        base: Theme.rail
+        brightText: Theme.text
+        button: Theme.surface
+        buttonText: Theme.text
+        dark: Theme.rail
+        highlight: Theme.mint
+        highlightedText: Theme.mintInk
+        light: Theme.hover
+        link: Theme.blue
+        linkVisited: Theme.blue
+        mid: Theme.separator
+        midlight: Theme.raised
+        placeholderText: Theme.faint
+        shadow: Theme.rail
+        text: Theme.text
+        toolTipBase: Theme.raised
+        toolTipText: Theme.text
+        window: Theme.canvas
+        windowText: Theme.text
+    }
     color: Theme.canvas
     font.family: controller.bodyFamily
 
@@ -245,17 +274,19 @@ ApplicationWindow {
         if (action === "answer")
             root.activeChat.answer(composer.text.trim())
         else {
+            const scope = root.activeChat.scope
             root.activeChat.sendWithAttachments(
-                composer.text,
+                scope ? scope.text + "\n" + composer.text : composer.text,
                 JSON.stringify(root.pendingFiles))
             root.activeChat.files = []
+            root.activeChat.scope = null
         }
         composer.forceActiveFocus()
         composer.clear()
         transcript.following = true
     }
 
-    Conversation { id: idleChat; property string request: ""; property string draft: ""; property string owner: ""; property string folderPath: ""; property var files: []; property var recovery: []; property var readingPosition: null }
+    Conversation { id: idleChat; property string request: ""; property string draft: ""; property string owner: ""; property string folderPath: ""; property var files: []; property var recovery: []; property var readingPosition: null; property var scope: null }
     Component {
         id: chatFactory
         Conversation {
@@ -269,6 +300,9 @@ ApplicationWindow {
             property string draft: ""
             property var readingPosition: null
             property var files: []
+            /// What the user selected when they asked: { tags: [[kind, value]], text }.
+            /// Shown as tags above the composer and sent ahead of the message.
+            property var scope: null
             property bool loaded: false
             property var recovery: []
             onBusyChanged: {
@@ -315,15 +349,19 @@ ApplicationWindow {
             Component.onDestruction: chat.disconnectBackend()
         }
     }
+    // An open project: the service connection plus what the desktop keeps
+    // about it between visits.
+    component Workspace: AppController {
+        property bool automatic: false
+        property string modelBrief: ""
+        property string lastPage: ""
+        property var analysis: null
+        property var mathView: null
+    }
     Component {
         id: workspaceFactory
-        AppController {
+        Workspace {
             id: space
-            property bool automatic: false
-            property string modelBrief: ""
-            property string lastPage: ""
-            property var analysis: null
-            property var mathView: null
             Component.onDestruction: { if (analysis) analysis.destroy(); if (mathView) mathView.destroy() }
             Component.onCompleted: space.initialize()
             onProjectLoaded: success => {
@@ -437,7 +475,7 @@ ApplicationWindow {
     CommandPalette {
         id: finder
         deck: globalPages
-        controller: controller
+        app: controller
         prompt: qsTr("Switch project or type a command…")
         localOnly: true
         commands: {
@@ -495,7 +533,7 @@ ApplicationWindow {
         origin: qsTr("Sessions")
         destinationName: qsTr("Remote session")
         contextNote: remoteSession.host
-        guidance: qsTr("Commands and tools run on the selected host. Use a remote path that the gateway can access.")
+        guidance: qsTr("Commands and tools run on this host.")
         property string owner
         property string folder
         property string host
@@ -525,7 +563,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Theme.text
-                text: qsTr("Choose an existing folder on the SSH host. Leave blank for the gateway default. Studio won’t copy local project files.")
+                text: qsTr("Existing folder on the SSH host · blank for the gateway default")
             }
             TextField {
                 id: remotePath
@@ -558,7 +596,7 @@ ApplicationWindow {
         contextNote: creatingModel ? qsTr("Planning brief") : qsTr("Project history")
         facts: [[qsTr("Name"), nameField.text.trim() || qsTr("Untitled")],
                 [qsTr("Location"), project?.data_dir || naming.base.toString() || qsTr("Managed by Studio")]]
-        guidance: creatingModel ? qsTr("Describe the decisions, the rules that cannot be broken and the outcome to improve. Include one example of a good plan.") : qsTr("A project keeps source revisions, experiments and evidence together. Resume conversations separately from Sessions.")
+        guidance: creatingModel ? qsTr("Decisions, hard rules, the outcome to improve.") : qsTr("Source revisions, experiments and evidence.")
         function begin(p: var, model = false) {
             project = p
             creatingModel = model
@@ -574,7 +612,7 @@ ApplicationWindow {
             if (!name || (creatingModel && !brief.text.trim())) return
             if (project) controller.workbench("rename", "project.rename", JSON.stringify({id:project.id, name:name}))
             else {
-                const space = workspaceFactory.createObject(root) as AppController
+                const space = workspaceFactory.createObject(root) as Workspace
                 if (creatingModel) space.modelBrief = qsTr("Build a SolverForge model in this project for the following problem:\n\n%1\n\nCheck Studio’s compatible CLI and runtime first. Generate the model with the SolverForge CLI, check it, register it in Studio and solve a small example. Explain the result and any assumptions.").arg(brief.text.trim())
                 error = space.createFolder(name, base)
                 if (error) { space.destroy(); return }
@@ -589,7 +627,7 @@ ApplicationWindow {
                     id: nameField
                     Layout.fillWidth: true
                     color: Theme.text
-                    font.pixelSize: 18
+                    font.pixelSize: Theme.sizeTitle
                     placeholderText: qsTr("Project name")
                     Accessible.name: placeholderText
                     onAccepted: if (naming.creatingModel) brief.forceActiveFocus(); else naming.accept()
@@ -617,7 +655,7 @@ ApplicationWindow {
                 visible: naming.creatingModel
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: qsTr("Studio creates a new project and opens a draft. Review it before sending it to Hermes.")
+                text: qsTr("Opens as a draft for Hermes.")
             }
             RowLayout {
                 visible: !naming.project
@@ -650,7 +688,7 @@ ApplicationWindow {
         origin: qsTr("Studio")
         destinationName: qsTr("Solver engine")
         contextNote: qsTr("Local execution")
-        guidance: qsTr("Check the installed engine and available solve slots here. Follow individual jobs in Runs.")
+        guidance: qsTr("Engine and solve slots.")
         property string pending: ""
         property string message: ""
         property bool failed: false
@@ -765,7 +803,7 @@ ApplicationWindow {
 
     Shortcut {
         sequences: root.keys("palette.open")
-        onActivated: palette.open()
+        onActivated: commandPalette.open()
     }
     Shortcut {
         sequences: root.keys("settings.open")
@@ -792,7 +830,7 @@ ApplicationWindow {
         onOpened: historySearch.forceActiveFocus()
         onClosed: { historySearch.clear(); root.sessionFilter = "" }
         function groupFor(s: var): string {
-            if (controller.userSettings.includes("pin:" + s.request_id)) return qsTr("Pinned")
+            if (root.hasSetting("pin:" + s.request_id)) return qsTr("Pinned")
             const day = new Date()
             day.setHours(0, 0, 0, 0)
             const time = Number(s.created_at) * 1000
@@ -872,7 +910,7 @@ ApplicationWindow {
                         return JSON.parse(controller.search(query, JSON.stringify(items))).map(r => Object.assign({}, r.item.session, {hits:r.hits}))
                     }
                     const matches = rows
-                    const pinned = s => controller.userSettings.includes("pin:" + s.request_id)
+                    const pinned = s => root.hasSetting("pin:" + s.request_id)
                     return matches.filter(pinned).concat(matches.filter(s => !pinned(s)))
                 }
                 onModelChanged: currentIndex = model.length ? 0 : -1
@@ -908,7 +946,7 @@ ApplicationWindow {
                             }
                             contentItem: ColumnLayout {
                                 spacing: 0
-                                Caption { Layout.leftMargin: 10; Layout.fillWidth: true; text: palette.marked(choose.text, result.modelData.hits ?? []); textFormat: Text.StyledText; color: Theme.text }
+                                Caption { Layout.leftMargin: 10; Layout.fillWidth: true; text: commandPalette.marked(choose.text, result.modelData.hits ?? []); textFormat: Text.StyledText; color: Theme.text }
                                 Meta {
                                     id: details
                                     Layout.leftMargin: 10
@@ -923,7 +961,7 @@ ApplicationWindow {
                             text: result.live?.pendingApproval || result.live?.question ? qsTr("Needs input") : result.live?.busy ? qsTr("Working") : ""
                         }
                         StudioButton {
-                            readonly property bool pinned: controller.userSettings.includes("pin:" + result.modelData.request_id)
+                            readonly property bool pinned: root.hasSetting("pin:" + result.modelData.request_id)
                             kind: "quiet"
                             text: pinned ? qsTr("Unpin") : qsTr("Pin")
                             onClicked: controller.pinSession(result.modelData.request_id, !pinned)
@@ -935,9 +973,9 @@ ApplicationWindow {
     }
 
     CommandPalette {
-        id: palette
+        id: commandPalette
 
-        controller: controller
+        app: controller
         deck: globalPages
         commands: {
             const place = (key, title, icon) => ({title: title, group: qsTr("Go to"), detail: root.keyLabel("go." + key), icon: icon,
@@ -1033,7 +1071,7 @@ ApplicationWindow {
                 }
 
                 Behavior on Layout.preferredWidth {
-                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                    NumberAnimation { duration: Theme.motion; easing.type: Easing.OutCubic }
                 }
 
                 Shortcut {
@@ -1105,6 +1143,7 @@ ApplicationWindow {
                         NavItem {
                             Layout.fillWidth: true
                             iconName: "folder"
+                            digest: root.hasProject ? String(root.focused.projectRevision) : ""
                             collapsed: rail.collapsed
                             text: root.hasProject ? root.workspaceName : qsTr("Switch project")
                             detail: root.keyLabel("projects.switch")
@@ -1116,10 +1155,10 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             collapsed: rail.collapsed
                             detail: root.keyLabel("palette.open")
-                            selected: palette.visible
+                            selected: commandPalette.visible
                             iconName: "search"
                             text: qsTr("Search")
-                            onClicked: palette.open()
+                            onClicked: commandPalette.open()
                         }
                     }
 
@@ -1283,7 +1322,7 @@ ApplicationWindow {
                         Meta {
                             visible: contentArea.width > 840
                             font.family: controller.monoFamily
-                            text: root.focused.projectRevision.slice(0, 12)
+                            text: String(root.focused.projectRevision).slice(0, 12)
                             Accessible.name: qsTr("Revision %1").arg(root.focused.projectRevision)
                         }
                         Item { Layout.fillWidth: true }
@@ -1315,16 +1354,19 @@ ApplicationWindow {
                             text: qsTr("Ask about %1").arg(root.currentSpace?.analysis?.selection ?? qsTr("load"))
                             onClicked: {
                                 const panel = root.currentSpace.analysis
-                                const scope = panel?.mapping ? qsTr("%1 · %2 · %3 · load.lp:%4 · plan %5 · project %6")
-                                    .arg(root.workspaceName).arg(root.focused.projectRevision).arg(panel.selection)
-                                    .arg(panel.mapping.spans.map(s => s.line_start).join(", ")).arg(panel.plan.digest).arg(root.focused.projectId)
-                                    + "\n" + panel.sourceContext() : ""
+                                const lines = panel?.mapping ? panel.mapping.spans.map(s => s.line_start).join(", ") : ""
+                                const scope = panel?.mapping ? {
+                                    tags: [[qsTr("selection"), panel.selection], [qsTr("source"), "load.lp:" + lines],
+                                           [qsTr("plan"), panel.plan.digest.slice(0, 8)], [qsTr("revision"), String(root.focused.projectRevision).replace(/^rev-/, "").slice(0, 8)]],
+                                    text: qsTr("%1 · %2 · %3 · load.lp:%4 · plan %5 · project %6")
+                                        .arg(root.workspaceName).arg(root.focused.projectRevision).arg(panel.selection)
+                                        .arg(lines).arg(panel.plan.digest).arg(root.focused.projectId)
+                                        + "\n" + panel.sourceContext()
+                                } : null
                                 root.resumeChat(root.focused.projectId, root.focused.projectPath, "", false, true)
                                 root.chatMode = "full"
-                                if (scope && !composer.text.includes(scope)) {
-                                    composer.insert(composer.length, (composer.length ? "\n" : "") + scope + "\n")
-                                    composer.cursorPosition = composer.length
-                                }
+                                if (scope) root.activeChat.scope = scope
+                                composer.forceActiveFocus()
                             }
                         }
                     }
@@ -1374,9 +1416,9 @@ ApplicationWindow {
                                 Layout.leftMargin: 4
                                 spacing: 10
                                 Image { source: "../assets/brand/symbol-dark.svg"; sourceSize: Qt.size(32,32); Layout.preferredWidth: 32; Layout.preferredHeight: 32; fillMode: Image.PreserveAspectFit }
-                                Text { color: Theme.text; font.pixelSize: 18; font.weight: Font.DemiBold; text: qsTr("Studio") }
+                                Text { color: Theme.text; font.pixelSize: Theme.sizeTitle; font.weight: Font.DemiBold; text: qsTr("Studio") }
                                 Item { Layout.fillWidth: true }
-                                Meta { text: qsTr("LOCAL WORKSPACE"); font.letterSpacing: 1.4 }
+                                Meta { text: qsTr("Local workspace") }
                             }
                             Rectangle {
                                 Layout.fillWidth: true
@@ -1396,9 +1438,9 @@ ApplicationWindow {
                                         Accessible.name: placeholderText
                                         color: Theme.text
                                         placeholderTextColor: Theme.muted
-                                        font.pixelSize: 17
-                                        onTextEdited: { palette.openWith(text); clear() }
-                                        onAccepted: palette.open()
+                                        font.pixelSize: Theme.sizeTitle
+                                        onTextEdited: { commandPalette.openWith(text); clear() }
+                                        onAccepted: commandPalette.open()
                                         onVisibleChanged: {
                                             if (visible) forceActiveFocus()
                                             else focus = false
@@ -2153,6 +2195,44 @@ ApplicationWindow {
                                 root.activeChat.recovery = root.activeChat.recovery.slice(1)
                                 composer.forceActiveFocus()
                             }
+                        }
+                    }
+                    // The selection this message is about, as typed tags.
+                    Flow {
+                        visible: !!root.activeChat.scope
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.fillWidth: true
+                        Layout.leftMargin: chatSurface.floating ? 12 : Theme.space(6)
+                        Layout.maximumWidth: 960
+                        Layout.rightMargin: chatSurface.floating ? 12 : Theme.space(6)
+                        spacing: Theme.space(1)
+                        Repeater {
+                            model: root.activeChat.scope?.tags ?? []
+                            delegate: Rectangle {
+                                id: tag
+                                required property var modelData
+                                height: tagRow.implicitHeight + Theme.space(2)
+                                width: tagRow.implicitWidth + Theme.space(4)
+                                color: Theme.raised
+                                border.color: Theme.separator
+                                radius: Theme.radius
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: modelData[0] + " " + modelData[1]
+                                RowLayout {
+                                    id: tagRow
+                                    anchors.centerIn: parent
+                                    spacing: Theme.space(1)
+                                    Meta { text: tag.modelData[0] }
+                                    Meta { text: tag.modelData[1]; color: Theme.text; font.family: controller.monoFamily }
+                                }
+                            }
+                        }
+                        StudioButton {
+                            kind: "quiet"
+                            implicitHeight: 26
+                            text: "×"
+                            Accessible.name: qsTr("Clear selection")
+                            onClicked: root.activeChat.scope = null
                         }
                     }
                     // Files chosen for the next send, as removable chips.

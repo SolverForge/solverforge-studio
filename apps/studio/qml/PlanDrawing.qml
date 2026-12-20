@@ -326,7 +326,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Caption {
             Layout.fillWidth: true
-            text: drawing.picked ? qsTr("Shift %1 · %2").arg(drawing.picked.id).arg(drawing.visibleLanes[drawing.selectedLane]?.label ?? "") : qsTr("Drag a shift to an employee or select with the arrow keys, then Tab to choose a destination.")
+            text: drawing.picked ? qsTr("Shift %1 · %2").arg(drawing.picked.id).arg(drawing.visibleLanes[drawing.selectedLane]?.label ?? "") : qsTr("Drag to an employee · arrows select · Tab chooses a destination")
         }
         ComboBox {
             id: destination
@@ -412,7 +412,7 @@ ColumnLayout {
                     x: Math.max(0, (drawing.picked?.startMinute ?? 0) - drawing.first) * space.width / drawing.span
                     width: Math.max(3, (Math.min(drawing.picked?.endMinute ?? 0, drawing.first + drawing.span) - drawing.first) * space.width / drawing.span - x)
                     y: 6 + (lane.proposed ? lane.tracks * 31 : 0); height: 27
-                    color: Qt.alpha(Theme.mint, 0.32)
+                    color: Theme.raised
                     border.color: Theme.mint; border.width: 2
                     clip: true
                     Caption { anchors.centerIn: parent; text: qsTr("Proposed · %1").arg(drawing.picked?.id ?? "") }
@@ -429,7 +429,8 @@ ColumnLayout {
                         x: (modelData.startMinute - drawing.first) * space.width / drawing.span
                         width: (modelData.endMinute - modelData.startMinute) * space.width / drawing.span
                         height: space.height
-                        color: modelData.tone === "emerald" ? "#245ac599" : "#385b6874"
+                        color: modelData.tone === "emerald" ? Theme.raised : Theme.hover
+                        Rectangle { width: parent.width; height: 2; color: parent.modelData.tone === "emerald" ? Theme.mint : Theme.faint }
                         Meta { x: Math.max(3, -parent.x + 3); y: 2; text: parent.modelData.label ?? ""; color: Theme.muted }
                     }
                 }
@@ -493,7 +494,7 @@ ColumnLayout {
                             if (lane.open && drawing.canRank) drawing.rank(String(modelData.id))
                         }
                         background: Rectangle {
-                            color: Qt.alpha(task.ink, task.hovered || task.selected ? 0.35 : 0.15)
+                            color: task.hovered || task.selected ? Theme.hover : Theme.raised
                             border.color: task.selected ? Theme.text : task.moved ? Theme.mint : "transparent"
                             border.width: 1
                             Rectangle { width: 2; height: parent.height; color: task.ink }

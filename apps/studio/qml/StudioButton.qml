@@ -24,6 +24,7 @@ AbstractButton {
                ? (control.down ? Qt.darker(Theme.mint, 1.15) : control.hovered ? Qt.lighter(Theme.mint, 1.08) : Theme.mint)
                : (control.down || control.hovered ? Theme.hover : control.kind === "secondary" ? Theme.surface : "transparent")
         radius: Theme.radius
+        Behavior on color { ColorAnimation { duration: Theme.motion; easing.type: Easing.OutCubic } }
     }
 
     contentItem: Text {

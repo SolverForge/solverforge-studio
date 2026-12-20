@@ -54,7 +54,7 @@ ColumnLayout {
         visible: !pane.datasets.length
         Layout.fillWidth: true
         wrapMode: Text.Wrap
-        text: !pane.record?.mapping ? qsTr("A verified one-hot mapping is required.") : qsTr("Register a SolverForge model with one scalar variable and create its dataset in Experiments.")
+        text: !pane.record?.mapping ? qsTr("A verified one-hot mapping is required.") : qsTr("Needs a registered model with one scalar variable.")
     }
     RowLayout {
         visible: pane.datasets.length > 0

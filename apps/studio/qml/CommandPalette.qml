@@ -11,7 +11,7 @@ import ai.solverforge.studio
 WorkPage {
     id: palette
 
-    required property AppController controller
+    required property AppController app
     /// Static entries the window owns: destinations and commands.
     property var commands: []
     property bool localOnly: false
@@ -41,11 +41,11 @@ WorkPage {
         runs = []
         datasets = []
         constraints = []
-        controller.workbench(requestPrefix + "models", "workbench.models", "{}")
-        controller.workbench(requestPrefix + "runs", "workbench.runs", "{}")
+        palette.app.workbench(requestPrefix + "models", "workbench.models", "{}")
+        palette.app.workbench(requestPrefix + "runs", "workbench.runs", "{}")
     }
     function rank() {
-        results = JSON.parse(controller.search(field.text, JSON.stringify(catalog)))
+        results = JSON.parse(palette.app.search(field.text, JSON.stringify(catalog)))
         list.currentIndex = results.length > 0 ? 0 : -1
     }
     function choose(index: int) {
@@ -75,7 +75,7 @@ WorkPage {
     onCatalogChanged: if (activePage) rank()
 
     Connections {
-        target: palette.controller
+        target: palette.app
         function onWorkbenchReply(tag: string, text: string) {
             // The project switcher shares the controller but never loads models.
             if (palette.localOnly || !tag.startsWith(palette.requestPrefix))
@@ -89,7 +89,7 @@ WorkPage {
                     title: m.name, group: qsTr("Model"), detail: m.summary ?? "",
                     icon: "shapes", action: {kind: "model", model: m.id}
                 }))
-                reply.models.forEach(m => palette.controller.workbench(palette.requestPrefix + "model", "workbench.model",
+                reply.models.forEach(m => palette.app.workbench(palette.requestPrefix + "model", "workbench.model",
                                                                      JSON.stringify({model: m.id})))
             } else if (operation === "model") {
                 const m = reply.model
@@ -140,7 +140,7 @@ WorkPage {
                 Accessible.name: palette.prompt
                 background: null
                 color: Theme.text
-                font.pixelSize: Theme.sizeBody + 2
+                font.pixelSize: Theme.sizeTitle
                 placeholderText: palette.prompt
                 placeholderTextColor: Theme.faint
                 selectByMouse: true
@@ -155,7 +155,7 @@ WorkPage {
 
             Text {
                 color: Theme.faint
-                font.family: palette.controller.monoFamily
+                font.family: palette.app.monoFamily
                 font.pixelSize: Theme.sizeMeta
                 text: palette.results.length
             }
@@ -239,10 +239,7 @@ WorkPage {
 
                     Text {
                         color: entry.current ? Theme.mint : Theme.faint
-                        font.capitalization: Font.AllUppercase
-                        font.letterSpacing: 1.2
-                        font.pixelSize: 10
-                        font.weight: Font.DemiBold
+                        font.pixelSize: Theme.sizeMeta
                         text: entry.modelData.item.group
                     }
                 }

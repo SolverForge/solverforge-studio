@@ -27,6 +27,12 @@ Item {
         error = ""
         request("artifact.get", JSON.stringify({sha256: sha, preview: true}))
     }
+    /// Bytes as people read them, in binary units.
+    function size(bytes: real): string {
+        if (bytes < 1024) return bytes + " B"
+        if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KiB"
+        return (bytes / 1048576).toFixed(1) + " MiB"
+    }
     property bool detail: false
     function openTrial(id: string) {
         detail = true
@@ -136,19 +142,30 @@ Item {
                 onTextEdited: if (view.artifacts && view.visible) view.load(0)
             }
         }
+        readonly property bool vacant: !trial.visible && !view.digest && history.count === 0
+                                       && !view.error && !view.pending && !filter.text
         Caption {
-            visible: !trial.visible && !view.digest && history.count === 0
-            text: view.error || (view.pending ? qsTr("Loading…") : filter.text ? qsTr("No matches")
-                  : view.artifacts ? qsTr("No saved artifacts yet.") : qsTr("No experiments yet."))
+            visible: !trial.visible && !view.digest && history.count === 0 && !parent.vacant
+            text: view.error || (view.pending ? qsTr("Loading…") : qsTr("No matches"))
+        }
+        Vacancy {
+            visible: parent.vacant
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            title: view.artifacts ? qsTr("No artifacts") : qsTr("No experiments")
+            actions: view.artifacts ? [] : [{ text: qsTr("New experiment"), kind: "primary" },
+                                           { text: qsTr("Plan investigation") }]
+            onTriggered: index => index === 0 ? view.openTrial("") : study.begin()
         }
         RowLayout {
             visible: !!view.digest
             StudioButton { text: qsTr("Back to artifacts"); onClicked: view.load(view.offset) }
-            Meta { Layout.fillWidth: true; text: view.digest; elide: Text.ElideMiddle }
+            Digest { digest: view.digest; color: Theme.text }
+            Item { Layout.fillWidth: true }
             Caption {
                 text: view.error || (!view.preview ? qsTr("Verifying…") : view.preview.truncated
-                    ? qsTr("Verified · first 32 KiB of %1 bytes").arg(view.preview.size)
-                    : qsTr("Verified · %1 bytes").arg(view.preview.size))
+                    ? qsTr("Verified · first 32 KiB of %1").arg(view.size(view.preview.size))
+                    : qsTr("Verified · %1").arg(view.size(view.preview.size)))
             }
         }
         ScrollView {
@@ -180,28 +197,48 @@ Item {
                 return JSON.parse(view.app.search(filter.text, JSON.stringify(items))).map(hit => hit.item.record)
             }
             ScrollBar.vertical: ScrollBar {}
-            delegate: RowLayout {
+            // One row is one record on the plate; the row itself opens it.
+            delegate: AbstractButton {
                 id: row
                 required property var modelData
                 width: ListView.view.width - Theme.space(4)
-                Meta { text: Theme.when(row.modelData.created_at) }
-                TextInput {
-                    Layout.fillWidth: true
-                    readOnly: true
-                    selectByMouse: true
-                    clip: true
-                    color: Theme.muted
-                    font.family: view.app.monoFamily
-                    font.pixelSize: Theme.sizeMeta
-                    text: view.artifacts ? row.modelData.sha256 : [row.modelData.name, row.modelData.model, row.modelData.id].join(" · ")
+                implicitHeight: 44
+                hoverEnabled: true
+                Accessible.name: view.artifacts ? qsTr("Inspect %1, %2").arg(modelData.sha256).arg(view.size(modelData.size))
+                                                : qsTr("Open %1").arg(modelData.name)
+                onClicked: if (view.artifacts) view.inspectArtifact(row.modelData.sha256); else view.openTrial(row.modelData.id)
+                Keys.onReturnPressed: click()
+                background: Rectangle {
+                    color: row.hovered ? Theme.hover : Theme.surface
+                    border.color: row.visualFocus ? Theme.mint : "transparent"
                 }
-                Caption {
-                    text: view.artifacts ? qsTr("%1 bytes").arg(row.modelData.size)
-                          : qsTr("%1 of %2 runs finished").arg(row.modelData.finished).arg(row.modelData.runs)
-                }
-                StudioButton {
-                    text: view.artifacts ? qsTr("Inspect") : qsTr("Open")
-                    onClicked: if (view.artifacts) view.inspectArtifact(row.modelData.sha256); else view.openTrial(row.modelData.id)
+                contentItem: RowLayout {
+                    spacing: Theme.space(4)
+                    Meta { Layout.leftMargin: Theme.space(3); Layout.preferredWidth: 96; text: Theme.when(row.modelData.created_at) }
+                    Digest {
+                        visible: view.artifacts
+                        digest: row.modelData.sha256 ?? ""
+                        color: Theme.text
+                        pixelSize: Theme.sizeUi
+                    }
+                    Text {
+                        visible: !view.artifacts
+                        color: Theme.text
+                        font.pixelSize: Theme.sizeUi
+                        text: row.modelData.name ?? ""
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                    }
+                    Meta { visible: !view.artifacts; text: row.modelData.model ?? "" }
+                    Item { Layout.fillWidth: true }
+                    Text {
+                        Layout.rightMargin: Theme.space(3)
+                        color: Theme.muted
+                        font.family: view.app.monoFamily
+                        font.pixelSize: Theme.sizeUi
+                        text: view.artifacts ? view.size(row.modelData.size)
+                              : row.modelData.finished + " / " + row.modelData.runs
+                    }
                 }
             }
         }

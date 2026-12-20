@@ -302,7 +302,7 @@ WorkPage {
                     wrapMode: Text.Wrap
                     text: editor.setup.baseline && editor.setup.variants?.length
                         ? qsTr("%1 vs %2").arg(editor.setup.baseline).arg(editor.setup.variants.join(", "))
-                        : qsTr("Choose a baseline and variant from .study.toml files, then select .study.vrp cases.")
+                        : qsTr("Baseline and variant · .study.toml · cases · .study.vrp")
                 }
                 ScrollView {
                     id: formScroll
@@ -367,11 +367,14 @@ WorkPage {
                                     onToggled: editor.change({hybrid:checked})
                                 }
                             }
-                            Caption {
+                            RuleList {
                                 Layout.fillWidth: true
-                                wrapMode: Text.Wrap
                                 visible: editor.setup.hybrid === true
-                                text: qsTr("Run 2–32 baseline seeds per case. Each local-search variant starts from routes selected by HiGHS in up to one second. Reserved cases run only the baseline and frozen variant. Generation and checks share the budget; unequal branch times preclude promotion.")
+                                lines: [qsTr("2–32 baseline seeds per case"),
+                                        qsTr("Variants start from HiGHS-selected routes, ≤ 1 s"),
+                                        qsTr("Reserved cases: baseline and frozen variant only"),
+                                        qsTr("Generation and checks share the budget"),
+                                        qsTr("Unequal branch times block promotion")]
                             }
                             Caption { text: qsTr("Paired seeds") }
                             TextField { id: seedList; Accessible.name: qsTr("Paired seeds"); Layout.fillWidth: true; onTextEdited: editor.invalidate() }
@@ -490,7 +493,7 @@ WorkPage {
                     color: editor.exposed ? Theme.coral : Theme.muted
                     text: editor.exposed ? qsTr("A holdout was imported into Studio. Open results are preserved. Use new sealed cases for independent evaluation.")
                         : editor.selection ? qsTr("Frozen candidate: %1 · %2 sealed trials planned · No promotion\nSelection: %3").arg(editor.selection.candidate).arg(editor.selection.trials).arg(editor.selection.artifact)
-                        : qsTr("Freezing permanently assigns the sealed cases to this candidate. It does not open them.")
+                        : qsTr("Freezing assigns the sealed cases for good; it does not open them.")
                 }
                 Caption {
                     visible: editor.coverage?.sealed > 0 && !editor.exposed && editor.coverage?.remaining_open === 0
@@ -627,12 +630,13 @@ WorkPage {
                         }
                     }
                 }
-                Caption {
+                RuleList {
                     visible: editor.preview?.study.sealed_trials > 0
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    wrapMode: Text.Wrap
-                    text: qsTr("Promotion requires no lost feasibility, no worse protected median and a better family median. The 95% interval across held-out instances must exclude zero in favor of the candidate.")
+                    title: qsTr("Promotion")
+                    lines: [qsTr("No lost feasibility"), qsTr("Protected median not worse"),
+                            qsTr("Family median better"), qsTr("95% interval across held-out instances excludes zero")]
                 }
             }
         }

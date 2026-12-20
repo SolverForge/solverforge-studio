@@ -261,7 +261,7 @@ ColumnLayout {
     Caption { visible: !!map.styleError; text: map.styleError; color: Theme.amber }
     RowLayout {
         visible: tiles.visible && !map.online
-        Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Cached only. Loading visible tiles sends the displayed area and zoom to tile.openstreetmap.org while you explore this plan.") }
+        Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Cached tiles only. Loading sends the visible area and zoom to tile.openstreetmap.org.") }
         StudioButton { text: qsTr("Load visible tiles"); onClicked: map.online = true }
     }
     ListView {
@@ -297,7 +297,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true
-        color: map.synth ? "#120e24" : map.mono ? "#071310" : Theme.canvas
+        color: map.synth || map.mono ? Theme.rail : Theme.canvas
         onWidthChanged: { if (map.needsFit) Qt.callLater(map.refit); surface.requestPaint() }
         onHeightChanged: { if (map.needsFit) Qt.callLater(map.refit); surface.requestPaint() }
         // Clip the effect to the viewport: the cached road image can be
@@ -384,7 +384,7 @@ ColumnLayout {
                 const ctx = getContext("2d")
                 ctx.reset()
                 ctx.clearRect(0, 0, width, height)
-                ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = "bold 11px sans-serif"
+                ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = "600 " + Theme.sizeMeta + "px 'Mona Sans'"
                 let missing = 0
                 function marker(p, label, ink, small) {
                     const x = map.px(p.lon), y = map.py(p.lat)
@@ -395,9 +395,10 @@ ColumnLayout {
                     if (!small) { ctx.fillStyle = Theme.text; ctx.fillText(label, x, y) }
                 }
                 function tone(i) {
-                    if (map.mono) return ["#65ab91", "#8ad6aa", "#c2ffdf"][i % 3]
-                    if (map.synth) return ["#42eaff", "#ff66b9", "#b59aff", "#ffc376"][i % 4]
-                    return map.vehicles[i].color
+                    // Routes take the categorical series derived from the
+                    // Theme hues; monochrome steps the mint itself.
+                    if (map.mono) return [Qt.darker(Theme.mint, 1.5), Qt.darker(Theme.mint, 1.15), Theme.mint][i % 3]
+                    return Theme.seriesColor(i)
                 }
                 const dense = !map.selected && map.vehicles.length > 8
                 for (let i = 0; i < map.vehicles.length; ++i) {
@@ -410,7 +411,7 @@ ColumnLayout {
                             else ctx.lineTo(x, y)
                         }
                     }
-                    if (!dense) { ctx.strokeStyle = "#121724"; ctx.lineWidth = 5; ctx.stroke() }
+                    if (!dense) { ctx.strokeStyle = Theme.rail; ctx.lineWidth = 5; ctx.stroke() }
                     ctx.globalAlpha = dense ? 0.67 : 1
                     ctx.strokeStyle = tone(i); ctx.lineWidth = dense ? 1.6 : 3; ctx.stroke()
                     ctx.globalAlpha = 1

@@ -72,7 +72,7 @@ Rectangle {
                 color: card.run?.feasible ? Theme.mint : Theme.coral
                 text: card.run?.feasible ? qsTr("Feasible") : qsTr("Breaks hard rules")
             }
-            Meta { font.family: card.app.monoFamily; color: Theme.text; text: card.run?.score ?? "" }
+            ScoreReadout { value: card.run?.score ?? ""; pixelSize: Theme.sizeMeta }
         }
         Meta { visible: card.costing.length > 0; text: qsTr("What costs score") }
         Repeater {

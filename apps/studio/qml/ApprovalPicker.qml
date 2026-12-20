@@ -14,7 +14,7 @@ WorkPage {
     origin: qsTr("Hermes")
     destinationName: qsTr("Permissions")
     contextNote: qsTr("Profile scope")
-    guidance: qsTr("This changes command approvals for every chat using the connected profile. Review the host and mode before applying.")
+    guidance: qsTr("Applies to every chat on the connected profile.")
     guarded: saving
     function review() {
         original = chat.approvalMode

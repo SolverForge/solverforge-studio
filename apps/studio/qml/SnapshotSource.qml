@@ -94,7 +94,7 @@ ColumnLayout {
                     textFormat: TextEdit.PlainText
                     wrapMode: TextEdit.WrapAnywhere
                     font.family: "JetBrains Mono"
-                    font.pixelSize: 13
+                    font.pixelSize: Theme.sizeUi
                     color: Theme.text
                     text: entry.modelData.text
                     Accessible.name: qsTr("Source line %1").arg(entry.number)

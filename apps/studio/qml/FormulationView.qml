@@ -244,7 +244,7 @@ Rectangle {
                     Layout.bottomMargin: 6
                     Text {
                         Layout.fillWidth: true
-                        font.pixelSize: 26
+                        font.pixelSize: Theme.sizeHero
                         font.weight: Font.DemiBold
                         color: Theme.text
                         textFormat: Text.PlainText

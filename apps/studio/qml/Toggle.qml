@@ -31,7 +31,7 @@ Switch {
             y: 3
 
             Behavior on x {
-                NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                NumberAnimation { duration: Theme.motion; easing.type: Easing.OutCubic }
             }
         }
     }

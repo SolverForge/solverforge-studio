@@ -117,7 +117,7 @@ WorkPage {
     facts: [[qsTr("Model"), idField.text || qsTr("From project")],
             [qsTr("Version"), popup.review?.version ?? "—"],
             [qsTr("Build"), popup.build?.status ?? qsTr("Not started")]]
-    guidance: qsTr("Choose the directory containing solverforge.app.toml. Review the project before building it. The build log and registration result appear here.")
+    guidance: qsTr("A folder with solverforge.app.toml.")
 
     body: ColumnLayout {
         spacing: Theme.space(3)
@@ -126,7 +126,7 @@ WorkPage {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             elide: Text.ElideNone
-            text: qsTr("A project made with solverforge new. Studio builds an engine from it with cargo; the first build takes a few minutes.")
+            text: qsTr("Made with solverforge new · the first build takes minutes")
         }
         RowLayout {
             enabled: !popup.locked && !popup.review
@@ -146,7 +146,7 @@ WorkPage {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             elide: Text.ElideNone
-            text: popup.review ? qsTr("%1 · %2\n%3\n\nStudio runs this project’s code locally with cargo build --release. Cargo may contact registries and Git hosts for dependencies.")
+            text: popup.review ? qsTr("%1 · %2\n%3\n\nRuns this project’s code: cargo build --release. Cargo may reach registries and Git hosts.")
                 .arg(popup.review.name).arg(popup.review.version.slice(0, 12)).arg(popup.review.path) : ""
         }
 

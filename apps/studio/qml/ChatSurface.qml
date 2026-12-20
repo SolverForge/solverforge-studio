@@ -29,8 +29,8 @@ Rectangle {
     readonly property real bottomLimit: parent.height - height - gap
     x: beside ? parent.width - width : floating ? Math.min(parent.width - width - gap, panelLeft < 0 ? Math.max(gap, Math.round(centerX - width / 2)) : panelLeft) : 0
     y: floating ? (panelTop < 0 ? bottomLimit : Math.min(bottomLimit, panelTop)) : 0
-    color: floating ? "#fa171c23" : Theme.canvas
-    border.color: beside ? Theme.separator : floating ? Qt.rgba(Theme.mint.r, Theme.mint.g, Theme.mint.b, 0.36) : "transparent"
+    color: floating ? Theme.surface : Theme.canvas
+    border.color: beside || floating ? Theme.separator : "transparent"
     radius: floating ? Theme.radius : 0
 
     RunningBorder { running: hud.floating && hud.running; reduced: hud.reduced }

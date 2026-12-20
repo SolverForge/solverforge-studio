@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import ai.solverforge.studio
 
 // Four thin strips share a continuous phase around the perimeter. The center
 // stays transparent, including on the software scene graph.
@@ -13,7 +14,7 @@ Item {
     visible: running
     z: 10
     readonly property real fraction: width / Math.max(1, 2 * (width + height))
-    readonly property list<color> stops: ["#65efc3", "#56ceff", "#958aff", "#ef83cb", "#ffbf74"]
+    readonly property list<color> stops: [Theme.mint, Theme.series[6], Theme.blue, Theme.heldOut, Theme.amber]
     function ink(at: real): color {
         const t = ((at + phase) % 1) * stops.length
         const i = Math.floor(t)

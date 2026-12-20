@@ -70,7 +70,7 @@ WorkPage {
                     color: Theme.muted
                     text: sheet.report ? qsTr("%1 valid of %2 attempted · %3 s CPU including setup and judge").arg(sheet.report.usage.valid).arg(sheet.report.usage.attempted).arg((sheet.report.usage.cpu_us / 1000000).toFixed(3)) : ""
                 }
-                Caption { text: qsTr("Checked cost and elapsed time within each case. Select a seed to inspect its final plan."); wrapMode: Text.Wrap; Layout.fillWidth: true }
+                Caption { text: qsTr("Checked cost and elapsed time per case"); wrapMode: Text.Wrap; Layout.fillWidth: true }
                 ListView {
                     id: points
                     Layout.minimumHeight: 72

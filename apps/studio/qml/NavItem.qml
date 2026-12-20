@@ -15,6 +15,8 @@ AbstractButton {
     property string detail: ""
     /// A file name in assets/icons, without the extension.
     property string iconName: ""
+    /// When set, the digest's sigil stands in for the icon (the open project).
+    property string digest: ""
 
     implicitHeight: 32
     implicitWidth: collapsed ? 32 : 200
@@ -29,6 +31,7 @@ AbstractButton {
 
     background: Rectangle {
         color: control.selected ? Theme.raised : control.hovered ? Theme.hover : "transparent"
+        Behavior on color { ColorAnimation { duration: Theme.motion; easing.type: Easing.OutCubic } }
 
         Rectangle {
             anchors.left: parent.left
@@ -59,8 +62,14 @@ AbstractButton {
             color: control.selected ? Theme.mint : control.hovered ? Theme.text : Theme.muted
             source: control.iconName === "" ? "" : "../assets/icons/" + control.iconName + ".svg"
             sourceSize: Qt.size(18, 18)
-            visible: control.iconName !== ""
+            visible: control.iconName !== "" && control.digest === ""
             width: 18
+        }
+
+        Sigil {
+            anchors.centerIn: glyph
+            digest: control.digest
+            ink: control.selected ? Theme.mint : control.hovered ? Theme.text : Theme.muted
         }
 
         Text {

@@ -33,11 +33,6 @@ ColumnLayout {
     }
     onBinsChanged: fit()
     spacing: 0
-    Caption {
-        visible: !scene.tabular && scene.GraphicsInfo.api === GraphicsInfo.Software
-        text: qsTr("Software rendering · interactive projection")
-        Layout.fillWidth: true
-    }
     RowLayout {
         Layout.fillWidth: true
         Caption {
@@ -45,13 +40,13 @@ ColumnLayout {
             elide: Text.ElideRight
             textFormat: Text.PlainText
             text: {
-                if (!scene.physical) return qsTr("Schematic · %1").arg(scene.unit)
+                if (!scene.physical) return qsTr("Schematic")
                 const item = scene.selectedBox
                 const mode = scene.exploded ? qsTr("Exploded") : qsTr("Fixed placements")
                 return mode + " · " + scene.lengthUnit + (item ? "    " + item.extent.join(" × ") + "   @ (" + item.origin.join(", ") + ")   " + item.orientation : "")
             }
         }
-        Caption { visible: scene.width > 860; text: scene.hasSelection ? scene.selection : scene.tabular ? qsTr("Select a row to inspect its assignment") : qsTr("Drag to orbit · Right-drag to pan · Scroll to zoom"); textFormat: Text.PlainText; color: scene.hasSelection ? Theme.mint : Theme.muted; Layout.maximumWidth: scene.width * 0.4; elide: Text.ElideRight }
+        Caption { visible: scene.width > 860 && scene.hasSelection; text: scene.selection; textFormat: Text.PlainText; color: Theme.mint; font.family: "JetBrains Mono"; Layout.maximumWidth: scene.width * 0.4; elide: Text.ElideRight }
         StudioButton { visible: !scene.tabular; kind: "quiet"; text: qsTr("Fit"); onClicked: scene.fit() }
         StudioButton { visible: !scene.tabular; kind: "quiet"; text: scene.exploded ? qsTr("Assemble") : qsTr("Explode"); onClicked: scene.exploded = !scene.exploded }
         StudioButton { visible: !scene.tabular; kind: "quiet"; enabled: scene.hasSelection; text: scene.isolated ? qsTr("Show all") : qsTr("Isolate"); onClicked: scene.isolated = !scene.isolated }
@@ -156,7 +151,8 @@ ColumnLayout {
                 anchors.bottomMargin: 36
                 clip: true
                 colors: ({surface: Theme.surface, separator: Theme.separator, canvas: Theme.canvas,
-                          mint: Theme.mint, muted: Theme.muted, coral: Theme.coral, text: Theme.text, faint: Theme.faint})
+                          mint: Theme.mint, muted: Theme.muted, coral: Theme.coral, amber: Theme.amber,
+                          text: Theme.text, faint: Theme.faint})
                 camera: ({yaw: scene.yaw, pitch: scene.pitch, zoom: scene.zoom, pan: scene.pan,
                           exploded: scene.exploded, section: scene.section, isolated: scene.isolated,
                           selection: scene.selection, contributors: scene.contributors,
