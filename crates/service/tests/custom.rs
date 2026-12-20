@@ -732,6 +732,7 @@ fn variants_of_one_parent_compare_on_the_same_datasets() {
         std::thread::sleep(Duration::from_millis(200));
     };
     assert_eq!(report["model_id"], "crew-tasks");
+    assert_eq!(report["correctness_warning"], "unknown");
     let preview = wb.call(
         "workbench.experiment",
         json!({"experiment":report["id"],"include_report":true}),
@@ -752,6 +753,30 @@ fn variants_of_one_parent_compare_on_the_same_datasets() {
         assert_eq!(run["build_digest"], pin["build"]);
         assert_eq!(run["dataset"], dataset["dataset"]["id"]);
         assert_eq!(run["score"] == cell["best"]["score"], i == 1, "{cell}");
+        if run["model"] == "double" {
+            let kit = root.with_file_name("double-kit");
+            let review = wb.call("workbench.optimizer_preview", json!({"run":run["id"]}));
+            let mut export = json!({"run":run["id"],"path":kit,"include_data":true,
+                "review":review["review"],"expected_plan":"stale"});
+            assert_eq!(
+                wb.refused("workbench.export_optimizer", export.clone()),
+                "stale"
+            );
+            assert!(!kit.exists());
+            export["expected_plan"] = run["plan_digest"].clone();
+            wb.call("workbench.export_optimizer", export);
+            let card: Value =
+                serde_json::from_slice(&std::fs::read(kit.join("model.json")).unwrap()).unwrap();
+            assert_eq!(card["model"], "double");
+            assert_eq!(card["build_identity"], child["build_identity"]);
+            assert_eq!(card["build_identity"]["binary_sha256"], pin["build"]);
+            assert_eq!(card["run"]["score"], run["score"]);
+            assert_eq!(card["run"]["judged_score"], cell["best"]["score"]);
+            assert_eq!(
+                std::fs::read(kit.join("model").join(file)).unwrap(),
+                std::fs::read(path.join(file)).unwrap()
+            );
+        }
     }
 }
 

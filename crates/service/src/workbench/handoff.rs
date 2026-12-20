@@ -89,13 +89,38 @@ impl Service {
         let (input, known, invalid);
         if include {
             let dataset = self.dataset_record(run["dataset"].as_str().unwrap_or_default())?;
-            if dataset.model != model || args["expected_plan"] != run["plan_digest"] {
+            let config = &run["config"];
+            // Experiment columns share the parent's input, even when the solver is a variant.
+            let compatible = dataset.model == model || self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM wb_experiments e JOIN wb_builds b ON b.parent_model=e.model
+                 WHERE e.id=?1 AND e.model=?2 AND b.id=?3 AND b.model=?4
+                 AND b.status='done' AND b.build_digest=?5 AND b.domain_digest IS NOT NULL)",
+                params![run["experiment_id"].as_str(),dataset.model,config["build_record"].as_str(),model,config["build_digest"].as_str()],
+                |r| r.get::<_, bool>(0),
+            )?;
+            if !compatible || args["expected_plan"] != run["plan_digest"] {
                 return Err(ServiceError::new(
                     "stale",
                     "Review the saved plan before exporting.",
                 ));
             }
-            let config = &run["config"];
+            if !stock {
+                let identity = self
+                    .conn
+                    .query_row(
+                        "SELECT identity_json FROM wb_builds WHERE model=?1 AND build_digest=?2
+                     AND status='done' AND (?3 IS NULL OR id=?3) ORDER BY rowid DESC LIMIT 1",
+                        params![
+                            model,
+                            config["build_digest"].as_str(),
+                            config["build_record"].as_str()
+                        ],
+                        |r| r.get::<_, Option<String>>(0),
+                    )
+                    .optional()?
+                    .flatten();
+                card["build_identity"] = datasets::parse(identity, Value::Null);
+            }
             let mut plan = self.dataset_plan(dataset.plan_digest.as_deref())?;
             settings::with_params(&mut plan, &config["params"]);
             let mut request = json!({"model":model,"command":"solve","plan":plan,"weights":config["weights"],"max_matches":100});
@@ -109,6 +134,8 @@ impl Service {
             request["plan"] = json!("invalid plan");
             invalid = request.to_string();
             card["run"] = json!({"kind":run["kind"],"profile":run["profile"],"score":run["score"],"feasible":run["feasible"],"params":config["params"],"weights":config["weights"],"solve":config["solve"]});
+            card["run"]["judged_score"] = run["judged_score"].clone();
+            card["run"]["judged_feasible"] = run["judged_feasible"].clone();
             files.extend_from_slice(&[
                 ("solve.json", input.as_bytes()),
                 ("evaluate.json", known.as_bytes()),
