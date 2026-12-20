@@ -55,7 +55,7 @@ RowLayout {
             required property int index
             required property string modelData
             spacing: 3
-            ScoreLevel { tier: part.modelData; size: 18 }
+            ScoreLevel { tier: part.modelData; amount: qsTr("%1 constraints").arg(mix.counts[part.index]) }
             Meta { font.family: "JetBrains Mono"; text: mix.counts[part.index] }
         }
     }

@@ -96,7 +96,7 @@ Each one is a QML file in `apps/studio/qml/`. They replace stock controls and ad
 | Component | Replaces | Notes |
 |---|---|---|
 | app `palette` (Main) | stock control colours | Every palette role is set from Theme, so stock `TextField`, `ComboBox`, `SpinBox` and `CheckBox` render on graphite whatever the platform palette is. This fixes D1 at the root, so the four planned field components were cut. |
-| `ScoreReadout` | `0hard/0medium/-353495soft` | square H for hard, clipped M for medium, round S for soft; exact mono values, quiet zeros, negative hard scores in coral; expose names on hover and to screen readers |
+| `ScoreReadout` | `0hard/0medium/-353495soft` | neutral outlined H/M/S; aligned mono values, quiet zeros, negative scores in web red/amber/gold, neutral differences; expose level, meaning and value on hover and to screen readers |
 | `Sigil`, `Digest` | bare digests | 5×5 mirrored mark from the digest's first hex digits, beside an 8‑character prefix; the full digest is the accessible name |
 | `Witness` | "· fail" text | one authority: edge, shape (square fail, ring pass, triangle unknown), word, detail in mono |
 | `Comb` | grey "98 loaded" lanes | one tick per unit, decade gaps, a capacity wall. Overflow is a coral band around every contributor, so no single item is blamed. |

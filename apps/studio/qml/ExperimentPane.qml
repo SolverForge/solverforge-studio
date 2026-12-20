@@ -595,10 +595,10 @@ ColumnLayout {
                             : [qsTr("Judge"), pane.report?.judge_name ?? pane.report?.judge]
                     ].concat(pairs ? [
                         [qsTr("Matched vs first"), pairs.matched + "/" + pairs.planned],
-                        [qsTr("Δ minimum"), pairs.minimum],
+                        [qsTr("Δ minimum"), pairs.minimum, true],
                         [qsTr("Δ middle"), pairs.matched && pairs.lower_middle !== pairs.upper_middle
-                            ? qsTr("%1 to %2").arg(pairs.lower_middle).arg(pairs.upper_middle) : pairs.lower_middle],
-                        [qsTr("Δ maximum"), pairs.maximum]
+                            ? qsTr("%1 to %2").arg(pairs.lower_middle).arg(pairs.upper_middle) : pairs.lower_middle, true],
+                        [qsTr("Δ maximum"), pairs.maximum, true]
                     ] : [])
                     delegate: ColumnLayout {
                         id: stat
@@ -606,7 +606,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         spacing: Theme.space(1)
                         Meta { text: stat.modelData[0] }
-                        ScoreReadout { Layout.fillWidth: true; difference: stat.modelData[0].startsWith("Δ"); value: String(stat.modelData[1] ?? "—") }
+                        ScoreReadout { Layout.fillWidth: true; difference: stat.modelData[2] === true; value: String(stat.modelData[1] ?? "—") }
                     }
                 }
             }

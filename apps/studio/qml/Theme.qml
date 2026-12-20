@@ -31,6 +31,13 @@ QtObject {
     /// L .80 C .12 on the same wheel. Past eight, repeat with a dash pattern.
     readonly property var series: ["#5ED7B5", "#EDB161", "#93BEFF", "#FF9E99",
                                    "#B1CA70", "#DEA5F0", "#4ED0F0", "#F99DC6"]
+    function scoreColor(level: string, amount: string, difference: bool, ink: color): color {
+        const value = Number(amount)
+        if (value === 0) return muted
+        if (difference || !(value < 0)) return ink
+        return levelColor(level.toLowerCase())
+    }
+
     function levelColor(level: string): color {
         // SolverForge UI: constraint dots use red-500 and amber-400.
         // Medium has no dedicated score token; use priority-medium (amber-500).

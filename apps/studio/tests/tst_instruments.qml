@@ -24,6 +24,25 @@ TestCase {
         compare(symbol.explanation, "")
     }
 
+    function test_level_state() {
+        score.value = "-1hard/-2medium/-353495soft"
+        for (const tier of ["hard", "medium", "soft"]) {
+            const number = findChild(score, "amount-" + tier)
+            compare(number.color, Theme.levelColor(tier))
+            symbol.tier = tier
+            symbol.amount = number.text
+            verify(symbol.Accessible.name.endsWith(" · " + number.text))
+            compare(symbol.children[0].color, Theme.muted)
+            score.difference = true
+            compare(number.color, score.ink)
+            score.difference = false
+        }
+        symbol.amount = ""
+        score.value = "0hard/+1medium/-2soft"
+        compare(findChild(score, "amount-hard").color, Theme.muted)
+        compare(findChild(score, "amount-medium").color, score.ink)
+    }
+
     InspectorSplit {
         id: split
         width: 690

@@ -5,7 +5,7 @@ import ai.solverforge.studio
 
 // A SolverForge score ("0hard/-2medium/-353495soft") as aligned levels:
 // the number in mono, its level marked beside it, zero levels quiet and a
-// broken hard level in coral. Anything that is not a score shows as given.
+// negative levels in their web colors. Anything that is not a score shows as given.
 RowLayout {
     id: score
 
@@ -39,12 +39,13 @@ RowLayout {
         RowLayout {
             id: level
             required property var modelData
-            readonly property bool zero: Number(modelData.amount) === 0
-            readonly property bool broken: !score.difference && modelData.level === "hard" && Number(modelData.amount) < 0
             spacing: Theme.space(1)
-            ScoreLevel { tier: level.modelData.level; size: Math.max(18, score.pixelSize + 4) }
+            ScoreLevel { tier: level.modelData.level; amount: level.modelData.amount; size: Math.max(18, score.pixelSize + 4) }
             Text {
-                color: level.broken ? Theme.coral : level.zero ? Theme.muted : score.ink
+                objectName: "amount-" + level.modelData.level
+                Layout.minimumWidth: Math.max(implicitWidth, score.pixelSize * 1.8)
+                horizontalAlignment: Text.AlignRight
+                color: Theme.scoreColor(level.modelData.level, text, score.difference, score.ink)
                 font.family: "JetBrains Mono"
                 font.pixelSize: score.pixelSize
                 text: level.modelData.amount

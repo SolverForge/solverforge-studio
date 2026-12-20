@@ -115,9 +115,9 @@ Rectangle {
                     required property int index
                     Layout.fillHeight: true
                     readonly property string raw: trace.cursor?.score.split("/")[index] ?? ""
-                    readonly property color ink: Theme.levelColor(modelData.name)
-                    ScoreLevel { tier: level.modelData.name }
-                    Caption { Layout.preferredWidth: 100; horizontalAlignment: Text.AlignRight; font.family: trace.monoFamily; color: level.ink; text: level.raw.replace(/[a-zA-Z]+$/, "") }
+                    readonly property string amount: raw.replace(/[a-zA-Z]+$/, "")
+                    ScoreLevel { tier: level.modelData.name; amount: level.amount }
+                    Caption { Layout.preferredWidth: 100; horizontalAlignment: Text.AlignRight; font.family: trace.monoFamily; color: Theme.scoreColor(level.modelData.name, text, false, Theme.text); text: level.amount }
                 }
             }
         }
@@ -166,7 +166,7 @@ Rectangle {
                 ctx.stroke()
                 dataRows.forEach((row, i) => {
                     if (!isFinite(row.low) || !isFinite(row.high)) return
-                    ctx.strokeStyle = Theme.levelColor(row.name)
+                    ctx.strokeStyle = row.low < 0 ? Theme.levelColor(row.name) : Theme.muted
                     ctx.lineWidth = 1.6
                     ctx.beginPath()
                     let prev = 0
