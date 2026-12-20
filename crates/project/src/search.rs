@@ -1,8 +1,5 @@
-//! Fuzzy search (`fuzzyMatch` scoring and
-//! `searchItems` (desktop/plugin.js at the pinned engine commit) so the
-//! palette finds things exactly as Workbench does: every term must match,
-//! matched letters are reported for highlighting, and an empty query keeps
-//! the catalog's order.
+//! Palette search matches every term and returns letter positions for
+//! highlighting. An empty query preserves catalog order.
 
 use serde_json::{Value, json};
 

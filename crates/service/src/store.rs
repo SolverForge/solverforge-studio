@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 24;
+pub const SCHEMA_VERSION: u32 = 25;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -112,7 +112,7 @@ pub fn migrations() -> &'static [&'static str] {
             readonly INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL, PRIMARY KEY (model, name)
          );",
-        // v5: runs report like Workbench runs: their kind, queue priority,
+        // v5: run kind, queue priority,
         // effective settings and one-off overrides, starting score, failure
         // reason apart from the dataset's issues, and score history keyed by
         // elapsed time (a new point at an unchanged score still advances it).
@@ -135,8 +135,7 @@ pub fn migrations() -> &'static [&'static str] {
         "CREATE TABLE wb_road_grants (
             key TEXT PRIMARY KEY, dataset TEXT NOT NULL, granted_at TEXT NOT NULL
          );",
-        // v7: datasets, profiles and custom models as Workbench keeps them
-        // (S05). Profiles get stable ids so a rename keeps its runs; a
+        // v7: profiles get stable ids so a rename keeps their runs; a
         // dataset records where it came from, its size and the patch that
         // made it; a model demo becomes a dataset once and one the user
         // deleted stays deleted; custom models and their builds.
@@ -182,10 +181,7 @@ pub fn migrations() -> &'static [&'static str] {
             started_at TEXT, finished_at TEXT
          );
          CREATE INDEX wb_builds_model ON wb_builds(model, created_at);",
-        // v8: previous Workbench work imported from the plugin's database
-        // (PLAN §5.7): each source by namespace and snapshot digest, one
-        // mapping row per record so a repeated import adds only what it has
-        // not seen; experiments and judged scores, which imported runs carry.
+        // v8: import history (retired in v24–25), experiments and judged scores.
         "CREATE TABLE wb_imports (
             source TEXT NOT NULL, path TEXT NOT NULL, digest TEXT NOT NULL,
             imported_at TEXT NOT NULL, added TEXT NOT NULL, PRIMARY KEY (source, digest)
@@ -325,6 +321,8 @@ pub fn migrations() -> &'static [&'static str] {
          DROP TABLE IF EXISTS legacy_agent_grants;",
         // Databases already at 23 may still contain this table.
         "DROP TABLE IF EXISTS wb_import_records;",
+        // v25: retire the source index too. Imported datasets and runs stay.
+        "DROP TABLE IF EXISTS wb_imports;",
     ]
 }
 
@@ -534,7 +532,12 @@ mod tests {
         }
         {
             let conn = open(&db).unwrap();
-            for table in ["legacy_agent_requests", "legacy_agent_grants"] {
+            for table in [
+                "legacy_agent_requests",
+                "legacy_agent_grants",
+                "wb_import_records",
+                "wb_imports",
+            ] {
                 let gone: bool = conn
                     .query_row(
                         "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema

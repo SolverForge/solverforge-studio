@@ -1,5 +1,4 @@
-//! The dataset editor's reading of a plan (PLAN §5.5, S05), ported from
-//! the plugin's data editor (`tableRows`, `inferTables`, `cellText`):
+//! The dataset editor's reading of a plan:
 //! which tables a model's data has, the rows at each table's path with the
 //! JSON Patch address of each, a few words per cell, and the choices a
 //! reference column offers. The desktop only shows what this answers and
@@ -170,7 +169,7 @@ pub(super) fn infer_tables(plan: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// Thousands separated, as the plugin shows numbers.
+/// Group digits by thousands.
 fn number(value: &Value) -> String {
     let Some(n) = value.as_f64() else {
         return value.to_string();

@@ -6,7 +6,7 @@ import QtQuick.Layouts
 import ai.solverforge.studio
 
 // The command palette (Ctrl+P): every destination, command, model, dataset,
-// constraint and run, found by the same fuzzy search as Workbench. Ranking
+// constraint and run, found by fuzzy search. Ranking
 // is Rust's (`AppController.search`); this file only draws and routes.
 WorkPage {
     id: palette

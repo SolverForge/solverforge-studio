@@ -8,7 +8,7 @@ import ai.solverforge.studio
 Rectangle {
     id: card
     required property AppController app
-    /// The run id the message named: a Studio id or the plugin's own.
+    /// The Studio run named in the message.
     required property string runId
     signal open(string model, string run)
     signal openBeside(string model, string run)

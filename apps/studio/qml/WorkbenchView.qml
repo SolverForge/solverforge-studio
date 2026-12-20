@@ -204,9 +204,7 @@ Item {
         else if (!runId && datasetId)
             inspector.inspect(datasetId, "", card.datasets.find(d => d.id === datasetId)?.name ?? card.name, op)
     }
-    // The page's own keys while no field has focus (the plugin's
-    // PAGE_KEYS), as Settings → Keyboard binds them: search, import, solve,
-    // replan, and the go-to chords.
+    // Use the page bindings from Settings → Keyboard when no field has focus.
     readonly property var keymap: JSON.parse(app.keymap || "{}")
     Shortcut {
         sequences: view.keymap["page.search"] ?? []

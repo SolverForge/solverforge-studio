@@ -2,7 +2,7 @@
 //! boards of assignments.
 //!
 //! The engine builds the view because the model knows its domain; the
-//! plugin only draws it. Both kinds reuse the timeline model of the
+//! desktop draws it. Both kinds reuse the timeline model of the
 //! solverforge-ui rail timeline (`axis` plus `lanes`), passed through as JSON
 //! so a model can use every feature the timeline has.
 

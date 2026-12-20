@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use studio_project::RequestId;
 
-/// The Workbench catalog's tools, ported from the plugin's schemas.
+/// Tool definitions advertised by the Studio service.
 fn catalog() -> &'static [Value] {
     static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
     TOOLS.get_or_init(|| serde_json::from_str(include_str!("mcp_catalog.json")).unwrap_or_default())

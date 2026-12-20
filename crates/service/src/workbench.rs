@@ -1759,8 +1759,7 @@ impl Service {
         self.artifact_json(digest)
     }
 
-    /// Where Studio keeps road networks: its own cache next to the service
-    /// database, never the plugin's.
+    /// Road networks live beside the service database.
     fn roads_cache(&self) -> Option<PathBuf> {
         Some(Path::new(self.conn.path()?).parent()?.join("roads"))
     }
