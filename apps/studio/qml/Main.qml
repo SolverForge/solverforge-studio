@@ -1396,7 +1396,9 @@ ApplicationWindow {
                         }
                         StudioButton {
                             visible: root.section === "dispatch" && !chatSurface.beside
-                            text: qsTr("Ask about %1").arg(root.currentSpace?.analysis?.selection ?? qsTr("load"))
+                            text: root.currentSpace?.analysis?.mapping
+                                ? qsTr("Ask about %1").arg(root.currentSpace.analysis.selection)
+                                : qsTr("Project chat")
                             onClicked: {
                                 const panel = root.currentSpace.analysis
                                 const lines = panel?.mapping ? panel.mapping.line ?? "—" : ""
