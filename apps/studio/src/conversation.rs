@@ -25,7 +25,6 @@ pub mod qobject {
         #[base = QAbstractListModel]
         #[qproperty(QString, backend_state, cxx_name = "backendState")]
         #[qproperty(QString, backend_detail, cxx_name = "backendDetail")]
-        #[qproperty(bool, studio_tools, cxx_name = "studioTools")]
         #[qproperty(QString, working_folder, cxx_name = "workingFolder")]
         #[qproperty(QString, approval_mode, cxx_name = "approvalMode")]
         #[qproperty(QString, binding_id, cxx_name = "bindingId")]
@@ -264,7 +263,6 @@ pub struct ConversationRust {
     rows: Vec<Row>,
     backend_state: QString,
     backend_detail: QString,
-    studio_tools: bool,
     working_folder: QString,
     approval_mode: QString,
     binding_id: QString,
@@ -1206,34 +1204,6 @@ fn failed_delivery(thread: &Thread, err: &AgentError, id: &str, text: &str, file
     });
 }
 
-// Only the tools advertised for this session count. A configured server may
-// be disabled, filtered, or not yet loaded in an existing chat.
-fn has_studio_tools(info: &Value, local_owner: impl FnOnce() -> bool) -> bool {
-    info["tools"]
-        .as_object()
-        .into_iter()
-        .flat_map(|groups| groups.values())
-        .filter_map(Value::as_array)
-        .flatten()
-        .filter_map(Value::as_str)
-        .any(|name| name.starts_with("mcp__studio__solverforge_studio_"))
-        && local_owner()
-}
-
-#[test]
-fn chat_tools_require_the_sessions_own_inventory() {
-    let inventory = json!({"tools":{"other":["mcp__studio__solverforge_studio_project_list"]}});
-    assert!(has_studio_tools(&inventory, || true));
-    assert!(!has_studio_tools(&inventory, || false));
-    assert!(!has_studio_tools(
-        &json!({"mcp_servers":["studio"]}),
-        || panic!()
-    ));
-    assert!(!has_studio_tools(
-        &json!({"tools":{"studio":["mcp__studio__unrelated"]}}),
-        || true
-    ));
-}
 fn run_attached(
     thread: &Thread,
     commands: &mpsc::Receiver<Command>,
@@ -1257,20 +1227,6 @@ fn run_attached(
     {
         return Err(AgentError::FolderMismatch);
     }
-    // A LAN address may name this very gateway. Do not infer identity from
-    // hostnames, or treat a similarly named server on another host as ours.
-    let endpoint = gateway.endpoint.clone();
-    let discovered_locally = link.address.is_empty();
-    let local_owner = || {
-        discovered_locally
-            || studio_agent::attach::locate_hermes(None).is_some_and(|cli| {
-                studio_agent::attach::matches_running_owner(
-                    std::process::Command::new(cli),
-                    &endpoint,
-                )
-            })
-    };
-    let tools = has_studio_tools(&info, local_owner);
     // Controls, answers and edits name the execution and revision this
     // conversation last saw from the owner, never a fresh read.
     let mut fences = Fences::new(format!("studio-{}", studio_project::RequestId::generate()));
@@ -1346,7 +1302,6 @@ fn run_attached(
         conv.as_mut().set_queue(QString::from(queue.as_str()));
         conv.as_mut()
             .set_backend_detail(QString::from(detail.as_str()));
-        conv.as_mut().set_studio_tools(tools);
         conv.set_backend_state(QString::from("ready"));
     });
 
@@ -1370,12 +1325,6 @@ fn run_attached(
                                 .map(|receipt| receipt["voice_stopped"] != true),
                             Input::Output(output) => {
                                 let command = text.clone();
-                                if text.split_whitespace().take(2).eq(["/reload", "mcp"]) {
-                                    let available = gateway
-                                        .call("session.info", json!({"session_id":sid}))
-                                        .is_ok_and(|info| has_studio_tools(&info, local_owner));
-                                    post(thread, move |conv| conv.set_studio_tools(available));
-                                }
                                 post(thread, move |mut conv| {
                                     conv.as_mut().push(Row::new("user", command));
                                     conv.push(Row::new("assistant", output));

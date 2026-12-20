@@ -24,16 +24,6 @@ Item {
     /// The service's answer to settings.get.
     property var service: null
     property var status: null
-    property var bindingState: null
-    property string bindingError: ""
-    property int bindingGeneration: 0
-    property bool bindingBusy: false
-    function updateBinding(op: string) {
-        if (bindingBusy || app.gatewayHost) return
-        bindingBusy = true
-        bindingError = ""
-        app.workbench("settings:tools:" + (++bindingGeneration), op, "{}")
-    }
     property var actions: []
     property var about: JSON.parse(app.about())
     property var problems: ({})
@@ -68,7 +58,6 @@ Item {
             row("roads_cache", "data", qsTr("Road cache"), qsTr("location storage clear size")),
             row("hermes", "connections", qsTr("Hermes"), qsTr("backend gateway connect")),
             row("approvals", "connections", qsTr("Command approvals"), qsTr("Hermes profile manual smart off")),
-            row("access", "connections", qsTr("SolverForge tools"), qsTr("Hermes MCP connect disable models datasets runs")),
             row("version", "about", qsTr("Version"), qsTr("build service")),
             row("license", "about", qsTr("License"), qsTr("apache notice copyright")),
             row("fonts", "about", qsTr("Fonts and icons"), qsTr("license ofl lucide"))
@@ -98,7 +87,6 @@ Item {
         reload()
     }
     function reload() {
-        if (toolsRow.visible && !bindingBusy) updateBinding("hermes.tools")
         actions = JSON.parse(app.keyActions())
         call("get", "settings.get", {})
         call("status", "workbench.status", {})
@@ -149,10 +137,6 @@ Item {
     Component.onCompleted: reload()
     onVisibleChanged: if (visible) reload()
 
-    // Hermes can change the registration while Studio is in the background.
-    readonly property bool windowActive: Window.active
-    onWindowActiveChanged: if (windowActive && toolsRow.visible && project && app) updateBinding("hermes.tools")
-
     Connections {
         target: settings.app
         function onWorkbenchReply(tag: string, text: string) { settings.handleReply(tag, text) }
@@ -168,13 +152,6 @@ Item {
         if (!tag.startsWith("settings:"))
             return
         const reply = JSON.parse(text)
-        if (tag.startsWith("settings:tools:")) {
-            if (tag !== "settings:tools:" + bindingGeneration) return
-            bindingBusy = false
-            bindingState = reply.ok ? reply : null
-            bindingError = reply.ok ? "" : reply.error ?? qsTr("Cannot read the Hermes connection.")
-            return
-        }
         if (reply.ok !== true) {
             settings.notice = reply.error ?? qsTr("The service did not answer")
             return
@@ -751,51 +728,6 @@ Item {
                             checked: hermesRow.automatic
                             Accessible.name: qsTr("Resume Hermes automatically")
                             onClicked: settings.app.enableHermes(settings.project.projectId, !hermesRow.automatic)
-                        }
-                    }
-
-                    SettingRow {
-                        id: toolsRow
-                        readonly property bool configured: typeof settings.bindingState?.enabled === "boolean"
-                        readonly property bool local: !settings.app.gatewayHost
-                        title: qsTr("SolverForge tools")
-                        visible: settings.sectionShown("connections") && settings.shows("access")
-                        onVisibleChanged: if (visible && settings.app) settings.updateBinding("hermes.tools")
-                        onLocalChanged: if (visible && local) settings.updateBinding("hermes.tools")
-                        detail: !local ? qsTr("Studio tools require Hermes on this computer. Use automatic discovery to manage them here.")
-                              : configured ? qsTr("%1 · /reload mcp in each open chat applies it").arg(settings.bindingState.server)
-                              : qsTr("All local Hermes chats can list and open projects and work with models, datasets and runs.")
-                        problem: local ? (settings.bindingError || settings.bindingState?.notice || "") : ""
-                        RowLayout {
-                            visible: toolsRow.local
-                            spacing: Theme.space(3)
-                            Caption {
-                                visible: toolsRow.configured || settings.bindingBusy
-                                color: settings.bindingState?.enabled && !settings.bindingBusy ? Theme.mint : Theme.muted
-                                text: settings.bindingBusy ? qsTr("Checking Hermes…")
-                                      : settings.bindingState?.enabled ? qsTr("Enabled in Hermes") : qsTr("Disabled in Hermes")
-                            }
-                            StudioButton {
-                                visible: !settings.bindingBusy && !toolsRow.configured && !!settings.bindingState
-                                enabled: !settings.bindingState?.restricted
-                                kind: "primary"
-                                text: qsTr("Connect to Hermes")
-                                onClicked: settings.updateBinding("hermes.connect")
-                            }
-                            StudioButton {
-                                enabled: !settings.bindingBusy
-                                kind: "secondary"
-                                text: qsTr("Refresh")
-                                Accessible.name: qsTr("Refresh SolverForge tools in Hermes")
-                                onClicked: settings.updateBinding("hermes.tools")
-                            }
-                            Toggle {
-                                visible: toolsRow.configured
-                                enabled: !settings.bindingBusy
-                                Accessible.name: qsTr("SolverForge tools in local Hermes")
-                                checked: settings.bindingState?.enabled ?? false
-                                onClicked: settings.updateBinding(settings.bindingState.enabled ? "hermes.disable" : "hermes.enable")
-                            }
                         }
                     }
 

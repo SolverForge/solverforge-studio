@@ -831,10 +831,6 @@ impl qobject::AppController {
         use serde_json::{Value, json};
         use studio_service::client;
         let op = operation.to_string();
-        let registration = matches!(
-            op.as_str(),
-            "hermes.tools" | "hermes.connect" | "hermes.enable" | "hermes.disable"
-        );
         // The shared catalog outlives each workspace. Attribute the command at
         // submission, even if the user switches projects before the reply.
         let project = if op.starts_with("workbench.") {
@@ -842,16 +838,14 @@ impl qobject::AppController {
         } else {
             None
         };
-        if !(registration
-            || matches!(
-                op.as_str(),
-                "project.list"
-                    | "project.rename"
-                    | "conversation.list"
-                    | "artifact.list"
-                    | "artifact.get"
-            )
-            || op.starts_with("workbench.")
+        if !(matches!(
+            op.as_str(),
+            "project.list"
+                | "project.rename"
+                | "conversation.list"
+                | "artifact.list"
+                | "artifact.get"
+        ) || op.starts_with("workbench.")
             || op.starts_with("settings."))
         {
             return;
@@ -865,7 +859,6 @@ impl qobject::AppController {
         std::thread::spawn(move || {
             let reply = match workbench_args(&op, &args) {
                 Err(message) => Ok(json!({"ok":false,"code":"invalid_argument","error":message})),
-                Ok(Value::Object(_)) if registration => crate::registration::tools(&data, &op),
                 Ok(body @ Value::Object(_)) => {
                     client::request(&data, &op, project.as_deref(), body)
                 }

@@ -486,7 +486,6 @@ ApplicationWindow {
         }
         Component.onCompleted: {
             const launchPath = controller.initialize()
-            controller.workbench("registration:startup", "hermes.tools", "{}")
             jobWatch.interval = 1
             jobWatch.start()
             if (!launchPath) root.restore = JSON.parse(controller.lastWorkspace() || "null")
@@ -1575,12 +1574,6 @@ ApplicationWindow {
                         : root.activeChat.backendState === "reconnecting" ? qsTr("Reconnecting")
                         : root.activeChat.backendState === "connecting" ? qsTr("Connecting") : qsTr("Offline")
                     status: [contextName, root.activeChat.model, root.activeChat.backendState === "ready" ? root.chatStatus : connectionState].filter(Boolean).join("  ·  ")
-                    Caption {
-                        visible: !root.activeChat.studioTools && root.activeChat.backendState === "ready"
-                        text: qsTr("Studio tools are not available on this gateway")
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                    }
                     onChangeMode: next => root.chatMode = next
                     Rectangle {
                         Layout.fillWidth: true
@@ -1740,7 +1733,7 @@ ApplicationWindow {
                     LoadCheck {
                         id: loadCheck
                         readonly property var space: root.workspaces.find(w => w.projectId === root.activeChat.owner)
-                        analysis: root.activeChat.studioTools && root.activeChat.backendState === "ready" ? (space?.analysis ?? null) : null
+                        analysis: space?.analysis ?? null
                         Layout.fillWidth: true
                         Layout.maximumWidth: 640
                         Layout.alignment: Qt.AlignHCenter
