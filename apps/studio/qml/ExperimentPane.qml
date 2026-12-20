@@ -659,6 +659,8 @@ ColumnLayout {
                         Layout.preferredHeight: Math.max(160, implicitHeight)
                         visible: points.length > 0
                         points: sample.expanded ? (pane.traceRun?.points ?? []) : []
+                        firstFeasibleMs: sample.stats?.first_feasible_ms ?? -1
+                        elapsedMs: sample.record.elapsed_ms ?? 0
                         monoFamily: pane.app.monoFamily
                         interactive: sample.expanded
                         onInspect: point => pane.inspect(cell.modelData.version.model, sample.record.run_id, point)

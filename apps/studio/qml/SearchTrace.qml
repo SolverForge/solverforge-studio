@@ -14,7 +14,11 @@ Rectangle {
     property var displayedPoint: null
     signal inspect(var point)
     readonly property var saved: points.filter(p => p.saved)
-    readonly property real duration: points[points.length - 1]?.elapsed_ms ?? 0
+    property real firstFeasibleMs: -1
+    property real elapsedMs: 0
+    readonly property real duration: Math.max(elapsedMs, points[points.length - 1]?.elapsed_ms ?? 0)
+    readonly property bool measured: firstFeasibleMs >= 0 && firstFeasibleMs <= duration
+    readonly property string feasibility: measured ? qsTr("Feasible by %1").arg(seconds(firstFeasibleMs)) : ""
     readonly property var levels: series(points)
     readonly property var cursor: selectedMs < 0 ? points[points.length - 1]
         : saved.find(p => p.elapsed_ms === selectedMs && (!displayedPoint || p.score === displayedPoint.score)) ?? displayedPoint
@@ -29,7 +33,7 @@ Rectangle {
     activeFocusOnTab: canSeek
     Accessible.role: canSeek ? Accessible.Slider : Accessible.Chart
     readonly property string reached: cursor?.target_ms == null ? "" : qsTr("Reached by %1").arg(seconds(cursor.target_ms))
-    Accessible.name: qsTr("Convergence · %1 · %2 · %3").arg(coverage).arg(cursor?.score ?? "").arg(reached)
+    Accessible.name: [qsTr("Convergence"), coverage, cursor?.score, reached, feasibility].filter(Boolean).join(" · ")
     Accessible.onIncreaseAction: move(1)
     Accessible.onDecreaseAction: move(-1)
     Keys.onLeftPressed: move(-1)
@@ -97,6 +101,7 @@ Rectangle {
             Meta { color: Theme.muted; text: trace.selectedMs >= 0 ? qsTr("Saved plan") : qsTr("Search history") }
             Caption { font.family: trace.monoFamily; text: trace.seconds(trace.cursor?.elapsed_ms ?? 0) }
             Meta { visible: !!text; text: trace.reached; color: Theme.mint }
+            Meta { visible: trace.measured; text: trace.feasibility; color: Theme.mint }
             Meta { color: Theme.muted; text: trace.coverage }
         }
         ColumnLayout {
@@ -119,10 +124,28 @@ Rectangle {
         Canvas {
             id: plot
             objectName: "convergencePlot"
+            Layout.topMargin: trace.measured ? 14 : 0
+            // A feasible incumbent has been observed from this instant onward.
+            // This is the solver's history, independent of the final judge.
+            Rectangle {
+                id: track
+                visible: trace.measured
+                x: 4; y: -12; height: 5; width: Math.max(0, plot.width - 8)
+                color: Theme.separator
+                Rectangle {
+                    objectName: "feasibleInterval"
+                    x: trace.measured ? track.width * trace.firstFeasibleMs / Math.max(1, trace.duration) : 0
+                    width: track.width - x; height: track.height
+                    color: Theme.mint
+                    Rectangle { x: -1; y: -2; width: 2; height: 9; color: Theme.text }
+                }
+            }
             Layout.fillWidth: true
             Layout.fillHeight: true
             readonly property var dataRows: trace.levels
             readonly property int selection: trace.selectedMs
+            readonly property real span: trace.duration
+            onSpanChanged: requestPaint()
             readonly property var samples: dataRows.map(row => trace.vertices(row.ys, Math.floor(width - 8)))
             onSamplesChanged: requestPaint()
             onSelectionChanged: requestPaint()

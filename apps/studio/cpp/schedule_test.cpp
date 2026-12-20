@@ -77,6 +77,13 @@ static void exerciseTrace(QQmlEngine *engine) {
     if (!QTest::qWaitForWindowActive(&window)) qFatal("Trace not active");
     auto *plot = trace->findChild<QQuickItem *>("convergencePlot");
     if (!plot) qFatal("Missing convergence plot");
+    auto *interval = trace->findChild<QQuickItem *>("feasibleInterval");
+    if (!interval || interval->isVisible()) qFatal("Missing telemetry appeared feasible");
+    trace->setProperty("firstFeasibleMs", 5000);
+    if (!interval->isVisible() || !qFuzzyCompare(interval->x() * 4, interval->parentItem()->width()))
+        qFatal("Feasible interval is not aligned with the score history");
+    trace->setProperty("firstFeasibleMs", 0);
+    if (!interval->isVisible() || interval->x() != 0) qFatal("Lost feasibility at time zero");
     const auto indices = plot->property("samples").value<QJSValue>().property(0).toVariant().toList();
     if (indices.size() < 4 || indices.size() > 4 * plot->width() || indices[0].toInt() != 0 ||
         indices[1].toInt() != 1 || indices[2].toInt() != 2 || indices.last().toInt() != 19999)
