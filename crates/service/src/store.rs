@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 39;
+pub const SCHEMA_VERSION: u32 = 40;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -419,6 +419,8 @@ pub fn migrations() -> &'static [&'static str] {
          CREATE INDEX wb_findings_experiment ON wb_findings(experiment);",
         // v39: archive the frozen matrices and their external journals before retirement.
         "SELECT 1;",
+        // v40: refresh the export and retire external journals, including on v39 installs.
+        "SELECT 1;",
     ]
 }
 
@@ -495,8 +497,8 @@ fn migrate(conn: &Connection) -> Result<(), ServiceError> {
     for (i, script) in migrations().iter().enumerate() {
         let version = (i + 1) as u32;
         if version > current {
-            if version == 39 && current != 0 {
-                crate::legacy_archive::archive_once(&tx).map_err(|error| {
+            if version == 40 && current != 0 {
+                crate::legacy_archive::archive_once(&tx, current == 39).map_err(|error| {
                     ServiceError::new(
                         "archive_failed",
                         format!("Cannot archive past comparisons: {error}"),

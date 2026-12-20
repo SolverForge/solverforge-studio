@@ -21,6 +21,9 @@ fn record(store: &ArtifactStore, key: &Value) -> Result<Value> {
 // Preserve unfinished attempts, and distinguish an absent verdict from a null cost.
 fn journal(root: &Path, review: &str) -> Result<Value> {
     let path = root.join("investigations").join(format!("{review}.db"));
+    if root.join("investigations").is_symlink() || path.is_symlink() {
+        return Err("Cannot archive a linked journal".into());
+    }
     let lock = path.with_extension("lock");
     let _guard = if lock.try_exists()? {
         let file = File::open(lock)?;
@@ -34,6 +37,18 @@ fn journal(root: &Path, review: &str) -> Result<Value> {
     }
     let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let tx = db.transaction()?;
+    journal_contents(&tx, review)
+}
+
+fn journal_contents(tx: &Connection, review: &str) -> Result<Value> {
+    if tx.table_exists(None, "archived_results")? {
+        let saved: String = tx.query_row(
+            "SELECT payload FROM archived_results WHERE review=?1",
+            [review],
+            |r| r.get(0),
+        )?;
+        return Ok(serde_json::from_str(&saved)?);
+    }
     let owner: String = tx.query_row("SELECT review FROM study WHERE id=1", [], |r| r.get(0))?;
     if owner != review {
         return Err(format!("Journal does not belong to {review}").into());
@@ -73,6 +88,49 @@ fn journal(root: &Path, review: &str) -> Result<Value> {
         result[table] = Value::Array(records);
     }
     Ok(result)
+}
+
+// Each sidecar has its own commit boundary. Keep a read-only snapshot in the
+// same transaction as the drops so a retry can reconstruct the entire export
+// even if the service database has rolled back or the JSON has been moved.
+fn retire(root: &Path, entry: &Value) -> Result<()> {
+    let review = entry["review"].as_str().ok_or("Missing review")?;
+    let path = root.join("investigations").join(format!("{review}.db"));
+    if root.join("investigations").is_symlink() || path.is_symlink() {
+        return Err("Cannot retire a linked journal".into());
+    }
+    if entry["results"].is_null() && !path.try_exists()? {
+        return Ok(());
+    }
+    let lock = path.with_extension("lock");
+    let _guard = if lock.try_exists()? {
+        let file = File::open(lock)?;
+        file.try_lock().map_err(io::Error::from)?;
+        Some(file)
+    } else {
+        None
+    };
+    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    db.pragma_update(None, "synchronous", "FULL")?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Exclusive)?;
+    if journal_contents(&tx, review)? != entry["results"] {
+        return Err(format!("Journal changed while archiving {review}").into());
+    }
+    if !tx.table_exists(None, "archived_results")? {
+        tx.execute_batch(
+            "CREATE TABLE archived_results(review TEXT PRIMARY KEY, payload TEXT NOT NULL);",
+        )?;
+        tx.execute(
+            "INSERT INTO archived_results VALUES(?1,?2)",
+            [review, &entry["results"].to_string()],
+        )?;
+        tx.execute_batch(
+            "DROP TABLE IF EXISTS checks; DROP TABLE IF EXISTS staging;
+             DROP TABLE verdict; DROP TABLE attempts; DROP TABLE budget; DROP TABLE study;",
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 pub(crate) fn snapshot(root: &Path, db: &Connection) -> Result<Value> {
@@ -131,7 +189,7 @@ pub(crate) fn publish(path: &Path, archive: &Value) -> Result<()> {
 
 /// A failed database commit may leave a complete file. Reuse it only if the
 /// contents match; never replace a different export made on the same date.
-pub(crate) fn archive_once(db: &Connection) -> Result<()> {
+pub(crate) fn archive_once(db: &Connection, previous_upgrade: bool) -> Result<()> {
     let Some(root) = db
         .path()
         .filter(|p| !p.is_empty())
@@ -150,27 +208,44 @@ pub(crate) fn archive_once(db: &Connection) -> Result<()> {
     std::fs::create_dir_all(&dir)?;
     let date: String = db.query_row("SELECT date('now')", [], |row| row.get(0))?;
     let mut path = dir.join(format!("studies-{date}.json"));
-    let existing = path.try_exists()?;
-    let reusable = existing
-        && !path.is_symlink()
-        && path.is_file()
-        && serde_json::from_reader::<_, Value>(File::open(&path)?)
-            .ok()
-            .as_ref()
-            == Some(&archive);
-    if existing && !reusable {
-        path = dir.join(format!(
-            "studies-{date}-{}.json",
-            studio_project::RequestId::generate().as_str()
-        ));
+    let mut reusable = false;
+    for item in std::fs::read_dir(&dir)? {
+        let item = item?;
+        let name = item.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("studies-")
+            && name.ends_with(".json")
+            && item.file_type()?.is_file()
+            && File::open(item.path())
+                .ok()
+                .and_then(|f| serde_json::from_reader::<_, Value>(f).ok())
+                .as_ref()
+                == Some(&archive)
+        {
+            reusable = true;
+            path = item.path();
+            break;
+        }
     }
     if !reusable {
+        if path.try_exists()? || path.is_symlink() {
+            path = dir.join(format!(
+                "studies-{date}-{}.json",
+                studio_project::RequestId::generate().as_str()
+            ));
+        }
         publish(&path, &archive)?;
     }
     #[cfg(unix)]
     {
         File::open(&dir)?.sync_all()?;
         File::open(root)?.sync_all()?;
+    }
+    for entry in archive["studies"].as_array().ok_or("Missing matrices")? {
+        retire(root, entry)?;
+    }
+    if reusable && previous_upgrade {
+        return Ok(());
     }
     db.execute(
         "INSERT OR REPLACE INTO meta(key,value) VALUES ('comparison_archive',?1)",
