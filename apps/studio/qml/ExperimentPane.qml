@@ -24,6 +24,20 @@ ColumnLayout {
     property bool removing: false
     property bool frontierOnly: false
     property string searchRun: ""
+    property string traceTag: ""
+    property var traceRun: null
+    property string traceError: ""
+    function loadTrace() {
+        if (!searchRun || traceTag) return
+        traceTag = "experiment-trace:" + (++serial)
+        app.workbench(traceTag, "workbench.run", JSON.stringify({run: searchRun, max_matches: 0}))
+    }
+    onSearchRunChanged: {
+        traceTag = ""
+        traceRun = null
+        traceError = ""
+        loadTrace()
+    }
     function measure(value: var, unit: string): string {
         return typeof value === "number" ? value.toLocaleString(Qt.locale(), "f", Number.isInteger(value) ? 0 : 2) + unit : qsTr("not measured")
     }
@@ -57,7 +71,7 @@ ColumnLayout {
     }
     readonly property bool active: !!report && !!(report.statuses.queued || report.statuses.solving || report.awaiting_judge)
     signal closed()
-    signal inspect(string modelId, string runId)
+    signal inspect(string modelId, string runId, var point)
     spacing: Theme.space(3)
 
     function request(op: string, args: var) {
@@ -88,6 +102,16 @@ ColumnLayout {
     Connections {
         target: pane.app
         function onWorkbenchReply(tag: string, text: string) {
+            if (pane.traceTag && tag === pane.traceTag) {
+                pane.traceTag = ""
+                const detail = JSON.parse(text)
+                if (!detail.ok) pane.traceError = detail.error
+                else if (detail.run.id === pane.searchRun) {
+                    pane.traceRun = detail.run
+                    pane.traceError = ""
+                }
+                return
+            }
             if (pane.previewTag && tag === pane.previewTag) {
                 pane.previewTag = ""
                 const estimate = JSON.parse(text)
@@ -108,7 +132,10 @@ ColumnLayout {
                 pane.datasets = reply.model.datasets.filter(d => !d.held_out).slice(0,1).map(d => d.id)
                 pane.versions = reply.model.version_choices.filter(v => v.selected).map(v => JSON.stringify(v.version))
                 judge.currentIndex = Math.max(0, reply.model.profiles.findIndex(p => p.read_only))
-            } else if (reply.experiment) pane.report = reply.experiment
+            } else if (reply.experiment) {
+                pane.report = reply.experiment
+                if (["queued", "solving"].includes(pane.traceRun?.status)) pane.loadTrace()
+            }
         }
     }
     Timer {
@@ -293,7 +320,7 @@ ColumnLayout {
             RowLayout {
                 Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; text: (pane.report?.held_out_datasets?.includes(cell.modelData.dataset_id) ? qsTr("Held out · ") : "") + (pane.report?.dataset_names[ cell.modelData.dataset_id ] ?? cell.modelData.dataset_id) + "  ·  " + pane.versionLabel(cell.modelData.version,pane.report?.profile_names[cell.modelData.profile_id] ?? cell.modelData.profile_id) }
                 Meta { visible: !pane.frontierOnly; text: qsTr("%1/%2 evaluated").arg(cell.modelData.finished).arg(cell.modelData.runs) }
-                StudioButton { visible: !pane.frontierOnly; text: qsTr("Open best"); enabled: !!cell.modelData.best; onClicked: pane.inspect(cell.modelData.version.model,cell.modelData.best.run_id) }
+                StudioButton { visible: !pane.frontierOnly; text: qsTr("Open best"); enabled: !!cell.modelData.best; onClicked: pane.inspect(cell.modelData.version.model,cell.modelData.best.run_id, null) }
             }
             Caption {
                 Layout.fillWidth: true
@@ -334,7 +361,7 @@ ColumnLayout {
                         StudioButton {
                             text: sample.record.repeat ? qsTr("Run %1").arg(sample.record.repeat) : qsTr("Open run")
                             Accessible.name: text + " · " + sample.record.run_id
-                            onClicked: pane.inspect(cell.modelData.version.model, sample.record.run_id)
+                            onClicked: pane.inspect(cell.modelData.version.model, sample.record.run_id, null)
                         }
                         Caption {
                             Layout.fillWidth: true
@@ -352,7 +379,7 @@ ColumnLayout {
                             text: sample.record.matched_budget === false ? qsTr("Different budgets")
                                 : qsTr("Δ %1 vs first").arg(sample.record.delta ?? qsTr("not measured"))
                             Accessible.name: qsTr("Open paired baseline: %1").arg(text)
-                            onClicked: pane.inspect(pane.report.versions[0].model, sample.record.baseline_run)
+                            onClicked: pane.inspect(pane.report.versions[0].model, sample.record.baseline_run, null)
                         }
                         StudioButton {
                             kind: "quiet"
@@ -369,6 +396,21 @@ ColumnLayout {
                             .arg(pane.measure(sample.stats?.first_feasible_ms, " ms"))
                             .arg(pane.measure(sample.stats?.moves_per_second, ""))
                             .arg(pane.measure(sample.stats?.improvements_per_second, ""))
+                    }
+                    Caption {
+                        visible: sample.expanded
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: pane.traceError || (pane.traceRun?.points?.length ? qsTr("Best search score over time · Select a saved point to inspect the plan")
+                            : pane.traceTag ? qsTr("Loading search history…") : qsTr("Score history not measured"))
+                    }
+                    SearchTrace {
+                        Layout.fillWidth: true
+                        visible: points.length > 0
+                        points: sample.expanded ? (pane.traceRun?.points ?? []) : []
+                        monoFamily: pane.app.monoFamily
+                        interactive: sample.expanded
+                        onInspect: point => pane.inspect(cell.modelData.version.model, sample.record.run_id, point)
                     }
                     Caption {
                         visible: sample.expanded

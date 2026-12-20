@@ -20,7 +20,7 @@ Item {
     property string error: ""
     property string pending: ""
     signal request(string operation, string args)
-    signal inspect(string modelId, string runId)
+    signal inspect(string modelId, string runId, var point)
     property string digest: ""
     property var preview: null
     function inspectArtifact(sha: string) {
@@ -133,7 +133,7 @@ Item {
             visible: view.detail && !view.artifacts
             app: view.app
             onClosed: { view.detail = false; view.load(0) }
-            onInspect: (modelId, runId) => view.inspect(modelId,runId)
+            onInspect: (modelId, runId, point) => view.inspect(modelId, runId, point)
         }
         RowLayout {
             visible: !trial.visible && !view.digest

@@ -20,7 +20,10 @@ Item {
     property string datasetId: ""
     property var roads: null
     readonly property bool canMeasure: !!roads && (!roads.due || !roads.blocked)
-    onVisibleChanged: if (visible && datasetId) openDataset(datasetId)
+    onVisibleChanged: {
+        if (!visible) experimentTarget = null
+        else if (datasetId) openDataset(datasetId)
+    }
     property var runs: []
     property string runId: ""
     property var run: null
@@ -254,6 +257,22 @@ Item {
         }
         call("started", solving ? "workbench.solve" : "workbench.evaluate", args)
     }
+    // The catalog and the run arrive independently. A later selection must
+    // never open an earlier experiment's snapshot.
+    property var experimentTarget: null
+    function inspectExperiment(model: string, id: string, point: var) {
+        openModel(model)
+        openRun(id)
+        experimentTarget = {model, id, point}
+    }
+    function showExperimentPlan() {
+        const target = experimentTarget
+        if (!target || card?.id !== target.model || run?.id !== target.id) return
+        experimentTarget = null
+        if (!run.plan_digest) return
+        inspect("view")
+        if (target.point) inspector.replay(target.point)
+    }
     function openRun(id: string) {
         if (id !== runId) {
             explained = null
@@ -265,6 +284,7 @@ Item {
         call("run", "workbench.run", {run: id, max_matches: 3})
     }
     onRunIdChanged: {
+        experimentTarget = null
         label.resetName()
         identity.expanded = false
     }
@@ -323,6 +343,7 @@ Item {
             case "model":
                 if (reply.model.id !== view.modelId) return
                 view.card = reply.model
+                view.showExperimentPlan()
                 if (view.datasetId === "" && reply.model.datasets.length > 0)
                     view.openDataset(reply.model.datasets[0].id)
                 break
@@ -339,6 +360,7 @@ Item {
                 if (reply.run.id === view.runId) {
                     view.run = reply.run
                     if (view.datasetId !== reply.run.dataset) view.openDataset(reply.run.dataset)
+                    view.showExperimentPlan()
                 }
                 break
             case "started":

@@ -1379,13 +1379,10 @@ ApplicationWindow {
                             app: controller
                             selected: ["artifacts", "experiments"].includes(root.section)
                             artifacts: root.section === "artifacts"
-                            onInspect: (modelId, runId) => {
+                            onInspect: (modelId, runId, point) => {
                                 root.navigate("runs")
                                 const target = workbench.item as WorkbenchView
-                                if (target) {
-                                    target.openModel(modelId)
-                                    target.openRun(runId)
-                                }
+                                if (target) target.inspectExperiment(modelId, runId, point)
                             }
                             onRequest: (operation, args) => {
                                 pending = "history:" + (++generation)
