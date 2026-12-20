@@ -27,7 +27,7 @@ Development CI does not replace the local checks below.
 | 4 | #8 | The Check screen works on any formulation with a mapping; the van case is a sample project. |
 | 5 | #2 | One Experiments screen compares optimizer versions in parallel inside one budget, on Linux and Windows. |
 | 6 | #3 | A user can change their optimizer's source, review it, build it and check it against the original. |
-| 7 | #10 | Studio chats get project tools automatically, scoped to the owning session. Other Hermes chats are unchanged. |
+| 7 | #10 | Studio chats use the same tools as Hermes Desktop on an unmodified gateway. |
 | 8 | #6 | The exported optimizer and the installed app are checked on Linux, then on Windows. |
 
 When #6 is merged, stop (section 8).
@@ -81,7 +81,7 @@ When #6 is merged, stop (section 8).
 - **Service**: the background program `studio-service`. It owns the project
   database and executes operations for the desktop and its chats.
 - **Desktop**: the Qt app `studio` (`apps/studio`).
-- **Session tools**: project operations available to the owning Studio chat.
+- **Project chat**: the existing Hermes tools in the session workspace.
   #10 replaces the global MCP adapter used by earlier issues.
 - **Hermes gateway**: the Hermes program Studio chats with
   (`crates/agent`).
