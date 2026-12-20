@@ -1,12 +1,12 @@
 # Install and update Studio
 
-[Studio](../../README.md) runs locally. Choose a development build below or
-[build from source](#build-from-source). Back up your projects before switching versions.
+[Studio](../../README.md) runs locally. Back up your projects before switching versions.
 
 ## Install
 
-For a build from `master`, sign in to GitHub, open a successful
-[CI run](https://github.com/SolverForge/solverforge-studio/actions/workflows/ci.yml)
+For `master`, [build from source](#build-from-source). Only version tags trigger
+[Studio distribution](https://github.com/SolverForge/solverforge-studio/actions/workflows/distribution.yml).
+When a tagged build is available, sign in to GitHub, open its successful run
 and download the artifact for your platform.
 
 - Windows: `windows` holds an MSI installer and a portable ZIP. The MSI adds a
@@ -43,7 +43,7 @@ unpacking it, run `sha256sum -c *.tar.gz.sha256` in the download folder.
 On Linux, install a current stable Rust toolchain with rustfmt and Clippy,
 Qt 6.9 with Qt Quick and its development tools, CMake, a C++ compiler,
 libclang, pkg-config, Make, Git, Bash, curl, jq and SQLite. The
-[CI workflow](../../.github/workflows/ci.yml) lists the system packages.
+[distribution workflow](../../.github/workflows/distribution.yml) lists the system packages.
 Use `QMAKE=/usr/bin/qmake6` if your default qmake points at another Qt installation.
 
 ```bash
@@ -54,9 +54,22 @@ make check            # formatting, lints and tests
 make run              # builds and starts Studio
 ```
 
-On builds with `make stage`, that command prints the path to the runnable
-Linux app. To add Studio to your applications menu, run `install.sh` from
-the same folder as `bin`.
+To build and verify a Linux archive from the same checkout:
+
+```bash
+(
+  set -euo pipefail
+  make package
+  version=$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name=="studio") | .version')
+  cd dist
+  archive=solverforge-studio-$version-linux-$(uname -m).tar.gz
+  sha256sum -c "$archive.sha256"
+  tar -xzf "$archive"
+  "${archive%.tar.gz}/install.sh"
+)
+```
+
+The installer adds Studio to your applications menu for the current user.
 
 `make msi WIN_STAGE=<dir>` builds the Windows installer from a deployed
 Windows tree. The experimental macOS packaging script, `bash packaging/macos.sh`,

@@ -131,8 +131,9 @@ reproduce the six-minute plan and confirm that the checker rejects the overload.
 
 ## Install
 
-Studio is in development. Sign in to GitHub and download the artifact for your
-platform from a [successful Studio build](https://github.com/SolverForge/solverforge-studio/actions/workflows/ci.yml).
+For `master`, [build from source](#build-from-source). Development checks don't produce installers.
+For a tagged version, sign in to GitHub and choose the matching
+[Studio distribution run](https://github.com/SolverForge/solverforge-studio/actions/workflows/distribution.yml).
 
 | Platform | Artifact | Launch |
 |:--|:--|:--|
