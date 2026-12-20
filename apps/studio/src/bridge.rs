@@ -786,7 +786,19 @@ impl qobject::AppController {
                 let reply = request(&op, &args)?;
                 if op == "check.import" && reply["ok"] != true {
                     let mut now = request("check.current", &context)?;
-                    now["import_error"] = reply["error"].clone();
+                    if let Some(violations) = reply["error"]
+                        .as_str()
+                        .and_then(|text| serde_json::from_str::<Vec<Value>>(text).ok())
+                        .filter(|rows| {
+                            rows.iter().all(|row| {
+                                row["contributors"].is_array() && row["constraint"].is_string()
+                            })
+                        })
+                    {
+                        now["import_violations"] = Value::Array(violations);
+                    } else {
+                        now["import_error"] = reply["error"].clone();
+                    }
                     return Ok(now);
                 }
                 if op == "formulation.current" && reply["restored"] == false {

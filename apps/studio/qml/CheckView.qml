@@ -375,8 +375,17 @@ ScrollView {
                             onClicked: view.act("check.import", {path: planFile.text.trim()})
                         }
                     }
-                    Caption { visible: !!view.record.import_error; text: view.record.import_error ?? ""; color: Theme.coral; Layout.fillWidth: true; wrapMode: Text.Wrap }
-                    Digest { visible: !!view.imported; prefix: qsTr("Imported · objective %1").arg(view.imported?.objective ?? ""); digest: view.imported?.digest ?? "" }
+                    Caption {
+                        Layout.fillWidth: true
+                        visible: !!view.record.import_error || !!view.record.import_violations
+                        color: Theme.coral
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        text: view.record.import_error ?? (view.record.import_violations?.length
+                            ? qsTr("Plan rejected") + "\n" + view.record.import_violations.map(issue => view.describe(issue)).join("\n")
+                            : qsTr("Plan not imported · feasibility unknown"))
+                    }
+                    Digest { visible: !!view.imported && !view.record.import_error && !view.record.import_violations; prefix: qsTr("Imported · objective %1").arg(view.imported?.objective ?? ""); digest: view.imported?.digest ?? "" }
                 }
                 // The two authorities and the objective, side by side: each
                 // verdict keeps its own plate so they are never read as one.
