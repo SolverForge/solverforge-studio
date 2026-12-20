@@ -13,7 +13,7 @@ RowLayout {
     property int pixelSize: Theme.sizeUi
 
     readonly property var levels: {
-        const parts = value.split("/").map(p => /^(-?[0-9.]+)([a-zA-Z]+)$/.exec(p.trim()))
+        const parts = value.split("/").map(p => /^(-?[0-9]+(?:\.[0-9]+)?)([a-zA-Z]+)$/.exec(p.trim()))
         return parts.length && parts.every(Boolean) ? parts.map(m => ({ amount: m[1], level: m[2] })) : []
     }
 

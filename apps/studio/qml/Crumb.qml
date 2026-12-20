@@ -6,7 +6,13 @@ Text {
     id: crumb
     signal clicked
     property bool current: true
-    color: current ? Theme.text : crumbHover.hovered ? Theme.mint : Theme.muted
+    activeFocusOnTab: !current
+    Keys.onReturnPressed: if (!current) clicked()
+    Keys.onEnterPressed: if (!current) clicked()
+    Keys.onSpacePressed: if (!current) clicked()
+    Accessible.onPressAction: if (!current) clicked()
+    font.underline: !current && activeFocus
+    color: current ? Theme.text : activeFocus || crumbHover.hovered ? Theme.mint : Theme.muted
     font.pixelSize: Theme.sizeUi
     textFormat: Text.PlainText
     Accessible.role: current ? Accessible.StaticText : Accessible.Link

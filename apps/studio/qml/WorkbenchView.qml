@@ -12,6 +12,9 @@ Item {
     id: view
     required property AppController app
     property var models: []
+    readonly property bool narrowCatalog: width < 960
+    readonly property bool vacant: modelId === "" && !!status && (listing ? !shownRecords.length
+                                         : everyRun ? !allRuns.length : !models.length)
     property string modelId: ""
     property var card: null
     property string datasetId: ""
@@ -66,9 +69,9 @@ Item {
         return (run.project_name || run.submitted_project || qsTr("No project")) + "  ·  "
             + (run.submitted_by === "ui" ? qsTr("Desktop") : qsTr("Hermes"))
     }
-    function runDetail(run: var): string {
+    function runDetail(run: var, includeScore = true) {
         const parts = run.submitted_by ? [runOrigin(run)] : []
-        if (run.score) parts.push(run.score)
+        if (includeScore && run.score) parts.push(run.score)
         if (run.elapsed_ms) parts.push(seconds(run.elapsed_ms))
         return parts.join("  ·  ")
     }
@@ -686,6 +689,8 @@ Item {
         property bool selected
         property alias title: titleText.text
         property alias detail: detailText.text
+        property string score: ""
+        readonly property bool showScore: score !== "" && width >= resultScore.implicitWidth + 250
         property color tone: Theme.text
         property bool pickable
         property bool picked
@@ -703,7 +708,7 @@ Item {
         border.color: activeFocus ? Theme.mint : "transparent"
         Rectangle { width: 2; height: parent.height; color: Theme.mint; visible: row2.selected }
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.separator }
-        Accessible.name: titleText.text
+        Accessible.name: [title, detail, showScore ? score : ""].filter(Boolean).join(", ")
         HoverHandler { id: hover }
         // One handler: a tap on the tick's strip picks, anywhere else opens.
         TapHandler {
@@ -717,9 +722,19 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             x: Theme.space(3)
             width: parent.width - Theme.space(6) - (row2.pickable ? 28 : 0)
+                   - (row2.showScore ? resultScore.implicitWidth + Theme.space(3) : 0)
             spacing: 2
             Text { id: titleText; width: parent.width; color: row2.tone; font.pixelSize: Theme.sizeUi; elide: Text.ElideRight; textFormat: Text.PlainText }
             Text { id: detailText; width: parent.width; color: Theme.faint; font.pixelSize: Theme.sizeMeta; elide: Text.ElideRight; textFormat: Text.PlainText }
+        }
+        ScoreReadout {
+            id: resultScore
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.space(3) + (row2.pickable ? 28 : 0)
+            anchors.verticalCenter: parent.verticalCenter
+            visible: row2.showScore
+            value: row2.score
+            pixelSize: Theme.sizeMeta
         }
         // A square tick: picks the row for comparison.
         Rectangle {
@@ -872,18 +887,21 @@ Item {
                     onActivated: index => view.selectedTag = index ? view.datasetTags[index - 1] : ""
                 }
             }
-            Caption {
-                Layout.topMargin: Theme.space(3)
-                visible: view.listing && !view.shownRecords.length
-                text: view.selectedTag ? qsTr("No matches. Clear the search or choose All tags.")
-                    : view.records.length ? qsTr("No matches. Try a model name or clear the search.")
-                    : view.profiles ? qsTr("Register a model to start with its standard settings.")
-                                    : qsTr("Open a model to import a dataset or create an example.")
+            Vacancy {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: view.listing && !view.shownRecords.length && !!view.status
+                title: view.records.length ? qsTr("No matches") : view.profiles ? qsTr("Profiles") : qsTr("Datasets")
+                actions: [{ text: view.records.length ? qsTr("Clear filters") : qsTr("Browse models"), kind: "primary" }]
+                onTriggered: {
+                    if (view.records.length) { recordSearch.text = ""; view.selectedTag = "" }
+                    else view.browseModels()
+                }
             }
             ListView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: view.listing
+                visible: view.listing && view.shownRecords.length > 0
                 clip: true
                 model: view.shownRecords
                 ScrollBar.vertical: ScrollBar {}
@@ -910,13 +928,13 @@ Item {
                 total: view.allRuns.length
                 onTextChanged: view.allRunQuery = text
             }
-            ColumnLayout {
-                Layout.topMargin: Theme.space(6)
-                spacing: Theme.space(3)
+            Vacancy {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
                 visible: view.everyRun && view.allRuns.length === 0
-                Heading { text: qsTr("No runs yet") }
-                Caption { text: qsTr("No runs") }
-                StudioButton { text: qsTr("Browse models"); kind: "primary"; onClicked: view.browseModels() }
+                title: qsTr("Runs")
+                actions: [{ text: qsTr("Browse models"), kind: "primary" }]
+                onTriggered: view.browseModels()
             }
             Caption {
                 Layout.topMargin: Theme.space(3)
@@ -926,7 +944,7 @@ Item {
             ListView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: view.everyRun
+                visible: view.everyRun && view.allRuns.length > 0
                 clip: true
                 model: view.everyRun ? view.shownAllRuns : []
                 ScrollBar.vertical: ScrollBar {}
@@ -935,8 +953,9 @@ Item {
                     width: ListView.view.width
                     tone: view.tone(modelData.status)
                     title: (modelData.dataset_name ?? qsTr("Dataset")) + "  ·  " + (modelData.label || modelData.kind) + "  ·  " + modelData.status
-                    detail: (view.models.find(m => m.id === modelData.model)?.name ?? modelData.model) + "  ·  "
-                            + view.runDetail(modelData)
+                    score: modelData.score ?? ""
+                    detail: [view.models.find(m => m.id === modelData.model)?.name ?? modelData.model,
+                             view.runDetail(modelData, !showScore)].filter(Boolean).join("  ·  ")
                     onClicked: {
                         view.openModel(modelData.model)
                         view.openRun(modelData.id)
@@ -956,7 +975,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 36
-                visible: view.place === "models"
+                visible: view.place === "models" && !view.narrowCatalog
                 spacing: Theme.space(4)
                 Meta { Layout.fillWidth: true; leftPadding: Theme.space(3); text: qsTr("Model") }
                 Meta { Layout.preferredWidth: 260; text: qsTr("Constraints") }
@@ -969,13 +988,19 @@ Item {
                 visible: view.place === "models" && view.models.length > 0 && view.shownModels.length === 0
                 text: qsTr("No model matches “%1”.").arg(view.modelQuery.trim())
             }
-            Repeater {
+            ListView {
+                id: catalog
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: view.place === "models" && view.models.length > 0
+                clip: true
+                ScrollBar.vertical: ScrollBar {}
                 model: view.place === "models" ? view.shownModels : []
                 delegate: Rectangle {
                     id: modelRow
                     required property var modelData
-                    Layout.fillWidth: true
-                    implicitHeight: 52
+                    width: catalog.width
+                    implicitHeight: view.narrowCatalog ? 86 : 52
                     color: rowHover.hovered ? Theme.hover : Theme.surface
                     activeFocusOnTab: true
                     border.color: activeFocus ? Theme.mint : "transparent"
@@ -987,31 +1012,43 @@ Item {
                     HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: view.openModel(modelRow.modelData.id) }
                     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.separator }
-                    RowLayout {
+                    GridLayout {
                         anchors.fill: parent
-                        spacing: Theme.space(4)
+                        columns: view.narrowCatalog ? 3 : 4
+                        columnSpacing: Theme.space(4)
+                        rowSpacing: 0
                         Column {
+                            Layout.columnSpan: view.narrowCatalog ? 3 : 1
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.preferredWidth: 0
                             leftPadding: Theme.space(3)
                             spacing: 2
                             Text { width: parent.width - Theme.space(3); color: Theme.text; font.pixelSize: Theme.sizeUi; elide: Text.ElideRight; textFormat: Text.PlainText; text: modelRow.modelData.name }
                             Text { width: parent.width - Theme.space(3); color: Theme.faint; font.pixelSize: Theme.sizeMeta; elide: Text.ElideRight; textFormat: Text.PlainText; text: modelRow.modelData.summary ?? "" }
                         }
                         ConstraintMix {
-                            Layout.preferredWidth: 260
+                            Layout.preferredWidth: view.narrowCatalog ? 148 : 260
                             hard: modelRow.modelData.levels.hard
                             medium: modelRow.modelData.levels.medium
                             soft: modelRow.modelData.levels.soft
                         }
-                        Cell { Layout.preferredWidth: 80; text: modelRow.modelData.datasets }
+                        Cell { Layout.preferredWidth: view.narrowCatalog ? 108 : 80; text: view.narrowCatalog ? qsTr("%1 datasets").arg(modelRow.modelData.datasets) : modelRow.modelData.datasets }
                         ScoreReadout {
-                            Layout.preferredWidth: 240
+                            Layout.preferredWidth: Math.max(240, implicitWidth)
                             value: modelRow.modelData.latest_run?.score ?? "—"
                         }
                     }
                 }
             }
-            Item { Layout.fillHeight: true; visible: view.place === "models" }
+            Vacancy {
+                visible: view.place === "models" && !view.models.length && !!view.status
+                Layout.fillHeight: true
+                Layout.fillWidth: true
+                title: qsTr("Models")
+                actions: [{ text: qsTr("Register a project…"), kind: "primary" }]
+                onTriggered: { registerPopup.path = ""; registerPopup.modelId = ""; registerPopup.open() }
+            }
         }
 
         InspectorSplit {
@@ -1255,7 +1292,8 @@ Item {
                                 onPickToggled: view.pick(modelData.id)
                                 tone: view.tone(modelData.status)
                                 title: (modelData.label || modelData.kind) + "  ·  " + modelData.status
-                                detail: view.runDetail(modelData)
+                                score: modelData.score ?? ""
+                                detail: view.runDetail(modelData, !showScore)
                                 onClicked: view.openRun(modelData.id)
                             }
                         }
@@ -1410,15 +1448,15 @@ Item {
                             columnSpacing: Theme.space(6)
                             rowSpacing: Theme.space(1)
                             Meta { text: qsTr("Score") }
-                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.score ?? "—" }
+                            ScoreReadout { value: view.run?.score ?? "—" }
                             Meta { text: qsTr("Starting score") }
-                            Text { color: Theme.muted; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.initial_score ?? "—" }
+                            ScoreReadout { value: view.run?.initial_score ?? "—" }
                             Meta { text: qsTr("Feasible") }
                             Caption { text: view.run?.feasible === true ? qsTr("yes") : view.run?.feasible === false ? qsTr("no") : "—" }
                             Meta { text: qsTr("Elapsed") }
                             Caption { text: view.seconds(view.run?.elapsed_ms) || "—" }
                             Meta { text: qsTr("Previous solve") }
-                            Caption { text: view.run?.previous ? view.run.previous.score : "—" }
+                            ScoreReadout { value: view.run?.previous?.score ?? "—" }
                             Meta { text: qsTr("Reason"); visible: !!view.run?.error }
                             Caption { visible: !!view.run?.error; color: Theme.coral; Layout.maximumWidth: 520; wrapMode: Text.WordWrap; elide: Text.ElideNone; text: view.run?.error ? view.run.error.code + ": " + view.run.error.message : "" }
                         }

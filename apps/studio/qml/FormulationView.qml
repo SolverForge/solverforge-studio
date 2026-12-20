@@ -1089,11 +1089,22 @@ Rectangle {
                 color: row.ListView.isCurrentItem ? Theme.mint : Theme.text
                 text: row.variableRow ? view.variable(row.index) : tab.currentIndex === 1 ? row.modelData.name ?? ("r[" + row.index + "]") : "Q[" + row.modelData[0] + ", " + row.modelData[1] + "]"
             }
-            Caption { Layout.leftMargin: Theme.space(2); Layout.preferredWidth: 76; elide: Text.ElideRight; text: tab.currentIndex === 2 ? String(row.modelData[2]) : view.bounds(row.modelData) }
+            Caption { visible: tab.currentIndex !== 1; Layout.leftMargin: Theme.space(2); Layout.preferredWidth: 76; elide: Text.ElideRight; text: tab.currentIndex === 2 ? String(row.modelData[2]) : view.bounds(row.modelData) }
+            EquationText {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0
+                Layout.leftMargin: Theme.space(2)
+                visible: tab.currentIndex === 1
+                font.pixelSize: Theme.sizeTitle
+                wrapMode: Text.Wrap
+                expression: visible ? constraint(row.modelData, i => view.variable(i)) : ""
+            }
             Caption {
+                visible: tab.currentIndex !== 1
                 Layout.fillWidth: true
                 wrapMode: Text.WrapAnywhere
-                text: row.variableRow ? (row.modelData.integer ? qsTr("Integer") : qsTr("Continuous")) + qsTr("  ·  cost %1").arg(row.modelData.cost) : tab.currentIndex === 1 ? (row.modelData.terms ?? []).map(t => t[1] + " × " + view.variable(t[0])).join(" + ") : view.variable(row.modelData[0]) + " × " + view.variable(row.modelData[1])
+                text: row.variableRow ? (row.modelData.integer ? qsTr("Integer") : qsTr("Continuous")) + qsTr("  ·  cost %1").arg(row.modelData.cost)
+                                      : tab.currentIndex === 2 ? view.variable(row.modelData[0]) + " × " + view.variable(row.modelData[1]) : ""
             }
             Caption { visible: row.variableRow; Layout.preferredWidth: 64; elide: Text.ElideRight; color: Theme.mint; text: String(view.report?.values?.[row.index] ?? "—") }
             TextField {

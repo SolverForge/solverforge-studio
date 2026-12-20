@@ -42,7 +42,7 @@ ApplicationWindow {
         height: 800
         minimumWidth: 720
         minimumHeight: 480
-        color: Theme.canvas
+        color: Theme.surface
         font: root.font
         palette: root.palette
         onClosing: root.detachedAnalysis = null
@@ -845,6 +845,7 @@ ApplicationWindow {
             RowLayout {
                 Heading { text: qsTr("Conversation history"); Layout.fillWidth: true }
                 StudioButton {
+                    id: createSession
                     text: qsTr("New session")
                     onClicked: {
                         const project = root.projects.find(p => p.id === root.sessionFilter)
@@ -914,7 +915,16 @@ ApplicationWindow {
                     return matches.filter(pinned).concat(matches.filter(s => !pinned(s)))
                 }
                 onModelChanged: currentIndex = model.length ? 0 : -1
-                Caption { visible: !history.count; text: root.sessions.length ? qsTr("No matching sessions") : qsTr("No Studio sessions yet") }
+                Vacancy {
+                    anchors.fill: parent
+                    visible: !history.count
+                    title: root.sessions.length ? qsTr("No matching sessions") : qsTr("Conversations")
+                    actions: [{ text: root.sessions.length ? qsTr("Clear filters") : qsTr("New session"), kind: "primary" }]
+                    onTriggered: {
+                        if (!root.sessions.length) createSession.clicked()
+                        else { historySearch.clear(); root.sessionFilter = "" }
+                    }
+                }
                 delegate: Column {
                     id: result
                     required property int index
@@ -1374,6 +1384,12 @@ ApplicationWindow {
                         id: contentArea
                         Layout.fillHeight: true
                         Layout.fillWidth: true
+                        Rectangle {
+                            anchors.fill: parent
+                            color: Theme.surface
+                            visible: root.section !== "home" && !(records.visible && records.vacant)
+                                     && !(workbench.visible && (workbench.item as WorkbenchView)?.vacant)
+                        }
                         StudioButton {
                             anchors.centerIn: parent
                             visible: !!root.detachedAnalysis && root.detachedAnalysis === root.currentAnalysis
@@ -1889,28 +1905,12 @@ ApplicationWindow {
                                 }
                             }
                         }
-                        // No turns yet.
-                        Column {
-                            anchors.centerIn: parent
-                            spacing: Theme.space(2)
+                        Vacancy {
+                            anchors.fill: parent
                             visible: !chatSurface.floating && transcript.count === 0
-
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                color: Theme.muted
-                                font.pixelSize: Theme.sizeBody
-                                text: qsTr("Start a conversation with Hermes.")
-                            }
-
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                color: root.focused.projectStatus === "" ? Theme.faint : Theme.coral
-                                font.pixelSize: Theme.sizeMeta
-                                width: Math.max(100, chatSurface.width - 44)
-                                horizontalAlignment: Text.AlignHCenter
-                                wrapMode: Text.Wrap
-                                text: root.activeChat.backendDetail || root.activeChat.backendState
-                            }
+                            title: root.chatTitle
+                            note: root.activeChat.backendDetail || root.activeChat.backendState
+                            noteColor: root.focused.projectStatus === "" ? Theme.faint : Theme.coral
                         }
                     }
 

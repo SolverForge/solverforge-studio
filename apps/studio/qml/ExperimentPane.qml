@@ -78,8 +78,8 @@ ColumnLayout {
         onTriggered: pane.request("experiment", {experiment:pane.report.id})
     }
     RowLayout {
-        StudioButton { text: qsTr("All experiments"); kind: "quiet"; enabled: !pane.pending; onClicked: pane.closed() }
-        Heading { Layout.fillWidth: true; text: pane.report?.name ?? qsTr("New experiment") }
+        visible: !!pane.report
+        Item { Layout.fillWidth: true }
         StudioButton { visible: !!pane.report; enabled: !pane.pending; text: qsTr("Refresh"); onClicked: pane.request("experiment", {experiment:pane.report.id}) }
         StudioButton { visible: pane.active; enabled: !pane.pending; text: qsTr("Cancel solves"); onClicked: pane.request("experiment_cancel", {experiment:pane.report.id}) }
         StudioButton { visible: !!pane.report && !pane.active; enabled: !pane.pending; text: pane.removing ? qsTr("Keep") : qsTr("Delete…"); onClicked: pane.removing = !pane.removing }
@@ -140,12 +140,23 @@ ColumnLayout {
         Meta { text: qsTr("Priority") }
         SpinBox { id: priority; from: 0; to: 10; value: 3; Accessible.name: qsTr("Priority") }
     }
-    StudioButton {
+    RowLayout {
         visible: !pane.report
-        Layout.alignment: Qt.AlignRight
-        text: pane.total > 200 ? qsTr("Limit: 200 solves") : qsTr("Queue %1").arg(pane.total)
-        enabled: !pane.pending && pane.total > 0 && pane.total <= 200 && judge.currentIndex >= 0
-        onClicked: pane.request("experiment_create", {name:name.text,datasets:pane.datasets,profiles:pane.profiles,judge:pane.card.profiles[judge.currentIndex].id,repeats:repeats.value,priority:priority.value,overrides:{solve:{seconds:seconds.value}}})
+        Layout.fillWidth: true
+        spacing: Theme.space(6)
+        Meter {
+            Layout.fillWidth: true
+            label: qsTr("Datasets %1  ×  Profiles %2  ×  Repeats %3").arg(pane.datasets.length).arg(pane.profiles.length).arg(repeats.value)
+            used: pane.total
+            limit: 200
+            unit: qsTr("solves")
+        }
+        StudioButton {
+            kind: "primary"
+            text: pane.total > 200 ? qsTr("Limit: 200 solves") : qsTr("Queue %1").arg(pane.total)
+            enabled: !pane.pending && pane.total > 0 && pane.total <= 200 && judge.currentIndex >= 0
+            onClicked: pane.request("experiment_create", {name:name.text,datasets:pane.datasets,profiles:pane.profiles,judge:pane.card.profiles[judge.currentIndex].id,repeats:repeats.value,priority:priority.value,overrides:{solve:{seconds:seconds.value}}})
+        }
     }
     Caption {
         visible: !!pane.report

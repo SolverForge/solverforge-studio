@@ -78,7 +78,7 @@ FocusScope {
                     padding: 0
                     width: Math.max(0, scroll.width - 2 * x)
                     height: page.form ? implicitContentHeight : Math.max(0, scroll.height - y - page.inset)
-                    background: null
+                    background: Rectangle { color: Theme.surface }
                 }
             }
             details: ScrollView {

@@ -13,6 +13,7 @@ Item {
     /// [{ text, kind, keys, action }] — kind is a StudioButton kind.
     property var actions: []
     property string note: ""
+    property color noteColor: Theme.faint
 
     signal triggered(int index)
 
@@ -24,10 +25,13 @@ Item {
         id: column
         anchors.centerIn: parent
         spacing: Theme.space(5)
-        width: Math.min(vacancy.width - Theme.space(12), 520)
+        width: Math.max(0, Math.min(vacancy.width - Theme.space(12), 520))
 
         Text {
             Layout.alignment: Qt.AlignHCenter
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
             color: Theme.text
             font.pixelSize: Theme.sizeHero
             font.weight: Font.DemiBold
@@ -37,7 +41,10 @@ Item {
         Text {
             visible: vacancy.note.length > 0
             Layout.alignment: Qt.AlignHCenter
-            color: Theme.faint
+            color: vacancy.noteColor
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
             font.family: "JetBrains Mono"
             font.pixelSize: Theme.sizeMeta
             text: vacancy.note
@@ -51,6 +58,7 @@ Item {
                 StudioButton {
                     required property var modelData
                     required property int index
+                    enabled: modelData.enabled ?? true
                     kind: modelData.kind ?? "secondary"
                     text: modelData.text
                     ToolTip.text: modelData.keys ?? ""

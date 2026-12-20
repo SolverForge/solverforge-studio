@@ -114,7 +114,17 @@ workbench: banner $(WORKBENCH_EXE)
 
 .PHONY: qmltest
 qmltest:
-	QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software "$(QMLTESTRUNNER)" -input apps/studio/tests
+	d=$$(mktemp -d)
+	trap 'rm -rf "$$d"' EXIT
+	m="$$d/ai/solverforge/studio"
+	mkdir -p "$$m"
+	printf '%s\n' 'module ai.solverforge.studio' 'singleton Theme 1.0 Theme.qml' > "$$m/qmldir"
+	cp apps/studio/qml/Theme.qml "$$m/"
+	for component in ScoreReadout EquationText; do
+	    cp "apps/studio/qml/$$component.qml" "$$m/"
+	    printf '%s 1.0 %s.qml\n' "$$component" "$$component" >> "$$m/qmldir"
+	done
+	QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software "$(QMLTESTRUNNER)" -import "$$d" -input apps/studio/tests
 
 test: banner $(HIGHS_LIB)/pkgconfig/highs.pc workbench qmltest
 	@$(call step,Run workspace and seeded-fault tests)

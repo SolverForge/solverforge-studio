@@ -430,7 +430,7 @@ WorkPage {
                         textFormat: Text.PlainText
                         text: plan.picked ? [plan.picked.id, plan.visibleLanes[plan.selectedLane]?.label].filter(x => x !== undefined).join(" · ") : inspector.title
                     }
-                    Meta { text: inspector.observed?.score ?? ""; visible: !!text; Layout.fillWidth: true }
+                    ScoreReadout { value: inspector.observed?.score ?? ""; visible: !!value; pixelSize: Theme.sizeMeta }
                     Rule {}
                     Heading { text: inspector.run ? qsTr("Run settings") : qsTr("Dataset") }
                     Caption {

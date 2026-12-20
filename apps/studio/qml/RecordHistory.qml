@@ -9,6 +9,8 @@ Item {
     id: view
     required property AppController app
     required property AppController workspace
+    readonly property bool vacant: !tools.current && !trial.visible && !digest && history.count === 0
+                                   && !error && !pending && !filter.text
     WorkDeck { id: tools }
     StudyEditor { id: study; deck: tools; app: view.workspace }
     required property bool artifacts
@@ -94,6 +96,7 @@ Item {
             Crumb {
                 id: rootTitle
                 text: view.artifacts ? qsTr("Artifacts") : qsTr("Experiments")
+                enabled: !trial.pending || !trial.visible
                 current: !trial.visible && !view.digest
                 onClicked: view.arrive()
             }
@@ -142,19 +145,18 @@ Item {
                 onTextEdited: if (view.artifacts && view.visible) view.load(0)
             }
         }
-        readonly property bool vacant: !trial.visible && !view.digest && history.count === 0
-                                       && !view.error && !view.pending && !filter.text
+        // Keep loading and filter feedback distinct from an empty collection.
         Caption {
-            visible: !trial.visible && !view.digest && history.count === 0 && !parent.vacant
+            visible: !trial.visible && !view.digest && history.count === 0 && !view.vacant
             text: view.error || (view.pending ? qsTr("Loading…") : qsTr("No matches"))
         }
         Vacancy {
-            visible: parent.vacant
+            visible: view.vacant
             Layout.fillWidth: true
             Layout.fillHeight: true
             title: view.artifacts ? qsTr("No artifacts") : qsTr("No experiments")
             actions: view.artifacts ? [] : [{ text: qsTr("New experiment"), kind: "primary" },
-                                           { text: qsTr("Plan investigation") }]
+                                           { text: qsTr("Plan investigation"), enabled: !!view.workspace.projectRevision }]
             onTriggered: index => index === 0 ? view.openTrial("") : study.begin()
         }
         RowLayout {

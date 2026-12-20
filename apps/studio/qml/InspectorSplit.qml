@@ -24,7 +24,7 @@ Item {
     Control {
         id: canvas
         padding: 0
-        background: null
+        background: Rectangle { color: Theme.surface }
         clip: true
         width: split.expanded && !split.stacked ? handle.x : split.width
         height: split.expanded && split.stacked ? handle.y : split.height
@@ -38,7 +38,7 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         padding: split.inset
-        background: Rectangle { color: Qt.rgba(Theme.surface.r, Theme.surface.g, Theme.surface.b, 0.84) }
+        background: Rectangle { color: Theme.surface }
     }
     MouseArea {
         id: handle

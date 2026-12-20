@@ -41,10 +41,16 @@ ColumnLayout {
         Repeater {
             model: meter.limit > 0 ? meter.segments : 0
             Rectangle {
+                id: segment
                 required property int index
-                width: (track.width - (meter.segments - 1) * track.spacing) / meter.segments
+                width: Math.max(0, (track.width - (meter.segments - 1) * track.spacing) / meter.segments)
                 height: track.height
-                color: index < Math.round(meter.share * meter.segments) ? (meter.over ? Theme.coral : Theme.mint) : Theme.separator
+                color: Theme.separator
+                Rectangle {
+                    width: segment.width * Math.min(1, Math.max(0, meter.share * meter.segments - segment.index))
+                    height: segment.height
+                    color: meter.over ? Theme.coral : Theme.mint
+                }
             }
         }
     }

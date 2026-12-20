@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls
 import ai.solverforge.studio
 
 // A digest as people meet it: its sigil and an eight-character prefix. The
@@ -17,6 +18,9 @@ RowLayout {
 
     spacing: Theme.space(2)
     visible: digest.length > 0
+    HoverHandler { id: hover }
+    ToolTip.visible: hover.hovered && digest.length > 0
+    ToolTip.text: digest
     Accessible.role: Accessible.StaticText
     Accessible.name: (prefix ? prefix + " " : "") + digest
 
