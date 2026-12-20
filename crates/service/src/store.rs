@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 23;
+pub const SCHEMA_VERSION: u32 = 24;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -321,11 +321,10 @@ pub fn migrations() -> &'static [&'static str] {
              AND json_type(c.response,'$.file')='text'
          ORDER BY c.rowid;",
         "ALTER TABLE investigations ADD COLUMN imported TEXT REFERENCES artifacts(sha256);",
-        // The retired permission system and the retired plugin import have
-        // no user left to protect.
         "DROP TABLE IF EXISTS legacy_agent_requests;
-         DROP TABLE IF EXISTS legacy_agent_grants;
-         DROP TABLE IF EXISTS wb_import_records;",
+         DROP TABLE IF EXISTS legacy_agent_grants;",
+        // Databases already at 23 may still contain this table.
+        "DROP TABLE IF EXISTS wb_import_records;",
     ]
 }
 
@@ -474,6 +473,25 @@ mod tests {
     }
 
     #[test]
+    fn upgrade_from_23_removes_import_records_with_or_without_the_table() {
+        for present in [true, false] {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                INSERT INTO meta VALUES ('schema_version', '23');",
+            )
+            .unwrap();
+            if present {
+                conn.execute_batch("CREATE TABLE wb_import_records(id TEXT PRIMARY KEY);")
+                    .unwrap();
+            }
+            migrate(&conn).unwrap();
+            assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+            assert!(!conn.table_exists(None, "wb_import_records").unwrap());
+        }
+    }
+
+    #[test]
     fn migration_drops_the_retired_permission_tables() {
         let dir = std::env::temp_dir().join(format!("studio-legacy-drop-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
@@ -482,10 +500,10 @@ mod tests {
         {
             // Migrate up to the rename, as a database from before the drop.
             let conn = Connection::open(&db).unwrap();
-            for sql in &migrations()[..migrations().len() - 1] {
+            let applied = 22;
+            for sql in &migrations()[..applied] {
                 conn.execute_batch(sql).unwrap();
             }
-            let applied = (migrations().len() - 1) as u32;
             conn.execute_batch(
                 "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
             )
