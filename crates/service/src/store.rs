@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 33;
+pub const SCHEMA_VERSION: u32 = 34;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -381,6 +381,15 @@ pub fn migrations() -> &'static [&'static str] {
         "ALTER TABLE wb_experiments ADD COLUMN final_run_at TEXT;
          ALTER TABLE wb_experiments ADD COLUMN version_digest TEXT;
          ALTER TABLE wb_datasets ADD COLUMN held_out_runs INTEGER NOT NULL DEFAULT 0;",
+        // v34: preserve column order. Never attribute old runs to today's binary.
+        "ALTER TABLE wb_experiments RENAME COLUMN profiles TO versions;
+         UPDATE wb_experiments AS e SET versions=(
+            SELECT json_group_array(json_object('model',e.model,'profile',p.value,'build',(
+                SELECT CASE WHEN count(DISTINCT json_extract(r.config,'$.build_digest'))=1
+                            THEN min(json_extract(r.config,'$.build_digest')) END
+                FROM wb_runs r WHERE r.experiment=e.id AND r.profile=p.value
+            )) ORDER BY p.key) FROM json_each(e.versions) p
+         );",
     ]
 }
 
@@ -526,6 +535,36 @@ mod tests {
             .unwrap();
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn upgrade_preserves_experiment_columns_without_inventing_builds() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys=ON;
+             CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO meta VALUES ('schema_version','33');",
+        )
+        .unwrap();
+        for sql in &migrations()[..33] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            r#"INSERT INTO wb_experiments(id,model,name,datasets,profiles,repeats,created_at)
+               VALUES ('e','roster','Weeks','[]','["weekend","base"]',1,'t');"#,
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let raw: String = conn
+            .query_row("SELECT versions FROM wb_experiments", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&raw).unwrap(),
+            serde_json::json!([
+                {"model":"roster","profile":"weekend","build":null},
+                {"model":"roster","profile":"base","build":null}
+            ])
+        );
     }
 
     #[test]

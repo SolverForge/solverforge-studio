@@ -35,6 +35,7 @@ fn repetitions(args: &Value) -> Result<u64, ServiceError> {
 
 struct MatrixColumns<'a> {
     profiles: &'a [String],
+    build: &'a str,
     overrides: &'a Value,
     priority: i64,
 }
@@ -268,9 +269,14 @@ impl Service {
         }
         let memory = preview["plan"]["memory_mb_per_run"].as_u64().unwrap();
         let disk = preview["plan"]["disk_mb"].as_u64().unwrap();
-        self.conn.execute("INSERT INTO wb_experiments (id,model,name,datasets,profiles,judge,repeats,overrides,created_at,budget_wall_s,budget_cpu_s,memory_mb_per_run,disk_mb,deadline_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,CAST(unixepoch('subsec')*1000 AS INTEGER)+?10*1000)",params![id,model,name,json!(datasets).to_string(),json!(profiles).to_string(),judge.id,repeats,overrides.to_string(),now(),wall,cpu,memory,disk])?;
+        let build = engine_digest(&engine_for(&self.conn, &model)?)?;
+        let versions: Vec<_> = profiles
+            .iter()
+            .map(|profile| json!({"model":model,"profile":profile,"build":build}))
+            .collect();
+        self.conn.execute("INSERT INTO wb_experiments (id,model,name,datasets,versions,judge,repeats,overrides,created_at,budget_wall_s,budget_cpu_s,memory_mb_per_run,disk_mb,deadline_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,CAST(unixepoch('subsec')*1000 AS INTEGER)+?10*1000)",params![id,model,name,json!(datasets).to_string(),json!(versions).to_string(),judge.id,repeats,overrides.to_string(),now(),wall,cpu,memory,disk])?;
         if !held.is_empty() {
-            let digest = self.experiment_digest(&judge, &profiles, &held)?;
+            let digest = self.experiment_digest(&judge, &profiles, &held, &build)?;
             self.conn.execute(
                 "UPDATE wb_experiments SET held_out_datasets=?1,version_digest=?2 WHERE id=?3",
                 params![json!(held).to_string(), digest, id],
@@ -286,6 +292,7 @@ impl Service {
                 &judge,
                 MatrixColumns {
                     profiles: &profiles,
+                    build: &build,
                     overrides: &overrides,
                     priority,
                 },
@@ -299,8 +306,8 @@ impl Service {
         judge: &profiles::Profile,
         profiles: &[String],
         held: &[String],
+        build: &str,
     ) -> Result<String, ServiceError> {
-        let build = engine_digest(&engine_for(&self.conn, &judge.model)?)?;
         let settings = profiles
             .iter()
             .map(|key| {
@@ -336,6 +343,7 @@ impl Service {
     ) -> Result<(), ServiceError> {
         let MatrixColumns {
             profiles,
+            build,
             overrides,
             priority,
         } = columns;
@@ -346,8 +354,9 @@ impl Service {
                 let receipt =
                     self.start_run(cmd, dataset, true, Some(overrides), profile, priority)?;
                 self.conn.execute(
-                    "UPDATE wb_runs SET experiment=?1,judge_config=?2 WHERE id=?3",
-                    params![id, frozen.to_string(), receipt["run"]["id"].as_str()],
+                    "UPDATE wb_runs SET experiment=?1,judge_config=?2,
+                     config=json_set(config,'$.expected_build',?4) WHERE id=?3",
+                    params![id, frozen.to_string(), receipt["run"]["id"].as_str(), build],
                 )?;
             }
         }
@@ -385,7 +394,8 @@ impl Service {
             report["model_id"].as_str().unwrap(),
             report["judge"].as_str(),
         )?;
-        let digest = self.experiment_digest(&judge, &profiles, &held)?;
+        let build = engine_digest(&engine_for(&self.conn, &judge.model)?)?;
+        let digest = self.experiment_digest(&judge, &profiles, &held, &build)?;
         let expected: Option<String> = self.conn.query_row(
             "SELECT version_digest FROM wb_experiments WHERE id=?1",
             [id],
@@ -424,6 +434,7 @@ impl Service {
             &judge,
             MatrixColumns {
                 profiles: &profiles,
+                build: &build,
                 overrides: &report["overrides"],
                 priority: 3,
             },
@@ -434,9 +445,11 @@ impl Service {
         let id = args["experiment"]
             .as_str()
             .ok_or_else(|| invalid_argument("experiment"))?;
-        let mut report=self.conn.query_row("SELECT e.name,e.model,e.datasets,e.profiles,e.judge,e.repeats,e.overrides,e.created_at,p.name,e.held_out_datasets,e.final_run_at FROM wb_experiments e LEFT JOIN wb_profiles p ON p.id=e.judge WHERE e.id=?1",[id],|r|{
+        let mut report=self.conn.query_row("SELECT e.name,e.model,e.datasets,e.versions,e.judge,e.repeats,e.overrides,e.created_at,p.name,e.held_out_datasets,e.final_run_at FROM wb_experiments e LEFT JOIN wb_profiles p ON p.id=e.judge WHERE e.id=?1",[id],|r|{
             let parse=|i:usize| ->rusqlite::Result<Value>{let raw:String=r.get(i)?;serde_json::from_str(&raw).map_err(|e|rusqlite::Error::FromSqlConversionFailure(i,rusqlite::types::Type::Text,Box::new(e)))};
-            Ok(json!({"id":id,"name":r.get::<_,String>(0)?,"model_id":r.get::<_,String>(1)?,"final_run_at":r.get::<_,Option<String>>(10)?,"datasets":parse(2)?,"held_out_datasets":parse(9)?,"profiles":parse(3)?,"judge":r.get::<_,Option<String>>(4)?,"repeats":r.get::<_,i64>(5)?,"overrides":parse(6)?,"created_at":r.get::<_,String>(7)?,"judge_name":r.get::<_,Option<String>>(8)?}))
+            let versions = parse(3)?;
+            let profiles: Vec<_> = versions.as_array().into_iter().flatten().map(|v| &v["profile"]).collect();
+            Ok(json!({"id":id,"name":r.get::<_,String>(0)?,"model_id":r.get::<_,String>(1)?,"final_run_at":r.get::<_,Option<String>>(10)?,"datasets":parse(2)?,"held_out_datasets":parse(9)?,"versions":versions,"profiles":profiles,"judge":r.get::<_,Option<String>>(4)?,"repeats":r.get::<_,i64>(5)?,"overrides":parse(6)?,"created_at":r.get::<_,String>(7)?,"judge_name":r.get::<_,Option<String>>(8)?}))
         }).optional()?.ok_or_else(||ServiceError::new("unknown_experiment","Experiment not found"))?;
         let ids = self
             .conn
@@ -476,7 +489,7 @@ impl Service {
                 .into_iter()
                 .filter(|r| held.as_array().unwrap().contains(&r["dataset"]))
                 .collect::<Vec<_>>();
-            let mut section = json!({"datasets":held,"profiles":report["profiles"],"repeats":1});
+            let mut section = json!({"datasets":held,"versions":report["versions"],"profiles":report["profiles"],"repeats":1});
             super::ranking::summarize(&mut section, &finals);
             report["final"] = section;
         }

@@ -389,6 +389,10 @@ fn held_out_datasets_run_only_in_the_final_run() {
         }
     };
     let before = wait(&mut f);
+    let version = &before["experiment"]["versions"][0];
+    assert_eq!(version["model"], "employee-scheduling");
+    assert_eq!(version["profile"], "employee-scheduling-standard");
+    assert_eq!(version["build"].as_str().unwrap().len(), 64);
     assert!(before["experiment"]["final_run_at"].is_null());
     assert_eq!(before["experiment"]["cells"].as_array().unwrap().len(), 1);
     assert_eq!(before["experiment"]["cells"][0]["dataset_id"], first);
@@ -422,6 +426,7 @@ fn held_out_datasets_run_only_in_the_final_run() {
     let after = wait(&mut f);
     let e = &after["experiment"];
     assert!(e["final_run_at"].is_string());
+    assert_eq!(e["final"]["versions"], before["experiment"]["versions"]);
     assert_eq!(e["cells"], before["experiment"]["cells"]);
     assert_eq!(e["final"]["cells"][0]["dataset_id"], *id);
     assert_eq!(e["final"]["cells"][0]["finished"], 1);

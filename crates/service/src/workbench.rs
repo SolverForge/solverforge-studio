@@ -1040,6 +1040,7 @@ fn truthy(value: &Value) -> bool {
 /// Everything a run worker needs, read back from the run's row when the
 /// run starts: a queued solve reads its dataset as it is then.
 struct RunWork {
+    expected_build: Option<String>,
     run_id: String,
     exe: PathBuf,
     request: Value,
@@ -1106,6 +1107,7 @@ impl RunWork {
         });
         Ok(Self {
             run_id: run_id.to_string(),
+            expected_build: config["expected_build"].as_str().map(str::to_owned),
             exe: match config["engine"].as_str() {
                 Some(engine) => PathBuf::from(engine),
                 None => engine_for(store.conn, &model)?,
@@ -1424,6 +1426,19 @@ fn drive_run(
         )
     })?);
     let build = engine_digest(&work.exe).map_err(|e| ("failed", e))?;
+    if work
+        .expected_build
+        .as_ref()
+        .is_some_and(|pin| pin != &build)
+    {
+        return Err((
+            "failed",
+            ServiceError::new(
+                "stale_experiment",
+                "The optimizer build changed before launch",
+            ),
+        ));
+    }
     store.conn.execute("UPDATE wb_runs SET config=json_set(config,'$.input_digest',?1,'$.build_digest',?2) WHERE id=?3",params![input,build,run_id]).map_err(|e| ("failed",e.into()))?;
     // Score the starting plan: an evaluate's whole answer, a solve's
     // initial score and the dataset's issues.
