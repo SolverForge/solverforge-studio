@@ -394,7 +394,9 @@ Rectangle {
         }
         Flickable {
             id: consolePane
-            SplitView.preferredHeight: outputTab.currentIndex === 0 ? 172 : outputTab.currentIndex === 5 ? 280 : 244
+            // Leave room for the matrix header, fixed totals and editable rows.
+            readonly property int requestedHeight: outputTab.currentIndex === 0 ? 172 : outputTab.currentIndex === 5 ? 280 : 244
+            SplitView.preferredHeight: Math.min(requestedHeight, Math.max(94, SplitView.view.height - 350))
             SplitView.minimumHeight: 94
             clip: true
             contentWidth: width
