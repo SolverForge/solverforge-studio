@@ -394,6 +394,9 @@ fn held_out_datasets_run_only_in_the_final_run() {
     assert_eq!(version["profile"], "employee-scheduling-standard");
     assert_eq!(version["build"].as_str().unwrap().len(), 64);
     assert!(before["experiment"]["final_run_at"].is_null());
+    let key = id.as_str().unwrap();
+    assert_eq!(before["experiment"]["dataset_names"][key], "Final week");
+    assert_eq!(before["experiment"]["held_out_runs"][key], 0);
     assert_eq!(before["experiment"]["cells"].as_array().unwrap().len(), 1);
     assert_eq!(before["experiment"]["cells"][0]["dataset_id"], first);
     f.call(
@@ -426,6 +429,7 @@ fn held_out_datasets_run_only_in_the_final_run() {
     let after = wait(&mut f);
     let e = &after["experiment"];
     assert!(e["final_run_at"].is_string());
+    assert_eq!(e["held_out_runs"][key], 1);
     assert_eq!(e["final"]["versions"], before["experiment"]["versions"]);
     assert_eq!(e["cells"], before["experiment"]["cells"]);
     assert_eq!(e["final"]["cells"][0]["dataset_id"], *id);

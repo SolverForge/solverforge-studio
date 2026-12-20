@@ -610,6 +610,17 @@ impl Service {
             }
         }
         super::ranking::summarize(&mut report, &runs);
+        // Held-out columns have no run records to supply labels before the final.
+        let mut usage = self.conn.prepare(
+            "SELECT id,name,held_out_runs FROM wb_datasets WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut rows = usage.query([report["held_out_datasets"].to_string()])?;
+        report["held_out_runs"] = json!({});
+        while let Some(row) = rows.next()? {
+            let key: String = row.get(0)?;
+            report["dataset_names"][&key] = json!(row.get::<_, String>(1)?);
+            report["held_out_runs"][&key] = json!(row.get::<_, u64>(2)?);
+        }
         if !report["final_run_at"].is_null() {
             let held = &report["held_out_datasets"];
             let finals = runs

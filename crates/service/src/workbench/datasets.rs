@@ -16,6 +16,7 @@ pub(super) struct Dataset {
     pub name: String,
     pub tags: Value,
     pub held_out: bool,
+    pub held_out_runs: u64,
     pub config: Value,
     pub plan_digest: Option<String>,
     pub parent: Option<String>,
@@ -26,7 +27,7 @@ pub(super) struct Dataset {
     pub created_at: String,
 }
 
-const DATASET_COLUMNS: &str = "id, model, name, tags, settings, plan_digest, parent, demo, origin, size, patch, created_at, held_out";
+const DATASET_COLUMNS: &str = "id, model, name, tags, settings, plan_digest, parent, demo, origin, size, patch, created_at, held_out, held_out_runs";
 
 pub(super) fn parse(text: Option<String>, fallback: Value) -> Value {
     text.and_then(|t| serde_json::from_str(&t).ok())
@@ -50,6 +51,7 @@ fn dataset_row(r: &rusqlite::Row) -> rusqlite::Result<Dataset> {
         patch: parse(r.get(10)?, Value::Null),
         created_at: r.get(11)?,
         held_out: r.get(12)?,
+        held_out_runs: r.get(13)?,
     })
 }
 
@@ -344,6 +346,7 @@ impl Service {
             "name": dataset.name,
             "tags": dataset.tags,
             "held_out": dataset.held_out,
+            "held_out_runs": dataset.held_out_runs,
             "origin": dataset.origin,
             "parent_id": dataset.parent,
             "parent_name": parent_name,
@@ -904,11 +907,7 @@ impl Service {
                         |r| r.get::<_, Option<String>>(0),
                     )?
                     .into();
-                view["held_out_runs"] = json!(self.conn.query_row(
-                    "SELECT held_out_runs FROM wb_datasets WHERE id=?1",
-                    [id],
-                    |r| r.get::<_, u64>(0)
-                )?);
+
                 view["deletion_token"] = json!(self.deletion_token(&dataset)?);
                 Ok(json!({"ok": true, "dataset": view}))
             }
