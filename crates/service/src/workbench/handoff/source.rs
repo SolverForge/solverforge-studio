@@ -141,6 +141,14 @@ pub(super) fn variant_project(root: &Path) -> io::Result<Sources> {
     Ok(files)
 }
 
+/// Compare generated domain definitions separately from search and constraints.
+pub(in crate::workbench) fn identities(root: &Path) -> io::Result<(String, Option<String>)> {
+    let mut files = variant_project(root)?;
+    let revision = digest(&files);
+    files.retain(|name, _| name.starts_with("model/src/domain/") || name == "model/src/domain.rs");
+    Ok((revision, (!files.is_empty()).then(|| digest(&files))))
+}
+
 pub(super) fn digest(files: &Sources) -> String {
     let mut hash = Sha256::new();
     for (name, bytes) in files {

@@ -349,6 +349,61 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
 }
 
 #[test]
+#[ignore = "builds the parent and a changed optimizer with cargo"]
+fn variants_of_one_parent_compare_on_the_same_datasets() {
+    let mut wb = bench("variant-comparison");
+    let root = wb.project("crew-tasks");
+    let (_, parent) = wb.register(json!({"path":root}));
+    assert_eq!(parent["status"], "done", "{parent}");
+    let source = wb.call("workbench.variant_source", json!({"model":"crew-tasks"}));
+    let file = "src/constraints/spread_hours.rs";
+    let edited = source["sources"][file]
+        .as_str()
+        .unwrap()
+        .replace("left.hours * right.hours", "2 * left.hours * right.hours");
+    let path = root.with_file_name("double");
+    wb.call("workbench.variant_create",json!({"model":"crew-tasks","revision":source["revision"],"path":path,"edits":{(file):edited}}));
+    let (_, child) = wb.register(json!({"path":path,"model":"double"}));
+    assert_eq!(child["status"], "done", "{child}");
+    assert_eq!(child["parent_model"], "crew-tasks");
+    assert!(child["domain_digest"].is_string());
+    assert_eq!(child["domain_digest"], parent["domain_digest"]);
+    let dataset = wb.call(
+        "workbench.dataset_create",
+        json!({"model":"crew-tasks","demo":"SMALL"}),
+    );
+    let versions = [&child, &parent]
+        .map(|b| json!({"model":b["model_id"],"build":b["build_digest"],"profile":"Standard"}));
+    let args = json!({"datasets":[dataset["dataset"]["id"]],"versions":versions,"budget_cpu_s":60,"budget_wall_s":90,"overrides":{"solve":{"seconds":3}}});
+    let comparison = wb.call("workbench.experiment_create", args.clone());
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let report = loop {
+        let response = wb.call(
+            "workbench.experiment",
+            json!({"experiment":comparison["experiment"]["id"]}),
+        );
+        let report = &response["experiment"];
+        assert_eq!(report["judge_errors"], json!([]), "{report}");
+        if report["done"] == true {
+            break report.clone();
+        }
+        assert!(Instant::now() < deadline, "{report}");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert_eq!(report["model_id"], "crew-tasks");
+    for (i, pin) in versions.iter().enumerate() {
+        let cell = &report["cells"][i];
+        assert_eq!(cell["finished"], 1, "{report}");
+        let result = wb.call("workbench.run", json!({"run":cell["best"]["run_id"]}));
+        let run = &result["run"];
+        assert_eq!(run["model"], pin["model"]);
+        assert_eq!(run["build_digest"], pin["build"]);
+        assert_eq!(run["dataset"], dataset["dataset"]["id"]);
+        assert_eq!(run["score"] == cell["best"]["score"], i == 1, "{cell}");
+    }
+}
+
+#[test]
 #[ignore = "builds a custom engine with cargo; make acceptance runs it"]
 fn a_scalar_project_is_a_model_with_weights_that_solves() {
     let mut wb = bench("scalar");

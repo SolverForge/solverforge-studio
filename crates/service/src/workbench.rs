@@ -2068,10 +2068,11 @@ impl Service {
         dataset: &str,
         solving: bool,
         overrides: Option<&Value>,
-        profile: &str,
+        (optimizer, profile): (Option<&str>, &str),
         priority: i64,
     ) -> Result<Value, ServiceError> {
-        let (model, _demo, own, digest) = self.wb_dataset(dataset)?;
+        let (owner, _demo, own, digest) = self.wb_dataset(dataset)?;
+        let model = optimizer.map(str::to_owned).unwrap_or(owner);
         let overrides = settings::check(overrides)?;
         let roads = self.roads_status(dataset)?;
         if roads["due"] == true {
@@ -2231,7 +2232,7 @@ impl Service {
                     dataset,
                     cmd.op == "workbench.solve",
                     overrides,
-                    profile,
+                    (None, profile),
                     priority,
                 );
             }

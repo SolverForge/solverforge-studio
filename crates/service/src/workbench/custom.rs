@@ -1318,6 +1318,7 @@ fn run_build(db_path: PathBuf, build_id: String, expected: String) {
             ));
         }
         let warnings = json!(project.warnings);
+        let (candidate, domain) = handoff::source::identities(&project.root).unwrap_or_default();
         let digest = engine_digest(&engine).map_err(|e| refuse("build_failed", e.message))?;
         progress.flush();
         // A crash cannot publish a new default without its matching build record.
@@ -1326,8 +1327,10 @@ fn run_build(db_path: PathBuf, build_id: String, expected: String) {
         let updated = tx
             .execute(
                 "UPDATE wb_builds SET status='done', phase='Ready', finished_at=?1,
-             engine=?2, build_digest=?3, source_version=?4 WHERE id=?5 AND status='building'",
-                params![now(), engine.to_string_lossy(), digest, version, build_id],
+             engine=?2, build_digest=?3, source_version=?4, domain_digest=?6,
+             parent_model=(SELECT parent FROM wb_variants WHERE path=wb_builds.path AND candidate=?7)
+             WHERE id=?5 AND status='building'",
+                params![now(), engine.to_string_lossy(), digest, version, build_id, domain, candidate],
             )
             .map_err(failed)?;
         if updated != 1 {
@@ -1398,10 +1401,12 @@ fn build_view(row: &rusqlite::Row) -> rusqlite::Result<Value> {
         "finished_at": row.get::<_, Option<String>>(13)?,
         "build_digest": row.get::<_, Option<String>>(14)?,
         "source_version": row.get::<_, Option<String>>(15)?,
+        "parent_model": row.get::<_, Option<String>>(16)?,
+        "domain_digest": row.get::<_, Option<String>>(17)?,
     }))
 }
 
-const BUILD_COLUMNS: &str = "id, model, name, path, status, phase, compiled, total, log, warnings, error, created_at, started_at, finished_at, build_digest, source_version";
+const BUILD_COLUMNS: &str = "id, model, name, path, status, phase, compiled, total, log, warnings, error, created_at, started_at, finished_at, build_digest, source_version, parent_model, domain_digest";
 
 impl Service {
     fn build_record(&self, id: &str) -> Result<Value, ServiceError> {

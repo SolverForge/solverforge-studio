@@ -71,12 +71,7 @@ fn requested_versions(
         .iter()
         .map(|entry| {
             let version: Version = serde_json::from_value(entry.clone()).map_err(|_| invalid())?;
-            if version.model != model {
-                return Err(ServiceError::new(
-                    "incompatible_versions",
-                    "The selected build does not match the dataset model. Preview again.",
-                ));
-            }
+
             if version.profile.trim().is_empty() {
                 return Err(invalid());
             }
@@ -150,9 +145,9 @@ impl Service {
         let build = engine_digest(&engine)?;
         let mut engines = std::collections::BTreeMap::from([(build.clone(), engine)]);
         let references = requested_versions(args, &model, &build)?;
-        let stored = self.profiles_of(&model)?;
-        let standard = format!("{model}-standard");
-        let resolve = |name: &str| -> Result<(String, Value), ServiceError> {
+        let resolve = |model: &str, name: &str| -> Result<(String, Value), ServiceError> {
+            let stored = self.profiles_of(model)?;
+            let standard = format!("{model}-standard");
             if let Some(record) = stored
                 .iter()
                 .find(|p| p.id == name)
@@ -169,10 +164,19 @@ impl Service {
             }
         };
         if let Some(judge) = args["judge"].as_str().filter(|s| !s.is_empty()) {
-            resolve(judge)?;
+            resolve(&model, judge)?;
         }
         let mut versions = Vec::new();
         for mut version in references {
+            if version.model != model && !self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM wb_builds child JOIN wb_builds parent
+                 ON child.parent_model=parent.model AND child.domain_digest=parent.domain_digest
+                 WHERE child.model=?1 AND child.build_digest=?2 AND parent.model=?3 AND parent.build_digest=?4
+                 AND child.status='done' AND parent.status='done')",
+                params![version.model,version.build,model,build], |row| row.get::<_,bool>(0),
+            )? {
+                return Err(ServiceError::new("incompatible_versions", "Select a build of this model or a variant with the same data schema"));
+            }
             if !engines.contains_key(&version.build) {
                 let unavailable = || {
                     ServiceError::new(
@@ -182,7 +186,7 @@ impl Service {
                 };
                 let path: String = self.conn.query_row(
                     "SELECT engine FROM wb_builds WHERE model=?1 AND build_digest=?2 AND status='done' AND engine IS NOT NULL ORDER BY rowid DESC LIMIT 1",
-                    params![model,version.build], |r| r.get(0),
+                    params![version.model,version.build], |r| r.get(0),
                 ).optional()?.ok_or_else(unavailable)?;
                 let path = PathBuf::from(path);
                 if engine_digest(&path).map_err(|_| unavailable())? != version.build {
@@ -190,7 +194,7 @@ impl Service {
                 }
                 engines.insert(version.build.clone(), path);
             }
-            let (id, settings) = resolve(&version.profile)?;
+            let (id, settings) = resolve(&version.model, &version.profile)?;
             version.profile = id;
             if !versions.iter().any(|(v, _)| v == &version) {
                 versions.push((version, settings));
@@ -293,7 +297,7 @@ impl Service {
         let plan = self.matrix_plan(args, &datasets, held.len())?;
         let preview = &plan.response;
         let versions = &plan.versions;
-        let model = versions[0].model.clone();
+        let model = self.wb_dataset(&datasets[0])?.0;
         let standard = format!("{model}-standard");
         let judge = self.profile_record(
             &model,
@@ -338,8 +342,7 @@ impl Service {
 
         self.conn.execute("INSERT INTO wb_experiments (id,model,name,datasets,versions,judge,repeats,overrides,created_at,budget_wall_s,budget_cpu_s,memory_mb_per_run,disk_mb,deadline_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,CAST(unixepoch('subsec')*1000 AS INTEGER)+?10*1000)",params![id,model,name,json!(datasets).to_string(),json!(versions).to_string(),judge.id,repeats,overrides.to_string(),now(),wall,cpu,memory,disk])?;
         if !held.is_empty() {
-            let profiles: Vec<_> = versions.iter().map(|v| v.profile.clone()).collect();
-            let digest = self.experiment_digest(&judge, &profiles, &held, &plan.judge_build)?;
+            let digest = self.experiment_digest(&judge, versions, &held, &plan.judge_build)?;
             self.conn.execute(
                 "UPDATE wb_experiments SET held_out_datasets=?1,version_digest=?2 WHERE id=?3",
                 params![json!(held).to_string(), digest, id],
@@ -366,14 +369,14 @@ impl Service {
     fn experiment_digest(
         &self,
         judge: &profiles::Profile,
-        profiles: &[String],
+        versions: &[Version],
         held: &[String],
         build: &str,
     ) -> Result<String, ServiceError> {
-        let settings = profiles
+        let settings = versions
             .iter()
-            .map(|key| {
-                self.profile_record(&judge.model, Some(key))
+            .map(|v| {
+                self.profile_record(&v.model, Some(&v.profile))
                     .map(|p| p.settings)
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -412,6 +415,7 @@ impl Service {
             let own = self.wb_dataset(dataset)?.2;
             let (mut frozen, _) = self.layered(dataset, &judge.settings, &json!({}), &own)?;
             frozen["engine"] = json!(plan.engines[&plan.judge_build]);
+            frozen["model"] = json!(judge.model);
             frozen["expected_build"] = json!(plan.judge_build);
             for (column, version) in plan.versions.iter().enumerate() {
                 let receipt = self.start_run(
@@ -419,7 +423,7 @@ impl Service {
                     dataset,
                     true,
                     Some(overrides),
-                    &version.profile,
+                    (Some(&version.model), &version.profile),
                     priority,
                 )?;
                 self.conn.execute(
@@ -443,9 +447,11 @@ impl Service {
             ));
         }
         let held = selection(&report["held_out_datasets"], "no_held_out")?;
-        let profiles: Vec<String> = serde_json::from_value(report["profiles"].clone())
-            .map_err(|_| invalid_argument("profiles"))?;
-        if held.len() * profiles.len() > 200 {
+        let versions: Vec<Version> =
+            serde_json::from_value(report["versions"].clone()).map_err(|_| {
+                ServiceError::new("stale_experiment", "Missing original optimizer build")
+            })?;
+        if held.len() * versions.len() > 200 {
             return Err(too_many());
         }
         if report["done"] != true
@@ -465,7 +471,7 @@ impl Service {
             report["judge"].as_str(),
         )?;
         let build = engine_digest(&engine_for(&self.conn, &judge.model)?)?;
-        let digest = self.experiment_digest(&judge, &profiles, &held, &build)?;
+        let digest = self.experiment_digest(&judge, &versions, &held, &build)?;
         let expected: Option<String> = self.conn.query_row(
             "SELECT version_digest FROM wb_experiments WHERE id=?1",
             [id],
@@ -590,7 +596,7 @@ pub(super) fn judge(
     let mut plan = parse(&bytes)?;
     settings::with_params(&mut plan, &judge["params"]);
     let mut request = json!({
-        "command":"evaluate", "model":model, "plan":plan,
+        "command":"evaluate", "model":judge["model"].as_str().unwrap_or(&model), "plan":plan,
         "weights":comparison_weights(&judge["weights"],&config["weights"]),
         "max_matches":0
     });

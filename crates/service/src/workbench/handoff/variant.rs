@@ -91,6 +91,10 @@ impl Service {
             .collect();
         output.push(("studio-variant.json", provenance.as_bytes()));
         let destination = crate::optimizer::export_files(path, data.as_deref(), &output)?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO wb_variants(path,parent,revision,candidate,changes) VALUES (?1,?2,?3,?4,?5)",
+            params![destination,id,revision,candidate,record["changes"].to_string()],
+        )?;
         Ok(json!({"ok":true,"path":destination,"record":record}))
     }
 }

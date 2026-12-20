@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 35;
+pub const SCHEMA_VERSION: u32 = 36;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -395,6 +395,13 @@ pub fn migrations() -> &'static [&'static str] {
          ALTER TABLE wb_builds ADD COLUMN build_digest TEXT;
          ALTER TABLE wb_builds ADD COLUMN source_version TEXT;
          CREATE INDEX wb_builds_digest ON wb_builds(model, build_digest);",
+        // v36: lineage comes from Studio's own export, never a supplied sidecar.
+        "CREATE TABLE wb_variants (
+            path TEXT PRIMARY KEY, parent TEXT NOT NULL REFERENCES wb_models(id) ON DELETE CASCADE,
+            revision TEXT NOT NULL, candidate TEXT NOT NULL, changes TEXT NOT NULL
+         );
+         ALTER TABLE wb_builds ADD COLUMN parent_model TEXT REFERENCES wb_models(id) ON DELETE SET NULL;
+         ALTER TABLE wb_builds ADD COLUMN domain_digest TEXT;",
     ]
 }
 
