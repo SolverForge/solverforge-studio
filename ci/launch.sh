@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Project guards reject hidden ancestors, including a developer's TMPDIR.
+mkdir -p target
 d=$(mktemp -d)
-mkdir "$d/fixture"
+project=$(mktemp -d "$PWD/target/launch.XXXXXXXX")
+trap 'rm -rf -- "$project"' EXIT
+mkdir "$project/fixture"
 # Exercise the installed payload, not a fallback from the build tree.
 bin=$(dirname "$1")
 sample="$bin/samples/van-loading"
@@ -12,12 +16,12 @@ done < packaging/sample-files.txt
 "$bin/studio-check" "$sample/load.lp" "$sample/load.lp.mapping.json" > "$d/check.json"
 jq -e '.original.status == "optimal" and .parent.objective == 6 and
     .parent.original_feasibility == "pass" and .parent.domain_feasibility == "pass"' "$d/check.json" >/dev/null
-cp "$sample/load.lp" "$d/fixture/"
+cp "$sample/load.lp" "$project/fixture/"
 # Headless by default; a bundle that ships only its native platform names it.
 export QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen} QT_QUICK_BACKEND=software
-"$1" --data-dir "$d/state" --project "$d/fixture" &
+"$1" --data-dir "$d/state" --project "$project/fixture" &
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true' EXIT
+trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true; rm -rf -- "$project"' EXIT
 for ((i=0;i<60;i++)); do
     kill -0 "$pid"
     if [[ -f $d/state/service.db ]] && sqlite3 -readonly -cmd '.timeout 2000' "$d/state/service.db" "select count(*) from events where kind='completed'" | grep -qx 1; then
