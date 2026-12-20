@@ -16,8 +16,8 @@ test "$first" != "$second"
 "$base/current/install.sh" rollback
 test "$(readlink "$base/current")" = "$first"
 test "$(readlink "$base/previous")" = "$second"
-# Reject an incomplete optional runtime before switching the active build.
-if "$installer" install --routing "$app" "$sandbox/missing" 2>"$sandbox/refusal"; then exit 1; fi
+# Reject unsupported options before switching the active build.
+if "$installer" install --unsupported 2>"$sandbox/refusal"; then exit 1; fi
 test "$(readlink "$base/current")" = "$first"
 mkdir "$sandbox/broken"
 cp "$installer" "$sandbox/broken/install.sh"

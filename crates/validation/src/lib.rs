@@ -9,7 +9,5 @@ pub mod one_hot;
 pub mod check;
 #[cfg(feature = "worker")]
 pub mod formulation;
-#[cfg(feature = "worker")]
-pub mod routing;
 
 pub use studio_project::Candidate;
