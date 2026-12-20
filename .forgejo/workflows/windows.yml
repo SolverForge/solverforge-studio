@@ -1,5 +1,6 @@
 name: Native Windows build
 on:
+  workflow_dispatch:
   push:
     tags: ['v*']
 permissions:
@@ -12,11 +13,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build Studio with the native MSVC toolchain
+      - name: Test experiments with the native MSVC toolchain
+        env:
+          STUDIO_EVENT: ${{ github.event_name }}
         shell: cmd
         run: |
           @echo off
           echo Runner: %RUNNER_NAME% on %COMPUTERNAME%
+          git rev-parse HEAD || exit /b 1
           where git cargo rustc cmake python bash clang
           for %%i in (git.exe) do set "GITBIN=%%~dp$PATH:i"
           set "VSROOT="
@@ -26,6 +30,7 @@ jobs:
           "%GITBIN%..\bin\bash.exe" ci/native-windows.sh
           exit /b %ERRORLEVEL%
       - uses: https://data.forgejo.org/forgejo/upload-artifact@v4
+        if: github.event_name == 'push'
         with:
           name: studio-windows-${{ github.sha }}
           path: dist/
