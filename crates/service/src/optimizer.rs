@@ -1,4 +1,4 @@
-//! Self-contained source handoff for the built-in dispatch case.
+//! Self-contained source handoff for the van-loading sample.
 use crate::{dispatch::ServiceError, workbench::guards};
 use sha2::{Digest, Sha256};
 use std::{
@@ -14,6 +14,12 @@ macro_rules! model {
             concat!("dispatch/", $path),
             include_bytes!(concat!("../../../samples/van-loading/optimizer/", $path)),
         )
+    };
+}
+
+macro_rules! template {
+    ($path:literal) => {
+        include_bytes!(concat!("../../../samples/van-loading/export/", $path))
     };
 }
 
@@ -42,16 +48,13 @@ const FILES: &[(&str, &[u8])] = &[
     model!("tests/benchmark.rs"),
     (
         "dispatch/src/bin/dispatch-service.rs",
-        include_bytes!("../export/dispatch-service.rs"),
+        template!("dispatch-service.rs"),
     ),
-    (
-        "dispatch/tests/service.rs",
-        include_bytes!("../export/service_test.rs"),
-    ),
-    ("Cargo.toml", include_bytes!("../export/Cargo.toml.in")),
-    ("Cargo.lock", include_bytes!("../export/Cargo.lock.in")),
-    ("src/lib.rs", include_bytes!("../export/lib.rs")),
-    ("src/main.rs", include_bytes!("../export/main.rs")),
+    ("dispatch/tests/service.rs", template!("service_test.rs")),
+    ("Cargo.toml", template!("Cargo.toml.in")),
+    ("Cargo.lock", template!("Cargo.lock.in")),
+    ("src/lib.rs", template!("lib.rs")),
+    ("src/main.rs", template!("main.rs")),
     (
         "src/capacity.rs",
         include_bytes!("../../validation/src/capacity.rs"),
@@ -64,13 +67,10 @@ const FILES: &[(&str, &[u8])] = &[
         "src/capacity/reduction.rs",
         include_bytes!("../../validation/src/capacity/reduction.rs"),
     ),
-    ("known.json", include_bytes!("../export/known.json")),
-    (
-        "overloaded.json",
-        include_bytes!("../export/overloaded.json"),
-    ),
-    ("MODEL.md", include_bytes!("../export/MODEL.md")),
-    ("replay.sh", include_bytes!("../export/replay.sh")),
+    ("known.json", template!("known.json")),
+    ("overloaded.json", template!("overloaded.json")),
+    ("MODEL.md", template!("MODEL.md")),
+    ("replay.sh", template!("replay.sh")),
     ("LICENSE", include_bytes!("../../../LICENSE")),
     (
         "load.lp",

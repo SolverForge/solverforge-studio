@@ -121,7 +121,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `tables.rs` / `patching.rs` / `projection.rs` | The dataset editor's reading of a plan; JSON Patch by record id; execute a complete one-hot assignment against a CLI model |
 | `guards.rs` | Path guards: JSON only, canonicalized, no hidden directories; same rules for every caller |
 | `handoff.rs` / `handoff/variant.rs` | Export the pinned stock workspace or a model's reviewed inputs; branch a registered model into a variant folder with before/after hashes |
-| `optimizer.rs` | Self-contained source handoff for the built-in dispatch case (`export_dispatch`) |
+| `optimizer.rs` | Source handoff for the van-loading sample, using `samples/van-loading/export/` (`export_dispatch`) |
 | `streets.rs` / `tiles.rs` | Cached cartography; one visible OpenStreetMap tile per request |
 | `trends.rs` / `watch.rs` / `preferences.rs` | Score history; per-desktop cursors; network preferences and local cache management |
 | `trial*` / `dispatch/study_job.rs` | Serial Linux investigation worker: budget (`TrialBudget`, `Attempt`), journal reservations, ordinal matrix, pinned judge outside the solver unit, staging and disk reservations, address-space limits, seccomp via `systemd-run --user` |

@@ -20,6 +20,7 @@ fn main() {
     let roots = [
         PathBuf::from("src"),
         PathBuf::from("export"),
+        PathBuf::from("../../samples/van-loading/export"),
         PathBuf::from("../../engine/ORIGIN.md"),
         PathBuf::from("../../LICENSE"),
         PathBuf::from("../../samples/van-loading/load.lp.mapping.json"),
