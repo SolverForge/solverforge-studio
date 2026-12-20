@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import ai.solverforge.studio
 
@@ -12,6 +13,18 @@ ColumnLayout {
     property var models: []
     property var card: null
     property var report: null
+    property string markdown: ""
+    property string reportDigest: ""
+    property string savedPath: ""
+    readonly property bool reviewing: reportDigest !== ""
+    function leaveReport() {
+        reportDigest = ""
+        markdown = ""
+        savedPath = ""
+        destination.clear()
+        sourceMode.checked = false
+        error = ""
+    }
     property var datasets: []
     property var versions: []
     readonly property var choicesList: (card?.version_choices ?? []).map(entry => ({
@@ -80,6 +93,7 @@ ColumnLayout {
         app.workbench(pending, "workbench." + op, JSON.stringify(args))
     }
     function begin(id: string) {
+        leaveReport()
         searchRun = ""
         frontierOnly = false
         report = null
@@ -123,6 +137,10 @@ ColumnLayout {
             pane.pending = ""
             const reply = JSON.parse(text)
             if (!reply.ok) { pane.error = reply.error; return }
+            if (reply.path && reply.report_digest === pane.reportDigest) {
+                pane.savedPath = reply.path
+                return
+            }
             if (reply.deleted) { pane.closed(); return }
             if (reply.models) {
                 pane.models = reply.models
@@ -134,6 +152,12 @@ ColumnLayout {
                 judge.currentIndex = Math.max(0, reply.model.profiles.findIndex(p => p.read_only))
             } else if (reply.experiment) {
                 pane.report = reply.experiment
+                if (reply.markdown && !pane.active) {
+                    pane.markdown = reply.markdown
+                    pane.reportDigest = reply.report_digest
+                    pane.savedPath = ""
+                    reportText.cursorPosition = 0
+                } else if (pane.reviewing) pane.leaveReport()
                 if (["queued", "solving"].includes(pane.traceRun?.status)) pane.loadTrace()
             }
         }
@@ -145,7 +169,7 @@ ColumnLayout {
         onTriggered: pane.request("experiment", {experiment:pane.report.id})
     }
     RowLayout {
-        visible: !!pane.report
+        visible: !!pane.report && !pane.reviewing
         StudioButton {
             visible: !!pane.report?.held_out_datasets?.length && !pane.report?.final_run_at && !pane.removing
             enabled: !pane.pending && pane.report?.status === "completed" && pane.report?.budget?.left_cpu_s > 0
@@ -153,12 +177,78 @@ ColumnLayout {
             onClicked: pane.request("experiment_final", {experiment:pane.report.id})
         }
         Item { Layout.fillWidth: true }
+        StudioButton {
+            visible: !pane.active && !pane.removing
+            enabled: !pane.pending
+            text: qsTr("What did you learn?")
+            onClicked: pane.request("experiment", {experiment:pane.report.id, include_report:true})
+        }
         StudioButton { visible: !!pane.report; enabled: !pane.pending; text: qsTr("Refresh"); onClicked: pane.request("experiment", {experiment:pane.report.id}) }
         StudioButton { visible: pane.active; enabled: !pane.pending; text: qsTr("Stop"); onClicked: pane.request("experiment_cancel", {experiment:pane.report.id}) }
         StudioButton { visible: !!pane.report && !pane.active; enabled: !pane.pending; text: pane.removing ? qsTr("Keep") : qsTr("Delete…"); onClicked: pane.removing = !pane.removing }
         StudioButton { visible: pane.removing; enabled: !pane.pending; text: qsTr("Delete experiment and runs"); onClicked: pane.request("experiment_delete", {experiment:pane.report.id,confirmed:true}) }
     }
     Caption { visible: !!pane.error; text: pane.error; color: Theme.coral; Layout.fillWidth: true; wrapMode: Text.Wrap }
+    FolderDialog {
+        id: chooseReport
+        title: qsTr("Choose report folder")
+        onAccepted: destination.text = pane.app.localPath(selectedFolder) + "/experiment-" + pane.report.id + ".md"
+    }
+    RowLayout {
+        visible: pane.reviewing
+        enabled: !pane.pending
+        StudioButton { text: qsTr("Back to results"); onClicked: pane.leaveReport() }
+        CheckBox { id: sourceMode; text: qsTr("Markdown source") }
+        StudioButton {
+            text: qsTr("Refresh report")
+            onClicked: pane.request("experiment", {experiment:pane.report.id, include_report:true})
+        }
+        TextField {
+            id: destination
+            Layout.fillWidth: true
+            placeholderText: qsTr("New report file (.md)")
+            Accessible.name: placeholderText
+            onTextChanged: { pane.savedPath = ""; pane.error = "" }
+        }
+        StudioButton { text: qsTr("Folder…"); onClicked: chooseReport.open() }
+        StudioButton {
+            text: qsTr("Export Markdown")
+            kind: "primary"
+            enabled: !!destination.text.trim() && !pane.savedPath
+            onClicked: pane.request("experiment_export", {experiment:pane.report.id, report_digest:pane.reportDigest, path:destination.text.trim()})
+        }
+    }
+    Caption {
+        visible: !!pane.savedPath
+        Layout.fillWidth: true
+        elide: Text.ElideMiddle
+        color: Theme.mint
+        text: qsTr("Saved to %1").arg(pane.savedPath)
+    }
+    ScrollView {
+        visible: pane.reviewing
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        clip: true
+        TextArea {
+            id: reportText
+            Accessible.name: qsTr("Experiment report")
+            readOnly: true
+            selectByMouse: true
+            textFormat: sourceMode.checked ? TextEdit.PlainText : TextEdit.MarkdownText
+            wrapMode: TextEdit.Wrap
+            font.family: sourceMode.checked ? pane.app.monoFamily : pane.app.bodyFamily
+            font.pixelSize: Theme.sizeUi
+            padding: Theme.space(3)
+            color: Theme.text
+            background: Rectangle { color: Theme.surface }
+            text: pane.markdown
+            onTextFormatChanged: {
+                text = Qt.binding(() => pane.markdown)
+                cursorPosition = 0
+            }
+        }
+    }
     RowLayout {
         visible: !pane.report
         ComboBox {
@@ -243,7 +333,7 @@ ColumnLayout {
     }
     Meter {
         Layout.fillWidth: true
-        visible: !!pane.budget
+        visible: !!pane.budget && !pane.reviewing
         label: pane.report?.status === "budget_spent" ? qsTr("Budget spent") : qsTr("CPU budget")
         used: (pane.budget?.spent_cpu_s ?? 0) + (pane.budget?.reserved_cpu_s ?? 0)
         limit: pane.budget?.budget_cpu_s ?? 0
@@ -251,19 +341,19 @@ ColumnLayout {
         detail: !pane.budget ? "" : qsTr("%1 s spent · %2 s reserved · %3 s left").arg(pane.budget.spent_cpu_s).arg(pane.budget.reserved_cpu_s).arg(pane.budget.left_cpu_s)
     }
     Caption {
-        visible: !!pane.report
+        visible: !!pane.report && !pane.reviewing
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         text: !pane.report ? "" : qsTr("%1 · %2 awaiting evaluation").arg(Object.entries(pane.report.statuses).map(pair => pair[1] + " " + pair[0]).join("  ·  ")).arg(pane.report.awaiting_judge)
     }
     Caption {
-        visible: !!pane.report?.judge_errors?.length
+        visible: !!pane.report?.judge_errors?.length && !pane.reviewing
         Layout.fillWidth: true
         color: Theme.coral
         text: pane.report?.judge_errors?.[0]?.error?.error ?? ""
     }
     RowLayout {
-        visible: !!pane.report
+        visible: !!pane.report && !pane.reviewing
         Layout.fillWidth: true
         CheckBox {
             text: qsTr("Observed frontier only")
@@ -278,7 +368,7 @@ ColumnLayout {
     }
     ListView {
         id: results
-        visible: !!pane.report
+        visible: !!pane.report && !pane.reviewing
         Layout.fillWidth: true
         Layout.fillHeight: true
         model: pane.visibleCells
