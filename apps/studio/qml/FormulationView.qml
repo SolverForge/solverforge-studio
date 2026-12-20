@@ -180,6 +180,10 @@ Rectangle {
             }
         }
     }
+    PageViewport {
+        anchors.fill: parent
+        minimumWidth: Math.max(760, solveToolbar.Layout.minimumWidth + 2 * view.inset)
+        minimumHeight: solveToolbar.height + Theme.space(9) + 420
     ColumnLayout {
         id: solveToolbar
         anchors.left: parent.left
@@ -1191,5 +1195,6 @@ Rectangle {
     }
     }
     Meta { Layout.fillWidth: true; visible: outputTab.currentIndex === 2; text: view.record ? "HiGHS " + view.record.report.highs + "   ·   SHA-256  " + view.record.digest : "" }
+    }
     }
 }

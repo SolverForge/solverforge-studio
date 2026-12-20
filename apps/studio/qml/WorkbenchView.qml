@@ -843,10 +843,20 @@ Item {
         elide: Text.ElideRight
     }
 
+    PageViewport {
+        anchors.fill: parent
+        id: catalogViewport
+        visible: !tools.current
+        minimumWidth: Math.max(720, catalogBody.Layout.minimumWidth)
+        minimumHeight: Math.max(480, catalogBody.Layout.minimumHeight)
+        Connections {
+            target: view
+            function onPlaceChanged() { catalogViewport.contentX = 0; catalogViewport.contentY = 0 }
+        }
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
-        visible: !tools.current
+        id: catalogBody
 
         // Where the view is: Models › a model › a run.
         PageHeader {
@@ -1909,5 +1919,6 @@ Item {
                 }
             }
         }
+    }
     }
 }

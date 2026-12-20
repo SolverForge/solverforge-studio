@@ -466,7 +466,10 @@ ColumnLayout {
                 map.cy = Math.max(0, Math.min(1, map.cy - (mouse.y - origin.y) / map.world))
                 origin = Qt.point(mouse.x, mouse.y)
             }
-            onWheel: wheel => map.zoomBy(Math.pow(2, wheel.angleDelta.y / 480), wheel.x, wheel.y)
+            onWheel: wheel => {
+                wheel.accepted = !!(wheel.modifiers & Qt.ControlModifier)
+                if (wheel.accepted) map.zoomBy(Math.pow(2, wheel.angleDelta.y / 480), wheel.x, wheel.y)
+            }
             onDoubleClicked: mouse => map.zoomBy(2, mouse.x, mouse.y)
         }
     }

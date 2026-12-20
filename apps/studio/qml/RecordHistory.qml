@@ -79,6 +79,11 @@ Item {
             if (tag === view.pending) view.receive(text)
         }
     }
+    PageViewport {
+        anchors.fill: parent
+        minimumWidth: view.detail && !view.artifacts ? 940 : 0
+        minimumHeight: view.detail && !view.artifacts ? 680 : 0
+        onMinimumHeightChanged: { contentX = 0; contentY = 0 }
     ColumnLayout {
         anchors.fill: parent
         anchors.leftMargin: Theme.space(6)
@@ -269,5 +274,6 @@ Item {
             Meta { text: qsTr("%1–%2").arg(view.offset + 1).arg(view.offset + history.count) }
             StudioButton { text: qsTr("Older"); enabled: view.more && !view.pending; onClicked: view.load(view.offset + 100) }
         }
+    }
     }
 }

@@ -141,7 +141,8 @@ ScrollView {
         if (canMove) act("check.preview", {parent: record.active, item: selection, destination: target.currentText, pins: pins})
     }
     clip: true
-    contentWidth: availableWidth
+    contentWidth: Math.max(availableWidth, 720)
+    contentHeight: page.implicitHeight
     Shortcut { sequences: ["Return", "Enter"]; enabled: view.visible && view.canMove && !view.importing && !target.popup.visible && !kit.visible; onActivated: view.move() }
     Shortcut { sequences: ["Ctrl+Return", "Ctrl+Enter"]; enabled: view.visible && view.canApply; onActivated: view.finish("check.apply") }
     Shortcut { sequence: "Escape"; enabled: view.visible && view.ready && !!view.preview; onActivated: view.finish("check.discard") }
@@ -228,7 +229,8 @@ ScrollView {
         }
     }
     ColumnLayout {
-        width: view.availableWidth
+        id: page
+        width: view.contentWidth
         spacing: 16
         ColumnLayout {
             Layout.fillWidth: true

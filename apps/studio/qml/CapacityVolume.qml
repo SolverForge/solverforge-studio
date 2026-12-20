@@ -200,7 +200,10 @@ ColumnLayout {
                         previous = Qt.point(m.x,m.y)
                     }
                     onReleased: m => { if (Math.hypot(m.x-start.x,m.y-start.y)<4) surface.pick(m.x,m.y) }
-                    onWheel: e => scene.zoom = Math.max(0.4,Math.min(6,scene.zoom*Math.pow(1.001,e.angleDelta.y)))
+                    onWheel: e => {
+                        e.accepted = !!(e.modifiers & Qt.ControlModifier)
+                        if (e.accepted) scene.zoom = Math.max(0.4,Math.min(6,scene.zoom*Math.pow(1.001,e.angleDelta.y)))
+                    }
                 }
             }
             Rectangle {
