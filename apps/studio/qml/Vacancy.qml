@@ -14,6 +14,8 @@ Item {
     property var actions: []
     property string note: ""
     property color noteColor: Theme.faint
+    /// Notes that are data (a path, a digest, an error) read in mono.
+    property bool noteMono: true
 
     signal triggered(int index)
 
@@ -45,8 +47,8 @@ Item {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
-            font.family: "JetBrains Mono"
-            font.pixelSize: Theme.sizeMeta
+            font.family: vacancy.noteMono ? "JetBrains Mono" : Theme.desktop?.bodyFamily ?? "Mona Sans"
+            font.pixelSize: vacancy.noteMono ? Theme.sizeMeta : Theme.sizeUi
             text: vacancy.note
             textFormat: Text.PlainText
         }

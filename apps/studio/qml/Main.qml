@@ -100,8 +100,17 @@ ApplicationWindow {
     readonly property var pendingFiles: activeChat.files
     readonly property string chatTitle: activeChat.title || sessions.find(s => s.request_id === (activeChat.bindingId || activeChat.request))?.title || qsTr("Untitled conversation")
     readonly property string chatStatus: activeChat.pendingApproval || activeChat.question ? qsTr("Needs input")
-        : activeChat.busy ? qsTr("Working") : activeChat.backendState !== "ready" ? (activeChat.backendState || qsTr("Offline"))
+        : activeChat.busy ? qsTr("Working") : activeChat.backendState !== "ready" ? backendWords(activeChat.backendState)
         : transcript.count ? qsTr("Complete") : qsTr("Ready")
+    /// The conversation backend's state code in words.
+    function backendWords(state: string): string {
+        switch (state) {
+        case "connecting": return qsTr("Connecting")
+        case "ready": return qsTr("Ready")
+        case "offline": case "": return qsTr("Offline")
+        default: return state.charAt(0).toUpperCase() + state.slice(1)
+        }
+    }
     function refreshLoad(space: var) {
         if (!space?.dispatchCase || space.inspecting || !space.investigation) return
         const state = JSON.parse(space.investigation)
@@ -1935,8 +1944,11 @@ ApplicationWindow {
                         Vacancy {
                             anchors.fill: parent
                             visible: !chatSurface.floating && transcript.count === 0
-                            title: root.chatTitle
-                            note: root.activeChat.backendDetail || root.activeChat.backendState
+                            // The header already names the conversation; an empty
+                            // one is named by what it is about.
+                            title: root.hasProject ? root.workspaceName : qsTr("Hermes")
+                            note: root.activeChat.backendDetail || root.chatStatus
+                            noteMono: !!root.activeChat.backendDetail
                             noteColor: root.focused.projectStatus === "" ? Theme.faint : Theme.coral
                         }
                     }
@@ -2397,7 +2409,7 @@ ApplicationWindow {
                                   : send.intent === "steer" ? qsTr("Enter steers this turn · Esc stops")
                                   : send.intent === "queue" ? qsTr("Enter queues it for the next turn")
                                   : root.activeChat.busy ? qsTr("Hermes is working…")
-                                  : root.activeChat.backendState === "ready" ? root.activeChat.backendDetail + qsTr(" · Enter to send · Shift+Enter for a new line")
+                                  : root.activeChat.backendState === "ready" ? qsTr("Enter sends · Shift+Enter starts a new line")
                                   : root.activeChat.backendState === "unavailable" ? qsTr("Draft only · Hermes is unavailable") : root.activeChat.backendDetail
                             width: send.x - Theme.space(8)
                         }

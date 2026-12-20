@@ -141,7 +141,10 @@ Rectangle {
         const variables = conflict.columns.map(t => variable(t[0]) + " (" + t[1] + ")")
         return qsTr("Conflicting bounds: %1").arg(rows.concat(variables).join("  ·  "))
     }
-    function bounds(item: var): string { return (item.lower ?? "−∞") + "  …  " + (item.upper ?? "+∞") }
+    /// A variable's domain in interval notation; an infinite end stays open.
+    function bounds(item: var): string {
+        return (item.lower == null ? "(−∞" : "[" + item.lower) + ", " + (item.upper == null ? "+∞)" : item.upper + "]")
+    }
     onVisibleChanged: Qt.callLater(initial)
     Component.onCompleted: Qt.callLater(initial)
     Connections {
@@ -895,25 +898,25 @@ Rectangle {
     Layout.fillWidth: true
     Layout.fillHeight: true
     RowLayout {
-        ComboBox {
+        // What the inspector reads: -1 decisions, 0 variables, 1 constraints,
+        // 2 quadratic terms, 3 source.
+        Segments {
             id: tab
-            model: [qsTr("Variables"), qsTr("Constraints"), qsTr("Quadratic terms"), qsTr("Source")]
-            displayText: currentIndex < 0 ? qsTr("Model details") : currentText
-            Accessible.name: qsTr("Show model details")
+            property int currentIndex: 0
+            current: String(currentIndex)
             enabled: !view.app.inspecting
-            onActivated: if (currentIndex === 3) view.readSource(1, 0)
-        }
-        StudioButton {
-            text: qsTr("Source")
-            kind: "quiet"
-            visible: tab.currentIndex !== 3
-            enabled: !view.app.inspecting
-            onClicked: view.readSource(view.mapping?.decisions.find(d => d.row === matrix.rowIndex)?.line ?? 1, 0)
-        }
-        StudioButton {
-            visible: !!view.mapping
-            text: qsTr("Decisions")
-            onClicked: tab.currentIndex = -1
+            Accessible.name: qsTr("Model details")
+            options: [{key: "0", label: qsTr("Variables")},
+                      {key: "1", label: qsTr("Constraints")},
+                      {key: "2", label: qsTr("Quadratic"), visible: (view.report?.hessian?.length ?? 0) > 0},
+                      {key: "3", label: qsTr("Source")},
+                      {key: "-1", label: qsTr("Decisions"), visible: !!view.mapping}]
+            onPicked: key => {
+                currentIndex = Number(key)
+                // Source opens where the selected row's decision is written.
+                if (currentIndex === 3)
+                    view.readSource(view.mapping?.decisions.find(d => d.row === matrix.rowIndex)?.line ?? 1, 0)
+            }
         }
     }
     RowLayout {
@@ -1113,6 +1116,7 @@ Rectangle {
             required property var modelData
             required property int index
             readonly property bool variableRow: tab.currentIndex === 0
+            HoverHandler { id: rowHover }
             TapHandler { onTapped: { items.currentIndex = row.index; if (row.variableRow) matrix.column = row.index; else if (tab.currentIndex === 1) matrix.reveal(row.index) } }
             width: items.width - Theme.space(5)
             Caption {
@@ -1123,9 +1127,10 @@ Rectangle {
                 wrapMode: Text.WrapAnywhere
                 elide: Text.ElideNone
                 color: row.ListView.isCurrentItem ? Theme.mint : Theme.text
+                font.family: tab.currentIndex === 1 ? view.app.bodyFamily : view.app.monoFamily
                 text: row.variableRow ? view.variable(row.index) : tab.currentIndex === 1 ? row.modelData.name ?? ("r[" + row.index + "]") : "Q[" + row.modelData[0] + ", " + row.modelData[1] + "]"
             }
-            Caption { visible: tab.currentIndex !== 1; Layout.leftMargin: Theme.space(2); Layout.preferredWidth: 76; elide: Text.ElideRight; text: tab.currentIndex === 2 ? String(row.modelData[2]) : view.bounds(row.modelData) }
+            Caption { visible: tab.currentIndex !== 1; Layout.leftMargin: Theme.space(2); Layout.preferredWidth: 76; elide: Text.ElideRight; color: Theme.muted; font.family: view.app.monoFamily; text: tab.currentIndex === 2 ? String(row.modelData[2]) : view.bounds(row.modelData) }
             EquationText {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 0
@@ -1139,12 +1144,28 @@ Rectangle {
                 visible: tab.currentIndex !== 1
                 Layout.fillWidth: true
                 wrapMode: Text.WrapAnywhere
+                color: Theme.faint
+                font.pixelSize: Theme.sizeMeta
                 text: row.variableRow ? (row.modelData.integer ? qsTr("Integer") : qsTr("Continuous")) + qsTr("  ·  cost %1").arg(row.modelData.cost)
                                       : tab.currentIndex === 2 ? view.variable(row.modelData[0]) + " × " + view.variable(row.modelData[1]) : ""
             }
-            Caption { visible: row.variableRow; Layout.preferredWidth: 64; elide: Text.ElideRight; color: Theme.mint; text: String(view.report?.values?.[row.index] ?? "—") }
-            TextField {
+            Caption {
                 visible: row.variableRow
+                Layout.preferredWidth: 64
+                elide: Text.ElideRight
+                font.family: view.app.monoFamily
+                readonly property var value: view.report?.values?.[row.index]
+                color: value === undefined ? Theme.faint : Theme.mint
+                text: value === undefined ? "—" : String(value)
+            }
+            // A pin is an edit, not a column of empty boxes: the field shows
+            // on the row in hand, or once it holds a value.
+            TextField {
+                id: pin
+                visible: row.variableRow
+                opacity: activeFocus || length > 0 || rowHover.hovered || row.ListView.isCurrentItem ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.motion; easing.type: Easing.OutCubic } }
+                font.family: view.app.monoFamily
                 enabled: !view.app.inspecting && !view.choices.length
                 Layout.preferredWidth: 86
                 onActiveFocusChanged: if (activeFocus) {

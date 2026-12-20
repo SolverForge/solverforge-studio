@@ -120,8 +120,10 @@ void LoadSurface::projectFaces() {
     // text. Space past capacity is drawn as a coral outline, never a crate,
     // because the overflow belongs to the total, not to one item.
     const QColor inks[] = {color("faint"), color("mint"), color("coral")};
-    const double brightness[] = {0.62, 0.8, 1};
-    const double graphite[] = {0.34, 0.44, 0.56};
+    // One light from above and in front: shaded side, lit side, top. The
+    // steps are wide enough that a face's orientation reads at a glance.
+    const double brightness[] = {0.56, 0.76, 1};
+    const double graphite[] = {0.26, 0.38, 0.6};
     const auto outline = color("canvas"), highlight = color("text"), contributor = color("amber");
     faces.reserve(3*cells.size()+4);
     for (const auto &cell : std::as_const(cells)) {

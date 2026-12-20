@@ -7,6 +7,15 @@ import ai.solverforge.studio
 // Keep row labels and bounds fixed while paging the sparse coefficient window.
 ColumnLayout {
     id: grid
+
+    /// A row's bounds as the relation the row states: "= 1", "≤ 2", "≥ 0",
+    /// or an interval when both ends are finite and differ.
+    function relation(lower: var, upper: var): string {
+        if (lower != null && upper != null) return lower === upper ? "= " + lower : "[" + lower + ", " + upper + "]"
+        if (upper != null) return "≤ " + upper
+        if (lower != null) return "≥ " + lower
+        return qsTr("free")
+    }
     required property var report
     required property var pins
 
@@ -166,7 +175,7 @@ ColumnLayout {
                     }
                 }
             }
-            Cell { width: 148; color: line.base; ink: line.failed ? Theme.coral : Theme.muted; label: (line.modelData.lower ?? "−∞") + " … " + (line.modelData.upper ?? "∞") }
+            Cell { width: 148; color: line.base; ink: line.failed ? Theme.coral : Theme.muted; label: grid.relation(line.modelData.lower, line.modelData.upper) }
         }
     }
     Rule {}
