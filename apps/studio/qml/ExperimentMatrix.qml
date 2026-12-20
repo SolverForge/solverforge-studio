@@ -88,13 +88,14 @@ Flickable {
                     hoverEnabled: true
                     enabled: !grid.report || (!!pick && (!grid.frontierOnly || samples.some(s => s.frontier)))
                     opacity: enabled ? 1 : 0.35
-                    Accessible.name: grid.report ? qsTr("Show search for %1, version %2").arg(dataset.modelData.name).arg(index + 1) : qsTr("Remove dataset %1 from all versions").arg(dataset.modelData.name)
-                    ToolTip.visible: hovered && !grid.report
-                    ToolTip.text: Accessible.name
-                    onClicked: if (grid.report) grid.selectRun(pick.run_id); else grid.dropDataset(dataset.modelData.id)
-                    Keys.onReturnPressed: click()
+                    focusPolicy: grid.report ? Qt.StrongFocus : Qt.NoFocus
+                    Accessible.role: grid.report ? Accessible.Button : Accessible.StaticText
+                    Accessible.name: grid.report ? qsTr("Show search for %1, version %2").arg(dataset.modelData.name).arg(index + 1)
+                                                 : qsTr("%1, version %2 · %3 × %4 s").arg(dataset.modelData.name).arg(index + 1).arg(grid.repeats).arg(grid.seconds)
+                    onClicked: if (grid.report && pick) grid.selectRun(pick.run_id)
+                    Keys.onReturnPressed: if (grid.report) click()
                     background: Rectangle {
-                        color: tile.hovered ? Theme.hover : tile.selected ? Theme.raised : Theme.surface
+                        color: grid.report && tile.hovered ? Theme.hover : tile.selected ? Theme.raised : Theme.surface
                         border.color: tile.visualFocus || tile.selected ? Theme.seriesColor(tile.index) : dataset.held ? Theme.heldOut : Theme.separator
                     }
                     contentItem: ColumnLayout {
@@ -169,18 +170,23 @@ Flickable {
             }
             Rectangle {
                 width: parent.width; height: grid.header; y: grid.contentY; color: Theme.canvas
-                AbstractButton {
-                    id: columnTitle
+                RowLayout {
                     anchors.fill: parent
-                    hoverEnabled: true
-                    enabled: !grid.report
-                    Accessible.name: qsTr("Remove %1").arg(dataset.modelData.name)
-                    onClicked: grid.dropDataset(dataset.modelData.id)
-                    background: Rectangle { color: columnTitle.hovered ? Theme.hover : Theme.canvas }
-                    contentItem: Column {
-                        padding: 8; spacing: 3
-                        Caption { width: dataset.width - 16; color: dataset.held ? Theme.heldOut : Theme.text; text: dataset.modelData.name }
-                        Meta { text: dataset.held ? qsTr("Held out · runs to date: %1").arg(dataset.modelData.held_out_runs ?? "—") : grid.report ? qsTr("Working dataset") : columnTitle.hovered ? qsTr("Remove column ×") : "" }
+                    anchors.margins: 8
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 3
+                        Caption { Layout.fillWidth: true; color: dataset.held ? Theme.heldOut : Theme.text; text: dataset.modelData.name }
+                        Meta { Layout.fillWidth: true; text: dataset.held ? qsTr("Held out · runs to date: %1").arg(dataset.modelData.held_out_runs ?? "—") : qsTr("Working dataset") }
+                    }
+                    StudioButton {
+                        visible: !grid.report
+                        kind: "quiet"
+                        text: "×"
+                        Accessible.name: qsTr("Remove dataset %1").arg(dataset.modelData.name)
+                        ToolTip.visible: hovered || visualFocus
+                        ToolTip.text: Accessible.name
+                        onClicked: grid.dropDataset(dataset.modelData.id)
                     }
                 }
             }
@@ -190,25 +196,30 @@ Flickable {
         x: grid.contentX; width: grid.labelWidth; height: grid.contentHeight; color: Theme.canvas
         Repeater {
             model: grid.versions
-            delegate: AbstractButton {
+            delegate: RowLayout {
                 id: version
                 required property int index
                 required property var modelData
                 readonly property var ranking: grid.report?.ranking?.find(r => r.column === index)
                 y: grid.header + grid.rowHeight * index
                 width: grid.labelWidth - 8; height: grid.rowHeight - 8
-                hoverEnabled: true
-                enabled: !grid.report
-                Accessible.name: qsTr("Remove version %1").arg(index + 1)
-                onClicked: grid.dropVersion(index)
-                background: Rectangle { color: version.hovered ? Theme.hover : Theme.canvas; border.color: version.visualFocus ? Theme.mint : "transparent" }
-                contentItem: ColumnLayout {
+                ColumnLayout {
+                    Layout.fillWidth: true
                     spacing: 4
                     Caption { Layout.fillWidth: true; color: Theme.seriesColor(version.index); text: (version.index+1) + "   " + version.modelData.model }
                     Caption { Layout.fillWidth: true; text: version.modelData.label ?? version.modelData.profile }
-                    Digest { digest: version.modelData.build; color: Theme.muted }
+                    Digest { digest: version.modelData.build ?? ""; color: Theme.muted }
                     Meta { visible: !!version.ranking; text: qsTr("Rank %1 · %2/%3 feasible").arg(version.ranking?.place ?? "—").arg(version.ranking?.feasible ?? 0).arg(version.ranking?.runs ?? 0) }
                     Meta { visible: !!version.ranking; text: qsTr("%1 matched · mean place %2").arg(version.ranking?.matched_repeats ?? 0).arg(version.ranking?.average_place ?? "—") }
+                }
+                StudioButton {
+                    visible: !grid.report
+                    kind: "quiet"
+                    text: "×"
+                    Accessible.name: qsTr("Remove version %1").arg(version.index + 1)
+                    ToolTip.visible: hovered || visualFocus
+                    ToolTip.text: Accessible.name
+                    onClicked: grid.dropVersion(version.index)
                 }
             }
         }
