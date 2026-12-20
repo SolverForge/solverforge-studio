@@ -58,7 +58,7 @@ impl Contract {
         };
         let worker = installed("route-trial")?;
         self.versions
-            .insert(self.judge.clone(), installed("studio-dispatch")?);
+            .insert(self.judge.clone(), installed("studio-check")?);
         if !self.competitor.is_empty() {
             self.versions
                 .insert(self.competitor.clone(), installed("hgs")?);

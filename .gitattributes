@@ -1,5 +1,5 @@
 # The example mapping binds to the exact source bytes on all platforms.
-docs/studio/case/load.lp text eol=lf
+samples/van-loading/load.lp text eol=lf
 docs/studio/case/packing.lp text eol=lf
 docs/studio/case/crew.lp text eol=lf
 docs/studio/case/crew-finish.lp text eol=lf

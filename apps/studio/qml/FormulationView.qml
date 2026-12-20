@@ -31,6 +31,35 @@ Rectangle {
     readonly property bool hasIntegers: columns.some(c => c.integer)
     readonly property bool ready: !!report && report.supported && !record?.index_error && !app.inspecting && (!timeCap.text || timeCap.acceptableInput)
     readonly property bool originalReady: ready && (!workCap.text || workCap.acceptableInput)
+    property var resumePoint: null
+    readonly property var bookmark: {
+        if (resumePoint || !record?.digest || record.file !== source.currentText) return null
+        const page = tab.currentIndex === 3 ? snapshot.page : null
+        const input = page?.input
+        return {id: app.projectId, revision: app.projectRevision, page: "formulation",
+                file: source.currentText, digest: record.digest, row: matrix.rowIndex,
+                column: matrix.column, tab: tab.currentIndex, line: page?.target, part: page?.part,
+                input: input ? {name: input.name, snapshot_sha256: input.snapshot_sha256} : null}
+    }
+    onResumePointChanged: {
+        if (!resumePoint) return
+        const index = source.find(resumePoint.file)
+        if (index >= 0) source.currentIndex = index
+        else resumePoint = null
+    }
+    function restorePosition() {
+        const saved = resumePoint
+        if (!saved || app.inspecting || !record) return
+        if (record.file !== saved.file || record.digest !== saved.digest) { resumePoint = null; return }
+        if (saved.row >= 0 && saved.row < (report?.rows?.length ?? 0)) matrix.reveal(saved.row)
+        if (saved.column >= 0 && saved.column < columns.length) matrix.column = saved.column
+        if (saved.tab === 3 && saved.line > 0) {
+            readSource(saved.line, saved.part ?? 0, saved.input)
+            return
+        }
+        if (saved.tab >= 0 && saved.tab < 3) tab.currentIndex = saved.tab
+        resumePoint = null
+    }
     function readSource(line: int, part: int, input = null) {
         if (app.inspecting || !source.currentText) return
         failure = ""
@@ -93,6 +122,7 @@ Rectangle {
         app.investigate("formulation." + action, JSON.stringify(args))
     }
     function initial() {
+        if (resumePoint && record && !failure) { restorePosition(); return }
         if (visible && source.currentText && !record && !failure && !app.inspecting)
             app.investigate("formulation.current", JSON.stringify({file: source.currentText}))
     }
@@ -120,13 +150,14 @@ Rectangle {
         function onReviewChanged() {
             if (!view.app.review) return
             const result = JSON.parse(view.app.review)
-            if (!result.ok) view.failure = result.error
+            if (!result.ok) { view.failure = result.error; view.resumePoint = null }
             else if (result.file === source.currentText) {
                 if (result.source_page) {
                     if (view.record && view.record.digest !== result.digest) return
                     snapshot.show(result)
                     view.revealInspector()
                     tab.currentIndex = 3
+                    view.resumePoint = null
                 } else if (result.child_dataset) {
                     if (result.artifact === view.record?.artifact)
                         view.record = Object.assign({}, view.record, {child_dataset: result.child_dataset})
@@ -135,6 +166,7 @@ Rectangle {
                         view.record = Object.assign({}, view.record, {regressions: result.regressions})
                 } else {
                     view.record = result
+                    if (view.resumePoint) Qt.callLater(view.restorePosition)
                     if (result.replay || result.impact || result.candidate_run) {
                         view.pins = {}
                         view.choices = []

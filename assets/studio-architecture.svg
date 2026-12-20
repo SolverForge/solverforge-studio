@@ -113,13 +113,13 @@
   <rect x="1258" y="470" width="224" height="96" rx="6" fill="#0f172a"/>
   <rect x="1258" y="470" width="224" height="96" rx="6" fill="rgba(220,79,66,0.07)" stroke="#DC4F42" stroke-width="1.2" stroke-dasharray="4,4"/>
   <text x="1370" y="492" fill="#EFEAE0" font-size="11" font-weight="bold" text-anchor="middle">independent judge</text>
-  <text x="1370" y="513" fill="#8FA79C" font-size="9" text-anchor="middle">recounts the business rules</text>
+  <text x="1370" y="513" fill="#8FA79C" font-size="9" text-anchor="middle">recount from the practitioner’s mapping</text>
   <text x="1370" y="529" fill="#DC4F42" font-size="9" text-anchor="middle">checks the assignments directly</text>
   <text x="1370" y="545" fill="#8FA79C" font-size="9" text-anchor="middle">verdict layers kept apart</text>
 
   <rect x="1258" y="590" width="224" height="118" rx="6" fill="#0f172a"/>
   <rect x="1258" y="590" width="224" height="118" rx="6" fill="rgba(74,155,209,0.10)" stroke="#4A9BD1" stroke-width="1.2"/>
-  <text x="1370" y="612" fill="#EFEAE0" font-size="11" font-weight="bold" text-anchor="middle">studio-dispatch worker</text>
+  <text x="1370" y="612" fill="#EFEAE0" font-size="11" font-weight="bold" text-anchor="middle">studio-check worker</text>
   <text x="1370" y="633" fill="#8FA79C" font-size="9" text-anchor="middle">spawned by the service</text>
   <text x="1370" y="649" fill="#8FA79C" font-size="9" text-anchor="middle">time-limited checks</text>
   <text x="1370" y="665" fill="#8FA79C" font-size="9" text-anchor="middle">LP or MPS in · JSON report out</text>
@@ -133,10 +133,10 @@
   <text x="810" y="846" fill="#8FA79C" font-size="9" text-anchor="middle">validation · bounds · restricted repair</text>
   <text x="810" y="862" fill="#8FA79C" font-size="9" text-anchor="middle">its own API only</text>
 
-  <!-- ============ workers/solverforge/dispatch ============ -->
+  <!-- ============ samples/van-loading/optimizer ============ -->
   <rect x="950" y="780" width="240" height="110" rx="6" fill="#0f172a"/>
   <rect x="950" y="780" width="240" height="110" rx="6" fill="rgba(23,98,75,0.22)" stroke="#17624B" stroke-width="1.5"/>
-  <text x="1070" y="806" fill="#EFEAE0" font-size="12" font-weight="bold" text-anchor="middle">workers/solverforge/dispatch</text>
+  <text x="1070" y="806" fill="#EFEAE0" font-size="12" font-weight="bold" text-anchor="middle">samples/van-loading/optimizer</text>
   <text x="1070" y="830" fill="#8FA79C" font-size="9" text-anchor="middle">CLI-generated model · solverforge 0.32.2</text>
   <text x="1070" y="846" fill="#8FA79C" font-size="9" text-anchor="middle">construction + search via SolverManager</text>
   <text x="1070" y="862" fill="#8FA79C" font-size="9" text-anchor="middle">incremental scoring</text>

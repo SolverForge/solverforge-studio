@@ -145,3 +145,19 @@ its own.
 <p align="center">
   <img src="../../assets/screens/palette.webp" alt="The command palette searching for 'rest shift', listing matching constraints from employee scheduling with the matched letters highlighted" width="800">
 </p>
+
+## Check a mapped plan
+
+Open a folder with an LP or MPS and its matching `.mapping.json` file.
+If several formulations have mappings, choose the file in **Check**. Each file keeps its own plan, selection, previews and saved regression. Pin any assignments that must stay fixed. Select a violation to see the items involved. Choose an item
+and a different mapped resource, then **Preview move**. The original stays
+visible until you **Apply** the checked child or **Discard** the preview.
+Use **Save regression** to retain a failing case.
+
+The service operations `check.inspect`, `check.focus`, `check.preview`,
+`check.apply`, `check.discard` and `check.capture` correspond to the agent tools
+`check_inspect`, `check_focus`, `check_preview`, `check_apply`, `check_discard`
+and `check_capture` under the `solverforge_studio_` prefix. Specify `file` on every call when working with a non-default formulation. Supply the revision,
+parent digest, item ID, destination ID, pinned item IDs and a request ID for a
+preview. Apply or discard using its preview ID and digest, the same revision and
+a new request ID. Reuse an ID only to retry the same request.

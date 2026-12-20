@@ -655,7 +655,7 @@ fn run_ipc(
         bin.join("studio-service"),
     )
     .unwrap();
-    fs::copy(root.join("dispatch"), bin.join("studio-dispatch")).unwrap();
+    fs::copy(root.join("dispatch"), bin.join("studio-check")).unwrap();
     for (from, to) in [
         ("model/target/release/route-trial", "route-trial"),
         ("hgs/hgs", "hgs"),

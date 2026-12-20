@@ -18,15 +18,17 @@ SolverForge Studio is a native desktop app for developing and testing heuristics
 
 ## The zero-minute plan
 
+Choose **Projects → Open the sample project**. Studio copies the [sample](samples/van-loading/) once and reopens your copy on later visits.
+
 Van 3 has room for one more crate. A deliberately faulty heuristic puts two
 on board and reports **zero minutes of delay**. Run its scoring function again
 and you get the same answer.
 
 ![Studio flags the extra crate above Van 3's load limit and shows the capacity row in load.lp](assets/screens/loads.webp)
 
-You can check the result right here. In the [original LP](docs/studio/case/load.lp),
+You can check the result right here. In the [original LP](samples/van-loading/load.lp),
 `a3` means C-100 goes on Van 3 and `b3` means C-101 does. Both are binary.
-The [decision mapping](docs/studio/case/load.lp.mapping.json) gives us `a3 = 1`
+The [decision mapping](samples/van-loading/load.lp.mapping.json) gives us `a3 = 1`
 and `b3 = 1`. Here's the row they violate:
 
 ```text
@@ -44,19 +46,19 @@ manifest: 99 already on board, plus two, puts Van 3 at **101 out of 100**.
 | Van 3 | Van 3 | **Infeasible** | **0 min** |
 
 Both models accept the six-minute plan. Testing that plan alone would have
-missed the bug. [Inspect the recorded results](docs/studio/case/observed.txt)
+missed the bug. [Inspect the recorded results](samples/van-loading/observed.txt)
 or run `make case` from the repository to reproduce the four assignments with
 HiGHS and a relaxed copy of the capacity row. You don't need Qt for this check.
 
 ### Repair the plan
 
-In **Load analysis**, keep C-100 on Van 3 and choose **Move C-101**.
+In **Check**, select **C-101**, choose **van-2** and click **Preview move**.
 Van 2 goes from 98 to 99 crates. Van 3 drops to 100. The move adds six minutes.
 With C-100 fixed, HiGHS proves that no cheaper repair exists.
 
 ![Transfer preview showing both loads within capacity and six additional minutes of delay](assets/screens/preview.webp)
 
-Choose **Apply as child** to keep both versions. Fixing the assignment leaves the
+Choose **Apply** to keep both versions. Fixing the assignment leaves the
 faulty rule in place. **Save regression** keeps the overloaded plan so you can test the
 next build of the heuristic against the case it got wrong.
 
@@ -78,8 +80,9 @@ tries each move.
   containing `solverforge.app.toml` and `Cargo.toml`. Each queued run keeps the
   build it started with.
 - **Starting with a description?** Connect [Hermes](docs/studio/projects.md#connect-hermes)
-  through **Settings → Connections**. Leave the address blank for local tools,
-  or sign in by gateway address for chat. Choose **Models → New model**
+  through **Settings → Connections**. Sign in by gateway address for chat,
+  or leave it blank for local discovery. Connect the `studio` tool server once
+  for the local Hermes profile. Hermes controls tool access. Choose **Models → New model**
   with local tools enabled. Review the prompt, then ask the agent to
   generate a SolverForge project. You can inspect the code before you build it.
 
@@ -115,7 +118,7 @@ tomorrow's instance, choose **Export optimizer** on a completed run. The default
 export includes source and a Cargo lockfile. Your dataset stays private unless
 you include it. [Check which projects you can export and how to replay a run](docs/studio/projects.md#give-another-engineer-the-optimizer).
 
-For the fixed two-crate example, choose **Load analysis → Export optimizer**
+For the fixed two-crate example, choose **Check → Export sample optimizer**
 or run this with Studio's `bin` directory on your path:
 
 ```sh

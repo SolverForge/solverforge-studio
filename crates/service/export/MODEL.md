@@ -22,6 +22,15 @@ target/debug/dispatch solve --pin-c101 > pinned.json
 target/debug/dispatch-check --pin-c101 < pinned.json
 ```
 
+To import into Studio, extract the checked request with jq. In Check, import `request.json` or `pinned-request.json` against the original formulation and mapping. Studio rechecks the assignments and pins without replacing the active plan.
+
+```sh
+target/debug/dispatch-check < fresh.json > fresh.check
+jq -e .request fresh.check > request.json
+target/debug/dispatch-check --pin-c101 < pinned.json > pinned.check
+jq -e .request pinned.check > pinned-request.json
+```
+
 The first two checks should report `valid: true`, six minutes and the same assignments. The overload must exit nonzero and name both contributors. The independent checker uses the original business facts and never calls the optimizer. Its report leaves the mathematical solver verdict and implementation agreement unknown: it does not run HiGHS or prove optimality.
 
 ## Integration targets
@@ -35,7 +44,7 @@ For other languages, start `target/debug/dispatch-service` as a child process. W
 {"version":1,"id":"b","operation":{"op":"evaluate","c100":"van-3","c101":"van-3"}}
 ```
 
-Replies contain `version: 1`, the nonempty string `id` and either `result` or `error`. Malformed or oversized requests return a null ID. The ID correlates replies; repeating a solve starts a new search. Save `result.plan` from a solve as JSON for the independent checker or Studio. Evaluation returns `result.score` with `hard` and `soft`; the second request above has a negative hard score because Van 3 is overloaded.
+Replies contain `version: 1`, the nonempty string `id` and either `result` or `error`. Malformed or oversized requests return a null ID. The ID correlates replies; repeating a solve starts a new search. Save `result.plan` from a solve as JSON for the independent checker. Evaluation returns `result.score` with `hard` and `soft`; the second request above has a negative hard score because Van 3 is overloaded.
 
 ## Plan JSON v1
 

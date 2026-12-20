@@ -41,7 +41,7 @@ impl ServiceError {
 type Result<T> = std::result::Result<T, ServiceError>;
 
 /// The command envelope. `expected_revision` rejects stale writes; the
-/// idempotency key is scoped to project and actor (PLAN §4).
+/// idempotency key is scoped to the project across both clients.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Command {
     pub v: u32,
@@ -53,7 +53,7 @@ pub struct Command {
     pub op: String,
     #[serde(default)]
     pub args: Value,
-    /// Caller identity; UI and agent flows must not share receipts.
+    /// Caller attribution for the original effect.
     #[serde(default = "default_actor")]
     pub actor: String,
 }
@@ -125,7 +125,7 @@ impl Service {
     }
 
     /// Dispatch one command and produce the JSON receipt. Idempotent per
-    /// (project, actor, key); a different body under the same key conflicts.
+    /// (project, key); a different body under the same key conflicts.
     pub fn dispatch(&mut self, cmd: &Command) -> Value {
         let receipt = self.transaction(cmd);
         if receipt.is_err() {
@@ -169,13 +169,10 @@ impl Service {
         if cmd.v != 1 {
             return Err(ServiceError::new("invalid_version", "v must be 1"));
         }
-        // Actor is receipt attribution, not an approval mode. Retired grant
-        // launchers must never acquire a broader connection on upgrade.
+        // A transport may dispatch only the operations in its wire contract.
         if cmd.actor != "ui"
             && cmd.op != "service.handshake"
-            && (cmd.actor != "mcp:hermes"
-                || cmd.project.is_none()
-                || !crate::mcp::operation(&cmd.op))
+            && (cmd.actor != "mcp:hermes" || !crate::mcp::operation(&cmd.op))
         {
             return Err(ServiceError::new(
                 "denied",
@@ -218,7 +215,7 @@ impl Service {
             "study.compare" | "study.plan" | "study.findings" => return self.investigate(cmd),
             "study.sources"
             | "study.preview"
-            | "dispatch.current"
+            | "check.current"
             | "formulation.source"
             | "formulation.current" => {
                 return self.investigate(cmd);
@@ -259,22 +256,29 @@ impl Service {
             _ => {}
         }
         // Idempotency first: same key and body returns the original receipt.
-        let body_hash = body_hash(cmd);
         let project_key = cmd
             .project
             .as_ref()
             .map(ProjectId::as_str)
             .unwrap_or_default();
-        let existing: Option<(String, String)> = self
+        // Both actor probes use the existing primary key. Historical databases
+        // may have two effects: preserve each original caller's own receipt.
+        let existing: Option<(String, String, String)> = self
             .conn
             .query_row(
-                "SELECT body_hash, response FROM receipts WHERE project_id = ?1 AND actor = ?2 AND key = ?3",
-                rusqlite::params![project_key, cmd.actor, cmd.id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                "SELECT actor, body_hash, response FROM receipts
+                 WHERE project_id = ?1 AND actor IN ('ui','mcp:hermes') AND key = ?2
+                 ORDER BY actor = ?3 DESC LIMIT 1",
+                rusqlite::params![project_key, cmd.id, cmd.actor],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        if let Some((stored_hash, response)) = existing {
-            if stored_hash == body_hash {
+        if let Some((actor, stored_hash, response)) = existing {
+            // Legacy hashes include the actor. Compare under the identity
+            // recorded at commit, without rewriting the audit trail.
+            let mut original = cmd.clone();
+            original.actor = actor;
+            if stored_hash == body_hash(&original) {
                 return serde_json::from_str(&response)
                     .map_err(|e| ServiceError::new("storage", e.to_string()));
             }
@@ -293,7 +297,7 @@ impl Service {
                     project_key,
                     cmd.actor,
                     cmd.id,
-                    body_hash,
+                    body_hash(cmd),
                     response.to_string(),
                     now()
                 ],
@@ -322,9 +326,10 @@ impl Service {
                 "busy",
                 "Finish or cancel the current investigation before replacing it",
             )),
-            "project.open" => self.open_folder(cmd),
+            "project.open_folder" => self.open_folder(cmd),
+            "project.open" => self.record_snapshot(&cmd.args),
             "project.list" => self.project_list(),
-            "project.rename" if cmd.actor == "ui" => {
+            "project.rename" => {
                 let id = cmd.args["id"]
                     .as_str()
                     .ok_or_else(|| ServiceError::new("invalid_argument", "Project required"))?;
@@ -352,13 +357,13 @@ impl Service {
             | "formulation.capture"
             | "formulation.replay"
             | "formulation.compare"
-            | "dispatch.inspect"
-            | "dispatch.import"
-            | "preview_move"
-            | "apply"
-            | "discard"
-            | "dispatch.focus"
-            | "dispatch.capture" => self.investigate(cmd),
+            | "check.inspect"
+            | "check.import"
+            | "check.preview"
+            | "check.apply"
+            | "check.discard"
+            | "check.focus"
+            | "check.capture" => self.investigate(cmd),
             "revision.commit" => self.revision_commit(cmd),
             "artifact.put" => self.artifact_put(cmd),
             "artifact.get" => self.artifact_get(cmd),
@@ -554,14 +559,52 @@ impl Service {
     }
 
     fn open_folder(&mut self, cmd: &Command) -> Result<Value> {
-        use serde_json::json;
-        if cmd.actor != "ui" {
+        use std::path::{Component, Path};
+        let path = cmd.args["path"]
+            .as_str()
+            .map(Path::new)
+            .filter(|p| p.is_absolute() && !p.components().any(|c| c == Component::ParentDir))
+            .ok_or_else(|| {
+                ServiceError::new(
+                    "invalid_path",
+                    "Use an absolute folder without parent traversal",
+                )
+            })?;
+        let folder = path
+            .canonicalize()
+            .map_err(|_| ServiceError::new("invalid_path", "Choose an existing folder"))?;
+        if !folder.is_dir() {
             return Err(ServiceError::new(
-                "denied",
-                "Select a local folder in Studio",
+                "invalid_path",
+                "Choose an existing folder",
             ));
         }
-        let path = cmd.args["path"]
+        let data = self
+            .conn
+            .path()
+            .map(Path::new)
+            .and_then(Path::parent)
+            .and_then(|p| p.canonicalize().ok());
+        // Studio-created projects live inside the application's own data directory.
+        if let Some(relative) = data
+            .as_ref()
+            .and_then(|root| folder.strip_prefix(root.join("projects")).ok())
+            .filter(|relative| !relative.as_os_str().is_empty())
+        {
+            crate::workbench::guards::check_path(relative, None)?;
+        } else {
+            crate::workbench::guards::check_path(&folder, data.as_deref())?;
+        }
+        let snapshot = crate::client::snapshot_folder(&folder)
+            .map_err(|e| ServiceError::new("invalid_path", e.to_string()))?;
+        let mut receipt = self.record_snapshot(&snapshot)?;
+        receipt["formulations"] = snapshot["formulations"].clone();
+        Ok(receipt)
+    }
+
+    fn record_snapshot(&mut self, args: &Value) -> Result<Value> {
+        use serde_json::json;
+        let path = args["path"]
             .as_str()
             .filter(|p| std::path::Path::new(p).is_absolute())
             .ok_or_else(|| ServiceError::new("invalid_path", "Absolute project folder required"))?;
@@ -589,7 +632,7 @@ impl Service {
             }
         };
         let mut files = std::collections::BTreeMap::new();
-        for (file, value) in cmd.args["files"]
+        for (file, value) in args["files"]
             .as_object()
             .ok_or_else(|| ServiceError::new("invalid_argument", "files object required"))?
         {
@@ -641,8 +684,9 @@ impl Service {
                 .append(&job, 1, "completed", Some(&digest))
                 .map_err(|e| ServiceError::new("storage", e.to_string()))?;
         }
+        let mapped = investigation::mapped_files(&args["files"])?;
         Ok(
-            json!({"ok":true,"job":job,"project":{"id":project,"name":name,"path":path},"revision":{"id":revision,"digest":digest},"files":files.len(),"dispatch_case":cmd.args["files"]["load.lp"].as_str()==Some(include_str!("../../../docs/studio/case/load.lp"))}),
+            json!({"ok":true,"job":job,"project":{"id":project,"name":name,"path":path},"revision":{"id":revision,"digest":digest},"files":files.len(),"dispatch_case":!mapped.is_empty(),"mapped_files":mapped}),
         )
     }
 
@@ -774,7 +818,7 @@ impl Service {
             "SELECT e.id,e.name,e.model,e.created_at,e.repeats,count(r.id),
                     count(CASE WHEN r.status='completed' THEN 1 END),
                     count(CASE WHEN r.status NOT IN ('queued','solving') THEN 1 END),
-                    count(CASE WHEN r.score IS NOT NULL AND (r.judged_score IS NULL OR r.judged_feasible IS NULL) THEN 1 END)
+                    count(CASE WHEN r.status IN ('completed','incomplete') AND r.score IS NOT NULL AND r.judge_error IS NULL AND (r.judged_score IS NULL OR r.judged_feasible IS NULL) THEN 1 END)
              FROM wb_experiments e LEFT JOIN wb_runs r ON r.experiment=e.id
              WHERE ?1 IS NULL OR e.model=?1 GROUP BY e.rowid
              ORDER BY CAST(e.created_at AS INTEGER) DESC,e.rowid DESC",

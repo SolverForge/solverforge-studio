@@ -4,7 +4,7 @@ use studio_validation::formulation::external::{request, validate};
 
 #[test]
 fn external_trace_is_bound_to_the_source_and_settings_and_checks_every_candidate() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/studio/case/load.lp");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/van-loading/load.lp");
     let settings = json!({"seconds":1});
     let req = request(&path, &settings).unwrap();
     let values: Vec<_> = req["columns"]

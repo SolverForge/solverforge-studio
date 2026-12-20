@@ -10,13 +10,14 @@ trap 'rm -rf "$stage"' EXIT
 cp -R "${1:?windeployqt directory}" "$stage/payload"
 cp apps/studio/assets/brand/studio.ico "$stage/payload/"
 bash packaging/model-host.sh "$stage/payload/workbench"
+bash packaging/sample.sh "$stage/payload/samples"
 mkdir -p "$stage/payload/licenses"
 cp -R apps/studio/fonts/licenses "$stage/payload/licenses/fonts"
 cp LICENSE NOTICE "$stage/payload/licenses/"
 cp packaging/windows/Studio.wxs "$stage/"
 cd "$stage"
 find payload -depth -type d -empty -delete
-for file in studio.exe studio-service.exe studio-dispatch.exe solverforge-workbench.exe Qt6Core.dll platforms/qwindows.dll qml/QtQuick/qmldir; do
+for file in studio.exe studio-service.exe studio-check.exe solverforge-workbench.exe Qt6Core.dll platforms/qwindows.dll qml/QtQuick/qmldir; do
     test -s "payload/$file" || { echo "Missing $file" >&2; exit 1; }
 done
 find payload -type f ! -path payload/studio.exe | LC_ALL=C sort | wixl-heat --win64 --prefix payload/ --var var.Source --directory-ref INSTALLDIR --component-group Runtime > runtime.wxs

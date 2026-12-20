@@ -6,17 +6,17 @@ work=$root/target/studio-bc
 out=${1:?new result directory required}
 mkdir -p "$(dirname "$out")"
 mkdir "$out"
-cp "$work"/{lean,improve}.toml "$work/model/target/release/route-trial" "$root/target/debug/studio-dispatch" "$out/"
+cp "$work"/{lean,improve}.toml "$work/model/target/release/route-trial" "$root/target/debug/studio-check" "$out/"
 cp "$root/docs/studio/case/routing/reduced.vrp" "$root/../solverforge-bench/list-variable/cvrp/data/X/X-n101-k25.vrp" "$0" "$out/"
 export LD_LIBRARY_PATH=$root/target/highs/lib
 cd "$out"
-sha256sum -- *.vrp *.toml scenario-c.sh route-trial studio-dispatch "$LD_LIBRARY_PATH/libhighs.so" >frozen.sha256
+sha256sum -- *.vrp *.toml scenario-c.sh route-trial studio-check "$LD_LIBRARY_PATH/libhighs.so" >frozen.sha256
 measure() {
     local phase=$1
     shift
     /usr/bin/time -a -o usage.tsv -f "$case_id\t$phase\t%e\t%U\t%S\t%M\t%x" "$@"
 }
-judge() { measure "$1" ./studio-dispatch "$case_id.vrp" routes "$@"; }
+judge() { measure "$1" ./studio-check "$case_id.vrp" routes "$@"; }
 trial() {
     local config=$1 seed=$2 seconds=$3 dest=$4
     STUDY_CONFIG=$config.toml STUDY_SEED=$seed STUDY_SECONDS=$seconds measure "$dest:$config:$seed:$seconds" ./route-trial >"$dest.raw"

@@ -114,7 +114,7 @@ Item {
     function jobsChanged(events: var, cursor: var) {
         if (events.some(e => e.kind === "build" && e.finished && e.id !== registerPopup.build?.id)) refreshCatalog()
         // A short solve can finish between two polls, before it enters the cursor.
-        const missed = runId && (run?.status === "queued" || run?.status === "solving") && !cursor["run:" + runId]
+        const missed = runId && (run?.status === "queued" || run?.status === "solving" || run?.check_pending) && !cursor["run:" + runId]
         if (missed || events.some(e => e.kind === "run" && (everyRun || e.model === modelId)))
             refresh()
     }
@@ -264,7 +264,10 @@ Item {
         runId = id
         call("run", "workbench.run", {run: id, max_matches: 3})
     }
-    onRunIdChanged: label.resetName()
+    onRunIdChanged: {
+        label.resetName()
+        identity.expanded = false
+    }
     function pick(id: string) {
         picked = picked.includes(id) ? picked.filter(p => p !== id) : picked.concat([id])
     }
@@ -1459,12 +1462,62 @@ Item {
                             ScoreReadout { value: view.run?.initial_score ?? "—" }
                             Meta { text: qsTr("Feasible") }
                             Caption { text: view.run?.feasible === true ? qsTr("yes") : view.run?.feasible === false ? qsTr("no") : "—" }
+                            Meta { visible: checkResult.visible; text: view.run?.experiment_id ? qsTr("Comparison score") : qsTr("Scored by the original model") }
+                            Caption {
+                                id: checkResult
+                                visible: !!view.run?.check_pending || !!view.run?.judged_score || !!view.run?.judge_error
+                                readonly property bool mismatch: !!view.run?.judged_score && !view.run.experiment_id
+                                    && (view.run.score !== view.run.judged_score || view.run.feasible !== view.run.judged_feasible)
+                                color: mismatch || view.run?.judge_error ? Theme.coral : Theme.muted
+                                text: {
+                                    const result = view.run
+                                    if (result?.check_pending) return qsTr("Checking…")
+                                    if (result?.judge_error) return qsTr("Unknown · %1").arg(result.judge_error.error)
+                                    if (!result?.judged_score) return ""
+                                    const verdict = result.judged_feasible ? qsTr("Feasible") : qsTr("Infeasible")
+                                    return (mismatch ? qsTr("Score mismatch · ") : "") + verdict + " · " + result.judged_score
+                                }
+                                Layout.maximumWidth: 420
+                                wrapMode: Text.Wrap
+                                elide: Text.ElideNone
+                            }
                             Meta { text: qsTr("Elapsed") }
                             Caption { text: view.seconds(view.run?.elapsed_ms) || "—" }
                             Meta { text: qsTr("Previous solve") }
                             ScoreReadout { value: view.run?.previous?.score ?? "—" }
                             Meta { text: qsTr("Reason"); visible: !!view.run?.error }
                             Caption { visible: !!view.run?.error; color: Theme.coral; Layout.maximumWidth: 520; wrapMode: Text.WordWrap; elide: Text.ElideNone; text: view.run?.error ? view.run.error.code + ": " + view.run.error.message : "" }
+                        }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: Theme.space(3)
+                            StudioButton {
+                                id: identity
+                                property bool expanded: false
+                                text: expanded ? qsTr("Hide identifiers") : qsTr("Run identifiers")
+                                onClicked: expanded = !expanded
+                            }
+                            Digest { prefix: qsTr("Run"); digest: view.run?.id ?? "" }
+                            Digest { prefix: qsTr("Input"); digest: view.run?.input_digest ?? "" }
+                            Digest { prefix: qsTr("Build"); digest: view.run?.build_digest ?? "" }
+                            Digest { prefix: qsTr("Plan"); digest: view.run?.plan_digest ?? "" }
+                        }
+                        TextEdit {
+                            Layout.fillWidth: true
+                            visible: identity.expanded
+                            readOnly: true
+                            selectByMouse: true
+                            activeFocusOnTab: true
+                            Accessible.name: qsTr("Run identifiers and SHA-256 digests")
+                            color: Theme.text
+                            font.family: view.app.monoFamily
+                            font.pixelSize: Theme.sizeMeta
+                            textFormat: TextEdit.PlainText
+                            wrapMode: TextEdit.WrapAnywhere
+                            text: [qsTr("Run: %1").arg(view.run?.id ?? "—"),
+                                   qsTr("Input: %1").arg(view.run?.input_digest ?? "—"),
+                                   qsTr("Build: %1").arg(view.run?.build_digest ?? "—"),
+                                   qsTr("Plan: %1").arg(view.run?.plan_digest ?? "—")].join("\n")
                         }
                         SearchTrace {
                             Layout.fillWidth: true

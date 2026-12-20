@@ -21,6 +21,65 @@ QQuickItem *volume(QQuickItem *item) {
     return nullptr;
 }
 
+QQuickItem *visibleNamed(QQuickItem *item, const QString &name) {
+    if (!item->isVisible()) return nullptr;
+    if (item->objectName() == name) return item;
+    for (auto *child : item->childItems()) {
+        if (auto *match = visibleNamed(child, name)) return match;
+    }
+    return nullptr;
+}
+
+void exerciseCheckView(QQuickWindow *window) {
+    QQuickItem *scene = nullptr;
+    if (!QTest::qWaitFor([&] {
+        scene = volume(window->contentItem());
+        return scene && scene->property("bins").value<QJSValue>().property("length").toInt() == 3;
+    }, 10000)) qFatal("Expected three racks in Check");
+    auto *view = scene;
+    while (view && view->objectName() != "checkView") view = view->parentItem();
+    if (!view) qFatal("Missing Check view");
+    auto active = [&] { return view->property("record").value<QJSValue>().property("active").toString(); };
+    const auto digest = active();
+    if (digest.size() != 64) qFatal("Invalid active digest: %s", qPrintable(digest));
+    QQuickItem *issue = nullptr;
+    if (!QTest::qWaitFor([&] {
+        issue = visibleNamed(view, "violation-0");
+        return issue && issue->width() > 0 && issue->height() > 0;
+    })) qFatal("Missing overlap row");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, issue->mapToScene(issue->boundingRect().center()).toPoint());
+    const auto ids = scene->property("contributors").value<QJSValue>();
+    if (ids.property("length").toInt() != 2 || ids.property(0).toString() != "A" || ids.property(1).toString() != "B")
+        qFatal("Overlap did not select both cartons");
+    QQuickItem *link = nullptr;
+    if (!QTest::qWaitFor([&] {
+        auto *equation = visibleNamed(view, "equation-packB");
+        auto *source = visibleNamed(view, "line-packB");
+        link = visibleNamed(view, "source-B");
+        return equation && source && link && link->width() > 0 &&
+               equation->property("expression").toString() == "bx + by + bz = 1" &&
+               source->property("text").toString().contains("packing.lp:5 ·  packB: bx + by + bz = 1");
+    })) qFatal("Missing linked equation and source for Carton B");
+    auto *scroll = view->property("scroller").value<QQuickItem *>();
+    if (!scroll) qFatal("No Check viewport");
+    scroll->setProperty("contentY", scroll->property("contentHeight").toReal() - scroll->height());
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, link->mapToScene(link->boundingRect().center()).toPoint());
+    if (scene->property("selection").toString() != "B") qFatal("Source did not select Carton B");
+    QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
+    if (scene->property("selection").toString() != "A" || view->property("violation").toInt() != 0)
+        qFatal("Back did not restore the overlap");
+    QTest::keyClick(window, Qt::Key_Return);
+    if (!QTest::qWaitFor([&] { return view->property("canApply").toBool(); }, 5000)) qFatal("No checked preview");
+    const auto destination = scene->property("previewMove").value<QJSValue>().property("destination").toString();
+    if (destination != "Rack Z") qFatal("Expected Rack Z, got %s", qPrintable(destination));
+    if (active() != digest) qFatal("Preview changed the active digest");
+    QTest::keyClick(window, Qt::Key_Escape);
+    if (!QTest::qWaitFor([&] { return view->property("canMove").toBool(); }, 5000) || active() != digest)
+        qFatal("Discard did not preserve the original plan");
+    qInfo() << "Check view ok";
+    QCoreApplication::quit();
+}
+
 void exerciseLoad(QQuickWindow *window) {
     QQuickItem *scene = nullptr;
     if (!QTest::qWaitFor([&] {
@@ -66,6 +125,7 @@ void exercise() {
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Volume") return exerciseVolume(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Routes") return exerciseRouteGaps(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Map") return exerciseMapStyles(window);
+    if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Check") return exerciseCheckView(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Load") return exerciseLoad(window);
     auto key = [window](Qt::Key k) { QTest::keyClick(window, k); };
     QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);

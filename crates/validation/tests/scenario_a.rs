@@ -1,6 +1,6 @@
 //! Differential fixture: real SolverForge, untouched HiGHS formulation and independent recount.
-use studio_project::{Assignment, DecisionId, Verdict};
-use studio_validation::{Candidate, Instance, judge};
+use serde_json::{Value, json};
+use studio_validation::check::inspect;
 use worker_highs::{HighsJob, Outcome};
 
 fn fresh_job() -> HighsJob {
@@ -8,8 +8,8 @@ fn fresh_job() -> HighsJob {
     job.set_int_option("threads", 1).unwrap();
     job.set_double_option("mip_rel_gap", 0.0).unwrap();
     job.set_double_option("mip_abs_gap", 0.0).unwrap();
-    let lp =
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/studio/case/load.lp");
+    let lp = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples/van-loading/load.lp");
     job.read_model(&lp).expect("read load.lp");
     job
 }
@@ -31,43 +31,76 @@ fn solve_pinned(with_van2: [bool; 2]) -> Result<Outcome, worker_highs::HighsErro
     job.run()
 }
 
-fn candidate(with_van2: [bool; 2]) -> Candidate {
-    let mut c = Candidate::default();
-    for (id, on_two) in ["C-100", "C-101"].into_iter().zip(with_van2) {
-        let van = if on_two { "van-2" } else { "van-3" };
-        c.assignments.insert(
-            DecisionId(id.into()),
-            Assignment {
-                original: van.into(),
-                normalized: van.into(),
-                unit: "vehicle_id".into(),
-            },
-        );
-    }
-    c
+fn check(request: Value) -> Result<Value, Box<dyn std::error::Error>> {
+    inspect(
+        std::path::Path::new("../../samples/van-loading/load.lp"),
+        include_bytes!("../../../samples/van-loading/load.lp.mapping.json"),
+        &request,
+    )
+}
+
+fn decisions(pins: [bool; 2]) -> Value {
+    let [a, b] = pins.map(|two| if two { "van-2" } else { "van-3" });
+    json!([{"id":"C-100","value":a},{"id":"C-101","value":b}])
 }
 
 #[test]
 fn rejects_missing_unknown_and_broken_pins() {
-    let instance = Instance::load_case();
-    let mut c = candidate([false, true]);
-    let report = judge(&instance, &c);
-    assert_eq!(report.domain_feasibility, Verdict::Pass);
-    assert_eq!(report.original_feasibility, Verdict::Unknown);
-    assert_eq!(report.implementation_agreement, Verdict::Unknown);
-    let id = DecisionId("C-100".into());
-    c.pins.insert(DecisionId("C-100".into()), "van-2".into());
-    assert_eq!(judge(&instance, &c).domain_feasibility, Verdict::Fail);
-    c.pins.clear();
-    c.assignments.get_mut(&id).unwrap().normalized = "van-4".into();
-    assert_eq!(judge(&instance, &c).domain_feasibility, Verdict::Fail);
-    c.assignments.remove(&id);
-    assert_eq!(judge(&instance, &c).domain_feasibility, Verdict::Fail);
+    let mut request = json!({"assignments":decisions([false,true])});
+    assert_eq!(
+        check(request.clone()).unwrap()["parent"]["domain_feasibility"],
+        "pass"
+    );
+    request["pins"] = json!({"C-100":"van-2"});
+    assert!(
+        check(request.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("conflicting pin")
+    );
+    request["pins"] = json!({});
+    request["assignments"][0]["value"] = json!("van-4");
+    assert!(
+        check(request.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("Unknown value")
+    );
+    request["assignments"].as_array_mut().unwrap().remove(0);
+    assert!(
+        check(request)
+            .unwrap_err()
+            .to_string()
+            .contains("every decision")
+    );
+}
+
+#[test]
+fn every_decision_and_row_is_mapped() {
+    let result = check(json!({})).unwrap();
+    let parent = &result["parent"];
+    assert_eq!(parent["unmapped"], json!([]));
+    let entries = parent["mapping"]["decisions"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    for (entry, (id, line, row)) in entries
+        .iter()
+        .zip([("C-100", 4, "dispatch100"), ("C-101", 5, "dispatch101")])
+    {
+        assert_eq!(entry["id"], id);
+        assert_eq!(entry["line"], line);
+        assert_eq!(
+            result["original"]["rows"][entry["row"].as_u64().unwrap() as usize]["name"],
+            row
+        );
+        assert_eq!(entry["round_trip"], true);
+    }
+    let resources = &parent["capacity_check"]["resources"];
+    assert_eq!(resources[0]["id"], "van-2");
+    assert_eq!(resources[1]["id"], "van-3");
 }
 
 #[test]
 fn pinned_lp_and_business_contract() {
-    let instance = Instance::load_case();
     let mut mismatches = 0;
     for (pins, cost) in [
         ([true, true], Some(15.)),
@@ -75,19 +108,21 @@ fn pinned_lp_and_business_contract() {
         ([false, true], Some(6.)),
         ([false, false], None),
     ] {
-        let plan = candidate(pins);
-        let report = judge(&instance, &plan);
+        let plan = decisions(pins);
+        let result = check(json!({"assignments":plan})).unwrap();
+        let report = &result["parent"];
         let assignments: Vec<_> = plan
-            .assignments
+            .as_array()
+            .unwrap()
             .iter()
-            .map(|(id, assignment)| (id.0.as_str(), assignment.normalized.as_str().unwrap()))
+            .map(|d| (d["id"].as_str().unwrap(), d["value"].as_str().unwrap()))
             .collect();
         let score = dispatch::assignment::evaluate(&assignments).unwrap();
         let accepted = score.hard() == 0;
-        let agrees = accepted == (report.domain_feasibility == Verdict::Pass);
+        let agrees = accepted == (report["domain_feasibility"] == "pass");
         eprintln!(
             "{assignments:?}: SolverForge {score}; judge {:?}",
-            report.domain_feasibility
+            report["domain_feasibility"]
         );
         if !agrees {
             mismatches += 1;
@@ -95,13 +130,13 @@ fn pinned_lp_and_business_contract() {
         }
         match (solve_pinned(pins).unwrap(), cost) {
             (Outcome::Optimal { objective, .. }, Some(expected)) => {
-                assert_eq!(report.domain_feasibility, Verdict::Pass);
+                assert_eq!(report["domain_feasibility"], "pass");
                 assert_eq!(score.hard(), 0);
                 assert_eq!(-score.soft() as f64, objective);
                 assert!((objective - expected).abs() < 1e-8);
             }
             (Outcome::Infeasible, None) => {
-                assert_eq!(report.domain_feasibility, Verdict::Fail);
+                assert_eq!(report["domain_feasibility"], "fail");
                 assert_eq!(score.soft(), 0);
                 assert_eq!(
                     score.hard(),
@@ -111,9 +146,16 @@ fn pinned_lp_and_business_contract() {
                         -1
                     }
                 );
-                assert_eq!(report.violations.len(), 1);
-                assert!(report.violations[0].constraint.contains("101 > 100"));
-                assert_eq!(report.violations[0].implicated.len(), 2);
+                assert_eq!(report["original_feasibility"], "fail");
+                let failures = report["violations"].as_array().unwrap();
+                let capacity: Vec<_> = failures
+                    .iter()
+                    .filter(|v| v["constraint"] == "capacity")
+                    .collect();
+                assert_eq!(capacity.len(), 1);
+                assert_eq!(capacity[0]["quantity"], 101);
+                assert_eq!(capacity[0]["limit"], 100);
+                assert_eq!(capacity[0]["contributors"], json!(["C-100", "C-101"]));
             }
             other => panic!("{pins:?}: {other:?}"),
         }
@@ -163,10 +205,7 @@ fn benchmark_pin_and_restricted_repair() {
         pins[i] = x > 0.5;
     }
     assert_eq!(pins, [false, true]);
-    let repaired = candidate(pins);
-    assert!(
-        judge(&Instance::load_case(), &repaired)
-            .violations
-            .is_empty()
-    );
+    let result = check(json!({"assignments":decisions(pins)})).unwrap();
+    assert_eq!(result["parent"]["violations"], json!([]));
+    assert_eq!(result["parent"]["objective"], objective);
 }

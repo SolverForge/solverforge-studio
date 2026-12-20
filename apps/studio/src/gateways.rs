@@ -83,7 +83,18 @@ pub fn discover(origin: &str) -> Result<Value, AgentError> {
     Ok(json!({"address":address.origin(),"methods":methods}))
 }
 
+pub fn forget(mut saved: Value) -> Result<Value, AgentError> {
+    if saved["remember"] != true {
+        return Err(AgentError::SignIn);
+    }
+    let address = GatewayAddress::parse(saved["address"].as_str().ok_or(AgentError::SignIn)?)?;
+    let profile = saved["profile"].as_str().ok_or(AgentError::SignIn)?;
+    SignIn::forget(&address, profile)?;
+    saved["remember"] = json!(false);
+    Ok(saved)
+}
 pub fn authenticate(
+    saved: Value,
     origin: &str,
     method: &str,
     user: &str,
@@ -105,6 +116,11 @@ pub fn authenticate(
     let metadata = if let Some(login) = &login {
         if remember {
             login.remember()?;
+        } else if saved["remember"] == true
+            && saved["address"] == login.address().origin()
+            && saved["profile"] == login.profile()
+        {
+            forget(saved)?;
         }
         json!({"address":login.address().origin(),"profile":login.profile(),"remember":remember})
     } else {

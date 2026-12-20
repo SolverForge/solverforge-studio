@@ -19,7 +19,7 @@ Treat the returned records as binding. Studio’s own product plan governs devel
 ```bash
 make dev-check    # push/PR CI: workspace fmt + project and agent lint/unit tests
 make check        # fmt + clippy -D warnings + tests + qmllint + capacity case
-make case         # HiGHS probe vs docs/studio/case/observed.txt (exact diff)
+make case         # HiGHS probe vs samples/van-loading/observed.txt (exact diff)
 make acceptance   # case + live gateway tests + service IPC tests
 make qmllint      # lint QML against the build-generated qmldir/qmltypes
 make package      # dist/solverforge-studio-$V-linux-$(uname -m).tar.gz + sha256
@@ -60,11 +60,11 @@ then `export QMAKE=/usr/bin/qmake6`.
   artifacts, command dispatch, event journal, IPC (`ipc/unix.rs` | `ipc/windows.rs`).
 - `crates/project/` — typed IDs, revisions, candidates (`Candidate::signature` is a
   SHA-256 over serialized JSON, pins included).
-- `crates/validation/` — independent judge, decision mapping, `studio-dispatch` worker
+- `crates/validation/` — independent judge, decision mapping, `studio-check` worker
   binary (the real HiGHS+SolverForge inspector the service spawns).
-- `workers/solverforge/dispatch/` — CLI-generated SolverForge model. Only edit inside
+- `samples/van-loading/optimizer/` — CLI-generated SolverForge model. Only edit inside
   the managed blocks the generators own; never rewrite `@solverforge:begin/end` by hand.
-  Verify with `(cd workers/solverforge/dispatch && solverforge check)`.
+  Verify with `(cd samples/van-loading/optimizer && solverforge check)`.
 - `engine/` — independent Cargo workspace: `app/`, `host/`, `models/`, `testkit/`.
   Build from source; package tracked sources for custom model builds.
 - `workers/highs/` — owned HiGHS wrapper over `highs-sys` (discover mode, pinned 1.12.0,

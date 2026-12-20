@@ -10,10 +10,18 @@ serde.workspace = true
 studio-project = { path = "../project" }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-worker-highs = { path = "../../workers/highs" }
+worker-highs = { optional = true, path = "../../workers/highs" }
 
 sha2.workspace = true
-dispatch = { path = "../../workers/solverforge/dispatch" }
+
+[dev-dependencies]
+dispatch = { path = "../../samples/van-loading/optimizer" }
+
+[[bin]]
+name = "studio-check"
+required-features = ["worker"]
 
 [features]
-seed-capacity-fault = ["dispatch/seed-capacity-fault"]
+default = ["worker"]
+worker = ["dep:worker-highs"]
+seed-capacity-fault = ["worker", "dispatch/seed-capacity-fault"]

@@ -51,15 +51,15 @@ you share it. On Linux, run
 `sh replay.sh` in the folder to check the saved score and feasibility, reject
 malformed input and start a fresh solve. See `MODEL.md` for prerequisites.
 
-For the built-in two-crate example, open **Load analysis → Export optimizer**
+For the built-in two-crate example, open **Check → Export sample optimizer**
 and choose a new folder. The CLI equivalent is `studio-service export-dispatch dispatch-kit`.
 The folder contains the SolverForge source, locked dependencies and an
 independent checker. Follow `MODEL.md` in that folder to build without Studio,
 reproduce the six-minute plan and check why Van 3 rejects both crates together.
 This command exports only the fixed example. It does not read your projects or chats.
-To bring `fresh.json` back, choose **Load analysis → Import plan**. Select the
-pin option only for a run made with `--pin-c101`. Studio checks the assignments
-against the original LP, SolverForge and the independent crate count. It saves
+Follow `MODEL.md` to extract `request.json` or `pinned-request.json` from the checker output.
+Choose **Check → Import plan** and select that file. Studio rechecks the assignments
+and pins against the original LP and the independent crate count. It saves
 the last verified import beside the active plan without replacing it.
 
 For worked examples, see the
@@ -88,13 +88,17 @@ verified session token in the system credential store for that address and
 profile. Studio never saves your password. A former SSH alias needs a gateway
 address before Studio can connect.
 
-Solves run on this computer. A remote gateway can chat but cannot run the
-local Studio tool adapter. Choose local discovery to use Studio tools.
+Solves run on this computer. A gateway on another computer can chat but cannot
+run the local Studio tool adapter. When you enter this computer’s network
+address, Studio checks that the gateway instance and profile match the running
+local owner and that the chat lists Studio tools. Use automatic discovery to
+manage the local registration.
 
-Under **Settings → Connections → SolverForge tools**, connect the open project
-to your local Hermes profile. Every conversation in that profile can use the
-full catalog. The project identifies the investigation and resolves relative
-paths. Runs appear in Studio whether started in chat or from the workspace.
+Under **Settings → Connections → SolverForge tools**, connect Studio once to
+your local Hermes profile. Every conversation in that profile can list projects
+or open a folder. Pass the project ID to subsequent tools to select the
+investigation and resolve relative paths. Runs appear in Studio whether
+started in chat or from the workspace. Use `/reload mcp` in existing chats.
 
 Hermes owns tool enablement and agent policy. The switch changes the connection
 in Hermes; it does not cancel existing jobs. With command approvals off,

@@ -4,6 +4,7 @@
   "units": "minutes",
   "assumptions": ["Each crate travels on exactly one van.", "The two vans are distinct. No rounding is permitted."],
   "auxiliaries": [],
+  "initial_assignments": [{"id":"C-100","value":"van-3"},{"id":"C-101","value":"van-3"}],
   "capacity": {
     "unit": "crates",
     "resources": [{"id":"van-2","initial":98,"capacity":100},{"id":"van-3","initial":99,"capacity":100}],

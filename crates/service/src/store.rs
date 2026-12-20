@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 27;
+pub const SCHEMA_VERSION: u32 = 29;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -333,6 +333,32 @@ pub fn migrations() -> &'static [&'static str] {
          ALTER TABLE session_history RENAME TO conversations;
          CREATE INDEX conversations_project ON conversations(project_id,gateway_profile);",
         "DROP TABLE IF EXISTS wb_road_grants;",
+        "ALTER TABLE wb_runs ADD COLUMN termination TEXT;
+         UPDATE wb_runs SET termination='cancelled' WHERE status='incomplete'
+           AND json_valid(error) AND json_extract(error,'$.code')='cancelled';",
+        // v29: a revision may contain several independently checked formulations.
+        // The empty slot preserves the default (first mapped file) in older revisions.
+        "ALTER TABLE proposals RENAME TO old_proposals;
+         ALTER TABLE investigations RENAME TO old_investigations;
+         CREATE TABLE investigations (
+            revision TEXT NOT NULL REFERENCES revisions(id), file TEXT NOT NULL,
+            dossier TEXT NOT NULL REFERENCES artifacts(sha256), active_digest TEXT NOT NULL,
+            child TEXT REFERENCES artifacts(sha256), regression TEXT REFERENCES artifacts(sha256),
+            imported TEXT REFERENCES artifacts(sha256), focus_sequence INTEGER,
+            PRIMARY KEY(revision,file)
+         );
+         CREATE TABLE proposals (
+            id TEXT PRIMARY KEY, revision TEXT NOT NULL, file TEXT NOT NULL,
+            actor TEXT NOT NULL, parent TEXT NOT NULL, proposal TEXT NOT NULL REFERENCES artifacts(sha256),
+            expires INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('open','discarded','applied')),
+            FOREIGN KEY(revision,file) REFERENCES investigations(revision,file)
+         );
+         INSERT INTO investigations SELECT revision,'',dossier,active_digest,child,regression,imported,
+           (SELECT max(sequence) FROM events WHERE job_id='snapshot-' || revision AND attempt=1 AND kind='load.focus')
+           FROM old_investigations;
+         INSERT INTO proposals SELECT id,revision,'',actor,parent,proposal,expires,state FROM old_proposals;
+         DROP TABLE old_proposals;
+         DROP TABLE old_investigations;",
     ]
 }
 
@@ -478,6 +504,39 @@ mod tests {
             .unwrap();
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn upgrade_keeps_existing_check_and_open_preview_together() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys=ON;
+            CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO meta VALUES ('schema_version','28');",
+        )
+        .unwrap();
+        for sql in &migrations()[..28] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch("INSERT INTO projects(id,name,data_dir,created_at) VALUES ('p','example','d','t');
+            INSERT INTO revisions(id,project_id,digest,created_at) VALUES ('r','p','hash','t');
+            INSERT INTO jobs(id,project_id,kind,status,created_at,updated_at) VALUES ('snapshot-r','p','snapshot','completed','t','t');
+            INSERT INTO events VALUES ('snapshot-r',1,2,1,'load.focus','focus');
+            INSERT INTO artifacts VALUES ('review',1,'t'),('move',2,'t'),('import',3,'t');
+            INSERT INTO investigations(revision,dossier,active_digest,imported) VALUES ('r','review','parent','import');
+            INSERT INTO proposals VALUES ('id','r','ui','parent','move',10,'open');").unwrap();
+        migrate(&conn).unwrap();
+        let count:i64=conn.query_row("SELECT count(*) FROM investigations JOIN proposals USING(revision,file)
+            WHERE revision='r' AND file='' AND active_digest=parent AND proposal='move' AND state='open'
+            AND imported='import' AND focus_sequence=2",[],|row|row.get(0)).unwrap();
+        assert_eq!(count, 1);
+        assert!(
+            !conn
+                .prepare("PRAGMA foreign_key_check")
+                .unwrap()
+                .exists([])
+                .unwrap()
+        );
     }
 
     #[test]

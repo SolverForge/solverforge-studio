@@ -108,9 +108,13 @@ $(WORKBENCH_EXE): | banner
 	cargo build --locked --release --manifest-path engine/Cargo.toml \
 	  --target-dir target/workbench-build -p solverforge-workbench -p solverforge-workbench-testkit
 	mkdir -p target/workbench target/debug
-	cp target/workbench-build/release/solverforge-workbench $@
-	# The engine's own test model, which the dataset and profile tests run on.
-	cp target/workbench-build/release/workbench-testkit target/workbench/
+	# Tests may still be running either executable. Publish complete files by rename.
+	stage=$$(mktemp -d target/workbench/.stage.XXXXXX)
+	trap 'rm -rf "$$stage"' EXIT
+	for exe in solverforge-workbench workbench-testkit; do
+	  install -m 755 "target/workbench-build/release/$$exe" "$$stage/$$exe"
+	  mv -f "$$stage/$$exe" "target/workbench/$$exe"
+	done
 
 # Let Cargo track the engine workspace, including local edits and deleted files.
 .PHONY: workbench
@@ -141,7 +145,7 @@ test: banner $(HIGHS_LIB)/pkgconfig/highs.pc workbench qmltest
 	cargo test --locked -p dispatch --features seed-capacity-fault --test benchmark
 	# The seeded tests leave a fault-seeded worker in target/debug, which the
 	# service refuses; put the real one back for the desktop.
-	cargo build --locked -p studio-validation --bin studio-dispatch
+	cargo build --locked -p studio-validation --bin studio-check
 
 # Lint the QML against the module the build generated: its qmldir and
 # qmltypes, with the sources it names.
@@ -167,12 +171,12 @@ $(CURDIR)/target/highs/lib/pkgconfig/highs.pc: ci/highs.sh | banner
 case: banner $(HIGHS_LIB)/pkgconfig/highs.pc
 	@$(call step,Compare the capacity probe with the expected result)
 	RUSTFLAGS="-L native=$(HIGHS_LIB)" LD_LIBRARY_PATH="$(HIGHS_LIB)" \
-	  cargo run --locked --release -q -p studio-capacity-check -- docs/studio/case/load.lp \
-	  | diff - docs/studio/case/observed.txt
+	  cargo run --locked --release -q -p studio-capacity-check -- samples/van-loading/load.lp \
+	  | diff - samples/van-loading/observed.txt
 	@$(call step,The probe fails when the capacity is wrong)
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	neg=$$tmp/load.lp; log=$$tmp/probe.log; \
-	awk '/^ van2:/ {sub(/<= 2$$/, "<= 1")} {print}' docs/studio/case/load.lp > "$$neg"; \
+	awk '/^ van2:/ {sub(/<= 2$$/, "<= 1")} {print}' samples/van-loading/load.lp > "$$neg"; \
 	set +e; \
 	RUSTFLAGS="-L native=$(HIGHS_LIB)" LD_LIBRARY_PATH="$(HIGHS_LIB)" \
 	  cargo run --locked --release -q -p studio-capacity-check -- "$$neg" > "$$log" 2>&1; \
@@ -181,6 +185,7 @@ case: banner $(HIGHS_LIB)/pkgconfig/highs.pc
 	grep -F 'Some(([2, 2], 15))' "$$log" || { cat "$$log"; exit 1; }
 
 acceptance: case workbench
+	bash ci/scenario-a.sh
 	@$(call step,Exercise live Hermes / IPC / models and import)
 	cargo test --locked -p studio-agent --test live_gateway -- --ignored --test-threads 1
 	cargo test --locked -p studio-service --test ipc
@@ -235,18 +240,19 @@ msi: banner
 	@$(call step,Create the Windows installer and ZIP)
 	bash packaging/windows/msi.sh "$(WIN_STAGE)"
 
-# The service spawns studio-dispatch (HiGHS loads beside it via $$ORIGIN)
+# The service spawns studio-check (HiGHS loads beside it via $$ORIGIN)
 # and the engine from its own directory.
 stage: banner $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
 	@$(call step,Build the runnable Linux application)
 	# Regenerate the Qt metaobject and compiled QML together after bridge changes.
 	cargo clean --release -p studio
 	cargo build --locked --release -p studio -p studio-service
-	cargo build --locked --release -p studio-validation --bin studio-dispatch
+	cargo build --locked --release -p studio-validation --bin studio-check
 	rm -rf dist/$(BUNDLE) && mkdir -p dist/$(BUNDLE)/bin dist/$(BUNDLE)/licenses/fonts
-	install -m 0755 target/release/studio target/release/studio-service target/release/studio-dispatch $(WORKBENCH_EXE) dist/$(BUNDLE)/bin/
+	install -m 0755 target/release/studio target/release/studio-service target/release/studio-check $(WORKBENCH_EXE) dist/$(BUNDLE)/bin/
 	cp -P $(HIGHS_LIB)/libhighs.so* dist/$(BUNDLE)/bin/
 	bash packaging/model-host.sh dist/$(BUNDLE)/share/solverforge-studio/workbench
+	bash packaging/sample.sh dist/$(BUNDLE)/bin/samples
 	install -m 0755 packaging/install-linux.sh dist/$(BUNDLE)/install.sh
 	install -m 0644 apps/studio/assets/brand/icon-256.png dist/$(BUNDLE)/share/ai.solverforge.studio.png
 	install -m 0644 apps/studio/fonts/licenses/*.txt dist/$(BUNDLE)/licenses/fonts/

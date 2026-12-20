@@ -52,7 +52,7 @@ fn rename_survives_reopen_without_moving_the_folder() {
 
 #[test]
 fn handshake_and_unknown_ops() {
-    let dir = std::env::temp_dir().join(format!("studio-dispatch-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("studio-check-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     let mut service = Service::open(&dir).unwrap();
     let out = service.dispatch(&cmd("k1", "service.handshake", None, serde_json::json!({})));
@@ -64,7 +64,7 @@ fn handshake_and_unknown_ops() {
 
 #[test]
 fn reads_answer_current_state_not_a_stored_receipt() {
-    let dir = std::env::temp_dir().join(format!("studio-dispatch-reads-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("studio-check-reads-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     let mut service = Service::open(&dir).unwrap();
     let list = |service: &mut Service| {
@@ -94,7 +94,7 @@ fn reads_answer_current_state_not_a_stored_receipt() {
 
 #[test]
 fn same_key_same_body_replays_receipt_changed_body_conflicts() {
-    let dir = std::env::temp_dir().join(format!("studio-dispatch-idem-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("studio-check-idem-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     let mut service = Service::open(&dir).unwrap();
     let first = service.dispatch(&cmd(
@@ -126,7 +126,7 @@ fn same_key_same_body_replays_receipt_changed_body_conflicts() {
 
 #[test]
 fn revision_commit_rejects_stale_expected_revision() {
-    let dir = std::env::temp_dir().join(format!("studio-dispatch-rev-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("studio-check-rev-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     let mut service = Service::open(&dir).unwrap();
     let created = service.dispatch(&cmd(
@@ -169,26 +169,34 @@ fn revision_commit_rejects_stale_expected_revision() {
 }
 
 #[test]
-fn actors_have_separate_receipts() {
-    let dir = std::env::temp_dir().join(format!("studio-dispatch-actor-{}", std::process::id()));
-    std::fs::remove_dir_all(&dir).ok();
+fn receipt_survives_restart_and_a_change_of_client() {
+    let dir = std::env::temp_dir().join(studio_project::RequestId::generate().as_str());
     let mut service = Service::open(&dir).unwrap();
-    let mut ui = cmd("req-1", "service.handshake", None, serde_json::json!({}));
-    ui.actor = "ui".into();
-    let mut agent = ui.clone();
-    agent.actor = "agent".into();
-    assert_eq!(service.dispatch(&ui)["ok"], true);
-    assert_eq!(
-        service.dispatch(&agent)["ok"],
-        true,
-        "a different actor with the same key is not a replay"
+    let folder = dir.join("projects/workspace");
+    std::fs::create_dir_all(&folder).unwrap();
+    let ui = cmd(
+        "req-1",
+        "project.open_folder",
+        None,
+        serde_json::json!({"path":folder}),
     );
+    let receipt = service.dispatch(&ui);
+    assert_eq!(receipt["ok"], true, "{receipt}");
+    drop(service);
+    let mut service = Service::open(&dir).unwrap();
+    let mut agent = ui;
+    agent.actor = "mcp:hermes".into();
+    std::fs::write(folder.join("new.txt"), "not part of the original snapshot").unwrap();
+    assert_eq!(service.dispatch(&agent), receipt);
+    agent.args["path"] = serde_json::json!(dir);
+    assert_eq!(service.dispatch(&agent)["code"], "conflict");
+    drop(service);
     std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
 fn artifacts_are_content_addressed_and_refuse_unknown_digests() {
-    let dir = std::env::temp_dir().join(format!("studio-dispatch-art-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("studio-check-art-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     let mut service = Service::open(&dir).unwrap();
     let put = service.dispatch(&cmd(
@@ -302,7 +310,7 @@ fn switching_profiles_keeps_identical_gateway_session_ids_separate() {
 
 #[test]
 fn conversations_reserve_bind_and_resume() {
-    let dir = std::env::temp_dir().join(format!("studio-dispatch-conv-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("studio-check-conv-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     let mut service = Service::open(&dir).unwrap();
     let folder = dir.join("dispatch");

@@ -37,10 +37,10 @@ export HIGHS_LIB_DIR="$(cygpath -m "$PWD/target/highs/lib")"
 export PKG_CONFIG_PATH="$HIGHS_LIB_DIR/pkgconfig"
 export PATH="$PWD/target/highs/bin:$PATH"
 cargo build --locked --release -p studio -p studio-service
-cargo build --locked --release -p studio-validation --bin studio-dispatch
+cargo build --locked --release -p studio-validation --bin studio-check
 bash packaging/model-host.sh target/host-runtime
 cargo build --locked --release --manifest-path target/host-runtime/Cargo.toml --target-dir target/model-build -p solverforge-workbench
 mkdir -p dist
-cp target/release/{studio,studio-service,studio-dispatch}.exe target/model-build/release/solverforge-workbench.exe target/highs/bin/*.dll dist/
+cp target/release/{studio,studio-service,studio-check}.exe target/model-build/release/solverforge-workbench.exe target/highs/bin/*.dll dist/
 windeployqt --release --qmldir apps/studio/qml --no-translations dist/studio.exe
 sha256sum dist/*.exe

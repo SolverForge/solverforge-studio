@@ -257,7 +257,7 @@ impl Service {
             ));
         }
         let exe = engine_for(&self.conn, model)?;
-        let engine_digest = hex_digest(&std::fs::read(&exe).map_err(|_| engine_missing())?);
+        let engine_digest = engine_digest(&exe)?;
         if target
             .get("engine_digest")
             .is_some_and(|expected| expected != &engine_digest)

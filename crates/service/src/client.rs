@@ -11,33 +11,76 @@ use std::io;
 use std::path::Path;
 use studio_project::RequestId;
 
-pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
-    let folder = if let Some(path) = path {
-        path
-    } else {
-        let folder = data.join("projects/van-loading");
-        std::fs::create_dir_all(&folder)?;
-        let model = folder.join("load.lp");
-        match std::fs::File::create_new(model) {
-            Ok(mut f) => {
-                f.write_all(include_bytes!("../../../docs/studio/case/load.lp"))?;
-                match std::fs::File::create_new(folder.join("load.lp.mapping.json")) {
-                    Ok(mut mapping) => mapping.write_all(include_bytes!(
-                        "../../../docs/studio/case/load.lp.mapping.json"
-                    ))?,
-                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
-                    Err(e) => return Err(e),
-                }
+/// Only the explicit sample action installs data. Reopening preserves local edits.
+pub fn open_sample(data: &Path) -> io::Result<Value> {
+    let projects = data.join("projects");
+    let folder = projects.join("van-loading");
+    if !folder.try_exists()? {
+        let exe = std::env::current_exe()?;
+        let bin = exe
+            .parent()
+            .ok_or_else(|| io::Error::other("Missing executable directory"))?;
+        let source = [
+            bin.join("samples/van-loading"),
+            bin.join("../Resources/samples/van-loading"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/van-loading"),
+        ]
+        .into_iter()
+        .find(|dir| dir.is_dir())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Sample project not installed"))?;
+        std::fs::create_dir_all(&projects)?;
+        let stage = projects.join(format!(".sample-{}", RequestId::generate()));
+        std::fs::create_dir(&stage)?;
+        let install = || -> io::Result<()> {
+            for name in include_str!("../../../packaging/sample-files.txt").lines() {
+                let dest = stage.join(name.strip_suffix(".in").unwrap_or(name));
+                std::fs::create_dir_all(dest.parent().unwrap())?;
+                std::fs::copy(source.join(name), dest)?;
             }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
-            Err(e) => return Err(e),
+            std::fs::rename(&stage, &folder)
+        };
+        if let Err(error) = install() {
+            let _ = std::fs::remove_dir_all(&stage);
+            if !folder.is_dir() {
+                return Err(error);
+            }
         }
-        folder
     }
-    .canonicalize()?;
+    open_project(data, &folder)
+}
+
+pub fn open_project(data: &Path, folder: &Path) -> io::Result<Value> {
+    let folder = std::path::absolute(folder)?;
+    let socket = ensure_service(data)?;
+    let receipt = call(
+        &socket,
+        &serde_json::json!({"v":1,"actor":"ui","op":"project.open_folder","id":RequestId::generate(),"args":{"path":folder}}),
+    )?;
+    if receipt["ok"] != true {
+        return Ok(receipt);
+    }
+    let replay = call(
+        &socket,
+        &serde_json::json!({"v":1,"actor":"ui","op":"events.replay","id":RequestId::generate(),"project":receipt["project"]["id"],"args":{"job":receipt["job"],"attempt":1,"cursor":0}}),
+    )?;
+    if replay["ok"] != true {
+        return Ok(replay);
+    }
+    let event = &replay["events"][0];
+    if event["kind"] != "completed"
+        || event["sequence"] != 1
+        || event["payload_ref"] != receipt["revision"]["digest"]
+    {
+        return Err(io::Error::other("Snapshot journal mismatch"));
+    }
+    Ok(receipt)
+}
+
+/// Read only recognized, regular formulation and study inputs.
+pub(crate) fn snapshot_folder(folder: &Path) -> io::Result<Value> {
     let mut files = std::collections::BTreeMap::new();
     let mut study_files = std::collections::BTreeMap::new();
-    for entry in std::fs::read_dir(&folder)? {
+    for entry in std::fs::read_dir(folder)? {
         let entry = entry?;
         let file = entry.path();
         // Never follow paths supplied by a study or collect an adjacent holdout.
@@ -125,30 +168,7 @@ pub fn open_project(data: &Path, path: Option<PathBuf>) -> io::Result<Value> {
             }
         }
     }
-    let socket = ensure_service(data)?;
-    let mut receipt = call(
-        &socket,
-        &serde_json::json!({"v":1,"actor":"ui","op":"project.open","id":RequestId::generate(),"args":{"path":folder,"files":files}}),
-    )?;
-    if receipt["ok"] != true {
-        return Ok(receipt);
-    }
-    let replay = call(
-        &socket,
-        &serde_json::json!({"v":1,"actor":"ui","op":"events.replay","id":RequestId::generate(),"project":receipt["project"]["id"],"args":{"job":receipt["job"],"attempt":1,"cursor":0}}),
-    )?;
-    if replay["ok"] != true {
-        return Ok(replay);
-    }
-    let event = &replay["events"][0];
-    if event["kind"] != "completed"
-        || event["sequence"] != 1
-        || event["payload_ref"] != receipt["revision"]["digest"]
-    {
-        return Err(io::Error::other("Snapshot journal mismatch"));
-    }
-    receipt["formulations"] = serde_json::json!(formulations);
-    Ok(receipt)
+    Ok(serde_json::json!({"path":folder,"files":files,"formulations":formulations}))
 }
 
 /// The socket of a service of this exact build, started if needed; a

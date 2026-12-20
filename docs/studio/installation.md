@@ -66,7 +66,7 @@ that allow it, right-click the app and choose Open on first launch.
 ## How it fits together
 
 <p align="center">
-  <img src="../../assets/studio-architecture.svg" alt="Studio architecture: the Qt Quick desktop and gateway client above the project service, which owns the SQLite history and artifact store and spawns the studio-dispatch worker; the worker drives pinned HiGHS and the generated SolverForge model while the independent judge recounts the business rules from the assignments" width="800">
+  <img src="../../assets/studio-architecture.svg" alt="Studio architecture: the Qt Quick desktop and gateway client above the project service, which owns the SQLite history and artifact store and spawns the studio-check worker; the worker drives pinned HiGHS and the generated SolverForge model while the independent judge recounts the business rules from the assignments" width="800">
 </p>
 
 A small per-user service owns every project. It keeps an immutable history of
@@ -80,9 +80,9 @@ next to the worker and checks the decisions without calling either solver's scor
   artifacts, replayable events and per-user IPC (a Unix socket, or a named pipe
   limited to the current user on Windows).
 - `crates/validation`: the judge, the mapping from business IDs to LP
-  variables and rows, and the `studio-dispatch` worker.
+  variables and rows, and the `studio-check` worker.
 - `workers/highs`: a safe Rust wrapper over HiGHS 1.12.0.
-- `workers/solverforge/dispatch`: the dispatch model, generated with the
+- `samples/van-loading/optimizer`: the dispatch model, generated with the
   SolverForge CLI. SolverForge does all construction and search.
 - `engine/` builds the model engine shipped beside the service. `host/` runs
   the four stock models in `models/` and user models, reports search phases

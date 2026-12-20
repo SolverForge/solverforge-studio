@@ -246,9 +246,9 @@ fn lost_snapshot_reply_after_service_kill_cannot_roll_back_a_newer_revision() {
     let server = start_service(&data, &endpoint);
     let open = |id: &str, source: &str| {
         json!({"v":1,"actor":"ui","op":"project.open","id":id,
-        "args":{"path":data,"files":{"load.lp":source}}})
+        "args":{"path":data,"files":{"load.lp":source,"load.lp.mapping.json":include_str!("../../../samples/van-loading/load.lp.mapping.json")}}})
     };
-    let source = include_str!("../../../docs/studio/case/load.lp");
+    let source = include_str!("../../../samples/van-loading/load.lp");
     let first = open("first", source);
     let call = |cmd: &serde_json::Value| client::call(&endpoint, cmd).unwrap();
     // Read only the first byte: the service committed but no usable receipt reached the client.

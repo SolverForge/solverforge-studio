@@ -35,8 +35,8 @@ in the original project. For a checked plan replace `candidate` with its
 route origins to parent ordinals, seeds and builds. Save findings with their
 conditions and contrary evidence. Superseding a finding retains its report.
 
-For explicit resource limits use `studio-dispatch CASE routes pool-limited
-LIMITS LP SECONDS PLAN...` and `studio-dispatch CASE routes verify-pool-limited
+For explicit resource limits use `studio-check CASE routes pool-limited
+LIMITS LP SECONDS PLAN...` and `studio-check CASE routes verify-pool-limited
 LIMITS RECORD PLAN...` with the same ordered parents. `LIMITS` contains `fleet`
 and `occupancy`, an array of `{slot, available, tours}`. Each listed ordered
 tour uses one unit in that slot. Use the same customer numbering as the plans.
@@ -52,7 +52,7 @@ For MCP, call `solverforge_studio_study_evaluate` with `revision`, `review`, `se
 
 Use the two trusted executables from the preparation step below. From the extracted Linux bundle, run `./install.sh install --routing /absolute/path/to/route-trial /absolute/path/to/hgs`. The installer copies them beside the service before activating the build. Repeat this option on upgrade. Rollback restores the previous build with its own workers. A standard install supports planning without these optional executables.
 
-Execution requires a systemd user manager with syscall filtering, `/usr/bin/bwrap` and the Linux `/usr/lib64` runtime layout. Check the installed files with `(cd ~/.local/opt/solverforge-studio/current/bin && sha256sum -c ../routing.sha256)`. Review the captured hashes before freezing. Use the `studio-dispatch` and `hgs` hashes directly for the judge and competitor. For each SolverForge arm, hash the lowercase `route-trial` digest, a colon and the lowercase digest of the exact allowed `.study.toml` file, without a trailing newline. A changed binary or configuration requires a new review.
+Execution requires a systemd user manager with syscall filtering, `/usr/bin/bwrap` and the Linux `/usr/lib64` runtime layout. Check the installed files with `(cd ~/.local/opt/solverforge-studio/current/bin && sha256sum -c ../routing.sha256)`. Review the captured hashes before freezing. Use the `studio-check` and `hgs` hashes directly for the judge and competitor. For each SolverForge arm, hash the lowercase `route-trial` digest, a colon and the lowercase digest of the exact allowed `.study.toml` file, without a trailing newline. A changed binary or configuration requires a new review.
 
 The preview deducts selected input bytes. At launch the service also reserves space for the actual executable copies. Temporary cases, configurations, converted inputs and candidate plans share the remaining allowance with worker output and judge files. Removing a temporary file frees its reservation; retained worker output stays charged after restart. Linux reserves one eighth of the post-input allowance (rounded down to a block) for SQLite, twice that amount for rollback and alignment, and sixteen blocks for scratch and control files. Each writer enforces the database page cap. This does not meter filesystem metadata or snapshots.
 

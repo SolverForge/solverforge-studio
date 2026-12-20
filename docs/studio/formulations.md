@@ -52,11 +52,11 @@ catch a mistake in the SolverForge model.
 ### Why the zero-delay plan fails
 
 Van 3 already holds 99 crates and has room for one more. In the
-[dispatch example](case/load.lp), a deliberately faulty
+[dispatch example](../../samples/van-loading/load.lp), a deliberately faulty
 SolverForge model allows one extra crate. It puts both C-100 and C-101 on
 Van 3 and reports zero delay. Scoring the plan again repeats the mistake.
 
-The [mapping](case/load.lp.mapping.json) translates those choices
+The [mapping](../../samples/van-loading/load.lp.mapping.json) translates those choices
 to `a3 = 1` and `b3 = 1`. The original capacity row says `a3 + b3 <= 1`.
 HiGHS rejects the assignment. A separate check counts the physical load
 directly from the manifest: 99 crates plus two makes 101, over the limit of
@@ -66,13 +66,16 @@ directly from the manifest: 99 crates plus two makes 101, over the limit of
   <img src="../../assets/screens/loads.webp" alt="Van 3 holds 101 crates. The extra crate sits above the load limit, with the corresponding LP row below." width="800">
 </p>
 
-The inspector shows the count alongside the SolverForge score and the HiGHS
-result. Select a crate to see its row in the LP, or select the row to find
-the crate.
+In **Check**, select the overload to identify both contributors. Under
+**Formulation and source**, compare each assignment equation with the exact
+line from the project snapshot. **Select item** returns to that contributor
+in the diagram. **Back** restores the whole violation and the previous view.
+Select the violated LP row to see its inequality. A business rule such as
+overlapping boxes need not have an equivalent inequality in the original file.
 
 ## Repair the plan and keep the counterexample
 
-Select **Unlock C-100** to compare moving it for nine minutes with moving
+Use **Assignments and restricted repairs** to compare moving C-100 for nine minutes with moving
 C-101 for six. To ask an agent about the overload, include both crates and the
 capacity row in the [project conversation](projects.md#manage-conversations).
 Neither crate alone caused the overload.
@@ -86,9 +89,9 @@ move under that restriction costs less.
   <img src="../../assets/screens/preview.webp" alt="Transfer preview: moving C-101 to Van 2 takes the loads to 99 and 100 for six extra minutes, with Discard and Apply as child" width="800">
 </p>
 
-**Discard** leaves the plan as it was. **Apply as child** creates a plan that
+**Discard** leaves the plan as it was. **Apply** creates a plan that
 remembers its parent, the reason for the change and the full validation report.
-Use **View parent** to inspect the original without changing the active plan.
+Use **Show original** to inspect the original without changing the active plan.
 **Save regression** keeps the counterexample in the project, so the same mistake
 gets caught again later.
 
@@ -102,4 +105,4 @@ Try all four assignments and the disagreement shows up in the last row:
 | Van 3 | Van 2 | 6 min | 6 min |
 | Van 3 | Van 3 | Infeasible | 0 min |
 
-Run `make case` to reproduce the [four results](case/observed.txt).
+Run `make case` to reproduce the [four results](../../samples/van-loading/observed.txt).

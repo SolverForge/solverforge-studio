@@ -7,6 +7,6 @@ fn main() {
         _ => return,
     };
     for path in [origin.to_string(), format!("{origin}/../highs/lib")] {
-        println!("cargo::rustc-link-arg-bin=studio-dispatch=-Wl,-rpath,{path}");
+        println!("cargo::rustc-link-arg-bin=studio-check=-Wl,-rpath,{path}");
     }
 }

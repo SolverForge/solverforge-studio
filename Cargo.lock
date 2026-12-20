@@ -2351,6 +2351,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "studio-project",
+ "studio-validation",
  "thiserror 2.0.21",
  "toml",
  "ureq",

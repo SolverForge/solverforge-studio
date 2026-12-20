@@ -108,10 +108,10 @@ jobs:
           cargo test --locked -p dispatch --features seed-capacity-fault --test benchmark
           cargo build --locked --release -p studio -p studio-service
           # --bin filters every listed package, so the worker builds on its own.
-          cargo build --locked --release -p studio-validation --bin studio-dispatch
+          cargo build --locked --release -p studio-validation --bin studio-check
           mkdir -p dist
           if [[ $RUNNER_OS == Windows ]]; then
-            cp target/release/{studio,studio-service,studio-dispatch}.exe target/workbench/solverforge-workbench.exe target/highs/bin/*.dll dist/
+            cp target/release/{studio,studio-service,studio-check}.exe target/workbench/solverforge-workbench.exe target/highs/bin/*.dll dist/
             windeployqt --release --qmldir apps/studio/qml --no-translations dist/studio.exe
           else
             bash packaging/macos.sh
@@ -155,7 +155,7 @@ jobs:
           $state = "$env:RUNNER_TEMP\StudioTest"
           $project = "$env:RUNNER_TEMP\fixture"
           New-Item -ItemType Directory $project | Out-Null
-          Copy-Item docs/studio/case/load.lp $project
+          Copy-Item samples/van-loading/load.lp $project
           function Installer($op) {
             $process = Start-Process msiexec -ArgumentList "$op `"$msi`" /qn /norestart" -Wait -PassThru
             if ($process.ExitCode -ne 0) { throw "MSI failed: $($process.ExitCode)" }

@@ -39,8 +39,7 @@ When #6 is merged, stop (section 8).
 2. Studio owns its engine (`engine/`). Fix engine behavior in the engine
    itself; never add a layer around it that repairs its output.
 3. Inside a generated SolverForge project (the sample optimizer in
-   `workers/solverforge/dispatch/`, moved to `samples/van-loading/optimizer/`
-   by #8), edit only between the `@solverforge:begin` / `@solverforge:end`
+   `samples/van-loading/optimizer/`), edit only between the `@solverforge:begin` / `@solverforge:end`
    markers the generators own, and check with `solverforge check` in that
    folder.
 4. The judge in `crates/validation` recounts business rules itself. It never

@@ -6,19 +6,21 @@ export PKG_CONFIG_PATH="$PWD/target/highs/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_
 export CARGO_TARGET_DIR="$PWD/target"
 revision=$(git rev-parse HEAD)
 if [[ -n $(git status --porcelain) ]]; then revision=uncommitted; fi
-mkdir -p "evidence/$revision/E2"
-out=$(mktemp -d "evidence/$revision/E2/run.XXXXXXXX")
+mkdir -p "evidence/$revision/issue-8"
+out=$(mktemp -d "evidence/$revision/issue-8/run.XXXXXXXX")
 echo "$out"
 git rev-parse HEAD > "$out/base"
-source_lp=docs/studio/case/load.lp
-judge=target/debug/studio-dispatch
-cargo build --locked -p studio-validation --bin studio-dispatch
-sha256sum "$source_lp" docs/studio/case/load.lp.mapping.json crates/validation/src/{dispatch,mapping}.rs "$judge" > "$out/trusted.sha256"
-"$judge" "$source_lp" > "$out/original.json"
-jq -e '.seeded == false and .parent.loads == [98,101] and
-  .parent.report.original_feasibility == "fail" and .parent.report.domain_feasibility == "fail" and
-  .parent.report.violations[0].constraint == "van-3: 101 > 100 crates" and
-  .repairs["C-101"].restricted_bound == 6' "$out/original.json" >/dev/null
+source_lp=samples/van-loading/load.lp
+judge=target/debug/studio-check
+# Integration tests link dev dependencies and can replace the debug binary.
+# Finish them before freezing the production judge for both optimizer builds.
+cargo test --locked -p studio-validation --test scenario_a -- --nocapture
+cargo build --locked -p studio-validation --bin studio-check
+mapping=$source_lp.mapping.json
+sha256sum "$source_lp" "$mapping" crates/validation/src/{capacity,check,one_hot,formulation}.rs crates/validation/src/capacity/*.rs "$judge" > "$out/trusted.sha256"
+"$judge" "$source_lp" "$mapping" > "$out/original.json"
+jq -e '.original.status == "optimal" and .original.objective == 6 and
+  .parent.original_feasibility == "pass" and .parent.domain_feasibility == "pass"' "$out/original.json" >/dev/null
 
 # Build both CLIs before executing either. Never enable the fault on the judge.
 trap 'rm -f -- "$out/seeded" "$out/corrected"' EXIT
@@ -48,19 +50,28 @@ for variant in seeded corrected; do
        ($free|vans) == {"C-100":"van-3","C-101":"van-3"} and $free.score == {hard:0,soft:0}
      else ($free|vans) == ($control|vans) and $free.score == $control.score end)
   ' "$out/$variant-control.json" "$out/$variant-free.json" >/dev/null
-  # Re-evaluate the *same* failing plan even after the corrected search avoids it.
-  read -r a b < <(jq -r '.vans as $v | [.crate_items | sort_by(.id)[] | $v[.van_idx].id] | @tsv' "$out/seeded-free.json")
-  jq -e --arg a "$a" --arg b "$b" '.parent.candidate.assignments |
-    .["C-100"].normalized == $a and .["C-101"].normalized == $b' "$out/original.json" >/dev/null
+  for run in control free; do
+    jq -e '.vans as $v | {assignments:[.crate_items[] | {id,value:$v[.van_idx].id}],
+      pins:([.crate_items[] | select(.pinned) | {key:.id,value:$v[.van_idx].id}] | from_entries)}' \
+      "$out/$variant-$run.json" > "$out/$variant-$run.request.json"
+    "$judge" "$source_lp" "$mapping" "$out/$variant-$run.request.json" > "$out/$variant-$run.checked.json"
+    if [[ $variant-$run == seeded-free ]]; then
+      jq -e '.parent.original_feasibility == "fail" and .parent.domain_feasibility == "fail" and
+        any(.parent.violations[]; .constraint == "capacity" and .quantity == 101 and .limit == 100 and
+          .contributors == ["C-100","C-101"]) and .repairs["C-101"].restricted_bound == 6 and
+        .repairs["C-100"].restricted_bound == 9' "$out/$variant-$run.checked.json" >/dev/null
+    else
+      jq -e '.parent.original_feasibility == "pass" and .parent.domain_feasibility == "pass" and
+        .parent.objective == 6 and .parent.violations == []' "$out/$variant-$run.checked.json" >/dev/null
+    fi
+  done
+  read -r a b < <(jq -r '.assignments | sort_by(.id) | map(.value) | @tsv' "$out/seeded-free.request.json")
   "$out/$variant" evaluate --c100 "$a" --c101 "$b" > "$out/$variant-replay.json"
-  jq -e --arg variant "$variant" --slurpfile trusted "$out/original.json" '
-    .seeded == ($variant == "seeded") and .soft == 0 and
-    .hard == (if .seeded then 0 else $trusted[0].parent.score.hard end) and
-    $trusted[0].parent.score.hard == -1' "$out/$variant-replay.json" >/dev/null
+  jq -e --arg variant "$variant" '.seeded == ($variant == "seeded") and .soft == 0 and
+    .hard == (if .seeded then 0 else -1 end)' "$out/$variant-replay.json" >/dev/null
   jq -cs --arg variant "$variant" '{variant:$variant,benchmark:.[0].score,unpinned:.[1].score,replayed:.[2]}' \
     "$out/$variant-"{control,free,replay}.json
 done
-cargo test --locked -p studio-validation --test scenario_a -- --nocapture
-"$judge" "$source_lp" > "$out/recheck.json"
+"$judge" "$source_lp" "$mapping" > "$out/recheck.json"
 cmp "$out/original.json" "$out/recheck.json"
 sha256sum -c "$out/trusted.sha256"

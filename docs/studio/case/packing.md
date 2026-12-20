@@ -2,7 +2,7 @@
 
 Open a project containing `packing.lp` and `packing.lp.mapping.json`. In Formulation, select `packing.lp`, solve the original, then choose Assignment → Use result values. Review the coordinates and choose **Approve and check placements**.
 
-The optimum costs three minutes. The three cartons meet the count limit in Rack X. A and B intersect: A ends at x = 60 cm and B starts at x = 50 cm. C only touches them at y = 40 cm. Select B in 3D to reveal the oriented dimensions and its matrix column. Save the regression before changing the assignment. Moving B to Rack Y (`ax=1, bx=0, cx=1, ay=0, by=1, cy=0`) removes the intersection.
+The optimum costs three minutes. The three cartons meet the count limit in Rack X. A and B intersect: A ends at x = 60 cm and B starts at x = 50 cm. C only touches them at y = 40 cm. Select B in 3D to reveal the oriented dimensions and its matrix column. Save the regression before changing the assignment. Moving B to Rack Y (`ax=1, bx=0, cx=1, ay=0, by=1, cy=0, az=0, bz=0, cz=0`) removes the intersection at a total cost of five minutes. Rack Z costs less but is only 90 cm wide. B extends to x = 110 cm there. Moving A to Rack Z instead costs four minutes and fits.
 
 ## Mapping other models
 

@@ -1,6 +1,6 @@
 //! Recount declared business quantities independently of matrix coefficients.
 mod geometry;
-pub(super) mod reduction;
+pub mod reduction;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -29,7 +29,7 @@ struct Demand {
     quantity: u32,
 }
 
-pub(super) fn recount(table: &Value, reviewed: bool) -> Result<Value, &'static str> {
+pub fn recount(table: &Value, reviewed: bool) -> Result<Value, &'static str> {
     let contract: Contract = serde_json::from_value(json!(table["capacity"]))
         .map_err(|_| "Invalid capacity contract")?;
     if contract.unit.trim().is_empty()

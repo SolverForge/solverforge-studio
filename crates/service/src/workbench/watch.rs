@@ -10,6 +10,7 @@ pub(super) fn poll(conn: &Connection, args: &Value) -> Result<Value, ServiceErro
         "SELECT 'run', id, model, status, score,
             (SELECT count(*) FROM wb_run_points p WHERE p.run = r.id), 0
          FROM wb_runs r WHERE status IN ('queued','solving')
+            OR (status IN ('completed','incomplete') AND score IS NOT NULL AND judge_config IS NOT NULL AND judged_score IS NULL AND judge_error IS NULL)
          UNION ALL
          SELECT 'build', id, model, status, phase, compiled, total
          FROM wb_builds WHERE status IN ('queued','building')
@@ -33,7 +34,7 @@ pub(super) fn poll(conn: &Connection, args: &Value) -> Result<Value, ServiceErro
         if kind == "run" {
             if status == "queued" {
                 queued += 1;
-            } else {
+            } else if status == "solving" {
                 solving += 1;
             }
             job["score"] = json!(detail);

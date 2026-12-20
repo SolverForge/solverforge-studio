@@ -1,57 +1,111 @@
-use super::{Result, invalid};
+use super::{Result, ServiceError, invalid};
 use serde_json::{Value, json};
+use studio_project::{Assignment, Candidate, DecisionId};
 
-// The checked load.lp snapshot maps each crate to two ordered binary choices.
-// A capacity row counts new assignments, not the van's preloaded crates.
-pub(super) fn changes(dossier: &Value, proposal: &Value) -> Result<Value> {
-    let mapping = dossier["mapping"].as_array().ok_or_else(invalid)?;
-    let entry = |id: &str| {
-        mapping
-            .iter()
-            .find(|m| m["business_id"] == id)
-            .ok_or_else(invalid)
+pub(super) fn plan(report: &Value, source: &str, locks: &Value) -> Result<Value> {
+    let mut candidate = Candidate {
+        schema_version: 1,
+        instance_digest: source.into(),
+        ..Default::default()
     };
-    let assignments = |plan: &Value| -> Result<[String; 2]> {
-        let vehicle = |id: &str| {
-            plan["candidate"]["assignments"][id]["normalized"]
-                .as_str()
-                .filter(|v| matches!(*v, "van-2" | "van-3"))
-                .map(str::to_owned)
-                .ok_or_else(invalid)
+    for entry in report["mapping"]["decisions"]
+        .as_array()
+        .ok_or_else(invalid)?
+    {
+        let id = DecisionId(entry["id"].as_str().ok_or_else(invalid)?.into());
+        let value = entry["decoded"].as_str().ok_or_else(|| {
+            ServiceError::new("unmapped", "The assignment does not decode exactly")
+        })?;
+        candidate.assignments.insert(
+            id,
+            Assignment {
+                original: json!(value),
+                normalized: json!(value),
+                unit: entry["variable"].as_str().ok_or_else(invalid)?.into(),
+            },
+        );
+    }
+    for lock in locks.as_array().ok_or_else(invalid)? {
+        let id = DecisionId(lock.as_str().ok_or_else(invalid)?.into());
+        let value = candidate
+            .assignments
+            .get(&id)
+            .ok_or_else(invalid)?
+            .normalized
+            .clone();
+        if candidate.pins.insert(id, value).is_some() {
+            return Err(invalid());
+        }
+    }
+    Ok(
+        json!({"candidate":candidate,"digest":candidate.signature(),"report":report,"objective":report["objective"]}),
+    )
+}
+
+// Only link unambiguous declarations, never a mention in an expression or comment.
+pub(super) fn locate_rows(model: &mut Value, source: &str, extension: &str) -> Result<()> {
+    let mut locations = std::collections::HashMap::new();
+    let mut in_rows = false;
+    for (n, line) in source.lines().enumerate() {
+        let line = line.trim();
+        let label = if extension == "mps" {
+            let mut fields = line.split_whitespace();
+            match fields.next() {
+                Some("ROWS") => {
+                    in_rows = true;
+                    None
+                }
+                Some("COLUMNS") => break,
+                Some("L" | "G" | "E" | "N") if in_rows => fields.next(),
+                _ => None,
+            }
+        } else {
+            line.split_once(':').map(|(name, _)| name.trim())
         };
-        Ok([vehicle("C-100")?, vehicle("C-101")?])
-    };
-    let old = assignments(&dossier["parent"])?;
-    let new = assignments(&proposal["plan"])?;
+        if let Some(name) = label {
+            locations
+                .entry(name)
+                .and_modify(|line| *line = None)
+                .or_insert(Some(n + 1));
+        }
+    }
+    for row in model["rows"].as_array_mut().ok_or_else(invalid)? {
+        let name = row["name"].as_str().ok_or_else(invalid)?;
+        row["line"] = json!(locations.get(name));
+    }
+    Ok(())
+}
+pub(super) fn changes(dossier: &Value, proposal: &Value) -> Result<Value> {
+    let old = &dossier["parent"]["report"]["values"];
+    let new = &proposal["plan"]["report"]["values"];
+    let model = &dossier["original"];
     let mut columns = Vec::new();
-    let mut rows = Vec::new();
-    for (index, (van, id)) in [("van-2", "Van 2 capacity"), ("van-3", "Van 3 capacity")]
-        .into_iter()
+    for (i, column) in model["columns"]
+        .as_array()
+        .ok_or_else(invalid)?
+        .iter()
         .enumerate()
     {
-        for (i, crate_id) in ["C-100", "C-101"].into_iter().enumerate() {
-            if old[i] == new[i] {
-                continue;
-            }
-            if proposal["entity"] != crate_id || proposal["destination"] != new[i] {
-                return Err(invalid());
-            }
-            let symbol = entry(crate_id)?["source_variables"][index]
-                .as_str()
-                .ok_or_else(invalid)?;
-            columns.push(json!({"symbol":symbol,"before":u8::from(old[i]==van),"after":u8::from(new[i]==van)}));
-        }
-        let count = |values: &[String]| values.iter().filter(|v| *v == van).count();
-        let (before, after) = (count(&old), count(&new));
-        if before != after {
-            let line = entry(id)?["spans"][0]["line_start"]
-                .as_u64()
-                .ok_or_else(invalid)?;
-            rows.push(json!({"id":id,"line":line,"before":before,"after":after}));
+        if old[i].as_f64() != new[i].as_f64() {
+            columns.push(json!({"symbol":column["name"],"before":old[i],"after":new[i]}));
         }
     }
     if columns.is_empty() {
         return Err(invalid());
+    }
+    let mut rows = Vec::new();
+    for (i, row) in model["rows"]
+        .as_array()
+        .ok_or_else(invalid)?
+        .iter()
+        .enumerate()
+    {
+        let before = &dossier["parent"]["report"]["activity"][i][0];
+        let after = &proposal["plan"]["report"]["activity"][i][0];
+        if before != after {
+            let id = row["name"].as_str().ok_or_else(invalid)?;
+            rows.push(json!({"id":id,"index":i,"line":row["line"],"before":before,"after":after}));
+        }
     }
     Ok(json!({"columns":columns,"rows":rows}))
 }

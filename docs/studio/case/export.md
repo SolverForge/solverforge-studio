@@ -2,15 +2,15 @@
 
 ## Run a solver you already use
 
-`studio-dispatch` exchanges files or pipes with a separate solver process. This example needs Bash, GNU date, jq and GLPK 5.0 on PATH. From this directory, with Studio's `bin` on PATH:
+`studio-check` exchanges files or pipes with a separate solver process. This example needs Bash, GNU date, jq and GLPK 5.0 on PATH. From this directory, with Studio's `bin` on PATH:
 
 ```bash
 set -eo pipefail
 work=$(mktemp -d)
 jq -n '{seconds:1}' > "$work/settings.json"
-studio-dispatch load.lp solver-request "$work/settings.json" |
+studio-check ../../../samples/van-loading/load.lp solver-request "$work/settings.json" |
   bash glpk-solver.sh | tee "$work/events.jsonl" |
-  studio-dispatch load.lp solver-check "$work/settings.json" > "$work/report.json"
+  studio-check ../../../samples/van-loading/load.lp solver-check "$work/settings.json" > "$work/report.json"
 jq -e 'select(.outcome.status == "completed") | .candidates[.outcome.selected]' "$work/report.json"
 ```
 
@@ -35,7 +35,7 @@ The corrected build rejects that exact assignment and returns the six-minute pla
 
 ## Trace a crate back to its equation
 
-Copy [load.lp](load.lp) and [load.lp.mapping.json](load.lp.mapping.json) into the same project folder. Open **Formulation**, select `load.lp` and choose **Solve original**. In the flow diagram, select C-101. The matrix selects column `b2` in row `dispatch101`. Choose **Source** in the Inspector to see line 5: `dispatch101: b2 + b3 = 1`. Select C-100 beside line 4 to return to its constraint.
+Copy [load.lp](../../../samples/van-loading/load.lp) and [load.lp.mapping.json](../../../samples/van-loading/load.lp.mapping.json) into the same project folder. Open **Formulation**, select `load.lp` and choose **Solve original**. In the flow diagram, select C-101. The matrix selects column `b2` in row `dispatch101`. Choose **Source** in the Inspector to see line 5: `dispatch101: b2 + b3 = 1`. Select C-100 beside line 4 to return to its constraint.
 
 The coefficient tells you how much one unit of the selected variable contributes to the row. Activity is the sum across the whole row for this assignment. Here it must equal one: the crate has to travel on exactly one van. A violation of zero means the row is satisfied. Use the arrow keys to inspect adjacent cells and the zoom controls to change how many columns fit on screen.
 

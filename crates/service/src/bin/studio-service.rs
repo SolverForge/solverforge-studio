@@ -61,11 +61,11 @@ fn main() {
                     .unwrap_or(data_dir)
             }
             "--mcp" => {
-                let (Some(project), None) = (args.next(), args.next()) else {
-                    eprintln!("Expected --data-dir DIR --mcp PROJECT");
+                if args.next().is_some() {
+                    eprintln!("Expected --data-dir DIR --mcp");
                     std::process::exit(2);
-                };
-                if studio_service::mcp::serve(&data_dir, project).is_err() {
+                }
+                if studio_service::mcp::serve(&data_dir).is_err() {
                     eprintln!("Studio MCP transport closed");
                     std::process::exit(1);
                 }

@@ -12,7 +12,7 @@ macro_rules! model {
     ($path:literal) => {
         (
             concat!("dispatch/", $path),
-            include_bytes!(concat!("../../../workers/solverforge/dispatch/", $path)),
+            include_bytes!(concat!("../../../samples/van-loading/optimizer/", $path)),
         )
     };
 }
@@ -53,16 +53,16 @@ const FILES: &[(&str, &[u8])] = &[
     ("src/lib.rs", include_bytes!("../export/lib.rs")),
     ("src/main.rs", include_bytes!("../export/main.rs")),
     (
-        "src/dispatch/solution.rs",
-        include_bytes!("../../validation/src/dispatch/solution.rs"),
+        "src/capacity.rs",
+        include_bytes!("../../validation/src/capacity.rs"),
     ),
     (
-        "src/dispatch.rs",
-        include_bytes!("../../validation/src/dispatch.rs"),
+        "src/capacity/geometry.rs",
+        include_bytes!("../../validation/src/capacity/geometry.rs"),
     ),
     (
-        "src/candidate.rs",
-        include_bytes!("../../project/src/candidate.rs"),
+        "src/capacity/reduction.rs",
+        include_bytes!("../../validation/src/capacity/reduction.rs"),
     ),
     ("known.json", include_bytes!("../export/known.json")),
     (
@@ -74,11 +74,11 @@ const FILES: &[(&str, &[u8])] = &[
     ("LICENSE", include_bytes!("../../../LICENSE")),
     (
         "load.lp",
-        include_bytes!("../../../docs/studio/case/load.lp"),
+        include_bytes!("../../../samples/van-loading/load.lp"),
     ),
     (
         "load.lp.mapping.json",
-        include_bytes!("../../../docs/studio/case/load.lp.mapping.json"),
+        include_bytes!("../../../samples/van-loading/load.lp.mapping.json"),
     ),
 ];
 

@@ -61,7 +61,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 |---|---|---|
 | `service.handshake` | no | Identity: `BUILD` digest from `build.rs` source hashing |
 | `service.shutdown` | — | Exclusive-lock, ack, exit; used by the desktop's upgrade path |
-| `project.create` / `project.open` | yes | Register a data dir / ingest files into a root revision |
+| `project.create` / `project.open` / `project.open_folder` | yes | Register a data dir / ingest files / snapshot a folder into a root revision |
 | `project.list` | no | Known projects |
 | `revision.commit` / `artifact.put` | yes / yes | Durable revision chain over content-addressed parts |
 | `artifact.list` / `artifact.get` | no | Filter by digest, page newest first, verify the bytes before returning them. `preview: true` requests a text excerpt with byte count and truncation flag. |
@@ -76,9 +76,9 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `conversation.current` / `conversation.list` | no | Active association and saved sessions |
 | `conversation.reserve` / `conversation.bind` / `conversation.title` | yes | Reserve before session creation, bind the gateway ID, update the title |
 | `events.replay` | no | Journal replay from `(attempt, cursor)` |
-| `dispatch.inspect` / `dispatch.current` | yes / no | Inspect the stored formulation; read the cached dossier |
-| `dispatch.capture` / `dispatch.focus` / `dispatch.import` | yes | Save a regression, select a mapped ID, import an assignment |
-| `preview_move` / `apply` / `discard` | yes | Reserve a revision-bound repair, create a child plan or discard the proposal |
+| `check.inspect` / `check.current` | yes / no | Inspect the stored formulation; read the cached dossier |
+| `check.capture` / `check.focus` / `check.import` | yes | Save a regression, select a mapped ID, import an assignment |
+| `check.preview` / `check.apply` / `check.discard` | yes | Reserve a revision-bound repair, create a child plan or discard the proposal |
 | `formulation.review` / `formulation.save_candidate` / `formulation.capture` | yes | Inspect against the mapping, save a candidate or capture a regression |
 | `formulation.replay` / `formulation.compare` | yes | Replay a report or compare plans with a command receipt |
 | `formulation.current` / `formulation.source` | no | Active dossier and exact source snapshot |
@@ -125,8 +125,8 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `streets.rs` / `tiles.rs` | Cached cartography; one visible OpenStreetMap tile per request |
 | `trends.rs` / `watch.rs` / `preferences.rs` | Score history; per-desktop cursors; network preferences and local cache management |
 | `trial*` / `dispatch/study_job.rs` | Serial Linux investigation worker: budget (`TrialBudget`, `Attempt`), journal reservations, ordinal matrix, pinned judge outside the solver unit, staging and disk reservations, address-space limits, seccomp via `systemd-run --user` |
-| `dispatch/investigation.rs` | Proposals bound to actor + revision + plan digest; the capacity recount from the mapping and its reduction; the study commands |
-| `mcp.rs` / `mcp_catalog.json` | One stdio MCP adapter exposing the catalog to Hermes (`serve`, `operation`); `studio-service --data-dir DIR --mcp PROJECT` |
+| `dispatch/investigation.rs` | Proposals bound to revision + plan digest; the capacity recount from the mapping and its reduction; the study commands |
+| `mcp.rs` / `mcp_catalog.json` | One stdio MCP adapter exposing the catalog to Hermes (`serve`, `operation`); `studio-service --data-dir DIR --mcp`, project selected per call |
 | `process.rs` | `background(program)`: launch a long-lived child with a cleared environment |
 
 ### Service module entry points
@@ -152,7 +152,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `server::bind(endpoint)` | fn | Refuses an endpoint another process owns |
 | `server::serve(listener, service)` | fn | Accept loop; per-command locking; idle connections closed; `peer_denied` for foreign peers |
 | `server::BUILD` / `probe` / `probe_error` | const / fn | Build identity + one-shot handshake probe with the failure reason |
-| `client::open_project(data, path)` | fn | Writes the dispatch example when `path` is `None`, opens, verifies replay (first event sequence 1, digest = revision digest) |
+| `client::open_project(data, path)` | fn | Opens the specified folder and verifies replay (first event sequence 1, digest = revision digest) |
 | `client::ensure_service(data)` | fn | Endpoint path, probe-and-upgrade loop (40 ms ticks, 3 s deadline); spawns the sibling binary with a cleared environment |
 | `client::request(data, op, project, args)` / `call(socket, command)` | fn | One command per fresh `RequestId`, actor `"ui"` |
 
@@ -160,10 +160,9 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 
 | Item | Kind | Notes |
 |---|---|---|
-| `Instance` / `Van` / `Instance::load_case()` | struct | The business contract as facts: start loads, capacities, crates |
-| `judge(&Instance, &Candidate)` | fn | Recounts every van; knows nothing about HiGHS or SolverForge. Names every implicated crate when a van is over |
-| `dispatch_mapping()` | fn | `MappingEntry`s for `docs/studio/case/load.lp`: business ID → LP variables → rows → evaluator rule, with source spans |
-| bin `studio-dispatch` | process | The real inspection worker: verifies it got the exact trusted LP, runs HiGHS on the original and both restricted repairs, scores all four assignments with SolverForge, refuses a seeded build, prints one JSON dossier |
+| `capacity::recount` | fn | Checks declared resource quantities, forbidden pairs and placements independently of the optimizer |
+| `one_hot::project` | fn | Verifies the source digest and binds declared decisions to rows, source lines and columns |
+| bin `studio-check` | process | Uses HiGHS to solve the original LP/MPS and restricted neighborhoods and checks assignments against the project mapping |
 | feature `seed-capacity-fault` | cargo | The one-crate modeling error, candidate side only; default builds are correct |
 
 ## workers/highs — pinned HiGHS
@@ -182,7 +181,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 Linking: `highs-sys` 1.12.1, `discover` feature, against the pkg-config file at
 `target/highs/lib/pkgconfig/highs.pc` (`bash ci/highs.sh` builds it).
 
-## workers/solverforge/dispatch — the generated model
+## samples/van-loading/optimizer — the generated model
 
 CLI-generated (`solverforge new dispatch --shell cli`). Managed
 `@solverforge:begin/end` blocks are generator-owned; never rewrite them by hand.
@@ -200,6 +199,9 @@ CLI-generated (`solverforge new dispatch --shell cli`). Managed
 
 ## crates/agent — the Hermes gateway link
 
+Settings → Connections selects the gateway and manages the single local `studio`
+server through Hermes. The status bar shows gateway address, profile, connection
+state and solve host. Local solving is independent of gateway availability.
 | Item | Kind | Notes |
 |---|---|---|
 | `attach::locate_hermes(explicit)` / `attach(&Path)` | fn | Finds a local Hermes install and reads its gateway endpoint |
@@ -228,7 +230,7 @@ Rust side; QML consumes the observed properties through the generated
 
 | Item | Kind | Notes |
 |---|---|---|
-| `bridge::AppController` | QObject | Properties: backend/session state, project identity and revision, `dispatch_case`, `inspecting`, `investigation` JSON. Invokables: `initialize`, `open_project`, `try_dispatch`, `investigate(op, args)`, `choose_font` |
+| `bridge::AppController` | QObject | Properties: backend/session state, project identity and revision, `dispatch_case`, `inspecting`, `investigation` JSON. Invokables: `initialize`, `open_project`, `open_sample`, `investigate(op, args)`, `choose_font` |
 | `bridge::investigate` | method | One service round trip off the GUI thread; generation-checked result delivery; ops limited to the dispatch set |
 | `bridge::launcher_options` | fn | `--data-dir` / `--project` handling, Windows `LOCALAPPDATA` fallback |
 | `conversation::ConversationRust` | QObject | `QAbstractListModel` over gateway events: `connect_backend`, `send`, `respond` (approval choices), `disconnect_backend` |
@@ -253,8 +255,8 @@ only the drawing choice; switching styles preserves vehicle and stop selection.
 Schematic hides both street layers. Mono and Synthwave apply a viewport-sized
 monochrome effect to the same streets; the Synthwave grid is decorative.
 Software rendering keeps the map interactive and labels the limited effects.
-`DispatchView.qml` links
-load transfers to source rows. `FormulationView.qml` connects source snapshots,
+Projects → **Open the sample project** calls `client::open_sample` to install a working copy once and open it through `client::open_project`.
+`CheckView.qml` links mapped violations, contributors and restricted repairs to source rows. It previews a chosen destination before applying or discarding the move. `FormulationView.qml` connects source snapshots,
 `CoefficientMatrix.qml`, `CandidateCheck.qml` and `CapacityVolume.qml`.
 `Theme.qml` provides the shared typography, spacing, colours (with the derived
 `heldOut` and categorical `series`), `sizeMath` and the one `motion` duration;
@@ -283,7 +285,7 @@ tags show above the composer, and the text is sent ahead of the next message.
 - **Desktop ↔ service**: one JSON command per line over the per-user endpoint;
   upgrade by `BUILD` comparison; replay verified after open.
 - **Service ↔ worker**: the service snapshots the exact stored formulation to a
-  temp file, spawns `studio-dispatch` (`STUDIO_DISPATCH_WORKER` overrides the
+  temp file, spawns `studio-check` (`STUDIO_DISPATCH_WORKER` overrides the
   path for tests), clears the environment, enforces a 3-second wall clock, and
   rejects output whose `seeded` flag is true or whose echoed source differs.
 - **CLI (dispatch crate)**: `dispatch evaluate --c100 <van> --c101 <van>`,

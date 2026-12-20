@@ -15,7 +15,7 @@ fn failure(check: &Value) -> Option<(&'static str, &Value)> {
         .map(|r| ("capacity", r))
 }
 
-pub(in crate::dispatch::investigation) fn reproduce(table: &Value, check: &Value) -> Option<Value> {
+pub fn reproduce(table: &Value, check: &Value) -> Option<Value> {
     let (rule, issue) = failure(check)?;
     let resource = issue["bin"]
         .as_str()

@@ -6,6 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+studio-validation = { path = "../validation", default-features = false }
 studio-project = { path = "../project" }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }

@@ -1,5 +1,15 @@
 [
  {
+  "name":"solverforge_studio_project_list","op":"project.list",
+  "description":"List local Studio projects, including their IDs and folders. No project required.",
+  "inputSchema":{"type":"object","properties":{},"required":[],"additionalProperties":false}
+ },
+ {
+  "name":"solverforge_studio_project_open_folder","op":"project.open_folder",
+  "description":"Open an existing local folder by absolute path and snapshot its formulation files. Reuse request_id only when retrying the same open.",
+  "inputSchema":{"type":"object","properties":{"path":{"type":"string"},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["path","request_id"],"additionalProperties":false}
+ },
+ {
   "name":"solverforge_studio_variant_source","op":"workbench.variant_source",
   "description":"Read the editable Rust files and solver settings of a built custom model. Use the returned revision to branch the project.",
   "inputSchema":{"type":"object","properties":{"model":{"type":"string"}},"required":["model"],"additionalProperties":false}

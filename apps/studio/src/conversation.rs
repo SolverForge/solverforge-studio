@@ -25,6 +25,7 @@ pub mod qobject {
         #[base = QAbstractListModel]
         #[qproperty(QString, backend_state, cxx_name = "backendState")]
         #[qproperty(QString, backend_detail, cxx_name = "backendDetail")]
+        #[qproperty(bool, studio_tools, cxx_name = "studioTools")]
         #[qproperty(QString, working_folder, cxx_name = "workingFolder")]
         #[qproperty(QString, approval_mode, cxx_name = "approvalMode")]
         #[qproperty(QString, binding_id, cxx_name = "bindingId")]
@@ -263,6 +264,7 @@ pub struct ConversationRust {
     rows: Vec<Row>,
     backend_state: QString,
     backend_detail: QString,
+    studio_tools: bool,
     working_folder: QString,
     approval_mode: QString,
     binding_id: QString,
@@ -520,6 +522,7 @@ impl qobject::Conversation {
             data: PathBuf::from(data_dir.to_string()),
             project: project_id.to_string(),
             cwd: PathBuf::from(session_folder.to_string()),
+            revision: None,
             binding: binding.to_string(),
             address: host.to_string(),
             fresh,
@@ -879,10 +882,70 @@ struct Link {
     data: PathBuf,
     project: String,
     cwd: PathBuf,
+    revision: Option<String>,
     binding: String,
     fresh: bool,
 }
 
+impl Link {
+    // Capture once, including across transport reconnects. A changed project
+    // must not silently become the context for an already composed message.
+    fn check_project(&mut self) -> Result<(), AgentError> {
+        if self.project.is_empty() {
+            return Ok(());
+        }
+        let context = service(self, "project.context", json!({}))?;
+        self.check_snapshot(&context)
+    }
+
+    fn check_snapshot(&mut self, context: &Value) -> Result<(), AgentError> {
+        let folder = context["folder"]
+            .as_str()
+            .ok_or(AgentError::FolderMismatch)?;
+        if self.cwd != std::path::Path::new(folder) || !self.cwd.is_dir() {
+            return Err(AgentError::FolderMismatch);
+        }
+        let revision = context["revision"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .ok_or(AgentError::StaleRevision)?;
+        if self
+            .revision
+            .as_deref()
+            .is_some_and(|saved| saved != revision)
+        {
+            return Err(AgentError::StaleRevision);
+        }
+        self.revision.get_or_insert_with(|| revision.to_owned());
+        Ok(())
+    }
+}
+
+#[test]
+fn stale_revision_is_refused_without_writing() {
+    let folder = std::env::current_dir().unwrap();
+    let mut link = Link {
+        address: String::new(),
+        data: PathBuf::new(),
+        project: "prj-example".into(),
+        cwd: folder.clone(),
+        binding: String::new(),
+        fresh: true,
+        revision: None,
+    };
+    link.check_snapshot(&json!({"folder":folder,"revision":"rev-original"}))
+        .unwrap();
+    let stale = link
+        .check_snapshot(&json!({"folder":folder,"revision":"rev-next"}))
+        .unwrap_err();
+    assert_eq!(stale.code(), "stale_revision");
+    let moved = link
+        .check_snapshot(&json!({"folder":folder.join("other"),"revision":"rev-original"}))
+        .unwrap_err();
+    assert_eq!(moved.code(), "folder_mismatch");
+    assert_eq!(link.revision.as_deref(), Some("rev-original"));
+    assert!(link.binding.is_empty());
+}
 struct Thread {
     handle: cxx_qt::CxxQtThread<qobject::Conversation>,
     generation: u64,
@@ -1143,12 +1206,41 @@ fn failed_delivery(thread: &Thread, err: &AgentError, id: &str, text: &str, file
     });
 }
 
+// Only the tools advertised for this session count. A configured server may
+// be disabled, filtered, or not yet loaded in an existing chat.
+fn has_studio_tools(info: &Value, local_owner: impl FnOnce() -> bool) -> bool {
+    info["tools"]
+        .as_object()
+        .into_iter()
+        .flat_map(|groups| groups.values())
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(Value::as_str)
+        .any(|name| name.starts_with("mcp__studio__solverforge_studio_"))
+        && local_owner()
+}
+
+#[test]
+fn chat_tools_require_the_sessions_own_inventory() {
+    let inventory = json!({"tools":{"other":["mcp__studio__solverforge_studio_project_list"]}});
+    assert!(has_studio_tools(&inventory, || true));
+    assert!(!has_studio_tools(&inventory, || false));
+    assert!(!has_studio_tools(
+        &json!({"mcp_servers":["studio"]}),
+        || panic!()
+    ));
+    assert!(!has_studio_tools(
+        &json!({"tools":{"studio":["mcp__studio__unrelated"]}}),
+        || true
+    ));
+}
 fn run_attached(
     thread: &Thread,
     commands: &mpsc::Receiver<Command>,
     link: &mut Link,
     attempts: &mut u32,
 ) -> Result<(), AgentError> {
+    link.check_project()?;
     let mut gateway = crate::gateways::connect(&link.data, &link.address)?;
     let profile = if link.address.is_empty() {
         gateway.endpoint.profile_id.clone()
@@ -1159,6 +1251,26 @@ fn run_attached(
     let (sid, request) = project_session(&mut gateway, link, thread, &profile)?;
     let snapshot = gateway.resume(&sid)?;
     let info = gateway.call("session.info", json!({"session_id": sid}))?;
+    if !link.project.is_empty()
+        && let Some(cwd) = info["cwd"].as_str().filter(|p| !p.is_empty())
+        && link.cwd != std::path::Path::new(cwd)
+    {
+        return Err(AgentError::FolderMismatch);
+    }
+    // A LAN address may name this very gateway. Do not infer identity from
+    // hostnames, or treat a similarly named server on another host as ours.
+    let endpoint = gateway.endpoint.clone();
+    let discovered_locally = link.address.is_empty();
+    let local_owner = || {
+        discovered_locally
+            || studio_agent::attach::locate_hermes(None).is_some_and(|cli| {
+                studio_agent::attach::matches_running_owner(
+                    std::process::Command::new(cli),
+                    &endpoint,
+                )
+            })
+    };
+    let tools = has_studio_tools(&info, local_owner);
     // Controls, answers and edits name the execution and revision this
     // conversation last saw from the owner, never a fresh read.
     let mut fences = Fences::new(format!("studio-{}", studio_project::RequestId::generate()));
@@ -1234,6 +1346,7 @@ fn run_attached(
         conv.as_mut().set_queue(QString::from(queue.as_str()));
         conv.as_mut()
             .set_backend_detail(QString::from(detail.as_str()));
+        conv.as_mut().set_studio_tools(tools);
         conv.set_backend_state(QString::from("ready"));
     });
 
@@ -1245,7 +1358,11 @@ fn run_attached(
                     submission_id,
                     attachments,
                 } => {
-                    let sent = prepare_input(&mut gateway, &sid, &text, &attachments, &catalog)
+                    let sent = link
+                        .check_project()
+                        .and_then(|()| {
+                            prepare_input(&mut gateway, &sid, &text, &attachments, &catalog)
+                        })
                         .and_then(|input| match input {
                             Input::Prompt { message, images } => gateway
                                 .submit(&sid, &submission_id, &message, &images)
@@ -1253,6 +1370,12 @@ fn run_attached(
                                 .map(|receipt| receipt["voice_stopped"] != true),
                             Input::Output(output) => {
                                 let command = text.clone();
+                                if text.split_whitespace().take(2).eq(["/reload", "mcp"]) {
+                                    let available = gateway
+                                        .call("session.info", json!({"session_id":sid}))
+                                        .is_ok_and(|info| has_studio_tools(&info, local_owner));
+                                    post(thread, move |conv| conv.set_studio_tools(available));
+                                }
                                 post(thread, move |mut conv| {
                                     conv.as_mut().push(Row::new("user", command));
                                     conv.push(Row::new("assistant", output));
@@ -1272,7 +1395,14 @@ fn run_attached(
                         Ok(false) => post(thread, |conv| conv.set_busy(false)),
                         Err(err) => {
                             failed_delivery(thread, &err, &submission_id, &text, &attachments);
-                            if matches!(err, AgentError::Timeout(_) | AgentError::Transport(_)) {
+                            if matches!(
+                                err,
+                                AgentError::Timeout(_)
+                                    | AgentError::Transport(_)
+                                    | AgentError::SignIn
+                                    | AgentError::StaleRevision
+                                    | AgentError::FolderMismatch
+                            ) {
                                 return Err(err);
                             }
                             let running = gateway.resume(&sid)?["running"] == true;
@@ -1286,6 +1416,10 @@ fn run_attached(
                     submission_id,
                     steer,
                 } => {
+                    if let Err(error) = link.check_project() {
+                        failed_delivery(thread, &error, &submission_id, &text, &[]);
+                        return Err(error);
+                    }
                     let method = if steer {
                         "session.steer"
                     } else {
@@ -1507,6 +1641,7 @@ fn run_attached(
                             });
                             return Ok(());
                         }
+                        link.check_project()?;
                         let invalid = || {
                             AgentError::Protocol("Reopen history and select a live message.".into())
                         };

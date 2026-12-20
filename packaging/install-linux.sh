@@ -42,14 +42,14 @@ build=$(mktemp -d "$base/build.XXXXXXXX")
 entry=$(mktemp "$apps/.$id.XXXXXXXX")
 trap 'rm -f -- "$entry" "$base/.next-$$"; if [[ $(readlink "$base/current" || true) != "${build##*/}" ]]; then rm -rf -- "$build"; fi' EXIT
 cp -a -- "$src/bin" "$src/share" "$src/licenses" "$src/install.sh" "$build/"
-for exe in studio studio-service studio-dispatch solverforge-workbench; do
+for exe in studio studio-service studio-check solverforge-workbench; do
     test -x "$build/bin/$exe"
 done
 test -s "$build/share/solverforge-studio/workbench/Cargo.toml"
 if (( $# == 4 )); then
     install -m 0755 -- "$3" "$build/bin/route-trial"
     install -m 0755 -- "$4" "$build/bin/hgs"
-    (cd "$build/bin" && sha256sum route-trial hgs studio-dispatch) >"$build/routing.sha256"
+    (cd "$build/bin" && sha256sum route-trial hgs studio-check) >"$build/routing.sha256"
     (cd "$build/bin" && sha256sum --strict -c ../routing.sha256)
 fi
 # Desktop Entry Exec has two escaping layers, plus percent field codes.

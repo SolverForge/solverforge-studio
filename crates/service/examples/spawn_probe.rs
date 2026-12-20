@@ -5,8 +5,10 @@
 fn main() {
     let data =
         std::path::PathBuf::from(std::env::var_os("STUDIO_DATA_DIR").expect("STUDIO_DATA_DIR"));
-    let project = std::env::var_os("STUDIO_PROJECT").map(std::path::PathBuf::from);
-    match studio_service::client::open_project(&data, project) {
+    let project = std::env::var_os("STUDIO_PROJECT")
+        .map(std::path::PathBuf::from)
+        .expect("STUDIO_PROJECT");
+    match studio_service::client::open_project(&data, &project) {
         Ok(reply) => println!("{reply}"),
         Err(err) => {
             eprintln!("ERR {err}");

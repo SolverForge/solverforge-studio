@@ -29,10 +29,10 @@ Item {
     property int bindingGeneration: 0
     property bool bindingBusy: false
     function updateBinding(op: string) {
-        if (bindingBusy || !project.projectId || app.gatewayHost) return
+        if (bindingBusy || app.gatewayHost) return
         bindingBusy = true
         bindingError = ""
-        project.workbench("settings:tools:" + (++bindingGeneration), op, "{}")
+        app.workbench("settings:tools:" + (++bindingGeneration), op, "{}")
     }
     property var actions: []
     property var about: JSON.parse(app.about())
@@ -162,10 +162,6 @@ Item {
         function onWorkbenchReply(tag: string, text: string) { settings.handleReply(tag, text) }
     }
     onProjectChanged: {
-        ++bindingGeneration
-        bindingBusy = false
-        bindingState = null
-        bindingError = ""
         if (visible && app && project) reload()
     }
     function handleReply(tag: string, text: string) {
@@ -708,6 +704,15 @@ Item {
                                 text: gatewayRow.signing ? qsTr("Sign in") : qsTr("Connect")
                                 onClicked: gatewayRow.submit()
                             }
+                            StudioButton {
+                                visible: settings.app.gatewayRemembered && gatewayAddress.text.trim() === settings.app.gatewayHost
+                                kind: "secondary"
+                                text: qsTr("Forget saved sign-in")
+                                onClicked: {
+                                    rememberLogin.checked = false
+                                    settings.app.forgetGateway()
+                                }
+                            }
                         }
                     }
 
@@ -755,15 +760,14 @@ Item {
                         readonly property bool local: !settings.app.gatewayHost
                         title: qsTr("SolverForge tools")
                         visible: settings.sectionShown("connections") && settings.shows("access")
-                        onVisibleChanged: if (visible && settings.project && settings.app) settings.updateBinding("hermes.tools")
+                        onVisibleChanged: if (visible && settings.app) settings.updateBinding("hermes.tools")
                         onLocalChanged: if (visible && local) settings.updateBinding("hermes.tools")
-                        detail: !local ? qsTr("Studio tools are not available on this gateway")
-                              : !settings.project.projectId ? qsTr("Open a project to connect its tools.")
+                        detail: !local ? qsTr("Studio tools require Hermes on this computer. Use automatic discovery to manage them here.")
                               : configured ? qsTr("%1 · /reload mcp in each open chat applies it").arg(settings.bindingState.server)
-                              : qsTr("Models, datasets and runs in local Hermes chats · paths relative to %1").arg(settings.project.projectName)
-                        problem: local ? settings.bindingError : ""
+                              : qsTr("All local Hermes chats can list and open projects and work with models, datasets and runs.")
+                        problem: local ? (settings.bindingError || settings.bindingState?.notice || "") : ""
                         RowLayout {
-                            visible: toolsRow.local && !!settings.project.projectId
+                            visible: toolsRow.local
                             spacing: Theme.space(3)
                             Caption {
                                 visible: toolsRow.configured || settings.bindingBusy
@@ -773,6 +777,7 @@ Item {
                             }
                             StudioButton {
                                 visible: !settings.bindingBusy && !toolsRow.configured && !!settings.bindingState
+                                enabled: !settings.bindingState?.restricted
                                 kind: "primary"
                                 text: qsTr("Connect to Hermes")
                                 onClicked: settings.updateBinding("hermes.connect")

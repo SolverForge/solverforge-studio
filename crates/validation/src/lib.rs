@@ -1,12 +1,15 @@
 //! studio-validation: the independent judge, decision mappings and
 //! differential tests. The judge never calls the candidate's score function
-//! (PLAN §6): it recounts crates against the business contract.
+//! (PLAN §6): it recounts quantities against the business contract.
 
-pub mod dispatch;
+pub mod capacity;
+pub mod one_hot;
+
+#[cfg(feature = "worker")]
+pub mod check;
+#[cfg(feature = "worker")]
 pub mod formulation;
-pub mod mapping;
+#[cfg(feature = "worker")]
 pub mod routing;
 
-pub use dispatch::{Instance, Van, judge};
-pub use mapping::dispatch_mapping;
 pub use studio_project::Candidate;

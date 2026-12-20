@@ -27,7 +27,7 @@ fn main() {
                 "qml/ExperimentPane.qml",
                 "qml/StudyEditor.qml",
                 "qml/StudyEvidence.qml",
-                "qml/DispatchView.qml",
+                "qml/CheckView.qml",
                 "qml/LoadCheck.qml",
                 "qml/FormulationView.qml",
                 "qml/CandidateCheck.qml",

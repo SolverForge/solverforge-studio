@@ -16,8 +16,8 @@ d=$(mktemp -d)
 tar -xzf dist/*.tar.gz -C "$d"
 bash ci/installed-host.sh "$d"/*/share/solverforge-studio/workbench
 bash ci/catalog-keys.sh "$d"/*/bin/studio
-# The bundle's workers run on their own: HiGHS resolves beside studio-dispatch,
+# The bundle's workers run on their own: HiGHS resolves beside studio-check,
 # and the engine answers without the build tree.
-env -u LD_LIBRARY_PATH ldd "$d"/*/bin/studio-dispatch | grep -E "libhighs\.so\.1 => $d/[^/]+/bin/"
+env -u LD_LIBRARY_PATH ldd "$d"/*/bin/studio-check | grep -E "libhighs\.so\.1 => $d/[^/]+/bin/"
 env -i "$d"/*/bin/solverforge-workbench --version | grep -q '"event":"version"'
 bash ci/install-linux.sh "$d"/*/install.sh

@@ -86,6 +86,7 @@ pub mod qobject {
         #[qproperty(QString, gateway_detail, cxx_name = "gatewayDetail")]
         #[qproperty(QString, gateway_methods, cxx_name = "gatewayMethods")]
         #[qproperty(bool, gateway_busy, cxx_name = "gatewayBusy")]
+        #[qproperty(bool, gateway_remembered, cxx_name = "gatewayRemembered")]
         #[namespace = "studio"]
         type AppController = super::AppControllerRust;
 
@@ -110,9 +111,15 @@ pub mod qobject {
         fn remember_workspace(self: Pin<&mut Self>, id: &QString, page: &QString);
 
         #[qinvokable]
+        #[cxx_name = "rememberAnalysis"]
+        fn remember_analysis(self: Pin<&mut Self>, bookmark: &QString);
+        #[qinvokable]
         #[cxx_name = "lastWorkspace"]
         fn last_workspace(self: &Self) -> QString;
 
+        #[qinvokable]
+        #[cxx_name = "forgetGateway"]
+        fn forget_gateway(self: Pin<&mut Self>);
         #[qinvokable]
         #[cxx_name = "chooseGateway"]
         fn choose_gateway(
@@ -205,8 +212,8 @@ pub mod qobject {
         fn about(self: &Self) -> QString;
 
         #[qinvokable]
-        #[cxx_name = "tryDispatch"]
-        fn try_dispatch(self: Pin<&mut Self>);
+        #[cxx_name = "openSample"]
+        fn open_sample(self: Pin<&mut Self>);
         #[qinvokable]
         fn investigate(self: Pin<&mut Self>, operation: &QString, args: &QString);
 
@@ -247,6 +254,7 @@ pub struct AppControllerRust {
     active_jobs: i32,
     queued_jobs: i32,
     investigation: QString,
+    mapped_files: serde_json::Value,
     formulations: QString,
     review: QString,
     inspecting: bool,
@@ -270,6 +278,7 @@ pub struct AppControllerRust {
     gateway_detail: QString,
     gateway_methods: QString,
     gateway_busy: bool,
+    gateway_remembered: bool,
     project_id: QString,
     workbench_project: QString,
     data_dir: QString,
@@ -325,6 +334,32 @@ impl qobject::AppController {
         url.to_local_file().unwrap_or_default()
     }
 
+    pub fn forget_gateway(mut self: Pin<&mut Self>) {
+        if self.gateway_busy || !self.gateway_remembered {
+            return;
+        }
+        let Some(data) = self.data_path.clone() else {
+            return;
+        };
+        self.as_mut().set_gateway_busy(true);
+        let thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let result =
+                crate::gateways::forget(crate::settings::read(&data)["gateway_host"].take());
+            let _ = thread.queue(move |mut app| {
+                app.as_mut().set_gateway_busy(false);
+                match result {
+                    Ok(saved) => {
+                        app.as_mut().remember("gateway_host", saved);
+                        app.set_gateway_detail(QString::from(
+                            "Saved sign-in removed. Current sessions stay connected.",
+                        ));
+                    }
+                    Err(error) => app.set_gateway_detail(QString::from(error.to_string().as_str())),
+                }
+            });
+        });
+    }
     pub fn choose_gateway(
         mut self: Pin<&mut Self>,
         host: &QString,
@@ -336,6 +371,9 @@ impl qobject::AppController {
         if self.gateway_busy {
             return;
         }
+        let Some(data) = self.data_path.clone() else {
+            return;
+        };
         let host = host.to_string().trim().to_owned();
         let method = method.to_string();
         let user = user.to_string();
@@ -354,7 +392,8 @@ impl qobject::AppController {
                     )
                 })
             } else {
-                crate::gateways::authenticate(&host, &method, &user, secret, remember)
+                let saved = crate::settings::read(&data)["gateway_host"].take();
+                crate::gateways::authenticate(saved, &host, &method, &user, secret, remember)
                     .map(|(value, detail)| (Some(value), String::new(), detail))
             };
             let _ = thread.queue(move |mut app| {
@@ -378,11 +417,36 @@ impl qobject::AppController {
         let Some(data) = self.data_path.as_deref() else {
             return QString::default();
         };
-        QString::from(
-            crate::settings::read(data)["workspace"]
-                .to_string()
-                .as_str(),
-        )
+        let settings = crate::settings::read(data);
+        let mut workspace = settings["workspace"].clone();
+        if settings["detached_analysis"].is_object() {
+            if !workspace.is_object() {
+                workspace = serde_json::json!({});
+            }
+            workspace["detached"] = settings["detached_analysis"].clone();
+        }
+        QString::from(workspace.to_string().as_str())
+    }
+
+    pub fn remember_analysis(self: Pin<&mut Self>, bookmark: &QString) {
+        let Some(data) = self.data_path.as_deref() else {
+            return;
+        };
+        let result = if bookmark.is_empty() {
+            crate::settings::remove(data, "detached_analysis")
+        } else {
+            let Ok(value @ serde_json::Value::Object(_)) =
+                serde_json::from_str(&bookmark.to_string())
+            else {
+                return;
+            };
+            crate::settings::write(data, "detached_analysis", value)
+        };
+        if let Err(error) = result {
+            self.set_project_status(QString::from(
+                format!("Analysis position not saved: {error}").as_str(),
+            ));
+        }
     }
 
     pub fn remember_workspace(self: Pin<&mut Self>, id: &QString, page: &QString) {
@@ -441,6 +505,7 @@ impl qobject::AppController {
                 QString::from(origin)
             }
             Some(_) => QString::from("legacy"),
+            None if saved == true && !self.gateway_host.is_empty() => QString::from("legacy"),
             None => self.gateway_host.clone(),
         }
     }
@@ -466,6 +531,8 @@ impl qobject::AppController {
         let settings = crate::settings::read(&data);
         self.as_mut()
             .set_gateway_host(QString::from(crate::gateways::selected(&settings)));
+        self.as_mut()
+            .set_gateway_remembered(settings["gateway_host"]["remember"] == true);
         let mut set = QStringList::default();
         for key in settings.as_object().into_iter().flat_map(|s| s.keys()) {
             set.append(QString::from(key.as_str()));
@@ -658,7 +725,7 @@ impl qobject::AppController {
         self.set_body_family(QString::from(faces.body.as_str()));
     }
 
-    pub fn try_dispatch(self: Pin<&mut Self>) {
+    pub fn open_sample(self: Pin<&mut Self>) {
         self.load(None);
     }
 
@@ -679,13 +746,13 @@ impl qobject::AppController {
                 | "formulation.capture"
                 | "formulation.replay"
                 | "formulation.compare"
-                | "dispatch.inspect"
-                | "dispatch.import"
-                | "dispatch.current"
-                | "preview_move"
-                | "apply"
-                | "discard"
-                | "dispatch.capture"
+                | "check.inspect"
+                | "check.import"
+                | "check.current"
+                | "check.preview"
+                | "check.apply"
+                | "check.discard"
+                | "check.capture"
         ) {
             return;
         }
@@ -698,6 +765,7 @@ impl qobject::AppController {
         let generation = self.generation;
         let project = self.project_id.to_string();
         let revision = self.project_revision.to_string();
+        let mapped_files = self.mapped_files.clone();
         self.as_mut().set_inspecting(true);
         if review {
             self.as_mut().set_review(QString::default());
@@ -712,9 +780,12 @@ impl qobject::AppController {
                         &json!({"v":1,"actor":"ui","op":name,"project":project,"expected_revision":revision,"id":studio_project::RequestId::generate(),"args":body}),
                     )
                 };
+                let context = args
+                    .get("file")
+                    .map_or_else(|| json!({}), |file| json!({"file":file}));
                 let reply = request(&op, &args)?;
-                if op == "dispatch.import" && reply["ok"] != true {
-                    let mut now = request("dispatch.current", &json!({}))?;
+                if op == "check.import" && reply["ok"] != true {
+                    let mut now = request("check.current", &context)?;
                     now["import_error"] = reply["error"].clone();
                     return Ok(now);
                 }
@@ -726,19 +797,22 @@ impl qobject::AppController {
                 }
                 if review
                     || reply["ok"] != true
-                    || matches!(op.as_str(), "dispatch.inspect" | "dispatch.current")
+                    || matches!(op.as_str(), "check.inspect" | "check.current")
                 {
                     return Ok(reply);
                 }
-                let mut now = request("dispatch.current", &json!({}))?;
-                if op == "preview_move" && reply["diff"]["parent"] == now["active"] {
+                let mut now = request("check.current", &context)?;
+                if op == "check.preview" && reply["diff"]["parent"] == now["active"] {
                     now["proposal"] = reply;
                 }
                 Ok(now)
             };
-            let response = run()
-                .unwrap_or_else(|e| json!({"error":e.to_string()}))
-                .to_string();
+            let mut response = run().unwrap_or_else(|e| json!({"error":e.to_string()}));
+            if !review && response["ok"] != true {
+                response["mapped_files"] = mapped_files;
+                response["file"] = args["file"].clone();
+            }
+            let response = response.to_string();
             let _ = thread.queue(move |mut app| {
                 if generation == app.generation {
                     if review {
@@ -757,7 +831,7 @@ impl qobject::AppController {
         use serde_json::{Value, json};
         use studio_service::client;
         let op = operation.to_string();
-        let scoped = matches!(
+        let registration = matches!(
             op.as_str(),
             "hermes.tools" | "hermes.connect" | "hermes.enable" | "hermes.disable"
         );
@@ -780,14 +854,14 @@ impl qobject::AppController {
                 | "study.cancel"
         );
         let revision = self.project_revision.to_string();
-        let project = if scoped || study {
+        let project = if study {
             Some(self.project_id.to_string())
         } else if op.starts_with("workbench.") {
             Some(self.workbench_project.to_string()).filter(|id| !id.is_empty())
         } else {
             None
         };
-        if !(scoped
+        if !(registration
             || study
             || matches!(
                 op.as_str(),
@@ -815,8 +889,8 @@ impl qobject::AppController {
                     client::ensure_service(&data).and_then(|socket| client::call(&socket,
                         &json!({"v":1,"actor":"ui","op":op,"project":project,"expected_revision":revision,"id":studio_project::RequestId::generate(),"args":body})))
                 }
-                Ok(Value::Object(_)) if scoped => {
-                    crate::registration::tools(&data, project.as_deref().unwrap_or_default(), &op)
+                Ok(Value::Object(_)) if registration => {
+                    crate::registration::tools(&data, &op)
                 }
                 Ok(body @ Value::Object(_)) => {
                     client::request(&data, &op, project.as_deref(), body)
@@ -835,7 +909,7 @@ impl qobject::AppController {
                 .flatten();
             let reply = reply.to_string();
             let _ = thread.queue(move |mut app| {
-                if (scoped || study) && project.is_some_and(|id| app.project_id.to_string() != id) {
+                if study && project.is_some_and(|id| app.project_id.to_string() != id) {
                     return;
                 }
                 if let Some((solving, queued)) = jobs {
@@ -867,13 +941,17 @@ impl qobject::AppController {
             .set_project_status(QString::from("Opening project…"));
         let thread = self.qt_thread();
         std::thread::spawn(move || {
-            let result = studio_service::client::open_project(&data, path);
+            let result = match path {
+                Some(folder) => studio_service::client::open_project(&data, &folder),
+                None => studio_service::client::open_sample(&data),
+            };
             let _ = thread.queue(move |mut app| {
                 if app.generation != generation {
                     return;
                 }
                 let message = match result {
                     Ok(reply) if reply["ok"] == true => {
+                        app.as_mut().rust_mut().mapped_files = reply["mapped_files"].clone();
                         app.as_mut().set_dispatch_case(false);
                         app.as_mut().set_investigation(QString::default());
                         app.as_mut().set_review(QString::default());
@@ -899,10 +977,8 @@ impl qobject::AppController {
                         );
                         if reply["dispatch_case"] == true {
                             app.as_mut().set_dispatch_case(true);
-                            app.as_mut().investigate(
-                                &QString::from("dispatch.inspect"),
-                                &QString::from("{}"),
-                            );
+                            app.as_mut()
+                                .investigate(&QString::from("check.inspect"), &QString::from("{}"));
                         }
                         String::new()
                     }

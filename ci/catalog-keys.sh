@@ -2,7 +2,9 @@
 # Exercise actual Qt key events on the staged Linux desktop and its stock models.
 set -euo pipefail
 app=${1:-$PWD/target/debug/studio}
-sandbox=$(mktemp -d)
+# Project inputs must not live under a hidden ancestor such as ~/.cache.
+mkdir -p target
+sandbox=$(mktemp -d "$PWD/target/keys.XXXXXXXX")
 cleanup() {
     if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi
     rm -rf "$sandbox"
@@ -30,17 +32,23 @@ for key in Return Enter Space; do
     grep -q "Escape, Tab, $key opened" "$sandbox/result"
 done
 mkdir "$sandbox/map-project"
-cp docs/studio/case/load.lp "$sandbox/map-project/"
+cp samples/van-loading/load.lp "$sandbox/map-project/"
 timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Map LD_PRELOAD="$sandbox/keys.so" \
     "$app" --data-dir "$sandbox/data" --project "$sandbox/map-project" 2>&1 | tee "$sandbox/result"
 grep -q 'Map styles ok' "$sandbox/result"
 mkdir "$sandbox/load"
-cp docs/studio/case/load.lp "$sandbox/load/"
+cp samples/van-loading/load.lp{,.mapping.json} "$sandbox/load/"
 timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Load LD_PRELOAD="$sandbox/keys.so" \
     "$app" --data-dir "$sandbox/data" --project "$sandbox/load" 2>&1 | tee "$sandbox/result"
 grep -q 'Tab and arrows selected C-100, C-101, C-100 in 3D' "$sandbox/result"
+mkdir "$sandbox/packing"
+cp docs/studio/case/packing.lp{,.mapping.json} "$sandbox/packing/"
+timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
+    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Check LD_PRELOAD="$sandbox/keys.so" \
+    "$app" --data-dir "$sandbox/data" --project "$sandbox/packing" 2>&1 | tee "$sandbox/result"
+grep -q 'Check view ok' "$sandbox/result"
 for width in 1280 1440 1920; do
     for scale in 1 1.5 2; do
         timeout 60 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \

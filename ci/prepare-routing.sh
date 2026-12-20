@@ -32,4 +32,4 @@ git -C "$work/competitor" checkout --detach "$hgs"
 cmake -S "$work/competitor" -B "$work/hgs" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$work/hgs" --target bin -j3
 export LD_LIBRARY_PATH=$root/target/highs/lib PKG_CONFIG_PATH=$root/target/highs/lib/pkgconfig
-cargo build --locked -p studio-validation --bin studio-dispatch
+cargo build --locked -p studio-validation --bin studio-check

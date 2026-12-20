@@ -10,6 +10,8 @@ struct Mapping {
     source_sha256: String,
     units: Option<String>,
     capacity: Option<Value>,
+    #[serde(rename = "initial_assignments")]
+    _initial_assignments: Option<Vec<Value>>,
     #[serde(default)]
     assumptions: Vec<String>,
     #[serde(default)]
@@ -36,7 +38,7 @@ struct Choice {
     column: String,
 }
 
-pub(super) fn encode(table: &Value, assignments: &Value) -> Result<Value, String> {
+pub fn encode(table: &Value, assignments: &Value) -> Result<Value, String> {
     let requested = assignments
         .as_array()
         .filter(|a| !a.is_empty())
@@ -65,7 +67,7 @@ pub(super) fn encode(table: &Value, assignments: &Value) -> Result<Value, String
 }
 
 /// Replace all mapped choices without optimizing or inferring auxiliary values.
-pub(super) fn correct(table: &Value, decisions: &Value, base: &Value) -> Result<Value, String> {
+pub fn correct(table: &Value, decisions: &Value, base: &Value) -> Result<Value, String> {
     let pins = encode(table, decisions)?;
     let mut values = base
         .as_array()
@@ -105,7 +107,7 @@ fn index(items: &[Value]) -> HashMap<&str, Option<usize>> {
     names
 }
 
-pub(super) fn project(bytes: &[u8], source: &[u8], result: &Value) -> Result<Value, String> {
+pub fn project(bytes: &[u8], source: &[u8], result: &Value) -> Result<Value, String> {
     let m: Mapping = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     if m.schema != "studio-one-hot/1" || result["digest"] != m.source_sha256 {
         return Err("Mapping schema or source digest mismatch".into());
@@ -140,6 +142,9 @@ pub(super) fn project(bytes: &[u8], source: &[u8], result: &Value) -> Result<Val
     let mut targets = HashSet::new();
     let mut entries = Vec::new();
     let values = report["values"].as_array();
+    if values.is_some_and(|x| x.len() != cols.len()) {
+        return Err("Assignment dimension does not match the formulation".into());
+    }
     for d in &m.decisions {
         if [&d.id, &d.entity, &d.variable, &d.rule, &d.row]
             .iter()

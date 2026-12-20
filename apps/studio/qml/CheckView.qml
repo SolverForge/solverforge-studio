@@ -1,0 +1,469 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Dialogs
+import QtQuick.Layouts
+import ai.solverforge.studio
+
+ScrollView {
+    id: view
+    background: null
+    required property AppController app
+    readonly property var record: app.investigation ? JSON.parse(app.investigation) : ({})
+    readonly property var dossier: record.dossier
+    readonly property var files: record.mapped_files ?? []
+    readonly property string file: dossier?.file ?? record.file ?? files[0] ?? ""
+    property var pins: []
+    readonly property bool pinned: pins.includes(selection)
+    function switchFile(name: string) {
+        if (!name || name === file || app.inspecting || preview) return
+        importing = false
+        originalPlan = false
+        planFile.text = ""
+        selection = ""
+        lastFocus = 0
+        pins = []
+        scroller.contentY = 0
+        act("check.inspect", {file: name})
+    }
+    readonly property var preview: record.proposal
+    readonly property var imported: record.imported
+    property bool importing: false
+    property bool originalPlan: false
+    readonly property var applied: originalPlan ? null : record.child
+    readonly property Flickable scroller: contentItem as Flickable
+    objectName: "checkView"
+    readonly property var transfer: preview?.diff ?? applied
+    readonly property var plan: applied ? applied.plan : dossier?.parent
+    readonly property var report: plan?.report
+    readonly property var decisions: report?.mapping?.decisions ?? []
+    readonly property var failures: report?.violations ?? []
+    readonly property var mapping: decisions.find(d => d.id === selection)
+    readonly property var repair: dossier?.repairs?.[selection]
+    readonly property var destinations: (mapping?.choices ?? []).map(c => c.value).filter(v => v !== mapping?.decoded)
+    readonly property bool ready: !!dossier && !app.inspecting
+    readonly property bool canMove: ready && !record.child && !preview && !pinned && !!mapping && !!target.currentText
+    readonly property bool canApply: ready && !!preview && preview.diff.plan.report.domain_feasibility === "pass" && preview.diff.plan.report.original_feasibility === "pass"
+    property string selection: ""
+    property int violation: -1
+    readonly property var contributors: failures[violation]?.contributors ?? []
+    property var resumePoint: null
+    readonly property var bookmark: !plan || resumePoint ? null : ({id: app.projectId,
+        revision: app.projectRevision, page: "dispatch", file, selection, violation, originalPlan, plan: plan.digest})
+    function showPlan(original: bool) {
+        originalPlan = original && !!record.child
+        selection = record.child?.item ?? ""
+        violation = -1
+        scroller.contentY = 0
+    }
+    function restorePosition() {
+        if (!resumePoint || !dossier) return
+        const saved = resumePoint
+        if (saved.file && saved.file !== file && files.includes(saved.file)) {
+            switchFile(saved.file)
+            return
+        }
+        originalPlan = saved.originalPlan && !!record.child
+        if (saved.plan === plan?.digest) {
+            selection = saved.selection
+            violation = saved.violation ?? -1
+            lastFocus = request?.sequence ?? 0
+        }
+        resumePoint = null
+    }
+    onResumePointChanged: if (resumePoint) Qt.callLater(restorePosition)
+    onDossierChanged: if (resumePoint) Qt.callLater(restorePosition)
+    property int lastFocus: 0
+    readonly property var request: record.focus
+    onRequestChanged: Qt.callLater(acceptFocus)
+    function acceptFocus() {
+        if (!request || request.sequence <= lastFocus || request.revision !== app.projectRevision) return
+        if (request.plan !== plan?.digest || !decisions.some(m => m.id === request.entity)) return
+        lastFocus = request.sequence
+        choose(request.entity, -1)
+    }
+    property var backKeys: []
+    property var trail: []
+    readonly property string subject: app.projectRevision + ":" + file + ":" + (plan?.digest ?? "")
+    onSubjectChanged: { trail = []; violation = -1 }
+    function remember() {
+        trail = trail.slice(-63).concat([{id: selection, scroll: scroller.contentY,
+            yaw: volume.yaw, pitch: volume.pitch, zoom: volume.zoom, pan: volume.pan,
+            exploded: volume.exploded, isolated: volume.isolated, section: volume.section,
+            table: volume.tabular, violation: violation}])
+    }
+    function choose(id: string, issue: int) {
+        if (preview || (selection === id && violation === issue)) return
+        remember()
+        selection = id
+        violation = issue
+    }
+    function back() {
+        if (!trail.length) return
+        const last = trail[trail.length - 1]
+        trail = trail.slice(0, -1)
+        selection = last.id
+        violation = last.violation
+        volume.tabular = last.table
+        volume.yaw = last.yaw
+        volume.pitch = last.pitch
+        volume.zoom = last.zoom
+        volume.pan = last.pan
+        volume.exploded = last.exploded
+        volume.isolated = last.isolated
+        volume.section = last.section
+        scroller.contentY = last.scroll
+    }
+    Shortcut { sequences: view.backKeys; enabled: view.visible && view.trail.length > 0; onActivated: view.back() }
+    readonly property var sourceLines: dossier?.source?.split("\n") ?? []
+    readonly property var links: {
+        const entries = []
+        const issue = failures[violation]
+        if (issue?.row != null) entries.push({row: issue.row, label: issue.constraint})
+        const ids = new Set(issue?.contributors ?? [])
+        if (selection) ids.add(selection)
+        for (const d of decisions) {
+            if (ids.has(d.id)) entries.push({row: d.row, line: d.line, id: d.id,
+                label: d.entity + " → " + (d.decoded ?? "—") + " · " + d.rule})
+        }
+        for (const change of transfer?.changes?.rows ?? []) {
+            entries.push({row: change.index, line: change.line,
+                label: change.id + " · " + change.before + " → " + change.after})
+        }
+        return entries
+    }
+    function describe(issue: var): string {
+        const measure = issue.quantity == null ? "" : " · " + issue.quantity
+            + (issue.limit == null ? "" : (issue.quantity > issue.limit ? " > " : issue.quantity < issue.limit ? " < " : " = ") + issue.limit)
+        return [issue.constraint, issue.detail?.bin ?? issue.resource, issue.contributors.join(", ")].filter(Boolean).join(" · ") + measure
+    }
+    function move() {
+        if (canMove) act("check.preview", {parent: record.active, item: selection, destination: target.currentText, pins: pins})
+    }
+    clip: true
+    contentWidth: availableWidth
+    Shortcut { sequences: ["Return", "Enter"]; enabled: view.visible && view.canMove && !view.importing && !target.popup.visible && !kit.visible; onActivated: view.move() }
+    Shortcut { sequences: ["Ctrl+Return", "Ctrl+Enter"]; enabled: view.visible && view.canApply; onActivated: view.finish("check.apply") }
+    Shortcut { sequence: "Escape"; enabled: view.visible && view.ready && !!view.preview; onActivated: view.finish("check.discard") }
+    function act(op: string, args: var) {
+        if (file && !args.file) args.file = file
+        app.investigate(op, JSON.stringify(args))
+    }
+    function finish(op: string) {
+        act(op, {preview: preview.preview, digest: preview.digest})
+    }
+    function verdict(field: string): string {
+        if (!dossier) return ""
+        const before = dossier.parent.report[field]
+        return transfer ? before + " → " + transfer.plan.report[field] : before
+    }
+    function tone(field: string): color {
+        const value = verdict(field).split(" → ").pop()
+        return value === "pass" ? Theme.mint : value === "fail" ? Theme.coral : Theme.amber
+    }
+    component Caption: Text { color: Theme.muted; font.pixelSize: Theme.sizeUi; textFormat: Text.PlainText }
+    component Heading: Text { color: Theme.text; font.pixelSize: Theme.sizeTitle; font.weight: Font.DemiBold }
+    component Rule: Rectangle { Layout.fillWidth: true; height: 1; color: Theme.separator }
+    ColumnLayout {
+        width: view.availableWidth
+        spacing: 16
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.space(6)
+            Layout.rightMargin: Theme.space(6)
+            Layout.topMargin: Theme.space(3)
+            Layout.bottomMargin: Theme.space(6)
+            spacing: Theme.space(3)
+            RowLayout {
+                Layout.fillWidth: true
+                Digest { prefix: qsTr("plan"); digest: view.plan?.digest ?? "" }
+                Digest { visible: !!view.preview; prefix: qsTr("preview"); digest: view.preview?.diff.plan.digest ?? ""; color: Theme.mint }
+                Item { Layout.fillWidth: true }
+                Caption { visible: view.files.length < 2; text: view.file; elide: Text.ElideMiddle; Layout.fillWidth: true }
+                ComboBox {
+                    objectName: "checkFile"
+                    visible: view.files.length > 1
+                    enabled: !view.app.inspecting && !view.preview && !kit.visible
+                    Accessible.name: qsTr("Mapped formulation")
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 105
+                    model: view.files
+                    currentIndex: view.files.indexOf(view.file)
+                    onActivated: index => view.switchFile(view.files[index])
+                }
+                StudioButton {
+                    text: view.importing ? qsTr("Close import") : qsTr("Import plan…")
+                    enabled: view.ready && !view.preview
+                    onClicked: {
+                        view.importing = !view.importing
+                        if (view.importing) planFile.forceActiveFocus()
+                    }
+                }
+                StudioButton {
+                    text: qsTr("Export sample optimizer…")
+                    enabled: view.ready && !kit.visible
+                    onClicked: { kit.result = ""; kit.failure = ""; destination.clear(); kit.visible = true; destination.forceActiveFocus() }
+                }
+            }
+            ColumnLayout {
+                id: kit
+                Layout.fillWidth: true
+                visible: false
+                spacing: Theme.space(3)
+                property bool busy: false
+                property string result: ""
+                property string failure: ""
+                Connections {
+                    target: view.app
+                    function onWorkbenchReply(tag: string, text: string) {
+                        if (tag !== "dispatch:export" || !kit.busy) return
+                        const reply = JSON.parse(text)
+                        kit.busy = false
+                        if (reply.ok) kit.result = reply.path
+                        else kit.failure = reply.error
+                    }
+                }
+                FolderDialog {
+                    id: parentFolder
+                    title: qsTr("Choose where to create dispatch-kit")
+                    onAccepted: destination.text = String(view.app.localPath(selectedFolder)).replace(/[\\/]$/, "") + "/dispatch-kit"
+                }
+                Rule {}
+                Heading { text: qsTr("Export dispatch optimizer") }
+                Caption {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("SolverForge source · lockfile · independent checker · test plans")
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: !kit.result
+                    enabled: !kit.busy
+                    TextField {
+                        id: destination
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Full path to a new folder")
+                        Accessible.name: placeholderText
+                        onTextChanged: kit.failure = ""
+                        onAccepted: if (exportButton.enabled) exportButton.click()
+                    }
+                    StudioButton { text: qsTr("Browse…"); onClicked: parentFolder.open() }
+                }
+                Caption {
+                    Layout.fillWidth: true
+                    visible: !!kit.failure || !!kit.result
+                    wrapMode: Text.Wrap
+                    color: kit.failure ? Theme.amber : Theme.mint
+                    text: kit.failure || qsTr("Source exported to %1. Follow MODEL.md there to build and verify it.").arg(kit.result)
+                }
+                RowLayout {
+                    Item { Layout.fillWidth: true }
+                    StudioButton { text: kit.result ? qsTr("Done") : qsTr("Cancel"); enabled: !kit.busy; onClicked: kit.visible = false }
+                    StudioButton {
+                        id: exportButton
+                        visible: !kit.result
+                        enabled: !kit.busy && !!destination.text.trim()
+                        text: kit.busy ? qsTr("Exporting…") : qsTr("Export source")
+                        kind: "primary"
+                        onClicked: {
+                            kit.failure = ""
+                            kit.busy = true
+                            view.app.workbench("dispatch:export", "workbench.export_dispatch", JSON.stringify({path: destination.text.trim()}))
+                        }
+                    }
+                }
+                Rule {}
+            }
+            RowLayout {
+                visible: !view.dossier
+                Caption { text: view.record.error ?? qsTr("Checking the original formulation…"); color: Theme.amber }
+                StudioButton { visible: !!view.record.error; text: qsTr("Retry"); onClicked: view.act("check.inspect", {}) }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: !!view.dossier
+                spacing: 14
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: view.importing && !view.preview
+                    enabled: view.ready
+                    Caption { text: qsTr("Assignments or column values with optional pins · the active plan is kept") }
+                    FileDialog {
+                        id: planPicker
+                        title: qsTr("Select a checked request")
+                        nameFilters: [qsTr("Plan (*.json)")]
+                        onAccepted: planFile.text = view.app.localPath(selectedFile)
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        TextField {
+                            id: planFile
+                            Layout.fillWidth: true
+                            placeholderText: qsTr("Full path to request.json")
+                            Accessible.name: placeholderText
+                            onAccepted: if (checkPlan.enabled) checkPlan.click()
+                        }
+                        StudioButton { text: qsTr("Browse…"); onClicked: planPicker.open() }
+                        StudioButton {
+                            id: checkPlan
+                            text: qsTr("Check and import")
+                            kind: "primary"
+                            enabled: !!planFile.text.trim()
+                            onClicked: view.act("check.import", {path: planFile.text.trim()})
+                        }
+                    }
+                    Caption { visible: !!view.record.import_error; text: view.record.import_error ?? ""; color: Theme.coral; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                    Digest { visible: !!view.imported; prefix: qsTr("Imported · objective %1").arg(view.imported?.objective ?? ""); digest: view.imported?.digest ?? "" }
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    StudioButton { visible: !!view.record.child; text: view.originalPlan ? qsTr("Show applied plan") : qsTr("Show original"); onClicked: view.showPlan(!view.originalPlan) }
+                    Repeater {
+                        model: ["original_feasibility", "domain_feasibility"]
+                        delegate: Caption {
+                            required property string modelData
+                            color: view.tone(modelData)
+                            text: (modelData === "original_feasibility" ? qsTr("Formulation · ") : qsTr("Business rules · ")) + view.verdict(modelData)
+                        }
+                    }
+                    Caption { text: qsTr("Objective · %1").arg(view.plan?.objective ?? "—") + (view.preview ? " → " + view.preview.diff.plan.objective : "") }
+                    Caption { visible: !!view.report?.unmapped?.length; text: qsTr("Unmapped columns: %1").arg(view.report?.unmapped?.join(", ") ?? ""); color: Theme.amber }
+                }
+                Repeater {
+                    model: view.failures
+                    delegate: StudioButton {
+                        required property int index
+                        required property var modelData
+                        objectName: "violation-" + index
+                        Layout.fillWidth: true
+                        kind: view.violation === index ? "primary" : "secondary"
+                        text: view.describe(modelData)
+                        enabled: !view.preview
+                        onClicked: view.choose(modelData.contributors[0] ?? "", index)
+                    }
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    ComboBox {
+                        id: target
+                        visible: !view.record.child && !view.preview
+                        enabled: !!view.mapping && !view.pinned
+                        width: 185
+                        Accessible.name: qsTr("Move to resource")
+                        model: view.destinations
+                        displayText: currentText || qsTr("Select an item")
+                        property string chosen: ""
+                        readonly property string itemId: view.selection
+                        onItemIdChanged: chosen = ""
+                        currentIndex: Math.max(0, view.destinations.indexOf(chosen || view.repair?.destination))
+                        onActivated: chosen = currentText
+                    }
+                    StudioButton {
+                        visible: !view.record.child && !view.preview && !!view.mapping
+                        enabled: view.ready
+                        text: (view.pinned ? qsTr("Unpin %1") : qsTr("Pin %1")).arg(view.selection)
+                        onClicked: view.pins = view.pinned ? view.pins.filter(id => id !== view.selection) : view.pins.concat([view.selection])
+                    }
+                    StudioButton { visible: !view.record.child && !view.preview; enabled: view.canMove; kind: "primary"; text: qsTr("Preview move"); onClicked: view.move() }
+                    StudioButton { visible: !!view.preview; enabled: view.canApply; kind: "primary"; text: qsTr("Apply"); onClicked: view.finish("check.apply") }
+                    StudioButton { visible: !!view.preview; enabled: view.ready; text: qsTr("Discard"); onClicked: view.finish("check.discard") }
+                    StudioButton { visible: view.failures.length > 0 && !view.preview; enabled: view.ready && !view.record.regression; text: view.record.regression ? qsTr("Regression saved") : qsTr("Save regression"); onClicked: view.act("check.capture", {}) }
+                }
+                Caption {
+                    visible: !!view.transfer
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: Theme.mint
+                    text: !view.transfer ? "" : (view.preview ? qsTr("Preview · ") : qsTr("Applied · ")) + view.transfer.item + " → " + view.transfer.destination + "    " + view.transfer.changes.columns.map(c => c.symbol + ": " + c.before + " → " + c.after).join(" · ")
+                }
+                Repeater {
+                    model: view.preview?.diff.plan.report.violations ?? []
+                    delegate: Caption { required property var modelData; Layout.fillWidth: true; wrapMode: Text.Wrap; color: Theme.coral; text: view.describe(modelData) }
+                }
+                CapacityVolume {
+                    id: volume
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.max(310, view.height * 0.46)
+                    visible: bins.length > 0
+                    bins: {
+                        const snapshot = view.report
+                        const quantities = new Map()
+                        for (const demand of snapshot?.mapping?.capacity?.demands ?? []) quantities.set(demand.id, demand.quantity)
+                        return (snapshot?.capacity_check?.resources ?? []).map(r => ({id:r.id, geometry:r.geometry, capacity:r.capacity, load:r.load,
+                            items:r.contributors.map(key => ({id:key,quantity:quantities.get(key)}))}))
+                    }
+                    unit: view.report?.capacity_check?.unit ?? ""
+                    lengthUnit: view.report?.capacity_check?.geometry?.unit ?? ""
+                    selection: view.selection
+                    contributors: view.contributors
+                    previewMove: view.preview?.diff ?? null
+                    onPicked: (bin, entity) => {
+                        if (entity) view.choose(entity, -1)
+                        else if (view.destinations.includes(bin)) target.chosen = bin
+                    }
+                }
+                Heading { text: view.applied ? qsTr("Assignments") : qsTr("Assignments and restricted repairs") }
+                Repeater {
+                    model: view.decisions
+                    delegate: StudioButton {
+                        required property var modelData
+                        readonly property bool locked: view.record.child ? Object.keys(view.record.child.plan.candidate.pins).includes(modelData.id) : view.pins.includes(modelData.id)
+                        readonly property var best: view.applied || locked ? null : view.dossier?.repairs?.[modelData.id]
+                        Layout.fillWidth: true
+                        kind: view.selection === modelData.id ? "primary" : "secondary"
+                        text: modelData.entity + " · " + modelData.decoded + (locked ? qsTr(" · pinned") : !best ? "" : best.destination ? "    →    " + best.destination + qsTr(" · bound %1").arg(best.restricted_bound ?? "—") : " · " + best.status)
+                        onClicked: view.choose(modelData.id, -1)
+                    }
+                }
+                Heading { text: qsTr("Formulation and source") }
+                Caption { visible: !view.links.length; text: qsTr("Select a decision to see its source.") }
+                ListView {
+                    id: sources
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(contentHeight, Math.max(200, view.height * 0.42))
+                    visible: count > 0
+                    clip: true
+                    model: view.links
+                    spacing: 12
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: ColumnLayout {
+                        id: entry
+                        required property var modelData
+                        readonly property var modelRow: view.dossier?.original?.rows[modelData.row]
+                        readonly property int lineNumber: modelData.line ?? modelRow?.line ?? 0
+                        width: sources.width - 16
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Caption { Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; text: entry.modelData.label }
+                            StudioButton {
+                                objectName: "source-" + (entry.modelData.id ?? "")
+                                visible: !!entry.modelData.id && !view.preview
+                                text: qsTr("Select item")
+                                onClicked: {
+                                    view.choose(entry.modelData.id, -1)
+                                    view.scroller.contentY = Math.max(0, volume.mapToItem(view.scroller.contentItem, 0, 0).y - 60)
+                                    volume.forceActiveFocus()
+                                }
+                            }
+                        }
+                        EquationText {
+                            objectName: "equation-" + (entry.modelRow?.name ?? "")
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            expression: entry.modelRow ? constraint(entry.modelRow, i => view.dossier?.original?.columns[i]?.name ?? "?") : ""
+                        }
+                        Caption {
+                            objectName: "line-" + (entry.modelRow?.name ?? "")
+                            Layout.fillWidth: true
+                            wrapMode: Text.WrapAnywhere
+                            font.family: view.app.monoFamily
+                            text: view.file + (entry.lineNumber ? ":" + entry.lineNumber + " · " + (view.sourceLines[entry.lineNumber - 1] ?? "") : " · " + (entry.modelRow?.name ?? entry.modelData.label))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

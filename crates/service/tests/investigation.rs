@@ -1,11 +1,11 @@
 //! Investigation lifecycle: inspect, preview, apply, discard, stale writes,
-//! expiry and artifact integrity. The worker is the real studio-dispatch
+//! expiry and artifact integrity. The worker is the real studio-check
 //! process; these tests exercise the same path the desktop uses.
 
 use studio_project::id::ProjectId;
 use studio_service::dispatch::{Command, Service};
 
-const LP: &[u8] = include_bytes!("../../../docs/studio/case/load.lp");
+const LP: &[u8] = include_bytes!("../../../samples/van-loading/load.lp");
 #[path = "support/worker.rs"]
 mod worker;
 
@@ -47,7 +47,7 @@ fn fixture(name: &str) -> Fixture {
         "project.open",
         None,
         serde_json::json!({
-            "path": dir.join("src"), "files": {"load.lp": String::from_utf8_lossy(LP)}
+            "path": dir.join("src"), "files": {"load.lp": String::from_utf8_lossy(LP), "load.lp.mapping.json":include_str!("../../../samples/van-loading/load.lp.mapping.json")}
         }),
     ));
     assert_eq!(opened["ok"], true, "{opened}");
@@ -60,7 +60,7 @@ fn fixture(name: &str) -> Fixture {
         revision: revision.0.clone(),
         active: String::new(),
     };
-    let inspected = f.call("insp", "dispatch.inspect", serde_json::json!({}));
+    let inspected = f.call("insp", "check.inspect", serde_json::json!({}));
     assert_eq!(inspected["ok"], true, "{inspected}");
     f.active = inspected["active"].as_str().unwrap().into();
     f
@@ -91,10 +91,10 @@ impl Fixture {
     fn preview(&mut self, id: &str, pins: serde_json::Value) -> serde_json::Value {
         self.call(
             id,
-            "preview_move",
+            "check.preview",
             serde_json::json!({
                 "parent": self.active,
-                "entity": "C-101",
+                "item": "C-101",
                 "destination": "van-2",
                 "pins": pins
             }),
@@ -112,33 +112,55 @@ fn imported_dispatch_plan_is_rechecked_and_never_replaces_the_active_plan() {
     let mut f = fixture("dispatch-import");
     let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("dispatch-{}.json", std::process::id()));
-    let args = json!({"path":file,"pinned":false});
-    std::fs::write(&file, include_bytes!("../export/known.json")).unwrap();
-    let good = f.call("fresh", "dispatch.import", args.clone());
-    assert_eq!(good["ok"], true, "{good}");
-    let check = &good["imported"];
-    assert_eq!(check["minutes"], 6);
-    assert_eq!(check["loads"], json!([99, 100]));
-    for field in [
-        "domain_feasibility",
-        "original_feasibility",
-        "implementation_agreement",
-    ] {
-        assert_eq!(check["report"][field], "pass");
-    }
-    std::fs::write(&file, include_bytes!("../export/overloaded.json")).unwrap();
-    assert_eq!(f.call("fresh", "dispatch.import", args.clone()), good);
-    let bad = f.call("over", "dispatch.import", args.clone());
-    assert_eq!(code(&bad), "invalid_plan", "{bad}");
-    assert!(bad["error"].as_str().unwrap().contains("101 > 100"));
-    std::fs::write(&file, "{}").unwrap();
+    let args = json!({"path":file});
+    std::fs::write(
+        &file,
+        json!({"assignments":[{"id":"C-100","value":"van-3"},{"id":"C-101","value":"van-2"}]})
+            .to_string(),
+    )
+    .unwrap();
+    let legacy = f.call("legacy", "check.import", json!({"path":file,"pinned":true}));
+    assert_eq!(code(&legacy), "invalid_plan");
+    let mut request: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    request["pins"] = json!({"C-101":"van-3"});
+    std::fs::write(&file, request.to_string()).unwrap();
     assert_eq!(
-        code(&f.call("empty", "dispatch.import", args)),
+        code(&f.call("conflict", "check.import", args.clone())),
         "invalid_plan"
     );
+    request["pins"] = json!({"C-101":"van-2"});
+    std::fs::write(&file, request.to_string()).unwrap();
+    let good = f.call("fresh", "check.import", args.clone());
+    assert_eq!(
+        good["imported"]["candidate"]["pins"], request["pins"],
+        "{good}"
+    );
+    assert_eq!(good["ok"], true, "{good}");
+    let check = &good["imported"];
+    assert_eq!(check["objective"], 6.);
+    assert_eq!(
+        check["report"]["capacity_check"]["resources"][1]["load"],
+        100
+    );
+    for field in ["domain_feasibility", "original_feasibility"] {
+        assert_eq!(check["report"][field], "pass");
+    }
+    std::fs::write(
+        &file,
+        json!({"assignments":[{"id":"C-100","value":"van-3"},{"id":"C-101","value":"van-3"}]})
+            .to_string(),
+    )
+    .unwrap();
+    assert_eq!(f.call("fresh", "check.import", args.clone()), good);
+    let bad = f.call("over", "check.import", args.clone());
+    assert_eq!(code(&bad), "invalid_plan", "{bad}");
+    assert!(bad["error"].as_str().unwrap().contains("\"quantity\":101"));
+    std::fs::write(&file, "{}").unwrap();
+    assert_eq!(code(&f.call("empty", "check.import", args)), "invalid_plan");
     std::fs::remove_file(file).unwrap();
     f.service = Service::open(&f.dir).unwrap();
-    let current = f.call("read", "dispatch.current", json!({}));
+    let current = f.call("read", "check.current", json!({}));
     assert_eq!(current["active"], f.active);
     assert_eq!(current["imported"], *check);
 }
@@ -427,18 +449,27 @@ fn source_pages_read_verified_snapshot_lines_without_reusing_a_receipt() {
 #[test]
 fn inspect_parent_dossier_and_restricted_repairs() {
     let mut f = fixture("dossier");
-    let current = f.call("cur", "dispatch.current", serde_json::json!({}));
+    let current = f.call("cur", "check.current", serde_json::json!({}));
     let parent = &current["dossier"]["parent"];
     // The counterexample: both crates forced onto Van 3, 101 > 100.
-    assert_eq!(parent["loads"], serde_json::json!([98, 101]));
+    assert_eq!(
+        parent["report"]["capacity_check"]["resources"][1]["load"],
+        101
+    );
     assert_eq!(parent["report"]["domain_feasibility"], "fail");
     assert_eq!(parent["report"]["original_feasibility"], "fail");
-    assert_eq!(parent["report"]["implementation_agreement"], "pass");
+
     // Restricted repairs against the real solvers, with and without the pin.
-    assert_eq!(current["dossier"]["repairs"]["C-101"]["minutes"], 6);
-    assert_eq!(current["dossier"]["repairs"]["C-100"]["minutes"], 9);
     assert_eq!(
-        current["dossier"]["repairs"]["C-101"]["candidate"]["pins"]["C-100"],
+        current["dossier"]["repairs"]["C-101"]["restricted_bound"],
+        6.
+    );
+    assert_eq!(
+        current["dossier"]["repairs"]["C-100"]["restricted_bound"],
+        9.
+    );
+    assert_eq!(
+        current["dossier"]["repairs"]["C-101"]["check"]["mapping"]["decisions"][0]["decoded"],
         "van-3"
     );
     assert_eq!(current["dossier"]["highs"], "1.12.0");
@@ -446,31 +477,34 @@ fn inspect_parent_dossier_and_restricted_repairs() {
 
 #[test]
 fn preview_apply_then_stale_writes_are_refused() {
-    let mut f = fixture("apply");
+    let mut f = fixture("check.apply");
     let p = f.preview("pv", serde_json::json!(["C-100"]));
     assert_eq!(p["ok"], true, "{p}");
-    assert_eq!(p["diff"]["plan"]["minutes"], 6);
-    assert_eq!(p["diff"]["plan"]["loads"], serde_json::json!([99, 100]));
+    assert_eq!(p["diff"]["plan"]["objective"], 6.);
+    assert_eq!(
+        p["diff"]["plan"]["report"]["capacity_check"]["resources"][0]["load"],
+        99
+    );
     let changes = &p["diff"]["changes"];
     assert_eq!(
         changes["columns"],
         serde_json::json!([
-            {"symbol":"b2","before":0,"after":1},
-            {"symbol":"b3","before":1,"after":0}
+            {"symbol":"b2","before":0.0,"after":1.0},
+            {"symbol":"b3","before":1.0,"after":0.0}
         ])
     );
     assert_eq!(
         changes["rows"],
         serde_json::json!([
-            {"id":"Van 2 capacity","line":6,"before":0,"after":1},
-            {"id":"Van 3 capacity","line":7,"before":2,"after":1}
+            {"id":"van2","index":2,"line":6,"before":0.0,"after":1.0},
+            {"id":"van3","index":3,"line":7,"before":2.0,"after":1.0}
         ])
     );
 
     // A digest from somewhere else cannot confirm this preview.
     let wrong = f.service.dispatch(&f.with_revision(cmd(
         "w",
-        "apply",
+        "check.apply",
         None,
         serde_json::json!({"preview": p["preview"], "digest": "deadbeef"}),
     )));
@@ -479,32 +513,32 @@ fn preview_apply_then_stale_writes_are_refused() {
     // A parent that is no longer active cannot open a new preview.
     let stale_parent = f.service.dispatch(&f.with_revision(cmd(
         "sp",
-        "preview_move",
+        "check.preview",
         None,
-        serde_json::json!({"parent": "old", "entity": "C-101", "destination": "van-2", "pins": ["C-100"]}),
+        serde_json::json!({"parent": "old", "item": "C-101", "destination": "van-2", "pins": ["C-100"]}),
     )));
     assert_eq!(code(&stale_parent), "stale_preview");
 
     let applied = f.call(
         "ap",
-        "apply",
+        "check.apply",
         serde_json::json!({"preview": p["preview"], "digest": p["digest"]}),
     );
     assert_eq!(applied["applied"], true, "{applied}");
     assert_eq!(applied["parent"], f.active);
     assert_ne!(applied["digest"], f.active);
 
-    let current = f.call("cur", "dispatch.current", serde_json::json!({}));
+    let current = f.call("cur", "check.current", serde_json::json!({}));
     assert_eq!(current["active"], applied["digest"]);
-    assert_eq!(current["child"]["plan"]["minutes"], 6);
+    assert_eq!(current["child"]["plan"]["objective"], 6.);
     assert_eq!(&current["child"]["changes"], changes);
-    assert_eq!(current["child"]["cause"][0]["implicated"][0], "C-100");
+    assert_eq!(current["child"]["cause"][0]["contributors"][0], "C-100");
 
     // The consumed preview cannot be applied or discarded twice, and no
     // second child can replace the applied one.
     let replay = f.call(
         "rp",
-        "apply",
+        "check.apply",
         serde_json::json!({"preview": p["preview"], "digest": p["digest"]}),
     );
     assert_eq!(code(&replay), "stale_preview");
@@ -516,24 +550,27 @@ fn preview_apply_then_stale_writes_are_refused() {
 fn reopened_transfer_checks_lineage_and_saved_regression() {
     use serde_json::json;
     let mut f = fixture("reopen-transfer");
-    let saved = f.call("capture", "dispatch.capture", json!({}));
+    let saved = f.call("capture", "check.capture", json!({}));
     let p = f.preview("preview", json!(["C-100"]));
     let receipt = json!({"preview":p["preview"],"digest":p["digest"]});
-    let applied = f.call("apply", "apply", receipt.clone());
+    let applied = f.call("check.apply", "check.apply", receipt.clone());
     assert_eq!(applied["applied"], true, "{applied}");
     f.service = Service::open(&f.dir).unwrap();
-    let current = f.call("read", "dispatch.current", json!({}));
+    let current = f.call("read", "check.current", json!({}));
     assert_eq!(current["child"], p["diff"]);
     assert_eq!(current["child"]["parent"], f.active);
     assert_eq!(current["active"], applied["digest"]);
     assert_eq!(current["regression"], saved["regression"]);
-    assert_eq!(code(&f.call("retry", "apply", receipt)), "stale_preview");
+    assert_eq!(
+        code(&f.call("retry", "check.apply", receipt)),
+        "stale_preview"
+    );
 
     let db = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
     db.execute("UPDATE investigations SET active_digest=?1", [&f.active])
         .unwrap();
     assert_eq!(
-        code(&f.call("mixed", "dispatch.current", json!({}))),
+        code(&f.call("mixed", "check.current", json!({}))),
         "invalid_artifact"
     );
     db.execute(
@@ -549,24 +586,24 @@ fn reopened_transfer_checks_lineage_and_saved_regression() {
     )
     .unwrap();
     assert_eq!(
-        code(&f.call("lost", "dispatch.inspect", json!({}))),
+        code(&f.call("lost", "check.inspect", json!({}))),
         "invalid_artifact"
     );
 }
 
 #[test]
 fn discard_keeps_the_active_plan_and_closes_the_proposal() {
-    let mut f = fixture("discard");
+    let mut f = fixture("check.discard");
     let p = f.preview("pv", serde_json::json!(["C-100"]));
     assert_eq!(p["ok"], true);
     let dropped = f.call(
         "dr",
-        "discard",
+        "check.discard",
         serde_json::json!({"preview": p["preview"], "digest": p["digest"]}),
     );
     assert_eq!(dropped["applied"], false);
     assert_eq!(dropped["digest"], f.active);
-    let current = f.call("cur", "dispatch.current", serde_json::json!({}));
+    let current = f.call("cur", "check.current", serde_json::json!({}));
     assert_eq!(current["active"], f.active);
     assert!(current["child"].is_null());
     // A fresh preview on the unchanged parent succeeds after the discard.
@@ -585,10 +622,10 @@ fn unlocked_preview_recomputes_the_restricted_optimum_without_pins() {
         p["diff"]["plan"]["candidate"]["pins"],
         serde_json::json!({})
     );
-    assert_eq!(p["diff"]["plan"]["minutes"], 6);
+    assert_eq!(p["diff"]["plan"]["objective"], 6.);
     let applied = f.call(
         "ap",
-        "apply",
+        "check.apply",
         serde_json::json!({"preview": p["preview"], "digest": p["digest"]}),
     );
     assert_eq!(applied["applied"], true, "{applied}");
@@ -612,7 +649,7 @@ fn checked_placements_distinguish_contact_overlap_and_bounds() {
         ));
         f.project = ProjectId(opened["project"]["id"].as_str().unwrap().into());
         f.revision = opened["revision"]["id"].as_str().unwrap().into();
-        let mut args = json!({"file":"packing.lp","mode":"check","values":[1,1,1,0,0,0]});
+        let mut args = json!({"file":"packing.lp","mode":"check","values":[1,1,1,0,0,0,0,0,0]});
         let plain = f.call(&format!("plain-{id}"), "formulation.review", json!(args));
         assert_eq!(plain["capacity_check"]["verdict"], "unknown", "{plain}");
         args["reviewed_capacity"] = json!(plain["mapping_digest"]);
@@ -646,7 +683,7 @@ fn checked_placements_distinguish_contact_overlap_and_bounds() {
     let separated = f.call(
         "separate-racks",
         "formulation.review",
-        json!({"file":"packing.lp","mode":"check","values":[1,0,1,0,1,0],"reviewed_capacity":result["mapping_digest"]}),
+        json!({"file":"packing.lp","mode":"check","values":[1,0,1,0,1,0,0,0,0],"reviewed_capacity":result["mapping_digest"]}),
     );
     assert_eq!(separated["report"]["status"], "feasible");
     assert_eq!(separated["capacity_check"]["geometry"]["verdict"], "pass");
@@ -719,7 +756,7 @@ fn checked_placements_distinguish_contact_overlap_and_bounds() {
         f.call("repeat-pair", "formulation.replay", evidence)["replay"]["reproduced"],
         true
     );
-    let apart = f.call("apart","formulation.review",json!({"file":"packing.lp","mode":"check","values":[1,0,1,0,1,0],"reviewed_capacity":together["mapping_digest"]}));
+    let apart = f.call("apart","formulation.review",json!({"file":"packing.lp","mode":"check","values":[1,0,1,0,1,0,0,0,0],"reviewed_capacity":together["mapping_digest"]}));
     assert_eq!(apart["capacity_check"]["separation"]["verdict"], "pass");
     assert_eq!(apart["report"]["domain_verdict"], "unknown");
     for (id, pairs) in [
@@ -740,7 +777,7 @@ fn reviewed_capacity_exposes_a_missing_constraint_without_changing_math() {
     use serde_json::{Value, json};
     let mut f = fixture("capacity-contract");
     let mut mapping: Value = serde_json::from_str(include_str!(
-        "../../../docs/studio/case/load.lp.mapping.json"
+        "../../../samples/van-loading/load.lp.mapping.json"
     ))
     .unwrap();
     let open = |f: &mut Fixture, id: &str, map: &Value| {
@@ -851,7 +888,7 @@ fn one_hot_maps_only_explicit_verified_choices_and_preserves_partial_coverage() 
     use serde_json::{Value, json};
     let mut f = fixture("one-hot");
     let mut mapping: Value = serde_json::from_str(include_str!(
-        "../../../docs/studio/case/load.lp.mapping.json"
+        "../../../samples/van-loading/load.lp.mapping.json"
     ))
     .unwrap();
     let review = |f: &mut Fixture, id: &str, map: &Value, values: Value| {
@@ -1370,32 +1407,49 @@ fn removal_probes_keep_original_pins_and_witnesses_separate() {
 }
 
 #[test]
+fn reviewed_move_can_be_applied_from_another_client() {
+    use serde_json::json;
+    let mut f = fixture("shared-preview");
+    let p = f.preview("preview-ui", json!([]));
+    let mut apply = f.with_revision(cmd(
+        "apply-mcp",
+        "check.apply",
+        None,
+        json!({"preview":p["preview"],"digest":p["digest"]}),
+    ));
+    apply.actor = "mcp:hermes".into();
+    let result = f.service.dispatch(&apply);
+    assert_eq!(result["applied"], true, "{result}");
+    assert_eq!(result["digest"], p["diff"]["plan"]["digest"]);
+}
+
+#[test]
 fn stale_revision_and_foreign_actor_are_refused() {
     let mut f = fixture("stale");
-    let mut foreign = f.with_revision(cmd("fx", "dispatch.inspect", None, serde_json::json!({})));
+    let mut foreign = f.with_revision(cmd("fx", "check.inspect", None, serde_json::json!({})));
     foreign.actor = "agent".into();
     assert_eq!(code(&f.service.dispatch(&foreign)), "denied");
-    let mut old = f.with_revision(cmd("or", "dispatch.current", None, serde_json::json!({})));
+    let mut old = f.with_revision(cmd("or", "check.current", None, serde_json::json!({})));
     old.expected_revision = Some(studio_project::RevisionId("rev-previous".into()));
     assert_eq!(code(&f.service.dispatch(&old)), "stale_preview");
     let unknown = f.call(
         "uk",
-        "preview_move",
+        "check.preview",
         serde_json::json!({
-            "parent": f.active, "entity": "C-999",
+            "parent": f.active, "item": "C-999",
             "destination": "van-2", "pins": []
         }),
     );
-    assert_eq!(code(&unknown), "invalid_argument");
+    assert_eq!(code(&unknown), "unknown_item");
     let wrong_dest = f.call(
         "wd",
-        "preview_move",
+        "check.preview",
         serde_json::json!({
-            "parent": f.active, "entity": "C-101",
+            "parent": f.active, "item": "C-101",
             "destination": "van-3", "pins": ["C-100"]
         }),
     );
-    assert_eq!(code(&wrong_dest), "invalid_argument");
+    assert_eq!(code(&wrong_dest), "same_destination");
 }
 
 #[test]
@@ -1412,7 +1466,7 @@ fn expired_proposal_and_tampered_artifact_cannot_apply() {
     drop(db);
     let expired = f.call(
         "ex",
-        "apply",
+        "check.apply",
         serde_json::json!({"preview": p["preview"], "digest": sha}),
     );
     assert_eq!(code(&expired), "stale_preview");
@@ -1428,10 +1482,130 @@ fn expired_proposal_and_tampered_artifact_cannot_apply() {
     std::fs::write(&artifact, bytes).unwrap();
     let tampered = f.call(
         "tp",
-        "apply",
+        "check.apply",
         serde_json::json!({"preview": p2["preview"], "digest": sha2}),
     );
     assert_ne!(code(&tampered), "ok");
-    let current = f.call("cur", "dispatch.current", serde_json::json!({}));
+    let current = f.call("cur", "check.current", serde_json::json!({}));
     assert_eq!(current["active"], f.active, "tampering must not apply");
+}
+
+#[test]
+fn mps_preview_links_changed_activities_to_row_declarations() {
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    let mut f = fixture("mps-links");
+    let source = "NAME          ASSIGN
+* East also occurs here and in the column, RHS and bound sections.
+ROWS
+ N  COST
+ E  pick
+ L  East
+ L  West
+COLUMNS
+    x         COST      1   pick      1
+    x         East      1
+    y         COST      2   pick      1
+    y         West      1
+RHS
+    RHS1      pick      1   East      1
+    RHS1      West      1
+BOUNDS
+ BV BND1      x
+ BV BND1      y
+ENDATA
+";
+    let map = json!({"schema":"studio-one-hot/1","source_sha256":format!("{:x}", Sha256::digest(source)),
+        "capacity":{"unit":"jobs","demands":[{"id":"J","quantity":1}],
+            "resources":[{"id":"East","initial":0,"capacity":1},{"id":"West","initial":0,"capacity":1}]},
+        "decisions":[{"id":"J","entity":"Job","variable":"region","rule":"assign","row":"pick","line":5,
+            "choices":[{"value":"East","column":"x"},{"value":"West","column":"y"}]}]});
+    let opened = f.service.dispatch(&cmd("regions", "project.open", None,
+        json!({"path":f.dir.join("regions"),"files":{"jobs.MPS":source,"jobs.MPS.mapping.json":map.to_string()}})));
+    assert_eq!(opened["ok"], true, "{opened}");
+    f.project = ProjectId(opened["project"]["id"].as_str().unwrap().into());
+    f.revision = opened["revision"]["id"].as_str().unwrap().into();
+    let check = f.call("inspect-mps", "check.inspect", json!({}));
+    assert_eq!(check["ok"], true, "{check}");
+    let preview = f.call(
+        "move-west",
+        "check.preview",
+        json!({"parent":check["active"],"item":"J","destination":"West"}),
+    );
+    assert_eq!(preview["ok"], true, "{preview}");
+    assert_eq!(
+        preview["diff"]["changes"]["rows"],
+        json!([
+            {"id":"East","index":1,"line":6,"before":1.0,"after":0.0},
+            {"id":"West","index":2,"line":7,"before":0.0,"after":1.0}
+        ])
+    );
+}
+
+#[test]
+fn preview_moves_any_item_to_any_resource() {
+    use serde_json::json;
+    let mut f = fixture("mapped-moves");
+    let opened=f.service.dispatch(&cmd("racks","project.open",None,json!({"path":f.dir.join("racks"),"files":{
+        "packing.lp":include_str!("../../../docs/studio/case/packing.lp"),
+        "packing.lp.mapping.json":include_str!("../../../docs/studio/case/packing.lp.mapping.json")
+    }})));
+    assert_eq!(opened["dispatch_case"], true);
+    f.project = ProjectId(opened["project"]["id"].as_str().unwrap().into());
+    f.revision = opened["revision"]["id"].as_str().unwrap().into();
+    let inspected = f.call("racks-inspect", "check.inspect", json!({}));
+    assert_eq!(inspected["ok"], true, "{inspected}");
+    for item in ["A", "B", "C"] {
+        for destination in ["Rack Y", "Rack Z"] {
+            let id = format!("{item}-{destination}");
+            let p = f.call(
+                &id,
+                "check.preview",
+                json!({"item":item,"parent":inspected["active"],"destination":destination}),
+            );
+            assert_eq!(p["ok"], true, "{p}");
+            let plan = &p["diff"]["plan"];
+            assert_eq!(
+                plan["candidate"]["assignments"][item]["normalized"],
+                destination
+            );
+            let valid = item == "A" || (item == "B" && destination == "Rack Y");
+            assert_eq!(
+                plan["report"]["domain_feasibility"],
+                if valid { "pass" } else { "fail" }
+            );
+            let receipt = json!({"preview":p["preview"],"digest":p["digest"]});
+            if !valid {
+                assert_ne!(
+                    f.call(&format!("reject-{id}"), "check.apply", receipt.clone())["ok"],
+                    true
+                );
+            }
+            assert_eq!(
+                f.call(&format!("discard-{id}"), "check.discard", receipt)["digest"],
+                inspected["active"]
+            );
+        }
+    }
+}
+
+#[test]
+fn unknown_destination_is_refused_without_writing() {
+    use serde_json::json;
+    let mut f = fixture("bad-resource");
+    let reply = f.call(
+        "unknown",
+        "check.preview",
+        json!({"parent":f.active,"item":"C-101","destination":"absent"}),
+    );
+    assert_eq!(code(&reply), "unknown_destination");
+    let db = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
+    let count: i64 = db
+        .query_row("SELECT count(*) FROM proposals", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(
+        f.call("current", "check.current", json!({}))["active"],
+        f.active
+    );
 }

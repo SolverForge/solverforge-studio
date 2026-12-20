@@ -117,7 +117,7 @@ impl Service {
             let host =
                 std::env::current_exe().map_err(|e| ServiceError::new("runtime", e.to_string()))?;
             let worker = host.with_file_name(if hgs { "hgs" } else { "route-trial" });
-            let judge = host.with_file_name("studio-dispatch");
+            let judge = host.with_file_name("studio-check");
             for path in [&worker, &judge] {
                 if !path.is_file() {
                     return Err(ServiceError::new(

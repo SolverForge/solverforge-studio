@@ -1,7 +1,6 @@
-//! A proposal binds a verified repair to one actor, source revision and plan.
-mod capacity;
+//! A proposal binds a verified repair to one source revision and plan.
+use studio_validation::{capacity, one_hot as mapping};
 mod impact;
-mod mapping;
 mod provenance;
 mod study;
 mod transfer;
@@ -13,7 +12,21 @@ use std::{
     process::Stdio,
     time::{Duration, Instant},
 };
-use studio_project::{Candidate, RequestId};
+use studio_project::RequestId;
+
+pub(super) fn mapped_files(manifest: &Value) -> Result<Vec<&String>> {
+    let mapped = manifest
+        .as_object()
+        .ok_or_else(invalid)?
+        .keys()
+        .filter(|name| {
+            name.rsplit_once('.').is_some_and(|(_, ext)| {
+                ext.eq_ignore_ascii_case("lp") || ext.eq_ignore_ascii_case("mps")
+            }) && manifest[format!("{name}.mapping.json")].is_string()
+        })
+        .collect::<Vec<_>>();
+    Ok(mapped)
+}
 
 fn storage(e: impl std::fmt::Display) -> ServiceError {
     ServiceError::new("storage", e.to_string())
@@ -54,12 +67,7 @@ impl Service {
         serde_json::from_slice(&self.verified_bytes(key)?).map_err(storage)
     }
 
-    fn compute_dossier(
-        &self,
-        bytes: &[u8],
-        extension: &str,
-        review: Option<&Value>,
-    ) -> Result<Value> {
+    fn compute_dossier(&self, bytes: &[u8], extension: &str, review: &Value) -> Result<Value> {
         let root = self
             .conn
             .path()
@@ -76,17 +84,15 @@ impl Service {
                     std::env::current_exe()
                         .map_err(storage)
                         .unwrap()
-                        .with_file_name(format!("studio-dispatch{}", std::env::consts::EXE_SUFFIX))
+                        .with_file_name(format!("studio-check{}", std::env::consts::EXE_SUFFIX))
                 });
             let mut worker = crate::process::background(exe);
             worker
                 .env_clear()
                 .arg(&snapshot)
-                .stdin(Stdio::null())
+                .arg("review")
+                .stdin(Stdio::piped())
                 .stdout(Stdio::piped());
-            if review.is_some() {
-                worker.arg("review").stdin(Stdio::piped());
-            }
             #[cfg(windows)]
             for k in ["SystemRoot", "WINDIR"] {
                 if let Some(v) = std::env::var_os(k) {
@@ -96,9 +102,9 @@ impl Service {
             let mut child = worker
                 .spawn()
                 .map_err(|e| ServiceError::new("worker_unavailable", e.to_string()))?;
-            if let Some(args) = review {
+            {
                 let mut input = child.stdin.take().ok_or_else(invalid)?;
-                if let Err(e) = serde_json::to_writer(&mut input, args) {
+                if let Err(e) = serde_json::to_writer(&mut input, review) {
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(storage(e));
@@ -142,18 +148,6 @@ impl Service {
                 ));
             }
             let result: Value = serde_json::from_slice(&output).map_err(storage)?;
-            if review.is_some() {
-                return Ok(result);
-            }
-            if result["seeded"] != false {
-                return Err(ServiceError::new(
-                    "seeded_worker",
-                    "The dispatch worker is a fault-seeded test build",
-                ));
-            }
-            if result["source"].as_str().map(str::as_bytes) != Some(bytes) {
-                return Err(invalid());
-            }
             Ok(result)
         })();
         let _ = std::fs::remove_file(snapshot);
@@ -213,9 +207,9 @@ impl Service {
                 let receipt = cmd.args["review"].as_str().ok_or_else(invalid)?;
                 let artifact = cmd.args["artifact"].as_str().ok_or_else(invalid)?;
                 let known: bool = self.conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM receipts WHERE project_id=?1 AND actor=?2 AND key=?3
-                     AND json_extract(response,'$.review')=?3 AND json_extract(response,'$.artifact')=?4)",
-                    params![project,cmd.actor,receipt,artifact], |r|r.get(0))?;
+                    "SELECT EXISTS(SELECT 1 FROM receipts WHERE project_id=?1 AND key=?2
+                     AND json_extract(response,'$.review')=?2 AND json_extract(response,'$.artifact')=?3)",
+                    params![project,receipt,artifact], |r|r.get(0))?;
                 if !known {
                     return Err(stale());
                 }
@@ -393,7 +387,7 @@ impl Service {
                     return Err(stale());
                 }
                 let inspected =
-                    self.compute_dossier(&source, extension, Some(&json!({"mode":"inspect"})))?;
+                    self.compute_dossier(&source, extension, &json!({"mode":"inspect"}))?;
                 if inspected["digest"] != key {
                     return Err(stale());
                 }
@@ -418,7 +412,7 @@ impl Service {
                     return Err(invalid());
                 }
                 let inspected =
-                    self.compute_dossier(&source, extension, Some(&json!({"mode":"inspect"})))?;
+                    self.compute_dossier(&source, extension, &json!({"mode":"inspect"}))?;
                 if inspected["digest"] != key {
                     return Err(stale());
                 }
@@ -454,7 +448,7 @@ impl Service {
                     return Err(stale());
                 }
                 let inspected =
-                    self.compute_dossier(&source, extension, Some(&json!({"mode":"inspect"})))?;
+                    self.compute_dossier(&source, extension, &json!({"mode":"inspect"}))?;
                 if inspected["digest"] != key {
                     return Err(stale());
                 }
@@ -513,7 +507,7 @@ impl Service {
                     .as_str()
                     .ok_or_else(|| ServiceError::new("unmapped", "Missing decision mapping"))?;
                 let inspected =
-                    self.compute_dossier(&source, extension, Some(&json!({"mode":"inspect"})))?;
+                    self.compute_dossier(&source, extension, &json!({"mode":"inspect"}))?;
                 if inspected["digest"] != key {
                     return Err(stale());
                 }
@@ -570,7 +564,7 @@ impl Service {
                     }
                     self.verified_bytes(old_key)?;
                     let inspected =
-                        self.compute_dossier(&source, extension, Some(&json!({"mode":"inspect"})))?;
+                        self.compute_dossier(&source, extension, &json!({"mode":"inspect"}))?;
                     if inspected["digest"] != key {
                         return Err(stale());
                     }
@@ -590,13 +584,13 @@ impl Service {
                 && args["mode"] != "inspect"
             {
                 let inspected =
-                    self.compute_dossier(&source, extension, Some(&json!({"mode":"inspect"})))?;
+                    self.compute_dossier(&source, extension, &json!({"mode":"inspect"}))?;
                 if inspected["digest"] != key {
                     return Err(stale());
                 }
                 impact::glpk_index(&self.verified_bytes(digest)?, &inspected["report"])?;
             }
-            let mut result = self.compute_dossier(&source, extension, Some(args))?;
+            let mut result = self.compute_dossier(&source, extension, args)?;
             if result["digest"] != key {
                 return Err(ServiceError::new(
                     "invalid_artifact",
@@ -778,31 +772,75 @@ impl Service {
             }
             return finish(result);
         }
-        let key = manifest["load.lp"].as_str().ok_or_else(invalid)?;
-        let source = self.verified_bytes(key)?;
-        if source != include_bytes!("../../../../docs/studio/case/load.lp") {
-            return Err(ServiceError::new(
-                "unmapped",
-                "The formulation differs from the dispatch example",
-            ));
+        let mapped = mapped_files(&manifest)?;
+        let name = match cmd.args.get("file") {
+            Some(file) => mapped.iter().copied().find(|name| file == name.as_str()),
+            None => mapped.first().copied(),
         }
+        .ok_or_else(|| ServiceError::new("unmapped", "Choose a formulation with a mapping file"))?;
+        let slot = if mapped.first().copied() == Some(name) {
+            ""
+        } else {
+            name.as_str()
+        };
+        let extension = name
+            .rsplit_once('.')
+            .ok_or_else(invalid)?
+            .1
+            .to_ascii_lowercase();
+        let key = manifest[name].as_str().ok_or_else(invalid)?;
+        let source = self.verified_bytes(key)?;
+        let document = self.record(
+            manifest[format!("{name}.mapping.json")]
+                .as_str()
+                .ok_or_else(invalid)?,
+        )?;
+        let check = |request: &Value| -> Result<Value> {
+            let response = self.compute_dossier(
+                &source,
+                &extension,
+                &json!({"mapping_document":document,"request":request,"recheck":cmd.op != "check.inspect"}),
+            )?;
+            if response["digest"] != key {
+                return Err(ServiceError::new(
+                    "validation_unknown",
+                    "Worker source mismatch",
+                ));
+            }
+            if let Some(message) = response["error"].as_str() {
+                return Err(ServiceError::new("invalid_plan", message));
+            }
+            Ok(response)
+        };
         let existing: Option<String> = self
             .conn
             .query_row(
-                "SELECT dossier FROM investigations WHERE revision=?1",
-                [rev],
+                "SELECT dossier FROM investigations WHERE revision=?1 AND file=?2",
+                params![rev, slot],
                 |r| r.get(0),
             )
             .optional()?;
         let dossier = match existing {
             Some(sha) => self.record(&sha)?,
-            None if cmd.op == "dispatch.inspect" => {
-                let value = self.compute_dossier(&source, "lp", None)?;
+            None if cmd.op == "check.inspect" => {
+                let request = document
+                    .get("initial_assignments")
+                    .map_or_else(|| json!({}), |items| json!({"assignments":items}));
+                let mut value = check(&request)?;
+                let parent = transfer::plan(&value["parent"], key, &json!([]))?;
+                value["mapping"] = parent["report"]["mapping"].clone();
+                value["parent"] = parent;
+                let text = std::str::from_utf8(&source).map_err(storage)?;
+                transfer::locate_rows(&mut value["original"], text, &extension)?;
+                value["source"] = json!(text);
+                value["file"] = json!(name);
+                value["highs"] = value["original"]["highs"].clone();
                 let sha = self.save_record(&value)?;
                 self.conn.execute(
-                    "INSERT INTO investigations(revision,dossier,active_digest) VALUES(?1,?2,?3)",
+                    "INSERT INTO investigations(revision,file,dossier,active_digest) VALUES(?1,?2,?3,?4)",
                     params![
                         rev,
+                        slot,
                         sha,
                         value["parent"]["digest"].as_str().ok_or_else(invalid)?
                     ],
@@ -813,10 +851,13 @@ impl Service {
         };
         let (active, child, regression): (String, Option<String>, Option<String>) =
             self.conn.query_row(
-                "SELECT active_digest,child,regression FROM investigations WHERE revision=?1",
-                [rev],
+                "SELECT active_digest,child,regression FROM investigations WHERE revision=?1 AND file=?2",
+                params![rev,slot],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
+        if dossier["file"] != *name || dossier["digest"] != key {
+            return Err(stale());
+        }
         let parent = &dossier["parent"];
         let mut applied = child.as_deref().map(|k| self.record(k)).transpose()?;
         let plan = match &applied {
@@ -839,27 +880,31 @@ impl Service {
         }
         let counterexample = || json!({"revision":rev,"formulation":key,"counterexample":parent,"mapping":dossier["mapping"]});
         match cmd.op.as_str() {
-            "dispatch.focus" => {
+            "check.focus" => {
                 if cmd.args["parent"] != active {
                     return Err(stale());
                 }
                 let entity = cmd.args["entity"].as_str().ok_or_else(invalid)?;
-                if !dossier["mapping"]
+                if !dossier["mapping"]["decisions"]
                     .as_array()
                     .ok_or_else(invalid)?
                     .iter()
-                    .any(|entry| entry["business_id"] == entity)
+                    .any(|entry| entry["id"] == entity)
                 {
                     return Err(ServiceError::new("unmapped", "Choose a mapped business ID"));
                 }
-                let focus = json!({"revision":rev,"plan":active,"entity":entity});
+                let focus = json!({"revision":rev,"file":name,"plan":active,"entity":entity});
                 let digest = self.save_record(&focus)?;
                 let sequence = crate::journal::Journal::new(&self.conn)
                     .append(&format!("snapshot-{rev}"), 1, "load.focus", Some(&digest))
                     .map_err(storage)?;
+                self.conn.execute(
+                    "UPDATE investigations SET focus_sequence=?1 WHERE revision=?2 AND file=?3",
+                    params![sequence, rev, slot],
+                )?;
                 Ok(json!({"ok":true, "focus":focus,"sequence":sequence}))
             }
-            "dispatch.inspect" | "dispatch.current" => {
+            "check.inspect" | "check.current" => {
                 if let Some(sha) = &regression
                     && self.record(sha)? != counterexample()
                 {
@@ -874,8 +919,8 @@ impl Service {
                     record["changes"] = transfer::changes(&dossier, record)?;
                 }
                 let saved: Option<String> = self.conn.query_row(
-                    "SELECT imported FROM investigations WHERE revision=?1",
-                    [rev],
+                    "SELECT imported FROM investigations WHERE revision=?1 AND file=?2",
+                    params![rev, slot],
                     |row| row.get(0),
                 )?;
                 let imported = saved.map(|sha| self.record(&sha)).transpose()?;
@@ -888,19 +933,25 @@ impl Service {
                     ));
                 }
                 let latest: Option<(i64,String)> = self.conn.query_row(
-                    "SELECT sequence,payload_ref FROM events WHERE job_id=?1 AND attempt=1 AND kind='load.focus' ORDER BY sequence DESC LIMIT 1",
-                    [format!("snapshot-{rev}")], |row| Ok((row.get(0)?,row.get(1)?))).optional()?;
+                    "SELECT sequence,payload_ref FROM events WHERE job_id=?1 AND attempt=1 AND kind='load.focus' AND sequence=(SELECT focus_sequence FROM investigations WHERE revision=?2 AND file=?3)",
+                    params![format!("snapshot-{rev}"),rev,slot], |row| Ok((row.get(0)?,row.get(1)?))).optional()?;
                 let mut focus = Value::Null;
                 if let Some((sequence, digest)) = latest {
                     focus = self.record(&digest)?;
                     focus["sequence"] = json!(sequence);
                 }
                 Ok(
-                    json!({"ok":true,"revision":rev,"active":active,"child":applied,"regression":regression,"dossier":dossier,"imported":imported,"focus":focus}),
+                    json!({"ok":true,"revision":rev,"active":active,"child":applied,"regression":regression,"dossier":dossier,"mapped_files":mapped,"imported":imported,"focus":focus}),
                 )
             }
-            "dispatch.import" => {
+            "check.import" => {
                 use std::io::Read;
+                if cmd.args.get("pinned").is_some() {
+                    return Err(ServiceError::new(
+                        "invalid_plan",
+                        "Declare pins by item and destination in the plan file",
+                    ));
+                }
                 let path = cmd.args["path"]
                     .as_str()
                     .filter(|p| std::path::Path::new(p).is_absolute())
@@ -910,7 +961,7 @@ impl Service {
                             "Enter the full path to a plan JSON file.",
                         )
                     })?;
-                let pinned = cmd.args["pinned"].as_bool().ok_or_else(invalid)?;
+
                 let real = crate::workbench::guards::read(
                     path,
                     self.conn
@@ -926,109 +977,140 @@ impl Service {
                 if text.len() > 65536 {
                     return Err(ServiceError::new("invalid_plan", "Plan exceeds 64 KiB"));
                 }
-                let args = json!({"dispatch_plan":text,"pinned":pinned});
-                let mut response = self.compute_dossier(&source, "lp", Some(&args))?;
-                if response["digest"] != key {
+                let args: Value = serde_json::from_str(&text)
+                    .map_err(|e| ServiceError::new("invalid_plan", e.to_string()))?;
+                if args.get("assignments").is_none() && args.get("values").is_none() {
                     return Err(ServiceError::new(
-                        "validation_unknown",
-                        "The worker checked a different formulation",
+                        "invalid_plan",
+                        "Expected assignments or values",
                     ));
                 }
-                let result = &mut response["dispatch_result"];
-                if let Some(error) = result["error"].as_str() {
-                    return Err(ServiceError::new("invalid_plan", error));
-                }
-                let mut imported = result["plan"].take();
-                if imported["candidate"]["instance_digest"] != key
-                    || [
-                        "implementation_agreement",
-                        "domain_feasibility",
-                        "original_feasibility",
-                    ]
-                    .iter()
-                    .any(|field| imported["report"][field] != "pass")
+                let response = check(&args)?;
+                let report = &response["parent"];
+                if report["domain_feasibility"] != "pass"
+                    || report["original_feasibility"] != "pass"
                 {
                     return Err(ServiceError::new(
-                        "validation_unknown",
-                        "The checks did not confirm the imported plan",
+                        "invalid_plan",
+                        report["violations"].to_string(),
                     ));
                 }
+                let locks: Vec<_> = args["pins"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|m| m.keys())
+                    .collect();
+                let mut imported = transfer::plan(report, key, &json!(locks))?;
                 imported["revision"] = json!(rev);
                 imported["input"] = json!(self.save_record(&args)?);
                 let sha = self.save_record(&imported)?;
                 self.conn.execute(
-                    "UPDATE investigations SET imported=?1 WHERE revision=?2",
-                    params![sha, rev],
+                    "UPDATE investigations SET imported=?1 WHERE revision=?2 AND file=?3",
+                    params![sha, rev, slot],
                 )?;
                 Ok(json!({"ok":true,"imported":imported,"artifact":sha}))
             }
-            "dispatch.capture" => {
+            "check.capture" => {
+                if !["original_feasibility", "domain_feasibility"]
+                    .iter()
+                    .any(|k| parent["report"][k] == "fail")
+                {
+                    return Err(ServiceError::new(
+                        "no_failure",
+                        "A regression requires a failing assignment",
+                    ));
+                }
                 let sha = self.save_record(&counterexample())?;
                 self.conn.execute(
-                    "UPDATE investigations SET regression=?1 WHERE revision=?2",
-                    params![sha, rev],
+                    "UPDATE investigations SET regression=?1 WHERE revision=?2 AND file=?3",
+                    params![sha, rev, slot],
                 )?;
                 Ok(json!({"ok":true,"regression":sha}))
             }
-            "preview_move" => {
+            "check.preview" => {
                 if child.is_some() || cmd.args["parent"] != active {
                     return Err(stale());
                 }
-                let entity = cmd.args["entity"].as_str().ok_or_else(invalid)?;
-                let repair = &dossier["repairs"][entity];
-                let pins = repair["candidate"]["pins"]
-                    .as_object()
-                    .ok_or_else(invalid)?;
-                let requested = &cmd.args["pins"];
-                if cmd.args["destination"] != "van-2"
-                    || (*requested != json!([])
-                        && *requested != json!(pins.keys().collect::<Vec<_>>()))
+                let entity = cmd.args["item"].as_str().ok_or_else(invalid)?;
+                let destination = cmd.args["destination"].as_str().ok_or_else(invalid)?;
+                let table = &dossier["mapping"];
+                let entries = table["decisions"].as_array().ok_or_else(invalid)?;
+                let item = entries
+                    .iter()
+                    .find(|d| d["id"] == entity)
+                    .ok_or_else(|| ServiceError::new("unknown_item", "Choose a mapped item"))?;
+                if !item["choices"]
+                    .as_array()
+                    .ok_or_else(invalid)?
+                    .iter()
+                    .any(|c| c["value"] == destination)
+                    || !table["capacity"]["resources"]
+                        .as_array()
+                        .ok_or_else(invalid)?
+                        .iter()
+                        .any(|r| r["id"] == destination)
+                {
+                    return Err(ServiceError::new(
+                        "unknown_destination",
+                        "Choose a mapped resource for this item",
+                    ));
+                }
+                if item["decoded"] == destination {
+                    return Err(ServiceError::new(
+                        "same_destination",
+                        "Item already assigned there",
+                    ));
+                }
+                let empty = json!([]);
+                let locks = cmd.args.get("pins").unwrap_or(&empty);
+                if locks
+                    .as_array()
+                    .ok_or_else(invalid)?
+                    .iter()
+                    .any(|id| id == entity)
                 {
                     return Err(invalid());
                 }
-                let mut proposal = json!({"revision":rev,"parent":active,"cause":parent["report"]["violations"],"entity":entity,"destination":"van-2","plan":repair});
-                // A restricted optimization fixes the other crate even when the operator didn't lock it.
-                if *requested == json!([]) {
-                    proposal["plan"]["candidate"]["pins"] = json!({});
-                    let candidate: Candidate =
-                        serde_json::from_value(proposal["plan"]["candidate"].take())
-                            .map_err(storage)?;
-                    proposal["plan"]["digest"] = json!(candidate.signature());
-                    proposal["plan"]["candidate"] = json!(candidate);
+                let decisions:Vec<_>=entries.iter().map(|d|json!({"id":d["id"],"value":if d["id"]==entity {json!(destination)} else {d["decoded"].clone()}})).collect();
+                let values =
+                    mapping::correct(table, &json!(decisions), &parent["report"]["values"])
+                        .map_err(|e| ServiceError::new("invalid_plan", e))?;
+                let checked = check(&json!({"values":values}))?;
+                let mut plan = transfer::plan(&checked["parent"], key, locks)?;
+                let repair = &dossier["repairs"][entity];
+                if repair["destination"] == destination {
+                    plan["restricted_bound"] = repair["restricted_bound"].clone();
                 }
+                let mut proposal = json!({"revision":rev,"file":name,"parent":active,"cause":parent["report"]["violations"],"item":entity,"destination":destination,"plan":plan});
                 proposal["changes"] = transfer::changes(&dossier, &proposal)?;
                 let sha = self.save_record(&proposal)?;
                 let id = RequestId::generate();
                 let expires = clock()? + 600;
                 self.conn.execute(
-                    "INSERT INTO proposals VALUES(?1,?2,?3,?4,?5,?6,'open')",
-                    params![id.as_str(), rev, cmd.actor, active, sha, expires],
+                    "INSERT INTO proposals VALUES(?1,?2,?3,?4,?5,?6,?7,'open')",
+                    params![id.as_str(), rev, slot, cmd.actor, active, sha, expires],
                 )?;
                 Ok(json!({"ok":true,"preview":id,"expires":expires,"digest":sha,"diff":proposal}))
             }
-            "apply" | "discard" => {
+            "check.apply" | "check.discard" => {
                 let id = cmd.args["preview"].as_str().ok_or_else(invalid)?;
-                let sha:String=self.conn.query_row("SELECT proposal FROM proposals WHERE id=?1 AND revision=?2 AND actor=?3 AND parent=?4 AND expires>?5 AND state='open'",params![id,rev,cmd.actor,active,clock()?],|r|r.get(0)).optional()?.ok_or_else(stale)?;
+                let sha:String=self.conn.query_row("SELECT proposal FROM proposals WHERE id=?1 AND revision=?2 AND parent=?3 AND expires>?4 AND state='open' AND file=?5",params![id,rev,active,clock()?,slot],|r|r.get(0)).optional()?.ok_or_else(stale)?;
                 if cmd.args["digest"] != sha {
                     return Err(stale());
                 }
                 let proposal = self.record(&sha)?;
-                let apply = cmd.op == "apply";
+                let apply = cmd.op == "check.apply";
                 if apply {
                     let plan = &proposal["plan"];
                     if proposal["parent"] != active
-                        || [
-                            "implementation_agreement",
-                            "domain_feasibility",
-                            "original_feasibility",
-                        ]
-                        .iter()
-                        .any(|k| plan["report"][k] != "pass")
+                        || ["domain_feasibility", "original_feasibility"]
+                            .iter()
+                            .any(|k| plan["report"][k] != "pass")
                     {
                         return Err(stale());
                     }
                     let next = plan["digest"].as_str().ok_or_else(invalid)?;
-                    if self.conn.execute("UPDATE investigations SET active_digest=?1,child=?2 WHERE revision=?3 AND active_digest=?4 AND child IS NULL",params![next,sha,rev,active])?!=1{return Err(stale());}
+                    if self.conn.execute("UPDATE investigations SET active_digest=?1,child=?2 WHERE revision=?3 AND active_digest=?4 AND child IS NULL AND file=?5",params![next,sha,rev,active,slot])?!=1{return Err(stale());}
                 }
                 self.conn.execute(
                     "UPDATE proposals SET state=?1 WHERE id=?2",

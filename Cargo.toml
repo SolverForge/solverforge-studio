@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["docs/studio/case", "crates/project", "crates/service", "apps/studio", "workers/highs", "crates/validation", "crates/agent", "workers/solverforge/dispatch"]
+members = ["docs/studio/case", "crates/project", "crates/service", "apps/studio", "workers/highs", "crates/validation", "crates/agent", "samples/van-loading/optimizer"]
 # The engine builds independently and ships as source for user models.
 # Custom-model fixtures are solverforge-cli projects of their own.
 exclude = ["engine", "crates/service/tests/fixtures"]
@@ -13,7 +13,7 @@ license = "Apache-2.0"
 
 # Generated manifests are owned by SolverForge. Record the sample's license here.
 [workspace.metadata.generated-licenses]
-"workers/solverforge/dispatch/Cargo.toml" = "Apache-2.0"
+"samples/van-loading/optimizer/Cargo.toml" = "Apache-2.0"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

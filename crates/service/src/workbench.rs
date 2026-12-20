@@ -523,7 +523,8 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
                     r.plan_digest, r.initial_score, r.score, r.feasible, r.config, r.overrides,
                     r.telemetry, r.analysis, r.kpis, r.issues, r.error, r.created_at,
                     r.started_at, r.finished_at, d.name, p.name, r.experiment, r.judged_score, r.judged_feasible, r.judge_error,
-                    r.submitted_project, r.submitted_by, workspace.name
+                    r.submitted_project, r.submitted_by, workspace.name, r.termination,
+                    r.judge_config IS NOT NULL AND r.score IS NOT NULL AND r.status IN ('completed','incomplete') AND r.judged_score IS NULL AND r.judge_error IS NULL
              FROM wb_runs r LEFT JOIN wb_datasets d ON d.id = r.dataset
                             LEFT JOIN wb_profiles p ON p.id = r.profile
                             LEFT JOIN projects workspace ON workspace.id = r.submitted_project
@@ -563,6 +564,8 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
                     "submitted_project": r.get::<_, Option<String>>(28)?,
                     "submitted_by": r.get::<_, Option<String>>(29)?,
                     "project_name": r.get::<_, Option<String>>(30)?,
+                    "termination": r.get::<_, Option<String>>(31)?,
+                    "check_pending": r.get::<_, bool>(32)?,
                 }))
             },
         )
@@ -601,6 +604,7 @@ fn run_brief(record: &Value) -> Value {
         "label",
         "initial_score",
         "experiment_id",
+        "check_pending",
         "judged_score",
         "judged_feasible",
         "judge_error",
@@ -609,6 +613,7 @@ fn run_brief(record: &Value) -> Value {
         "created_at",
         "started_at",
         "finished_at",
+        "termination",
         "error",
     ] {
         brief.insert(key.into(), record[key].clone());
@@ -710,6 +715,10 @@ fn run_view(
     // Where the engine sits on this computer is no part of a run's settings.
     if let Some(config) = view["config"].as_object_mut() {
         config.remove("engine");
+        let input = config.remove("input_digest");
+        let build = config.remove("build_digest");
+        view["input_digest"] = input.unwrap_or_default();
+        view["build_digest"] = build.unwrap_or_default();
     }
     view["points"] = run_points(service, id)?;
     view["analysis"] = Value::Array(
@@ -890,6 +899,13 @@ fn download_asset(url: &str, limit: u64, code: &str) -> Result<Vec<u8>, ServiceE
     }
 }
 
+fn engine_digest(path: &Path) -> Result<String, ServiceError> {
+    use sha2::Digest;
+    let mut file = std::fs::File::open(path).map_err(|_| engine_missing())?;
+    let mut digest = sha2::Sha256::new();
+    std::io::copy(&mut file, &mut digest).map_err(|_| engine_missing())?;
+    Ok(format!("{:x}", digest.finalize()))
+}
 fn hex_digest(bytes: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(bytes)
@@ -1156,7 +1172,7 @@ fn run_worker(queue: Arc<Queue>, db_path: PathBuf, run_id: String, evaluate_only
         }
         if let Err(error) = experiments::judge(&store, &run_id) {
             let _ = conn.execute(
-                "UPDATE wb_runs SET judge_error=?1 WHERE id=?2 AND experiment IS NOT NULL",
+                "UPDATE wb_runs SET judge_error=?1 WHERE id=?2 AND judge_config IS NOT NULL",
                 params![error.to_json().to_string(), run_id],
             );
         }
@@ -1292,6 +1308,15 @@ fn drive_run(work: &mut RunWork, store: &RunStore, queue: &Queue) -> Result<(), 
             work.request["plan"] = plan;
         }
     }
+    // Record the actual engine and the configured input after road measurement.
+    let input = hex_digest(&serde_json::to_vec(&work.request["plan"]).map_err(|e| {
+        (
+            "failed",
+            ServiceError::new("invalid_dataset", e.to_string()),
+        )
+    })?);
+    let build = engine_digest(&work.exe).map_err(|e| ("failed", e))?;
+    store.conn.execute("UPDATE wb_runs SET config=json_set(config,'$.input_digest',?1,'$.build_digest',?2) WHERE id=?3",params![input,build,run_id]).map_err(|e| ("failed",e.into()))?;
     // Score the starting plan: an evaluate's whole answer, a solve's
     // initial score and the dataset's issues.
     let command = std::mem::replace(&mut work.request["command"], json!("evaluate"));
@@ -1405,7 +1430,7 @@ fn drive_run(work: &mut RunWork, store: &RunStore, queue: &Queue) -> Result<(), 
         .conn
         .execute(
             "UPDATE wb_runs SET status=?1, score=?2, feasible=?3, telemetry=?4, analysis=?5,
-         kpis=?6, plan_digest=COALESCE(?7, plan_digest), finished_at=?8 WHERE id=?9",
+         kpis=?6, plan_digest=COALESCE(?7, plan_digest), finished_at=?8, termination=?10 WHERE id=?9",
             params![
                 status,
                 outcome["score"].as_str(),
@@ -1415,7 +1440,8 @@ fn drive_run(work: &mut RunWork, store: &RunStore, queue: &Queue) -> Result<(), 
                 outcome["kpis"].to_string(),
                 digest,
                 now(),
-                run_id
+                run_id,
+                outcome["status"].as_str()
             ],
         )
         .map_err(|error| ("failed", error.into()))?;
@@ -1934,8 +1960,9 @@ impl Service {
         let run_id = studio_project::RunId::generate().0;
         self.conn.execute(
             "INSERT INTO wb_runs (id, dataset, model, kind, profile, config, overrides, priority,
-                                  status, created_at, submitted_project, submitted_by)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                  status, created_at, submitted_project, submitted_by, judge_config)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                     CASE WHEN ?4='solve' AND NOT EXISTS(SELECT 1 FROM wb_models WHERE id=?3) THEN ?6 END)",
             params![
                 run_id,
                 dataset,
@@ -2253,7 +2280,7 @@ impl Service {
                     // Never started: it ends now, with nothing to keep.
                     "queued" => {
                         self.conn.execute(
-                            "UPDATE wb_runs SET status='incomplete', error=?1, finished_at=?2
+                            "UPDATE wb_runs SET status='incomplete', termination='cancelled', error=?1, finished_at=?2
                              WHERE id=?3 AND status='queued'",
                             params![
                                 json!({"code": "cancelled", "message": "cancelled before it started"})

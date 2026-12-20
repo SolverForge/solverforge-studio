@@ -1,4 +1,4 @@
-//! Exact axis-aligned checks of declared placements. Never infer a position.
+//! Exact axis-aligned checks of declared placements. Only explicit positions are checked.
 use super::Contract;
 use serde::Deserialize;
 use serde_json::{Value, json};

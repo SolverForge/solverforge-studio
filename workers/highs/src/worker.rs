@@ -434,7 +434,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn lp_path() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/studio/case/load.lp")
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/van-loading/load.lp")
     }
 
     #[test]

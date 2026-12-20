@@ -37,9 +37,15 @@ fn fits(schema: &Value, args: &Value) -> bool {
         })
 }
 
+fn unbound(name: &Value) -> bool {
+    matches!(
+        name.as_str(),
+        Some("solverforge_studio_project_list" | "solverforge_studio_project_open_folder")
+    )
+}
 struct Adapter<'a> {
     data: &'a Path,
-    project: String,
+    project: Option<&'a str>,
 }
 
 struct Tool {
@@ -53,12 +59,12 @@ pub(crate) fn operation(op: &str) -> bool {
     matches!(
         op,
         "project.context"
-            | "dispatch.inspect"
-            | "dispatch.focus"
-            | "preview_move"
-            | "apply"
-            | "discard"
-            | "dispatch.capture"
+            | "check.inspect"
+            | "check.focus"
+            | "check.preview"
+            | "check.apply"
+            | "check.discard"
+            | "check.capture"
             | "study.sources"
             | "study.preview"
             | "study.freeze"
@@ -84,6 +90,7 @@ fn project_tools() -> impl Iterator<Item = Tool> {
     ];
     let receipt: &'static [(&str, &str)] = &[
         ("revision", "string"),
+        ("file", "string"),
         ("preview", "string"),
         ("digest", "string"),
         ("request_id", "string"),
@@ -112,12 +119,12 @@ fn project_tools() -> impl Iterator<Item = Tool> {
         Tool {suffix:"study_run",description:"Start the remaining open trials using frozen.review and ordinal = coverage.attempted + 1. Poll study_sources. Never opens sealed cases.",fields:control,required:&["revision","review","ordinal","request_id"]},
         #[cfg(target_os = "linux")]
         Tool {suffix:"study_cancel",description:"Stop the active investigation using frozen.review and execution.ordinal (the starting ordinal). Cancellation closes the budget.",fields:control,required:&["revision","review","ordinal","request_id"]},
-        Tool {suffix:"load_inspect",description:"Inspect load.lp, active plan, independent violations with all contributors, SolverForge score, source mapping and checked repair costs. Use child.plan when present, otherwise dossier.parent.",fields:&[],required:&[]},
-        Tool {suffix:"load_focus",description:"Select a mapped business_id in the load inspector. Use the revision and active digest from load_inspect. Does not change the plan.",fields:&[("revision","string"),("entity","string"),("parent","string"),("request_id","string")],required:&["revision","entity","parent","request_id"]},
-        Tool {suffix:"load_preview",description:"Preview one crate moving to Van 2. Supply active digest as parent and explicitly name every pinned crate (empty array for none). Return changed source rows and checks without applying.",fields:&[("revision","string"),("entity","string"),("parent","string"),("pins","array"),("request_id","string")],required:&["revision","entity","parent","pins","request_id"]},
-        Tool {suffix:"load_discard",description:"Discard this exact transfer preview without changing the parent.",fields:receipt,required:&["revision","preview","digest","request_id"]},
-        Tool {suffix:"load_apply",description:"Apply this exact preview as a validated child. Reuse request_id only for identical retries.",fields:receipt,required:&["revision","preview","digest","request_id"]},
-        Tool {suffix:"load_capture",description:"Save the overloaded parent as a regression with its decision mapping.",fields:&[("revision","string"),("request_id","string")],required:&["revision","request_id"]},
+        Tool {suffix:"check_inspect",description:"Specify file for a non-default mapping and repeat it for subsequent operations. Inspect a mapped formulation, its active plan, violations with all contributors, and restricted repair bounds. Use child.plan when present, otherwise dossier.parent.",fields:&[("file","string")],required:&[]},
+        Tool {suffix:"check_focus",description:"Select a mapped business_id in Check. Use the revision and active digest from check_inspect. Does not change the plan.",fields:&[("file","string"),("revision","string"),("entity","string"),("parent","string"),("request_id","string")],required:&["revision","entity","parent","request_id"]},
+        Tool {suffix:"check_preview",description:"Preview moving an item to a mapped resource. Supply the active digest and pinned item IDs. Return changed source rows and checks without applying.",fields:&[("file","string"),("revision","string"),("item","string"),("destination","string"),("parent","string"),("pins","array"),("request_id","string")],required:&["revision","item","destination","parent","pins","request_id"]},
+        Tool {suffix:"check_discard",description:"Discard this exact transfer preview without changing the parent.",fields:receipt,required:&["revision","preview","digest","request_id"]},
+        Tool {suffix:"check_apply",description:"Apply this exact preview as a validated child. Reuse request_id only for identical retries.",fields:receipt,required:&["revision","preview","digest","request_id"]},
+        Tool {suffix:"check_capture",description:"Save the failing parent as a regression with its decision mapping.",fields:&[("file","string"),("revision","string"),("request_id","string")],required:&["revision","request_id"]},
     ].into_iter()
 }
 
@@ -129,7 +136,7 @@ impl Tool {
         let mut properties = json!({});
         for &(name, kind) in self.fields {
             properties[name] = match name {
-                "pins" => json!({"type":"array","items":{"type":"string"},"maxItems":1}),
+                "pins" => json!({"type":"array","items":{"type":"string"},"uniqueItems":true}),
                 "request_id" => json!({"type":kind,"minLength":1,"maxLength":128}),
                 _ => json!({"type":kind}),
             };
@@ -145,9 +152,7 @@ impl Tool {
                 self.fields.iter().any(|&(key, kind)| {
                     key == k
                         && match kind {
-                            "array" => v
-                                .as_array()
-                                .is_some_and(|a| a.len() <= 1 && a.iter().all(Value::is_string)),
+                            "array" => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
                             "integer" => v.is_u64(),
                             "object" => v.is_object(),
                             "boolean" => v.is_boolean(),
@@ -177,7 +182,7 @@ impl Adapter<'_> {
             .map(Value::take)
             .unwrap_or_else(|| json!({}));
         if !tool.valid(&args) {
-            return json!({"ok":false,"code":"invalid_argument","error":"Use the declared fields and the revision returned by study_sources or load_inspect"});
+            return json!({"ok":false,"code":"invalid_argument","error":"Use the declared fields and the revision returned by study_sources or check_inspect"});
         }
         let key = args.as_object_mut().and_then(|o| o.remove("request_id"));
         let request = RequestId::generate();
@@ -200,15 +205,12 @@ impl Adapter<'_> {
             "study_run" => "study.run",
             "study_evaluate" => "study.evaluate",
             "study_cancel" => "study.cancel",
-            "load_inspect" => "dispatch.inspect",
-            "load_focus" => "dispatch.focus",
-            "load_preview" => {
-                args["destination"] = json!("van-2");
-                "preview_move"
-            }
-            "load_apply" => "apply",
-            "load_discard" => "discard",
-            "load_capture" => "dispatch.capture",
+            "check_inspect" => "check.inspect",
+            "check_focus" => "check.focus",
+            "check_preview" => "check.preview",
+            "check_apply" => "check.apply",
+            "check_discard" => "check.discard",
+            "check_capture" => "check.capture",
             _ => return json!({"ok":false,"code":"denied"}),
         };
         let revision = args
@@ -260,6 +262,31 @@ impl Adapter<'_> {
         }
         self.request(tool["op"].as_str().unwrap_or_default(), id, args)
     }
+    fn call_tool(&self, params: &mut Value) -> Value {
+        if unbound(&params["name"]) {
+            return self.invoke_catalog(params, &Value::Null);
+        }
+        let project = params
+            .get_mut("arguments")
+            .and_then(Value::as_object_mut)
+            .and_then(|args| args.remove("project"));
+        let Some(id) = project
+            .as_ref()
+            .and_then(Value::as_str)
+            .filter(|id| !id.trim().is_empty())
+        else {
+            return json!({"ok":false,"code":"missing_project","error":"Pass a project ID from project_list or project_open_folder"});
+        };
+        let scoped = Adapter {
+            data: self.data,
+            project: Some(id),
+        };
+        let context = scoped.request("project.context", "context", json!({}));
+        if context["ok"] != true {
+            return context;
+        }
+        scoped.invoke(params, context)
+    }
     fn answer(&self, mut req: Value) -> Option<Value> {
         let id = req.get("id")?;
         let method = req["method"].as_str().unwrap_or_default();
@@ -273,26 +300,29 @@ impl Adapter<'_> {
                     "serverInfo":{"name":"solverforge-studio","version":env!("CARGO_PKG_VERSION")}})
             }
             "ping" => json!({}),
-            "tools/list" | "tools/call" => {
-                let context = self.request("project.context", "context", json!({}));
-                if method == "tools/list" {
-                    let available: Vec<_> = if context["ok"] != true {
-                        Vec::new()
-                    } else {
-                        catalog()
-                            .iter()
-                            .map(|t| json!({"name":t["name"],"description":t["description"],"inputSchema":t["inputSchema"]}))
-                            .chain(project_tools().map(|t|t.schema())).collect()
-                    };
-                    json!({"tools":available})
-                } else {
-                    let reply = if context["ok"] == true {
-                        self.invoke(&mut req["params"], context)
-                    } else {
-                        context
-                    };
-                    json!({"isError":reply["ok"]!=true,"content":[{"type":"text","text":reply.to_string()}],"structuredContent":reply})
+            "tools/list" => {
+                let mut available: Vec<_> = catalog().iter()
+                    .map(|t| json!({"name":t["name"],"description":t["description"],"inputSchema":t["inputSchema"]}))
+                    .chain(project_tools().map(|t|t.schema())).collect();
+                for tool in &mut available {
+                    if unbound(&tool["name"]) {
+                        continue;
+                    }
+                    let schema = &mut tool["inputSchema"];
+                    schema["properties"]["project"] = json!({"type":"string","minLength":1,"description":"Studio project ID from project_list or project_open_folder"});
+                    let mut required = schema["required"]
+                        .take()
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default();
+                    required.push(json!("project"));
+                    schema["required"] = Value::Array(required);
                 }
+                json!({"tools":available})
+            }
+            "tools/call" => {
+                let reply = self.call_tool(&mut req["params"]);
+                json!({"isError":reply["ok"]!=true,"content":[{"type":"text","text":reply.to_string()}],"structuredContent":reply})
             }
             _ => {
                 return Some(
@@ -304,8 +334,11 @@ impl Adapter<'_> {
     }
 }
 
-pub fn serve(data: &Path, project: String) -> io::Result<()> {
-    let adapter = Adapter { data, project };
+pub fn serve(data: &Path) -> io::Result<()> {
+    let adapter = Adapter {
+        data,
+        project: None,
+    };
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     loop {

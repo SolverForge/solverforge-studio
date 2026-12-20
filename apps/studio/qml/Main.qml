@@ -33,7 +33,28 @@ ApplicationWindow {
     readonly property Item currentAnalysis: section === "dispatch" ? currentSpace?.analysis ?? null
                                             : section === "formulation" ? currentSpace?.mathView ?? null : null
     property Item detachedAnalysis: null
-    onClosing: detachedAnalysis = null
+    property bool shuttingDown: false
+    onClosing: { shuttingDown = true; detachedAnalysis = null }
+    function saveAnalysis(panel: var) {
+        if (!shuttingDown && panel && panel === detachedAnalysis && panel.bookmark)
+            controller.rememberAnalysis(JSON.stringify(panel.bookmark))
+    }
+    onDetachedAnalysisChanged: {
+        if (detachedAnalysis) saveAnalysis(detachedAnalysis)
+        else if (!shuttingDown) controller.rememberAnalysis("")
+    }
+    function detach(space: var, page: string, saved: var) {
+        const panel = page === "dispatch" ? space.analysis : space.mathView
+        if (!panel || (saved && (saved.id !== space.projectId || saved.revision !== space.projectRevision))) {
+            controller.rememberAnalysis("")
+            listError = qsTr("The saved analysis no longer matches this project revision.")
+            return
+        }
+        if (saved) panel.resumePoint = saved
+        analysisWindow.title = (page === "dispatch" ? qsTr("Check") : qsTr("Formulation")) + " — " + space.projectName
+        detachedAnalysis = panel
+        if (!saved) { analysisWindow.raise(); analysisWindow.requestActivate() }
+    }
     ApplicationWindow {
         id: analysisWindow
         transientParent: null
@@ -49,7 +70,7 @@ ApplicationWindow {
         header: PageHeader {
             Crumb { Layout.fillWidth: true; text: analysisWindow.title; elide: Text.ElideMiddle }
             StudioButton {
-                readonly property DispatchView panel: root.detachedAnalysis as DispatchView
+                readonly property CheckView panel: root.detachedAnalysis as CheckView
                 visible: !!panel
                 enabled: !!panel?.trail.length
                 text: qsTr("Back")
@@ -84,7 +105,7 @@ ApplicationWindow {
     function refreshLoad(space: var) {
         if (!space?.dispatchCase || space.inspecting || !space.investigation) return
         const state = JSON.parse(space.investigation)
-        if (!state.proposal) space.investigate("dispatch.current", "{}")
+        if (state.dossier && !state.proposal) space.investigate("check.current", JSON.stringify({file: state.dossier.file}))
     }
     function navigate(place: string) {
         globalPages.leave()
@@ -348,6 +369,7 @@ ApplicationWindow {
     // An open project: the service connection plus what the desktop keeps
     // about it between visits.
     component Workspace: AppController {
+        property var savedPanel: null
         property bool automatic: false
         property string modelBrief: ""
         property string lastPage: ""
@@ -363,13 +385,14 @@ ApplicationWindow {
             onProjectLoaded: success => {
                 if (!success) {
                     root.listError = space.projectStatus
-                    root.navigate("home")
+                    if (!space.savedPanel) root.navigate("home")
                     space.destroy()
                     return
                 }
                 const existing = root.workspaces.find(w => w.projectId === space.projectId)
                 if (existing) {
-                    root.focusProject(existing)
+                    if (space.savedPanel) root.detach(existing, space.savedPanel.page, space.savedPanel)
+                    else root.focusProject(existing)
                     space.destroy()
                     return
                 }
@@ -377,6 +400,15 @@ ApplicationWindow {
                 if (space.projectFiles) space.mathView = mathFactory.createObject(contentArea, {app: space})
                 root.workspaces = root.workspaces.concat([space])
                 root.listError = ""
+                if (space.savedPanel) {
+                    root.detach(space, space.savedPanel.page, space.savedPanel)
+                    space.savedPanel = null
+                    root.syncConnections()
+                    return
+                }
+                if (root.restore?.id === space.projectId && root.restore.detached?.id === space.projectId)
+                    root.detach(space, root.restore.detached.page, root.restore.detached)
+                if (root.restore?.id === space.projectId && root.restore.page === "dispatch" && space.dispatchCase) space.lastPage = "dispatch"
                 if (root.restore?.id === space.projectId && ["models", "datasets", "profiles", "runs", "experiments", "artifacts"].includes(root.restore.page)) space.lastPage = root.restore.page
                 if (root.restore?.id === space.projectId && root.restore.page === "formulation" && space.projectFiles) space.lastPage = "formulation"
                 root.restore = null
@@ -434,6 +466,11 @@ ApplicationWindow {
             else if (reply.projects) {
                 root.projects = reply.projects
                 const previous = root.projects.find(p => p.id === root.restore?.id)
+                const saved = root.restore?.detached
+                if (saved && saved.id !== previous?.id && root.section === "home" && root.chatMode === "hidden") {
+                    const owner = root.projects.find(p => p.id === saved.id)
+                    if (owner) (workspaceFactory.createObject(root, {savedPanel: saved}) as AppController).selectFolder(owner.data_dir)
+                }
                 if (previous && root.section === "home" && root.chatMode === "hidden") root.selectProject(previous)
                 else root.restore = null
             }
@@ -441,6 +478,7 @@ ApplicationWindow {
         }
         Component.onCompleted: {
             const launchPath = controller.initialize()
+            controller.workbench("registration:startup", "hermes.tools", "{}")
             jobWatch.interval = 1
             jobWatch.start()
             if (!launchPath) root.restore = JSON.parse(controller.lastWorkspace() || "null")
@@ -481,7 +519,7 @@ ApplicationWindow {
             }
             entries.push({title: qsTr("New project"), detail: qsTr("Create a workspace"), icon: "folder", group: qsTr("Create"), action: {kind: "new"}},
                          {title: qsTr("Open folder"), detail: root.keyLabel("project.open"), icon: "hard-drive", group: qsTr("Open"), action: {kind: "open"}},
-                         {title: qsTr("Explore van loading"), detail: qsTr("Two vans · 100 crates"), icon: "box", group: qsTr("Example"), action: {kind: "dispatch"}})
+                         {title: qsTr("Open the sample project"), detail: qsTr("Van loading · 100 per van"), icon: "box", group: qsTr("Example"), action: {kind: "dispatch"}})
             if (root.hasProject) entries.push(...root.projectActions({id: root.focused.projectId, name: root.workspaceName, data_dir: root.focused.projectPath}))
             return entries
         }
@@ -695,7 +733,7 @@ ApplicationWindow {
         case "open": folder.open(); break
         case "project": root.selectProject(action.project); break
         case "session": root.openSession(action.session); break
-        case "dispatch": (workspaceFactory.createObject(root) as AppController).tryDispatch(); break
+        case "dispatch": (workspaceFactory.createObject(root) as AppController).openSample(); break
         case "settings": root.openSettings(action.section ?? "appearance"); break
         case "loadBack": root.navigate("dispatch"); root.currentSpace.analysis.back(); break
         case "rail": controller.collapseRail(!controller.railCollapsed); break
@@ -933,7 +971,7 @@ ApplicationWindow {
             let entries = [place("sessions", qsTr("Sessions"), "messages-square"),
                            place("projects", qsTr("Projects"), "folder")]
             if (root.focused.dispatchCase) {
-                entries.push(place("dispatch", qsTr("Load analysis"), "box"))
+                entries.push(place("dispatch", qsTr("Check"), "box"))
                 if (root.currentSpace?.analysis?.trail.length)
                     entries.push(command("loadBack", qsTr("Back to previous load selection"), "box", root.keyLabel("analysis.back")))
             }
@@ -957,7 +995,7 @@ ApplicationWindow {
                 command("newModel", qsTr("New model with Hermes"), "shapes"),
                 command("engineStatus", qsTr("Model engine status"), "activity"),
                 command("newChat", qsTr("Start chat"), "messages-square"),
-                command("dispatch", qsTr("Try the van loading example"), "box"),
+                command("dispatch", qsTr("Open the sample project"), "box"),
                 command("beside", qsTr("Open models beside the chat"), "panel-left-open"),
                 command("rail", controller.railCollapsed ? qsTr("Expand sidebar") : qsTr("Collapse sidebar"),
                         controller.railCollapsed ? "panel-left-open" : "panel-left-close", root.keyLabel("sidebar.toggle")),
@@ -1120,7 +1158,7 @@ ApplicationWindow {
                             iconName: "box"
                             visible: root.focused.dispatchCase
                             selected: !globalPages.current && root.chatMode !== "full" && root.section === "dispatch"
-                            text: qsTr("Load analysis")
+                            text: qsTr("Check")
                             onClicked: root.navigate("dispatch")
                         }
                         NavItem {
@@ -1255,7 +1293,7 @@ ApplicationWindow {
                     }
                     PageHeader {
                         visible: root.hasProject && ["dispatch", "formulation"].includes(root.section)
-                        Crumb { text: root.section === "dispatch" ? qsTr("Load analysis") : qsTr("Formulation") }
+                        Crumb { text: root.section === "dispatch" ? qsTr("Check") : qsTr("Formulation") }
                         Meta { text: "›"; visible: projectTitle.visible }
                         Crumb {
                             id: projectTitle
@@ -1288,10 +1326,7 @@ ApplicationWindow {
                                 if (root.detachedAnalysis === root.currentAnalysis) {
                                     root.detachedAnalysis = null
                                 } else {
-                                    analysisWindow.title = (root.section === "dispatch" ? qsTr("Load analysis") : qsTr("Formulation")) + " — " + root.workspaceName
-                                    root.detachedAnalysis = root.currentAnalysis
-                                    analysisWindow.raise()
-                                    analysisWindow.requestActivate()
+                                    root.detach(root.currentSpace, root.section, null)
                                 }
                             }
                         }
@@ -1300,13 +1335,13 @@ ApplicationWindow {
                             text: qsTr("Ask about %1").arg(root.currentSpace?.analysis?.selection ?? qsTr("load"))
                             onClicked: {
                                 const panel = root.currentSpace.analysis
-                                const lines = panel?.mapping ? panel.mapping.spans.map(s => s.line_start).join(", ") : ""
+                                const lines = panel?.mapping ? panel.mapping.line ?? "—" : ""
                                 const scope = panel?.mapping ? {
-                                    tags: [[qsTr("selection"), panel.selection], [qsTr("source"), "load.lp:" + lines],
+                                    tags: [[qsTr("selection"), panel.selection], [qsTr("source"), panel.dossier.file + ":" + lines],
                                            [qsTr("plan"), panel.plan.digest.slice(0, 8)], [qsTr("revision"), String(root.focused.projectRevision).replace(/^rev-/, "").slice(0, 8)]],
-                                    text: qsTr("%1 · %2 · %3 · load.lp:%4 · plan %5 · project %6")
+                                    text: qsTr("%1 · %2 · %3 · %4 · plan %5 · project %6")
                                         .arg(root.workspaceName).arg(root.focused.projectRevision).arg(panel.selection)
-                                        .arg(lines).arg(panel.plan.digest).arg(root.focused.projectId)
+                                        .arg(panel.dossier.file + ":" + lines).arg(panel.plan.digest).arg(root.focused.projectId)
                                         + "\n" + panel.sourceContext()
                                 } : null
                                 root.resumeChat(root.focused.projectId, root.focused.projectPath, "", false, true)
@@ -1448,6 +1483,7 @@ ApplicationWindow {
                             id: mathFactory
                             FormulationView {
                                 id: mathPanel
+                                onBookmarkChanged: root.saveAnalysis(mathPanel)
                                 parent: root.detachedAnalysis === mathPanel ? analysisWindow.contentItem : contentArea
                                 anchors.fill: parent
                                 visible: root.detachedAnalysis === mathPanel || root.currentAnalysis === mathPanel
@@ -1456,8 +1492,9 @@ ApplicationWindow {
                         }
                         Component {
                             id: analysisFactory
-                            DispatchView {
+                            CheckView {
                                 id: loadPanel
+                                onBookmarkChanged: root.saveAnalysis(loadPanel)
                                 backKeys: root.keys("analysis.back")
                                 parent: root.detachedAnalysis === loadPanel ? analysisWindow.contentItem : contentArea
                                 anchors.fill: parent
@@ -1509,7 +1546,7 @@ ApplicationWindow {
                         : root.activeChat.backendState === "connecting" ? qsTr("Connecting") : qsTr("Offline")
                     status: [contextName, root.activeChat.model, root.activeChat.backendState === "ready" ? root.chatStatus : connectionState].filter(Boolean).join("  ·  ")
                     Caption {
-                        visible: !!root.activeChat.host && root.activeChat.backendState === "ready"
+                        visible: !root.activeChat.studioTools && root.activeChat.backendState === "ready"
                         text: qsTr("Studio tools are not available on this gateway")
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
@@ -1673,7 +1710,7 @@ ApplicationWindow {
                     LoadCheck {
                         id: loadCheck
                         readonly property var space: root.workspaces.find(w => w.projectId === root.activeChat.owner)
-                        analysis: space?.analysis ?? null
+                        analysis: root.activeChat.studioTools && root.activeChat.backendState === "ready" ? (space?.analysis ?? null) : null
                         Layout.fillWidth: true
                         Layout.maximumWidth: 640
                         Layout.alignment: Qt.AlignHCenter

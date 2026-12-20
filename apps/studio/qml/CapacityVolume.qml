@@ -15,6 +15,11 @@ ColumnLayout {
     readonly property var selectedBox: bins.find(b => b.geometry?.boxes.some(item => item.id === selection))?.geometry.boxes.find(item => item.id === selection)
     property string selection: ""
     property var contributors: []
+    property var previewMove: null
+    onPreviewMoveChanged: Qt.callLater(function() {
+        const i = scene.bins.findIndex(b => b.id === scene.previewMove?.destination)
+        if (i >= 0) strip.positionViewAtIndex(i, ListView.Contain)
+    })
     signal picked(string bin, string entity)
     property real yaw: 0.53
     property real pitch: 0.44
@@ -196,6 +201,20 @@ ColumnLayout {
                     }
                     onReleased: m => { if (Math.hypot(m.x-start.x,m.y-start.y)<4) surface.pick(m.x,m.y) }
                     onWheel: e => scene.zoom = Math.max(0.4,Math.min(6,scene.zoom*Math.pow(1.001,e.angleDelta.y)))
+                }
+            }
+            Rectangle {
+                anchors.fill: surface
+                anchors.margins: 4
+                color: "transparent"
+                border.color: Theme.mint
+                border.width: 2
+                visible: bin.modelData.id === scene.previewMove?.destination
+                Caption {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 8
+                    text: qsTr("Preview · %1 → %2").arg(scene.previewMove?.item ?? "").arg(bin.modelData.id)
+                    color: Theme.mint
                 }
             }
             Caption { anchors.centerIn: surface; visible: bin.slots > 1000; text: qsTr("Over 1,000 units · totals only") }
