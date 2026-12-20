@@ -359,6 +359,7 @@ fn a_scalar_project_is_a_model_with_weights_that_solves() {
     assert_eq!(started["warnings"], json!([]));
     assert_eq!(build["status"], "done", "{build}");
     assert_eq!(build["phase"], "Ready");
+    let first_build = build.clone();
     assert!(
         build["total"].as_i64().unwrap() > 50 && build["compiled"] == build["total"],
         "{build}"
@@ -568,6 +569,15 @@ fn a_scalar_project_is_a_model_with_weights_that_solves() {
 
     let revised = wb.call("workbench.evaluate", json!({"dataset":dataset["id"]}));
     let current = engine(&revised["run"]);
+    assert_ne!(first_build["source_version"], build["source_version"]);
+    assert_ne!(first_build["build_digest"], build["build_digest"]);
+    for (record, path) in [(&first_build, &original), (&build, &current)] {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(std::fs::read(path).unwrap());
+        let saved = wb.call("workbench.model_build", json!({"build":record["id"]}));
+        assert_eq!(saved["build"]["build_digest"], format!("{digest:x}"));
+        assert_eq!(saved["build"]["source_version"], record["source_version"]);
+    }
     assert_eq!(wb.refused(export, args), "stale");
     assert_eq!(engine(&run), original);
     assert_ne!(
@@ -756,6 +766,7 @@ fn a_build_failure_reports_the_compiler_errors_and_registers_nothing() {
         (json!("failed"), json!("build_failed")),
         "{build}"
     );
+    assert_eq!(build.get("build_digest"), Some(&Value::Null));
     assert!(
         build["error"]["errors"]
             .as_array()

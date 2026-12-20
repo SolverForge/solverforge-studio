@@ -1318,7 +1318,22 @@ fn run_build(db_path: PathBuf, build_id: String, expected: String) {
             ));
         }
         let warnings = json!(project.warnings);
-        conn.execute(
+        let digest = engine_digest(&engine).map_err(|e| refuse("build_failed", e.message))?;
+        progress.flush();
+        // A crash cannot publish a new default without its matching build record.
+        let failed = |e: rusqlite::Error| refuse("build_failed", e.to_string());
+        let tx = conn.unchecked_transaction().map_err(failed)?;
+        let updated = tx
+            .execute(
+                "UPDATE wb_builds SET status='done', phase='Ready', finished_at=?1,
+             engine=?2, build_digest=?3, source_version=?4 WHERE id=?5 AND status='building'",
+                params![now(), engine.to_string_lossy(), digest, version, build_id],
+            )
+            .map_err(failed)?;
+        if updated != 1 {
+            return Err(refuse("build_failed", "Build is no longer active"));
+        }
+        tx.execute(
             "INSERT INTO wb_models (id, name, source, engine, version, manifest, warnings, registered_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(id) DO UPDATE SET name=excluded.name, source=excluded.source,
@@ -1335,26 +1350,18 @@ fn run_build(db_path: PathBuf, build_id: String, expected: String) {
                 now()
             ],
         )
-        .map_err(|e| refuse("build_failed", e.to_string()))?;
-        Ok(())
+        .map_err(failed)?;
+        tx.commit().map_err(failed)
     })();
-    progress.flush();
-    match outcome {
-        Ok(()) => {
-            let _ = conn.execute(
-                "UPDATE wb_builds SET status='done', phase='Ready', finished_at=?1 WHERE id=?2",
-                params![now(), build_id],
-            );
-        }
-        Err(error) => {
-            let mut detail = error.detail;
-            detail["code"] = json!(error.code);
-            detail["message"] = json!(error.message);
-            let _ = conn.execute(
-                "UPDATE wb_builds SET status='failed', phase='Failed', error=?1, finished_at=?2 WHERE id=?3",
+    if let Err(error) = outcome {
+        progress.flush();
+        let mut detail = error.detail;
+        detail["code"] = json!(error.code);
+        detail["message"] = json!(error.message);
+        let _ = conn.execute(
+                "UPDATE wb_builds SET status='failed', phase='Failed', error=?1, finished_at=?2 WHERE id=?3 AND status='building'",
                 params![detail.to_string(), now(), build_id],
             );
-        }
     }
 }
 
@@ -1389,10 +1396,12 @@ fn build_view(row: &rusqlite::Row) -> rusqlite::Result<Value> {
         "created_at": row.get::<_, String>(11)?,
         "started_at": row.get::<_, Option<String>>(12)?,
         "finished_at": row.get::<_, Option<String>>(13)?,
+        "build_digest": row.get::<_, Option<String>>(14)?,
+        "source_version": row.get::<_, Option<String>>(15)?,
     }))
 }
 
-const BUILD_COLUMNS: &str = "id, model, name, path, status, phase, compiled, total, log, warnings, error, created_at, started_at, finished_at";
+const BUILD_COLUMNS: &str = "id, model, name, path, status, phase, compiled, total, log, warnings, error, created_at, started_at, finished_at, build_digest, source_version";
 
 impl Service {
     fn build_record(&self, id: &str) -> Result<Value, ServiceError> {

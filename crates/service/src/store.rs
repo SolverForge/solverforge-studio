@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 34;
+pub const SCHEMA_VERSION: u32 = 35;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -390,6 +390,11 @@ pub fn migrations() -> &'static [&'static str] {
                 FROM wb_runs r WHERE r.experiment=e.id AND r.profile=p.value
             )) ORDER BY p.key) FROM json_each(e.versions) p
          );",
+        // v35: only a successful build can attest to its binary and sources.
+        "ALTER TABLE wb_builds ADD COLUMN engine TEXT;
+         ALTER TABLE wb_builds ADD COLUMN build_digest TEXT;
+         ALTER TABLE wb_builds ADD COLUMN source_version TEXT;
+         CREATE INDEX wb_builds_digest ON wb_builds(model, build_digest);",
     ]
 }
 
