@@ -6,6 +6,7 @@ pub mod client;
 pub mod dispatch;
 pub mod ipc;
 pub mod journal;
+pub mod legacy_archive;
 pub mod limits;
 pub mod mcp;
 pub mod optimizer;

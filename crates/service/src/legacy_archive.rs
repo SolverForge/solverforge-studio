@@ -1,0 +1,136 @@
+//! Read the pre-Experiments records without starting a service or recovering jobs.
+use crate::artifact::ArtifactStore;
+use rusqlite::{Connection, OpenFlags};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::Path;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn record(store: &ArtifactStore, key: &Value) -> Result<Value> {
+    let digest = key.as_str().ok_or("Missing record identifier")?;
+    let bytes = store
+        .get_verified(digest)?
+        .ok_or_else(|| format!("Missing or altered record {digest}"))?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+// The journal lives beside the main database, one file per frozen review.
+// Preserve unfinished attempts, and distinguish an absent verdict from a null cost.
+fn journal(root: &Path, review: &str) -> Result<Value> {
+    let path = root.join("investigations").join(format!("{review}.db"));
+    let lock = path.with_extension("lock");
+    let _guard = if lock.try_exists()? {
+        let file = File::open(lock)?;
+        file.try_lock_shared().map_err(io::Error::from)?;
+        Some(file)
+    } else {
+        None
+    };
+    if !path.try_exists()? {
+        return Ok(Value::Null);
+    }
+    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let tx = db.transaction()?;
+    let owner: String = tx.query_row("SELECT review FROM study WHERE id=1", [], |r| r.get(0))?;
+    if owner != review {
+        return Err(format!("Journal does not belong to {review}").into());
+    }
+    let mut result = json!({});
+    for table in ["budget", "attempts", "verdict", "staging", "checks"] {
+        // Early journals did not meter staging or checks. Leave them absent,
+        // distinct from a measured phase with no entries.
+        if matches!(table, "staging" | "checks") && !tx.table_exists(None, table)? {
+            continue;
+        }
+        let mut query = tx.prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))?;
+        let names = query
+            .column_names()
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let mut rows = query.query([])?;
+        let mut records = Vec::new();
+        while let Some(row) = rows.next()? {
+            let mut item = json!({});
+            for (i, name) in names.iter().enumerate() {
+                item[name] = match row.get_ref(i)? {
+                    rusqlite::types::ValueRef::Null => Value::Null,
+                    rusqlite::types::ValueRef::Integer(n) => json!(n),
+                    rusqlite::types::ValueRef::Text(s)
+                        if matches!(name.as_str(), "receipt" | "limits") =>
+                    {
+                        serde_json::from_slice(s)?
+                    }
+                    rusqlite::types::ValueRef::Text(s) => json!(std::str::from_utf8(s)?),
+                    _ => return Err(format!("Unexpected value in {table}.{name}").into()),
+                };
+            }
+            records.push(item);
+        }
+        result[table] = Value::Array(records);
+    }
+    Ok(result)
+}
+
+pub(crate) fn snapshot(root: &Path, db: &Connection) -> Result<Value> {
+    let store = ArtifactStore::read_only(root.join("artifacts"));
+    let mut reviews = BTreeMap::new();
+    let mut related = Vec::new();
+    let mut query = db.prepare("SELECT response FROM receipts WHERE json_extract(response,'$.state') IN ('frozen','candidate_frozen','finding_saved','holdout_received') ORDER BY rowid")?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let receipt: Value = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
+        let data = record(&store, &receipt["artifact"])?;
+        if receipt["state"] == "frozen" {
+            if data["schema"] != "studio-study/1" || !data["matrix"].is_array() {
+                return Err("Unrecognized frozen matrix".into());
+            }
+            let key = receipt["artifact"].as_str().ok_or("Missing review")?;
+            if !reviews.contains_key(key) {
+                reviews.insert(
+                    key.to_owned(),
+                    json!({"review":key,"study":data,"results":journal(root,key)?}),
+                );
+            }
+        } else {
+            let mut entry = json!({"receipt":receipt,"record":data});
+            if receipt["state"] == "candidate_frozen" {
+                entry["coverage"] = record(&store, &data["evidence"])?;
+            } else if receipt["state"] == "finding_saved" {
+                entry["report"] = record(&store, &data["report"])?;
+            }
+            related.push(entry);
+        }
+    }
+    Ok(
+        json!({"schema":"studio-studies/1","studies":reviews.into_values().collect::<Vec<_>>(),"related":related}),
+    )
+}
+
+pub(crate) fn publish(path: &Path, archive: &Value) -> Result<()> {
+    let tmp = path.with_file_name(format!(
+        ".{}.tmp",
+        studio_project::RequestId::generate().as_str()
+    ));
+    let mut file = File::create_new(&tmp)?;
+    let result = (|| -> Result<()> {
+        serde_json::to_writer(&mut file, archive)?;
+        file.write_all(b"\n")?;
+        file.sync_all()?;
+        drop(file);
+        // Publish the complete file without replacing an existing user export.
+        std::fs::hard_link(&tmp, path)?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(tmp);
+    result
+}
+
+pub fn export(root: &Path, path: &Path) -> Result<()> {
+    let db =
+        Connection::open_with_flags(root.join("service.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    publish(path, &snapshot(root, &db)?)
+}

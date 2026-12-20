@@ -104,6 +104,25 @@ fn only_the_reviewed_matrix_survives_reopen() {
     );
     let saved = service.dispatch(&freeze);
     assert_eq!(saved["artifact"], preview["review"], "{saved}");
+    let path = root.join("archive.json");
+    let export = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_studio-service"))
+            .args(["export-studies", "--data-dir"])
+            .arg(&root)
+            .arg("--out")
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    let output = export();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let archived: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(archived["studies"][0]["study"], *study);
+    assert!(!export().status.success());
     drop(service);
     let mut reopened = Service::open(&root).unwrap();
     assert_eq!(reopened.dispatch(&freeze), saved);

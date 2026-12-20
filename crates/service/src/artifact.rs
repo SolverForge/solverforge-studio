@@ -16,6 +16,11 @@ pub enum ArtifactError {
 }
 
 impl ArtifactStore {
+    /// Archive readers must not create directories or clean a concurrent writer's files.
+    pub(crate) fn read_only(root: PathBuf) -> Self {
+        Self { root }
+    }
+
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, ArtifactError> {
         let root = root.into();
         std::fs::create_dir_all(&root)?;

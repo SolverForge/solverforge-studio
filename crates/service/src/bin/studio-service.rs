@@ -4,6 +4,25 @@ use std::sync::{Arc, Mutex};
 use studio_service::{dispatch::Service, server};
 
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "export-studies")
+    {
+        let args = std::env::args_os().skip(2).collect::<Vec<_>>();
+        if args.len() != 4 || args[0] != "--data-dir" || args[2] != "--out" {
+            eprintln!("Usage: studio-service export-studies --data-dir DIR --out FILE");
+            std::process::exit(2);
+        }
+        let out = std::path::Path::new(&args[3]);
+        if let Err(error) =
+            studio_service::legacy_archive::export(std::path::Path::new(&args[1]), out)
+        {
+            eprintln!("Archive failed: {error}");
+            std::process::exit(1);
+        }
+        println!("Exported to {}", out.display());
+        return;
+    }
     #[cfg(target_os = "linux")]
     if std::env::args_os()
         .nth(1)
