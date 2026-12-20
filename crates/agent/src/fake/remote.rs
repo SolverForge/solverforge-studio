@@ -90,6 +90,7 @@ fn reconnect_and_interrupt(cwd: Option<&std::path::Path>) {
         .find(|(method, _)| method == "session.create")
         .unwrap();
     assert_eq!(create.1["cwd"], json!(cwd));
+    assert_eq!(create.1["hidden"], true);
     assert_eq!(
         calls
             .iter()

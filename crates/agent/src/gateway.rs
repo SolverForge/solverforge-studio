@@ -128,13 +128,14 @@ impl Gateway {
         label
     }
 
-    /// Create (or, for a repeated `request_id`, reuse) a GUI session.
+    /// Studio owns the session picker. Keep its chats out of the gateway's
+    /// default list, including test turns, while retaining direct resume by id.
     pub fn create_session(
         &mut self,
         request_id: &str,
         cwd: Option<&Path>,
     ) -> Result<Value, AgentError> {
-        let mut params = json!({"request_id": request_id, "source": "gui"});
+        let mut params = json!({"request_id": request_id, "source": "gui", "hidden": true});
         if let Some(cwd) = cwd {
             params["cwd"] = cwd.to_string_lossy().into_owned().into();
         }

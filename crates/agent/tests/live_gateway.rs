@@ -90,6 +90,25 @@ fn turn_retry_and_resume() {
 
     // A second viewer sees one user turn, not two.
     let mut b = Gateway::connect(&hermes).expect("second viewer");
+    let stored = created["stored_session_id"].as_str().expect("stored id");
+    for include_hidden in [false, true] {
+        let listing = b
+            .call(
+                "session.list",
+                serde_json::json!({"include_hidden":include_hidden,"limit":100}),
+            )
+            .expect("session picker");
+        let listed = listing["sessions"]
+            .as_array()
+            .expect("sessions")
+            .iter()
+            .any(|row| row["id"] == stored);
+        assert_eq!(listed, include_hidden, "Studio session visibility");
+    }
+    let recent = b
+        .call("session.most_recent", serde_json::json!({}))
+        .expect("auto-resume candidate");
+    assert_ne!(recent["session_id"], stored);
     let snapshot = b.resume(&sid).expect("resume");
     let users = snapshot["messages"]
         .as_array()
