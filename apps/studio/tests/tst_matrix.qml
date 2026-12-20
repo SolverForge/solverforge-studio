@@ -21,6 +21,19 @@ Item {
     TestCase {
         name: "ExperimentMatrix"
         when: windowShown
+        function test_selected_score_and_frontier() {
+            const best = {run_id: "a", score: "0hard/-50soft", quality_place: 1, status: "completed", feasible: true, frontier: true}
+            const other = {run_id: "b", score: "-1hard/0soft", quality_place: 2, status: "completed", feasible: false}
+            matrix.report = {cells: [{dataset_id: "d", column: 0, samples: [best, other], best, feasible: 1}]}
+            matrix.selectedRun = "b"
+            const score = findChild(matrix, "matrixScore")
+            tryCompare(score, "value", other.score)
+            matrix.frontierOnly = true
+            tryCompare(score, "value", best.score)
+            matrix.report = null
+            matrix.selectedRun = ""
+            matrix.frontierOnly = false
+        }
         function test_removal_requires_explicit_action() {
             mouseClick(matrix, matrix.labelWidth + 40, 20)
             mouseClick(matrix, matrix.labelWidth + 40, matrix.header + 20)

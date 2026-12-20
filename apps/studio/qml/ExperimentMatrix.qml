@@ -46,19 +46,14 @@ Flickable {
             height: grid.contentHeight
             readonly property bool held: !!modelData.held_out
             readonly property var records: grid.cells.filter(c => c.dataset_id === modelData.id)
-            readonly property var values: {
-                const scores = []
+            readonly property int lastPlace: {
+                let last = 1
                 for (const cell of records) {
-                    for (const row of cell.samples) {
-                        if (row.status !== "completed" || !row.score || (grid.frontierOnly && !row.frontier)) continue
-                        const n = parseFloat(row.score.split("/").pop())
-                        if (Number.isFinite(n)) scores.push(n)
-                    }
+                    for (const row of cell.samples)
+                        last = Math.max(last, row.quality_place ?? 1)
                 }
-                return scores
+                return last
             }
-            readonly property real low: values.length ? Math.min.apply(null, values) : 0
-            readonly property real high: values.length ? Math.max.apply(null, values) : 0
             Rectangle {
                 visible: dataset.held && !dataset.records.length
                 y: grid.header
@@ -79,14 +74,16 @@ Flickable {
                     required property int index
                     readonly property var cell: dataset.records.find(c => c.column === index)
                     readonly property var samples: cell?.samples ?? []
-                    readonly property bool selected: samples.some(s => s.run_id === grid.selectedRun)
-                    readonly property var pick: samples.find(s => grid.frontierOnly ? s.frontier : s.run_id === cell?.best?.run_id) ?? samples[0]
+                    readonly property var eligible: grid.frontierOnly ? samples.filter(s => s.frontier === true) : samples
+                    readonly property var current: eligible.find(s => s.run_id === grid.selectedRun)
+                    readonly property bool selected: !!current
+                    readonly property var pick: current ?? eligible.find(s => s.run_id === cell?.best?.run_id) ?? eligible[0]
                     readonly property var pair: cell?.paired
                     y: grid.header + index * grid.rowHeight
                     width: dataset.width
                     height: grid.rowHeight - 8
                     hoverEnabled: true
-                    enabled: !grid.report || (!!pick && (!grid.frontierOnly || samples.some(s => s.frontier)))
+                    enabled: !grid.report || !!pick
                     opacity: enabled ? 1 : 0.35
                     focusPolicy: grid.report ? Qt.StrongFocus : Qt.NoFocus
                     Accessible.role: grid.report ? Accessible.Button : Accessible.StaticText
@@ -123,27 +120,29 @@ Flickable {
                             Item { Layout.fillWidth: true }
                         }
                         ScoreReadout {
+                            objectName: "matrixScore"
                             Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.fillWidth: true
-                            value: !grid.report ? qsTr("%1 × %2 s").arg(grid.repeats).arg(grid.seconds) : tile.cell?.best?.score ?? tile.pick?.status ?? "—"
+                            value: !grid.report ? qsTr("%1 × %2 s").arg(grid.repeats).arg(grid.seconds) : tile.pick?.score ?? tile.pick?.status ?? "—"
                         }
                         Item {
                             id: strip
                             visible: !!grid.report
                             Layout.leftMargin: 18; Layout.rightMargin: 18; Layout.fillWidth: true; Layout.preferredHeight: 24
                             Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 2; color: Theme.separator }
+
                             Repeater {
                                 model: tile.samples
                                 delegate: AbstractButton {
                                     id: dot
                                     required property var modelData
                                     required property int index
-                                    readonly property real value: parseFloat((modelData.score ?? "").split("/").pop())
-                                    visible: modelData.status === "completed" && Number.isFinite(value) && (!grid.frontierOnly || modelData.frontier === true)
+                                    readonly property int place: modelData.quality_place ?? 0
+                                    visible: place > 0 && (!grid.frontierOnly || modelData.frontier === true)
                                     width: 16; height: 16
-                                    x: (dataset.high > dataset.low && visible ? (value - dataset.low) / (dataset.high - dataset.low) : 0.5) * strip.width - width/2
+                                    x: (dataset.lastPlace > 1 && visible ? (dataset.lastPlace - place) / (dataset.lastPlace - 1) : 0.5) * strip.width - width/2
                                     y: (strip.height - height)/2 + (tile.samples.length > 1 ? (index % 3 - 1) * 4 : 0)
                                     hoverEnabled: true
-                                    Accessible.name: qsTr("Inspect run %1 · %2").arg(index + 1).arg(modelData.score ?? "—")
+                                    Accessible.name: qsTr("Inspect run %1 · Quality rank %2 · %3").arg(index + 1).arg(place).arg(modelData.score ?? "—")
                                     ToolTip.visible: hovered || visualFocus
                                     ToolTip.text: Accessible.name
                                     background: Item {
@@ -162,6 +161,7 @@ Flickable {
                             Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.bottomMargin: 8
                             font.family: "JetBrains Mono"
                             text: !grid.report ? qsTr("%1 CPU s per core").arg(grid.repeats * grid.seconds)
+                                : grid.frontierOnly ? qsTr("%1/%2 on frontier").arg(tile.eligible.length).arg(tile.samples.length)
                                 : tile.pair ? qsTr("Δ %1 … %2 · %3/%4").arg(tile.pair.minimum ?? "—").arg(tile.pair.maximum ?? "—").arg(tile.pair.matched).arg(tile.pair.planned)
                                 : qsTr("Baseline · %1/%2 feasible").arg(tile.cell?.feasible ?? 0).arg(tile.samples.length)
                         }
@@ -178,6 +178,10 @@ Flickable {
                         spacing: 3
                         Caption { Layout.fillWidth: true; color: dataset.held ? Theme.heldOut : Theme.text; text: dataset.modelData.name }
                         Meta { Layout.fillWidth: true; text: dataset.held ? qsTr("Held out · runs to date: %1").arg(dataset.modelData.held_out_runs ?? "—") : qsTr("Working dataset") }
+                    }
+                    Meta {
+                        visible: !!grid.report && dataset.lastPlace > 1
+                        text: qsTr("Rank %1 → 1").arg(dataset.lastPlace)
                     }
                     StudioButton {
                         visible: !grid.report

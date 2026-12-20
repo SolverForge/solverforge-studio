@@ -191,6 +191,22 @@ fn observations(group: &mut [Value], runs: &[Value], repeats: u64) {
                 "score":judged.then_some(&r["judged_score"]), "feasible":judged.then_some(&r["judged_feasible"])})
         }).collect::<Vec<_>>());
     }
+    // The strip compares plan quality, not just the final score level.
+    // Rank before filtering so a point stays put when the frontier is shown.
+    let mut plotted: Vec<_> = samples
+        .iter_mut()
+        .flatten()
+        .filter(|r| r["status"] == "completed" && r["score"].is_string())
+        .collect();
+    let counted = plotted.iter().all(|r| r["unassigned"].is_u64());
+    plotted.sort_by(|a, b| quality(a, b, counted));
+    let mut place = 1;
+    for i in 0..plotted.len() {
+        if i > 0 && !quality(plotted[i - 1], plotted[i], counted).is_eq() {
+            place = i + 1;
+        }
+        plotted[i]["quality_place"] = json!(place);
+    }
     for (profile, cell) in group.iter_mut().enumerate() {
         let mut rows = samples[profile].clone();
         for (i, row) in rows.iter_mut().enumerate() {
@@ -562,6 +578,8 @@ fn formulation_direction_controls_place_and_frontier_without_negating_costs() {
     assert_eq!(report["ranking"][0]["profile_id"], "trial");
     assert_eq!(report["cells"][0]["samples"][0]["frontier"], false);
     assert_eq!(report["cells"][1]["best"]["score"], "6.0");
+    assert_eq!(report["cells"][1]["samples"][0]["quality_place"], 1);
+    assert_eq!(report["cells"][0]["samples"][0]["quality_place"], 2);
 }
 
 #[test]
@@ -587,6 +605,10 @@ fn frontier_compares_only_timed_feasible_observations_on_the_same_dataset() {
     let base = &report["cells"][0]["samples"];
     let trial = &report["cells"][1]["samples"];
     assert_eq!(base[0]["frontier"], true);
+    assert_eq!(base[0]["quality_place"], trial[0]["quality_place"]);
+    assert_eq!(trial[1]["quality_place"], 2);
+    assert_eq!(base[1]["quality_place"], 3);
+    assert_eq!(base[2]["quality_place"], 6);
     assert_eq!(trial[0]["frontier"], true);
     assert_eq!(base[1]["frontier"], false);
     assert_eq!(trial[1]["frontier"], true);
