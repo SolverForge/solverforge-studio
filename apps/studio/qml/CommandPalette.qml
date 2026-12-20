@@ -231,7 +231,7 @@ WorkPage {
                             color: Theme.faint
                             elide: Text.ElideRight
                             font.pixelSize: Theme.sizeMeta
-                            text: entry.modelData.item.detail
+                            text: entry.modelData.item.detail ?? ""
                             textFormat: Text.PlainText
                             visible: text !== ""
                         }
