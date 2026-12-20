@@ -3,6 +3,9 @@
 #include <QQuickWindow>
 #include <QQuickItem>
 #include <QJSValue>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QSignalSpy>
 #include <QTest>
 #include <QTimer>
 
@@ -28,6 +31,67 @@ QQuickItem *visibleNamed(QQuickItem *item, const QString &name) {
         if (auto *match = visibleNamed(child, name)) return match;
     }
     return nullptr;
+}
+
+void exerciseExperimentCells(QQuickWindow *desktop) {
+    auto *engine = qmlEngine(desktop);
+    QQmlComponent component(engine, "ai.solverforge.studio", "ExperimentMatrix");
+    // Put the best repeat second to catch a tap bubbling up to the whole cell.
+    auto data = engine->evaluate(R"JS(({
+        versions: [{model:'roster', profile:'standard', build:'0123456789abcdef'}],
+        datasets: [{id:'week', name:'Week'}, {id:'final', name:'Final', held_out:true, held_out_runs:1}],
+        report: {cells:[{column:0, dataset_id:'week', version:{model:'roster'},
+            feasible:2, best:{run_id:'second', score:'8soft'}, samples:[
+                {run_id:'first', status:'completed', feasible:true, score:'2soft'},
+                {run_id:'second', status:'completed', feasible:true, score:'8soft'},
+                {run_id:'failed', status:'failed'}]}]}
+    }))JS");
+    QVariantMap inputs{{"seconds", 5}, {"repeats", 3}, {"selectedRun", ""}, {"frontierOnly", false}};
+    for (auto key : {"versions", "datasets", "report"})
+        inputs.insert(key, QVariant::fromValue(data.property(key)));
+    QQuickWindow window;
+    window.resize(1024, 360);
+    auto *grid = qobject_cast<QQuickItem *>(component.createWithInitialProperties(inputs));
+    if (!grid) qFatal("%s", qPrintable(component.errorString()));
+    grid->setParent(&window);
+    grid->setParentItem(window.contentItem());
+    grid->setSize(window.size());
+    window.show();
+    window.requestActivate();
+    if (!QTest::qWaitForWindowActive(&window)) qFatal("Experiment matrix not active");
+    QSignalSpy selected(grid, SIGNAL(selectRun(QString)));
+    QSignalSpy inspected(grid, SIGNAL(inspect(QString,QString)));
+    QList<QQuickItem *> ticks, dots, tiles;
+    auto collect = [&](auto &visit, QQuickItem *item) -> void {
+        if (!item->isVisible()) return;
+        if (item->property("pick").isValid()) tiles << item;
+        if (item->property("sample").value<QJSValue>().hasProperty("run_id")) ticks << item;
+        if (item->property("modelData").value<QJSValue>().hasProperty("run_id")) dots << item;
+        for (auto *child : item->childItems()) visit(visit, child);
+    };
+    collect(collect, grid);
+    if (tiles.size() != 1 || ticks.size() != 3 || dots.size() != 2)
+        qFatal("Expected one working cell, three attempts and two plans, got %d/%d/%d",
+               int(tiles.size()), int(ticks.size()), int(dots.size()));
+    auto click = [&](QQuickItem *item) {
+        QTest::mouseClick(&window, Qt::LeftButton, {}, item->mapToScene(item->boundingRect().center()).toPoint());
+    };
+    auto expect = [&](const QString &run) {
+        if (selected.size() != 1 || selected.takeFirst().first().toString() != run || !inspected.isEmpty())
+            qFatal("Wrong experiment selection for %s", qPrintable(run));
+    };
+    click(ticks.first());
+    expect("first");
+    click(ticks.last());
+    expect("failed");
+    tiles.first()->forceActiveFocus();
+    QTest::keyClick(&window, Qt::Key_Return);
+    expect("second");
+    click(dots.first());
+    if (!selected.isEmpty() || inspected.size() != 1 || inspected.first() != QVariantList{"roster", "first"})
+        qFatal("Score point did not open the corresponding plan");
+    qInfo() << "Experiment cells ok";
+    QCoreApplication::quit();
 }
 
 void exerciseCheckView(QQuickWindow *window) {
@@ -121,6 +185,7 @@ QQuickItem *catalog(QQuickItem *item) {
 void exercise() {
     auto *window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());
     if (!window) qFatal("Desktop has no active window");
+    if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Experiments") return exerciseExperimentCells(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Schedule") return exerciseSchedule(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Volume") return exerciseVolume(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Routes") return exerciseRouteGaps(window);
