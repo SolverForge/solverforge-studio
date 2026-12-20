@@ -375,13 +375,7 @@ ColumnLayout {
         Meta {
             visible: editor.total > editor.rows.length
             Layout.topMargin: Theme.space(1)
-            text: qsTr("Showing the first %1 of %2; search to narrow them.").arg(editor.rows.length).arg(editor.total)
+            text: qsTr("%1 of %2 rows").arg(editor.rows.length).arg(editor.total)
         }
-    }
-
-    Meta {
-        visible: editor.changes.length === 0 && !!editor.table
-        text: editor.table?.single ? qsTr("Changes stay here until you save them.")
-                                   : qsTr("Click a row to change it. Changes stay here until you save them.")
     }
 }

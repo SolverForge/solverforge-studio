@@ -113,11 +113,9 @@ WorkPage {
     origin: qsTr("Models")
     destinationName: popup.modelId ? qsTr("Rebuild model") : qsTr("Register project")
     guarded: popup.locked
-    contextNote: qsTr("Build & verify")
     facts: [[qsTr("Model"), idField.text || qsTr("From project")],
             [qsTr("Version"), popup.review?.version ?? "—"],
             [qsTr("Build"), popup.build?.status ?? qsTr("Not started")]]
-    guidance: qsTr("A folder with solverforge.app.toml.")
 
     body: ColumnLayout {
         spacing: Theme.space(3)
@@ -131,7 +129,7 @@ WorkPage {
         RowLayout {
             enabled: !popup.locked && !popup.review
             Layout.fillWidth: true
-            TextField { id: pathField; Layout.fillWidth: true; Accessible.name: qsTr("Project folder"); placeholderText: qsTr("Project folder") }
+            TextField { id: pathField; Layout.fillWidth: true; Accessible.name: qsTr("Project folder"); placeholderText: qsTr("Folder containing solverforge.app.toml") }
             StudioButton { text: qsTr("Choose…"); onClicked: folder.open() }
         }
         RowLayout {

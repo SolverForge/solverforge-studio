@@ -9,12 +9,10 @@ FocusScope {
     required property WorkDeck deck
     property string origin
     property string destinationName
-    property string guidance
-    property string contextNote
     property var facts: []
     property bool guarded: false
-    property bool form: guidance.length > 0
-    property bool showInspectorToggle: form
+    property bool form: facts.length > 0
+    property bool showInspectorToggle: facts.length > 0
     property bool ownHeader: false
     property int inset: Theme.space(6)
     property int topInset: ownHeader ? 0 : inset
@@ -62,7 +60,7 @@ FocusScope {
             InspectorToggle { visible: page.showInspectorToggle }
         }
         InspectorSplit {
-            available: page.form
+            available: page.facts.length > 0
             minimumCanvas: 610
             primary: Flickable {
                 id: scroll
@@ -90,8 +88,6 @@ FocusScope {
                 ColumnLayout {
                     width: contextScroll.availableWidth
                     spacing: Theme.space(3)
-                    Meta { text: page.contextNote; color: Theme.mint; Layout.fillWidth: true; elide: Text.ElideMiddle }
-                    Caption { text: page.guidance; Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone }
                     Repeater {
                         model: page.facts
                         delegate: ColumnLayout {

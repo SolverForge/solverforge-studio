@@ -194,7 +194,7 @@ ColumnLayout {
         StudioButton {
             visible: !pane.active && !pane.removing
             enabled: !pane.pending
-            text: qsTr("What did you learn?")
+            text: qsTr("Report")
             onClicked: pane.request("experiment", {experiment:pane.report.id, include_report:true})
         }
         StudioButton { visible: !!pane.report; enabled: !pane.pending; text: qsTr("Refresh"); onClicked: pane.request("experiment", {experiment:pane.report.id}) }
@@ -248,7 +248,6 @@ ColumnLayout {
             Layout.fillHeight: true
             Layout.fillWidth: true
             spacing: Theme.space(4)
-            Heading { text: qsTr("New comparison"); font.pixelSize: Theme.sizeHero }
             RowLayout {
                 ComboBox {
                     id: modelChoice
@@ -298,7 +297,6 @@ ColumnLayout {
             RowLayout {
                 Heading { text: qsTr("Runs") }
                 Caption { text: pane.total; color: pane.total > 200 ? Theme.coral : Theme.text; font.family: pane.app.monoFamily }
-                Caption { text: qsTr("One square per solve · all versions use the same datasets") }
             }
             ExperimentMatrix {
                 Layout.fillWidth: true
@@ -335,7 +333,7 @@ ColumnLayout {
                     ColumnLayout {
                         width: limits.availableWidth - 10
                         spacing: Theme.space(3)
-                        Meta { text: qsTr("Compare under") }
+                        Meta { text: qsTr("Scoring profile") }
                         ComboBox { id: judge; model: pane.card?.profiles ?? []; textRole: "name"; Accessible.name: qsTr("Comparison profile"); Layout.fillWidth: true }
                         GridLayout {
                             Layout.fillWidth: true
@@ -368,7 +366,7 @@ ColumnLayout {
                             Layout.fillWidth: true; label: qsTr("Wall"); unit: "s"
                             limit: wall.value; used: pane.preview?.estimated_wall_s ?? 0
                             segments: Math.max(1, Math.min(40, Math.ceil(used / solveSeconds.value)))
-                            detail: !pane.preview ? qsTr("Choose versions and working data") : pane.preview.fits ? qsTr("Fits within budget") : qsTr("Partial results only")
+                            detail: pane.preview && !pane.preview.fits ? qsTr("Partial results only") : ""
                         }
                     }
                 }
@@ -435,11 +433,6 @@ ColumnLayout {
             checked: pane.frontierOnly
             onToggled: pane.frontierOnly = checked
         }
-        Caption {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            text: qsTr("Dots: final score level by dataset. Select a dot to inspect its plan.")
-        }
     }
     ExperimentMatrix {
         Layout.fillWidth: true
@@ -466,13 +459,13 @@ ColumnLayout {
         TextField {
             id: claim
             Layout.fillWidth: true
-            placeholderText: qsTr("What did you observe?")
+            placeholderText: qsTr("Finding")
             Accessible.name: placeholderText
         }
         TextField {
             id: conditions
             Layout.fillWidth: true
-            placeholderText: qsTr("Under what conditions?")
+            placeholderText: qsTr("Conditions")
             Accessible.name: placeholderText
         }
         StudioButton {
@@ -523,7 +516,7 @@ ColumnLayout {
             visible: !!pane.report?.final_run_at || !pane.focusCell
             height: visible ? 24 : 0
             color: Theme.heldOut
-            text: !pane.focusCell ? qsTr("No matching run") : qsTr("Held-out run started %1 · excluded from the working ranking").arg(new Date(Number(pane.report?.final_run_at ?? 0)*1000).toLocaleString())
+        text: !pane.focusCell ? qsTr("No matching run") : qsTr("Held out · %1 · Unranked").arg(new Date(Number(pane.report?.final_run_at ?? 0)*1000).toLocaleString(Qt.locale(), Locale.ShortFormat))
         }
         delegate: ColumnLayout {
             id: cell
@@ -610,12 +603,14 @@ ColumnLayout {
                             Layout.fillWidth: true
                             wrapMode: Text.WrapAnywhere
                             color: sample.record.feasible === false ? Theme.coral : Theme.text
-                            text: [sample.record.score ?? qsTr("No comparison score"), sample.record.status,
-                                qsTr("Unassigned: %1").arg(sample.record.unassigned ?? qsTr("not measured")),
-                                qsTr("Checked plan saved: %1").arg(pane.measure(sample.record.checked_plan_ms, " ms")),
-                                sample.record.formulation_check ? qsTr("Original: %1 · Domain: %2").arg(sample.record.formulation_check.original_feasibility).arg(sample.record.formulation_check.domain_feasibility) : "",
-                                sample.record.elapsed_ms != null ? sample.record.elapsed_ms + " ms" : qsTr("Time unavailable"),
-                                sample.record.feasible === false ? qsTr("Infeasible") : ""].filter(Boolean).join("  ·  ")
+                            font.family: pane.app.monoFamily
+                            text: sample.record.score ?? qsTr("No comparison score")
+                        }
+                        Meta {
+                            color: sample.record.feasible === false ? Theme.coral : sample.record.feasible === true ? Theme.mint : Theme.muted
+                            text: sample.record.formulation_check ? qsTr("Original: %1 · Domain: %2").arg(sample.record.formulation_check.original_feasibility).arg(sample.record.formulation_check.domain_feasibility)
+                                : sample.record.status !== "completed" ? sample.record.status
+                                : sample.record.feasible === false ? qsTr("Infeasible") : sample.record.feasible === true ? qsTr("Feasible") : qsTr("Unknown")
                         }
                         Meta { visible: sample.record.frontier === true; color: Theme.mint; text: qsTr("Observed frontier") }
                         StudioButton {
@@ -638,21 +633,40 @@ ColumnLayout {
                             }
                         }
                     }
-                    Caption {
+                    GridLayout {
                         Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        elide: Text.ElideNone
-                        text: qsTr("First feasible: %1   ·   Moves/s: %2   ·   Improving moves/s: %3")
-                            .arg(pane.measure(sample.stats?.first_feasible_ms, " ms"))
-                            .arg(pane.measure(sample.stats?.moves_per_second, ""))
-                            .arg(pane.measure(sample.stats?.improvements_per_second, ""))
+                        columns: sample.width >= 850 ? 6 : sample.width >= 450 ? 3 : 2
+                        uniformCellWidths: true
+                        columnSpacing: Theme.space(3)
+                        Repeater {
+                            model: [
+                                [qsTr("Unassigned"), sample.record.unassigned, ""],
+                                [qsTr("First feasible"), sample.stats?.first_feasible_ms, " ms"],
+                                [qsTr("Checked plan"), sample.record.checked_plan_ms, " ms"],
+                                [qsTr("Elapsed"), sample.record.elapsed_ms, " ms"],
+                                [qsTr("Moves/s"), sample.stats?.moves_per_second, ""],
+                                [qsTr("Improvements/s"), sample.stats?.improvements_per_second, ""]
+                            ]
+                            delegate: ColumnLayout {
+                                id: reading
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: Theme.space(1)
+                                Meta { Layout.fillWidth: true; text: reading.modelData[0] }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    text: pane.measure(reading.modelData[1], reading.modelData[2])
+                                    font.family: pane.app.monoFamily
+                                    color: typeof reading.modelData[1] === "number" ? Theme.text : Theme.faint
+                                }
+                            }
+                        }
                     }
                     Caption {
-                        visible: sample.expanded
+                        visible: sample.expanded && (!!pane.traceError || !pane.traceRun?.points?.length)
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        text: pane.traceError || (pane.traceRun?.points?.length ? qsTr("Best search score over time · Select a saved point to inspect the plan")
-                            : pane.traceTag ? qsTr("Loading search history…") : qsTr("Score history not measured"))
+                        text: pane.traceError || (pane.traceTag ? qsTr("Loading…") : qsTr("Score history not measured"))
                     }
                     SearchTrace {
                         Layout.fillWidth: true

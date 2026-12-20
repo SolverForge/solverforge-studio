@@ -74,7 +74,7 @@ Rectangle {
             }
             ScoreReadout { value: card.run?.score ?? ""; pixelSize: Theme.sizeMeta }
         }
-        Meta { visible: card.costing.length > 0; text: qsTr("What costs score") }
+        Meta { visible: card.costing.length > 0; text: qsTr("Score breakdown") }
         Repeater {
             model: card.costing
             delegate: RowLayout {

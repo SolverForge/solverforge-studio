@@ -437,11 +437,9 @@ Item {
         origin: view.card?.name ?? qsTr("Datasets")
         destinationName: qsTr("New dataset")
         guarded: busy
-        contextNote: view.card?.name ?? qsTr("Check before saving")
         facts: [[qsTr("Profile"), view.card?.default_profile ?? "—"],
                 [qsTr("Existing datasets"), view.card?.datasets?.length ?? 0],
                 [qsTr("Source"), sourcePicker.currentText]]
-        guidance: qsTr("A file, pasted JSON or a model example.")
         onOpened: {
             sourcePicker.currentIndex = 0
             filePath.clear()
@@ -596,10 +594,8 @@ Item {
         origin: qsTr("Runs")
         destinationName: handoff.saved?.dataset_name ?? qsTr("Optimizer")
         guarded: busy
-        contextNote: qsTr("Reproduce this run")
         facts: [[qsTr("Run"), handoff.saved?.id ?? "—"], [qsTr("Score"), handoff.saved?.score ?? "—"],
                 [qsTr("Include plan"), sharePlan.checked ? qsTr("Yes") : qsTr("No")]]
-        guidance: qsTr("A new folder for the optimizer.")
         onOpened: kitPath.forceActiveFocus()
         Connections {
             target: view.app
@@ -1345,7 +1341,7 @@ Item {
                     Caption {
                         Layout.margins: Theme.space(4)
                         visible: !view.run && !view.comparison && view.pane === "" && view.datasetId === ""
-                        text: qsTr("Choose a dataset or a run, or tick runs to compare.")
+                        text: qsTr("No run selected")
                     }
                     DatasetPane {
                         Layout.fillWidth: true
@@ -1635,7 +1631,7 @@ Item {
                         Rule {}
                         RowLayout {
                             Layout.fillWidth: true
-                            Meta { Layout.fillWidth: true; text: qsTr("What the plan costs") }
+                            Meta { Layout.fillWidth: true; text: qsTr("Plan costs") }
                             TextField {
                                 id: entity
                                 Layout.preferredWidth: 240

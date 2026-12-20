@@ -13,8 +13,7 @@ WorkPage {
     property string choice: ""
     origin: qsTr("Hermes")
     destinationName: qsTr("Permissions")
-    contextNote: qsTr("Profile scope")
-    guidance: qsTr("Applies to every chat on the connected profile.")
+    facts: [[qsTr("Scope"), qsTr("All chats on this profile")]]
     guarded: saving
     function review() {
         original = chat.approvalMode

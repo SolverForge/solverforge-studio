@@ -575,10 +575,8 @@ ApplicationWindow {
         deck: globalPages
         origin: creatingModel ? qsTr("Models") : qsTr("Projects")
         destinationName: creatingModel ? qsTr("New model") : project ? qsTr("Rename project") : qsTr("New project")
-        contextNote: creatingModel ? qsTr("Planning brief") : qsTr("Project history")
         facts: [[qsTr("Name"), nameField.text.trim() || qsTr("Untitled")],
                 [qsTr("Location"), project?.data_dir || naming.base.toString() || qsTr("Managed by Studio")]]
-        guidance: creatingModel ? qsTr("Decisions, hard rules, the outcome to improve.") : qsTr("Source revisions, experiments and evidence.")
         function begin(p: var, model = false) {
             project = p
             creatingModel = model
@@ -629,7 +627,7 @@ ApplicationWindow {
                 TextArea {
                     id: brief
                     Accessible.name: qsTr("Planning problem")
-                    placeholderText: qsTr("What needs assigning? Describe the rules and what a good plan looks like.")
+                    placeholderText: qsTr("Decisions, constraints and objective")
                     wrapMode: TextEdit.Wrap
                 }
             }
@@ -669,8 +667,7 @@ ApplicationWindow {
         deck: globalPages
         origin: qsTr("Studio")
         destinationName: qsTr("Solver engine")
-        contextNote: qsTr("Local execution")
-        guidance: qsTr("Engine and solve slots.")
+        form: true
         property string pending: ""
         property string message: ""
         property bool failed: false
