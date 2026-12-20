@@ -819,6 +819,45 @@ fn a_real_absence_reopens_future_work_and_keeps_the_committed_roster() {
 }
 
 #[test]
+fn runs_keep_search_telemetry() {
+    let mut f = fixture("search-telemetry");
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let run = f.call(
+        "solve",
+        "workbench.solve",
+        json!({"dataset": dataset, "overrides": {"solve": {"seconds": 3}}}),
+    )["run"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let finished = f.wait_finished(&run, Duration::from_secs(120));
+    assert_eq!(finished["status"], "completed", "{finished}");
+    let report = &finished["telemetry"];
+    for key in ["phases", "selectors"] {
+        assert!(
+            report[key].as_array().is_some_and(|a| !a.is_empty()),
+            "{report}"
+        );
+    }
+    f.service = Service::open(&f.dir).unwrap();
+    let saved = f.call("read", "workbench.run", json!({"run": run}));
+    assert_eq!(&saved["run"]["telemetry"], report);
+
+    // Earlier runs can have no report. A missing measurement is not a zero.
+    let db = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
+    assert_eq!(
+        db.execute("UPDATE wb_runs SET telemetry=NULL WHERE id=?1", [&run])
+            .unwrap(),
+        1
+    );
+    f.service = Service::open(&f.dir).unwrap();
+    let older = f.call("read", "workbench.run", json!({"run": run}));
+    assert_eq!(older["run"].get("telemetry"), Some(&Value::Null));
+    assert_eq!(older["run"]["score"], finished["score"]);
+    assert_eq!(older["run"]["plan_digest"], finished["plan_digest"]);
+}
+
+#[test]
 fn every_stock_model_runs_the_full_matrix() {
     for model in MODELS {
         let name = format!("matrix-{model}");

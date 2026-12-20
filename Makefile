@@ -119,6 +119,8 @@ qmltest:
 test: banner $(HIGHS_LIB)/pkgconfig/highs.pc workbench qmltest
 	@$(call step,Run workspace and seeded-fault tests)
 	cargo test --locked --workspace
+	cargo test --locked --manifest-path engine/Cargo.toml -p solverforge-workbench-host roads
+	cargo test --locked --manifest-path engine/Cargo.toml -p solverforge-workbench-testkit --test contract
 	cargo test --locked -p studio-validation --features seed-capacity-fault --test scenario_a
 	cargo test --locked -p dispatch --features seed-capacity-fault --test benchmark
 	# The seeded tests leave a fault-seeded worker in target/debug, which the

@@ -200,9 +200,30 @@ fn solve_finishes_feasible_and_keeps_pinned_assignments() {
     assert_eq!(done["score"], "0hard/-1soft");
     assert_eq!(done["plan"]["shifts"][0]["nurse_idx"], 0);
     assert_eq!(done["kpis"][0]["value"], 6.0);
+}
 
-    // The done event explains the search: totals, at least one phase and one
-    // labelled selector, and the time building the object itself.
+#[test]
+fn done_reports_phases_and_selectors() {
+    let (code, events) = request_held(
+        json!({
+            "command": "solve", "model": "toy", "plan": plan_json(toy::week()),
+            "termination": {"seconds": 1}
+        }),
+        Duration::from_secs(20),
+        None,
+    );
+    assert_eq!(code, 0);
+    for event in &events {
+        if matches!(event["event"].as_str(), Some("progress" | "best")) {
+            let totals = &event["telemetry"];
+            assert!(totals["moves_evaluated"].is_u64());
+            for key in ["phases", "selectors", "telemetry_ms"] {
+                assert!(totals.get(key).is_none(), "{event}");
+            }
+        }
+    }
+    let done = last(&events);
+    assert_eq!(done["event"], "done");
     let report = &done["telemetry"];
     assert!(report["elapsed_ms"].as_u64().unwrap_or(0) > 0, "{report}");
     assert!(
