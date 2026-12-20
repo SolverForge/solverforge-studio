@@ -21,6 +21,24 @@ pub(super) fn available() -> io::Result<Vec<usize>> {
     }
 }
 
+// Installed binaries must never search arbitrary ancestors for a helper.
+// Cargo test binaries live below the profile in one of two layouts.
+fn service_dir(executable: &Path) -> &Path {
+    let dir = executable.parent().unwrap_or(executable);
+    if executable.ends_with("studio-service") {
+        return dir;
+    }
+    if dir.ends_with("deps") {
+        return dir.parent().unwrap_or(dir);
+    }
+    if dir.ends_with("out")
+        && let Some(build) = dir.ancestors().nth(3).filter(|p| p.ends_with("build"))
+    {
+        return build.parent().unwrap_or(dir);
+    }
+    dir
+}
+
 // A scope execs in place: the service retains the worker PID, both control
 // pipes and wait status. The manager never supplies the engine environment.
 pub(super) fn spawn(
@@ -29,21 +47,8 @@ pub(super) fn spawn(
     memory_mb: u64,
     timeout: Duration,
 ) -> io::Result<Child> {
-    // The service binary nearest this executable: beside it when installed,
-    // and up the profile directory for test binaries, which Cargo places in
-    // `deps/` or, since its build-dir layout, in `build/<package>/<hash>/out/`.
     let this = std::env::current_exe()?;
-    let helper = this
-        .ancestors()
-        .skip(1)
-        .map(|dir| dir.join("studio-service"))
-        .find(|candidate| candidate.is_file())
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("studio-service not found above {}", this.display()),
-            )
-        })?;
+    let helper = service_dir(&this).join("studio-service");
     let mask = cpus
         .iter()
         .map(usize::to_string)
@@ -181,4 +186,22 @@ pub fn enter() -> io::Result<()> {
         .stderr(Stdio::null());
     eprintln!("ready");
     Err(engine.exec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn helper_lookup_is_bounded_to_the_install_or_cargo_profile() {
+        for (exe, expected) in [
+            ("/opt/bin/studio", "/opt/bin"),
+            ("/opt/deps/studio-service", "/opt/deps"),
+            ("/debug/deps/workbench-test", "/debug"),
+            ("/debug/build/pkg/hash/out/workbench-test", "/debug"),
+            ("/opt/other/pkg/hash/out/studio", "/opt/other/pkg/hash/out"),
+        ] {
+            assert_eq!(service_dir(Path::new(exe)), Path::new(expected));
+        }
+    }
 }
