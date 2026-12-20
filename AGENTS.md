@@ -17,6 +17,7 @@ Treat the returned records as binding. Studio’s own product plan governs devel
 ## Build & test
 
 ```bash
+make dev-check    # push/PR CI: workspace fmt + project and agent lint/unit tests
 make check        # fmt + clippy -D warnings + tests + qmllint + capacity case
 make case         # HiGHS probe vs docs/studio/case/observed.txt (exact diff)
 make acceptance   # case + live gateway tests + service IPC tests
@@ -25,7 +26,7 @@ make package      # dist/solverforge-studio-$V-linux-$(uname -m).tar.gz + sha256
 make windows      # cross-build Windows exes (Qt win64_llvm_mingw + llvm-mingw)
 make win-test     # run the service IPC test under Wine
 make msi WIN_STAGE=<windeployqt dir>   # MSI + ZIP + checksums in dist/
-bash ci/linux.sh  # full Linux CI locally: builds target/highs, runs make check
+bash ci/linux.sh  # tag-only Linux distribution CI: check, package, install and launch
 ```
 
 Environment (Makefile exports these; set them for bare `cargo` commands):

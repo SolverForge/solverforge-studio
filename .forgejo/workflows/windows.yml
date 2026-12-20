@@ -1,8 +1,7 @@
 name: Native Windows build
 on:
   push:
-    branches: [master]
-  workflow_dispatch:
+    tags: ['v*']
 permissions:
   contents: read
 jobs:

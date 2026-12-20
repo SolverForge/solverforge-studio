@@ -56,6 +56,7 @@ help: banner
 	printf '  %s%-14s%s %s\n' "$$mint" 'workbench' "$$reset" 'Stage the pinned engine and test model'
 	printf '\n'
 	printf '%s%sVerification%s\n' "$$bold" "$$cyan" "$$reset"
+	printf '  %s%-14s%s %s\n' "$$mint" 'dev-check' "$$reset" 'Run fast push and pull request checks'
 	printf '  %s%-14s%s %s\n' "$$mint" 'check' "$$reset" 'Run the complete local gate'
 	printf '  %s%-14s%s %s\n' "$$mint" 'fmt' "$$reset" 'Check Rust formatting'
 	printf '  %s%-14s%s %s\n' "$$mint" 'clippy' "$$reset" 'Lint all workspace targets'
@@ -72,7 +73,12 @@ help: banner
 	printf '  %s%-14s%s %s\n' "$$mint" 'msi' "$$reset" 'Create the Windows installer and ZIP  WIN_STAGE=<dir>'
 	printf '\n'
 
-.PHONY: check fmt clippy test qmllint case acceptance windows win-test stage package
+.PHONY: dev-check check fmt clippy test qmllint case acceptance windows win-test stage package
+
+# Fast feedback without Qt, HiGHS or release workers.
+dev-check: fmt
+	cargo clippy --locked -p studio-project -p studio-agent --all-targets -- -D warnings
+	cargo test --locked -p studio-project -p studio-agent --lib
 
 check: banner fmt clippy test qmllint case
 	@$(palette)

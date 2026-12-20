@@ -12,9 +12,11 @@ Keep one active implementation branch. After local checks pass and a change
 lands on `master`, start the next issue immediately. Monitor CI in the
 background. Pending CI delays issue closure, not non-release development.
 
-GitHub and Forgejo run Studio CI on pull requests, pushes to `master`,
-tags and manual dispatches. A feature-branch push alone starts no build.
-GitHub cancels superseded checks on the same pull request.
+GitHub and Forgejo run `make dev-check` on pull requests, pushes to `master`
+and manual dispatches. A feature-branch push alone starts no build. GitHub
+cancels superseded checks on the same pull request. Only `v*` tag pushes
+start distribution builds, native qualification and installer tests.
+Development CI does not replace the local checks below.
 
 | Step | Issue | What the user gets |
 |---|---|---|
