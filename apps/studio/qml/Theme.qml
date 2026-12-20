@@ -20,6 +20,19 @@ QtObject {
     readonly property color amber: "#FFBC64"
     readonly property color coral: "#FF817D"
     readonly property color blue: "#8FB7FF"
+    // The accents sit at OKLCH hues 23 (coral), 72 (amber), 172 (mint) and
+    // 262 (blue): two near-complementary pairs at one lightness band. A new
+    // colour exists only for a function and is taken from the same wheel.
+    // Held out (PLAN §7) fills the widest gap, blue → coral: oklch(.78 .12 318).
+    readonly property color heldOut: "#D79FE9"
+    /// Categorical series (vehicles, routes, versions): eight hues at
+    /// L .80 C .12 on the same wheel. Past eight, repeat with a dash pattern.
+    readonly property var series: ["#5ED7B5", "#EDB161", "#93BEFF", "#FF9E99",
+                                   "#B1CA70", "#DEA5F0", "#4ED0F0", "#F99DC6"]
+    function seriesColor(i: int): color {
+        return series[((i % series.length) + series.length) % series.length]
+    }
+    readonly property string math: "STIX Two Math"
     // The Serio falls wallpaper shows through a graphite veil; the rail is
     // frosted glass over the same picture.
     readonly property real veil: 0.93
@@ -31,6 +44,12 @@ QtObject {
     readonly property int sizeBody: 15
     readonly property int sizeTitle: 18
     readonly property int sizeHero: 24
+    /// Display equations, in STIX Two Math; inline ones use sizeTitle.
+    readonly property int sizeMath: 32
+
+    /// The one in-place motion: a change of state eases over this many
+    /// milliseconds on OutCubic; Settings → Reduce motion makes it instant.
+    readonly property int motion: desktop?.reduceMotion ? 0 : 140
 
     /// 1 comfortable, 0.75 compact (Settings → Appearance).
     property real density: 1

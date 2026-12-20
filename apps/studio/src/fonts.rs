@@ -1,6 +1,6 @@
 //! Typography, bundled: Mona Sans for the interface and headings, JetBrains
-//! Mono for source and aligned numbers. A family the user picks replaces
-//! Mona Sans; code stays mono.
+//! Mono for source and aligned numbers, STIX Two Math for equations. A family
+//! the user picks replaces Mona Sans; code and mathematics keep their faces.
 
 use crate::native::ffi;
 use std::path::Path;

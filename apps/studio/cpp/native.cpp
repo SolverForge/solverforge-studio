@@ -30,6 +30,7 @@ int register_bundled_fonts()
         ":/qt/qml/ai/solverforge/studio/fonts/JetBrainsMono-Bold.ttf",
         ":/qt/qml/ai/solverforge/studio/fonts/JetBrainsMono-Italic.ttf",
         ":/qt/qml/ai/solverforge/studio/fonts/JetBrainsMono-BoldItalic.ttf",
+        ":/qt/qml/ai/solverforge/studio/fonts/STIXTwoMath-Regular.ttf",
     };
     int failed = 0;
     for (const char* file : files) {
