@@ -82,29 +82,20 @@ impl Service {
         )?)
     }
 
-    /// The map drawing style a project's map opens with. The style changes
-    /// drawing only; the default is the schematic, the map before any area
-    /// has roads measured.
-    pub(crate) fn map_style(&self, project: &str) -> Result<String, ServiceError> {
-        let stored: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT value FROM preferences WHERE key=?1",
-                params![format!("map_style.{project}")],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let style = stored
-            .and_then(|value| serde_json::from_str::<Value>(&value).ok())
-            .and_then(|value| value.as_str().map(str::to_owned));
-        Ok(match style {
-            Some(style)
-                if ["original", "schematic", "hacker", "grid"].contains(&style.as_str()) =>
-            {
-                style
-            }
-            _ => "schematic".to_owned(),
-        })
+    fn map_project<'a>(&self, args: &'a Value) -> Result<&'a str, ServiceError> {
+        let project = args["project"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| ServiceError::new("invalid_argument", "name a project"))?;
+        let exists: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+            [project],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(ServiceError::new("unknown_project", "No such project"));
+        }
+        Ok(project)
     }
 
     fn preferences_view(&self) -> Result<Value, ServiceError> {
@@ -194,35 +185,42 @@ impl Service {
                 }
                 self.preferences_view()
             }
-            "settings.map_style" => {
-                let project = args["project"].as_str().unwrap_or_default();
-                if project.is_empty() {
-                    return Err(ServiceError::new("invalid_argument", "name a project"));
-                }
-                Ok(json!({"ok": true, "project": project, "style": self.map_style(project)?}))
-            }
-            "settings.set_map_style" => {
-                let project = args["project"].as_str().unwrap_or_default();
-                let style = args["style"].as_str().unwrap_or_default();
-                if project.is_empty() {
-                    return Err(ServiceError::new("invalid_argument", "name a project"));
-                }
-                if !["original", "schematic", "hacker", "grid"].contains(&style) {
-                    return Err(ServiceError::new(
-                        "invalid_setting",
-                        "map style is one of original, schematic, hacker, grid",
-                    ));
-                }
-                self.conn.execute(
-                    "INSERT INTO preferences (key, value, updated_at) VALUES (?1, ?2, ?3)
-                     ON CONFLICT(key) DO UPDATE SET value=excluded.value,
-                                                     updated_at=excluded.updated_at",
-                    params![
-                        format!("map_style.{project}"),
-                        json!(style).to_string(),
-                        now()
-                    ],
-                )?;
+            "settings.map_style" | "settings.set_map_style" => {
+                const STYLES: [&str; 4] = ["original", "schematic", "hacker", "grid"];
+                let project = self.map_project(args)?;
+                let key = format!("map_style.{project}");
+                let style = if op == "settings.map_style" {
+                    let stored: Option<String> = self
+                        .conn
+                        .query_row("SELECT value FROM preferences WHERE key=?1", [&key], |r| {
+                            r.get(0)
+                        })
+                        .optional()?;
+                    stored
+                        .and_then(|s| serde_json::from_str::<String>(&s).ok())
+                        .filter(|s| STYLES.contains(&s.as_str()))
+                        .unwrap_or_else(|| STYLES[0].to_owned())
+                } else {
+                    let style = args["style"]
+                        .as_str()
+                        .filter(|s| STYLES.contains(s))
+                        .ok_or_else(|| {
+                            ServiceError::new(
+                                "invalid_setting",
+                                "map style is one of original, schematic, hacker, grid",
+                            )
+                        })?;
+                    if style == STYLES[0] {
+                        self.conn
+                            .execute("DELETE FROM preferences WHERE key=?1", [&key])?;
+                    } else {
+                        self.conn.execute(
+                            "INSERT INTO preferences (key, value, updated_at) VALUES (?1, ?2, ?3)
+                             ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                            params![key, json!(style).to_string(), now()])?;
+                    }
+                    style.to_owned()
+                };
                 Ok(json!({"ok": true, "project": project, "style": style}))
             }
             // One key, one section ("network"), or everything.

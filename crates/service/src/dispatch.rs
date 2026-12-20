@@ -223,7 +223,9 @@ impl Service {
             | "formulation.current" => {
                 return self.investigate(cmd);
             }
-            "settings.get" => return self.preferences_op(&cmd.op, &cmd.args),
+            "settings.get" | "settings.map_style" => {
+                return self.preferences_op(&cmd.op, &cmd.args);
+            }
             "events.replay" => return self.replay(cmd),
             // Workbench reads answer current state: a retried run listing
             // must show the solve that started in between.

@@ -6,6 +6,14 @@ import ai.solverforge.studio
 // after motion settles, with at most two simultaneous requests.
 Item {
     id: tiles
+    property string style: "original"
+    onStyleChanged: {
+        if (!["original", "schematic", "hacker", "grid"].includes(style)) {
+            console.warn("Unknown map style:", style)
+            style = "original"
+        }
+    }
+    visible: style === "original"
     required property AppController app
     required property real world
     required property real centerX

@@ -72,33 +72,47 @@ ColumnLayout {
         return line
     }
     required property AppController app
-    // The map opens with the style the project saved, and saves every change.
-    property int styleIndex: 1
-    property string styleProject: app?.projectId ?? ""
-    onStyleProjectChanged: loadStyle()
+    readonly property var styles: ["original", "schematic", "hacker", "grid"]
+    property int styleIndex: 0
+    readonly property string styleProject: app ? (app.workbenchProject || app.projectId) : ""
+    property int styleGeneration: 0
+    property string styleTag: ""
+    property string styleError: ""
+    property bool initialized: false
+    onStyleProjectChanged: if (initialized) loadStyle()
+    Component.onCompleted: { initialized = true; loadStyle() }
     function loadStyle() {
-        if (!app || !styleProject) return
-        styleTag = "map-style"
+        styleIndex = 0
+        styleError = ""
+        styleTag = ""
+        if (!styleProject) return
+        styleTag = "map-read:" + styleProject + ":" + (++styleGeneration)
         app.workbench(styleTag, "settings.map_style", JSON.stringify({project: styleProject}))
     }
-    property string styleTag: ""
-    function saveStyle() {
-        if (!app || !styleProject) return
-        const names = ["original", "schematic", "hacker", "grid"]
-        const style = names[styleIndex] ?? "schematic"
-        app.workbench("map-style-set", "settings.set_map_style",
-                      JSON.stringify({project: styleProject, style: style}))
+    function chooseStyle(index: int) {
+        if (styleTag || index === styleIndex || !styles[index]) return
+        styleError = ""
+        if (!styleProject) { styleIndex = index; return }
+        styleTag = "map-write:" + styleProject + ":" + (++styleGeneration)
+        app.workbench(styleTag, "settings.set_map_style",
+                      JSON.stringify({project: styleProject, style: styles[index]}))
     }
-    Component.onCompleted: loadStyle()
+    Keys.onPressed: event => {
+        if (event.key === Qt.Key_M && event.modifiers === Qt.NoModifier) {
+            chooseStyle((styleIndex + 1) % styles.length)
+            event.accepted = true
+        }
+    }
     Connections {
         target: map.app
         function onWorkbenchReply(tag: string, text: string) {
-            if (tag !== map.styleTag) return
+            if (!map.styleTag || tag !== map.styleTag) return
             map.styleTag = ""
             const reply = JSON.parse(text)
-            if (!reply.ok) return
-            const index = ["original", "schematic", "hacker", "grid"].indexOf(reply.style)
-            if (index >= 0) map.styleIndex = index
+            if (!reply.ok) { map.styleError = reply.error; return }
+            if (reply.project !== map.styleProject) return
+            const index = map.styles.indexOf(reply.style)
+            map.styleIndex = index < 0 ? 0 : index
         }
     }
     property bool online: false
@@ -219,7 +233,7 @@ ColumnLayout {
     onWorldChanged: surface.requestPaint()
     onCxChanged: surface.requestPaint()
     onCyChanged: surface.requestPaint()
-    onStyleIndexChanged: { saveStyle(); surface.requestPaint() }
+    onStyleIndexChanged: surface.requestPaint()
     RowLayout {
         Layout.fillWidth: true
         ComboBox {
@@ -233,16 +247,18 @@ ColumnLayout {
         Caption { Layout.fillWidth: true; text: map.selected ? map.selected.stats.join("   ·   ") : qsTr("%1 routes").arg(map.vehicles.length) }
         ComboBox {
             Layout.preferredWidth: 154
-            Accessible.name: qsTr("Map theme")
+            enabled: !map.styleTag
+            Accessible.name: qsTr("Map style (M)")
             model: [qsTr("Original"), qsTr("Schematic"), qsTr("Mono"), qsTr("Synthwave")]
             currentIndex: map.styleIndex
-            onActivated: index => map.styleIndex = index
+            onActivated: index => map.chooseStyle(index)
         }
         StudioButton { text: "−"; Accessible.name: qsTr("Zoom out"); onClicked: map.zoomBy(0.5, viewport.width / 2, viewport.height / 2) }
         StudioButton { text: "+"; Accessible.name: qsTr("Zoom in"); onClicked: map.zoomBy(2, viewport.width / 2, viewport.height / 2) }
         StudioButton { visible: map.localFit; text: qsTr("Cluster"); onClicked: map.fit(true) }
         StudioButton { text: map.selected ? qsTr("Fit route") : qsTr("Fit all"); onClicked: map.fit(false) }
     }
+    Caption { visible: !!map.styleError; text: map.styleError; color: Theme.amber }
     RowLayout {
         visible: map.original && !map.online
         Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Cached only. Loading visible tiles sends the displayed area and zoom to tile.openstreetmap.org while you explore this plan.") }
@@ -286,6 +302,8 @@ ColumnLayout {
         onHeightChanged: { if (map.needsFit) Qt.callLater(map.refit); surface.requestPaint() }
         Image {
             id: streetLayer
+            objectName: "streetLayer"
+            visible: map.styleIndex !== 1
             source: map.streets?.image ?? ""
             x: map.px(map.streets?.west ?? 0)
             y: map.py(map.streets?.north ?? 0)
@@ -298,7 +316,7 @@ ColumnLayout {
             id: tiles
             objectName: "streetTiles"
             anchors.fill: parent
-            visible: map.original
+            style: map.styles[map.styleIndex] ?? "original"
             app: map.app
             world: map.world
             centerX: map.cx
@@ -409,7 +427,7 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         Meta { text: qsTr("© OpenStreetMap contributors · ODbL") }
-        Meta { text: map.original && tiles.missing ? qsTr("Some tiles unavailable") : streetLayer.status !== Image.Ready && !map.original ? qsTr("Street layer unavailable") : ""; color: Theme.amber }
+        Meta { text: map.original && tiles.missing ? qsTr("Some tiles unavailable") : streetLayer.visible && streetLayer.status !== Image.Ready && !map.original ? qsTr("Street layer unavailable") : ""; color: Theme.amber }
         Item { Layout.fillWidth: true }
         Meta { visible: map.outside > 0; text: qsTr("%1 stops outside view").arg(map.outside); color: Theme.amber }
         Meta { text: qsTr("%1 unplanned").arg(map.unplanned.length); color: Theme.amber }

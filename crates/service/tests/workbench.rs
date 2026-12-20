@@ -1855,36 +1855,48 @@ fn solve_limits_are_one_off_and_network_preferences_persist() {
 #[test]
 fn map_style_round_trips_and_rejects_other_values() {
     let mut f = fixture("style");
-    let set = |f: &mut Fixture, id: &str, style: &str| {
-        f.service.dispatch(&cmd(
+    let mut create = |name: &str| {
+        let result = f.service.dispatch(&cmd(
+            name,
+            "project.create",
+            json!({"name":name,"data_dir":f.dir.join(name)}),
+        ));
+        result["project"]["id"].as_str().unwrap().to_owned()
+    };
+    let project = create("first");
+    let other = create("second");
+    let read = cmd("get", "settings.map_style", json!({"project":project}));
+    let set = |id: &str, style: &str| {
+        cmd(
             id,
             "settings.set_map_style",
-            json!({"project": "prj-abc", "style": style}),
-        ))
+            json!({"project":project,"style":style}),
+        )
     };
-    let refused = set(&mut f, "bad", "neon");
+    let refused = f.service.dispatch(&set("bad", "neon"));
     assert_eq!(code(&refused), "invalid_setting", "{refused}");
-    let hacker = set(&mut f, "hacker", "hacker");
-    assert_eq!(hacker["ok"], true, "{hacker}");
-    let stored = f.service.dispatch(&cmd(
-        "get",
-        "settings.map_style",
-        json!({"project": "prj-abc"}),
+    let hacker = set("hacker", "hacker");
+    let receipt = f.service.dispatch(&hacker);
+    assert_eq!(receipt["ok"], true, "{receipt}");
+    assert_eq!(f.service.dispatch(&read)["style"], "hacker");
+    f.service = Service::open(&f.dir).unwrap();
+    assert_eq!(f.service.dispatch(&read)["style"], "hacker");
+    for style in ["grid", "schematic", "original"] {
+        let changed = f.service.dispatch(&set(style, style));
+        assert_eq!(changed["ok"], true, "{changed}");
+        assert_eq!(f.service.dispatch(&hacker), receipt);
+        assert_eq!(f.service.dispatch(&read)["style"], style);
+        let untouched = f.service.dispatch(&cmd(
+            "other",
+            "settings.map_style",
+            json!({"project":other}),
+        ));
+        assert_eq!(untouched["style"], "original", "{untouched}");
+    }
+    let unknown = f.service.dispatch(&cmd(
+        "unknown",
+        "settings.set_map_style",
+        json!({"project":"missing", "style":"grid"}),
     ));
-    assert_eq!(stored["style"], "hacker", "{stored}");
-    // Another project still has the default, and the default is the schematic.
-    let other = f.service.dispatch(&cmd(
-        "get2",
-        "settings.map_style",
-        json!({"project": "prj-other"}),
-    ));
-    assert_eq!(other["style"], "schematic", "{other}");
-    let back = set(&mut f, "back", "original");
-    assert_eq!(back["ok"], true, "{back}");
-    let reset = f.service.dispatch(&cmd(
-        "get3",
-        "settings.map_style",
-        json!({"project": "prj-abc"}),
-    ));
-    assert_eq!(reset["style"], "original", "{reset}");
+    assert_eq!(code(&unknown), "unknown_project", "{unknown}");
 }

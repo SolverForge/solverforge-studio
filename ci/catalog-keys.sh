@@ -23,16 +23,18 @@ timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACK
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Routes LD_PRELOAD="$sandbox/keys.so" \
     "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
 grep -q 'Route gaps ok' "$sandbox/result"
-timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
-    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Map LD_PRELOAD="$sandbox/keys.so" \
-    "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
-grep -q 'Map styles ok' "$sandbox/result"
 for key in Return Enter Space; do
     timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
         HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY="$key" LD_PRELOAD="$sandbox/keys.so" \
         "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
     grep -q "Escape, Tab, $key opened" "$sandbox/result"
 done
+mkdir "$sandbox/map-project"
+cp docs/studio/case/load.lp "$sandbox/map-project/"
+timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
+    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Map LD_PRELOAD="$sandbox/keys.so" \
+    "$app" --data-dir "$sandbox/data" --project "$sandbox/map-project" 2>&1 | tee "$sandbox/result"
+grep -q 'Map styles ok' "$sandbox/result"
 mkdir "$sandbox/load"
 cp docs/studio/case/load.lp "$sandbox/load/"
 timeout 40 env QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= \
