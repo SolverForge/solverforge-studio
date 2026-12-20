@@ -64,7 +64,6 @@ Item {
             row("inspector_width", "appearance", qsTr("Inspector width"), qsTr("right pane resize")),
             row("network.offline", "network", qsTr("Offline"), qsTr("download internet")),
             row("network.openstreetmap", "network", qsTr("OpenStreetMap roads"), qsTr("overpass map download")),
-            row("road_grants", "network", qsTr("Allowed road downloads"), qsTr("permission revoke grant")),
             row("data_dir", "data", qsTr("Data folder"), qsTr("location storage disk size")),
             row("roads_cache", "data", qsTr("Road cache"), qsTr("location storage clear size")),
             row("hermes", "connections", qsTr("Hermes"), qsTr("backend gateway connect")),
@@ -566,7 +565,7 @@ Item {
                     }
 
                     SettingRow {
-                        detail: qsTr("Own places, bicycle and foot travel read roads from Overpass.")
+                        detail: qsTr("Download demo road networks and fetch roads around your places from Overpass.")
                         source: settings.value("network.openstreetmap")?.source ?? ""
                         title: qsTr("OpenStreetMap roads")
                         visible: settings.sectionShown("network") && settings.shows("network.openstreetmap")
@@ -576,36 +575,6 @@ Item {
                             Accessible.name: qsTr("OpenStreetMap roads")
                             checked: settings.value("network.openstreetmap")?.value !== false
                             onToggled: settings.change("network.openstreetmap", checked)
-                        }
-                    }
-
-                    SettingRow {
-                        detail: (settings.service?.road_grants ?? []).length === 0
-                                ? qsTr("None yet.")
-                                : qsTr("Revoking one makes Studio ask again before the next download.")
-                        title: qsTr("Allowed road downloads")
-                        visible: settings.sectionShown("network") && settings.shows("road_grants")
-                    }
-
-                    Repeater {
-                        model: settings.service?.road_grants ?? []
-
-                        delegate: SettingRow {
-                            id: grantRow
-
-                            required property var modelData
-
-                            detail: (modelData.key.startsWith("demo:") ? qsTr("Pinned demo network %1").arg(modelData.key.slice(5))
-                                                                       : qsTr("OpenStreetMap roads around the places"))
-                                    + " · " + modelData.granted_at.slice(0, 16).replace("T", " ")
-                            title: modelData.dataset_name || modelData.dataset
-                            visible: settings.sectionShown("network") && settings.shows("road_grants")
-
-                            StudioButton {
-                                kind: "secondary"
-                                text: qsTr("Revoke")
-                                onClicked: settings.call("set", "settings.road_revoke", {key: grantRow.modelData.key})
-                            }
                         }
                     }
 

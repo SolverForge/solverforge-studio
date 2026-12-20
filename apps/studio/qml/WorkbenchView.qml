@@ -19,6 +19,8 @@ Item {
     property var card: null
     property string datasetId: ""
     property var roads: null
+    readonly property bool canMeasure: !!roads && (!roads.due || !roads.blocked)
+    onVisibleChanged: if (visible && datasetId) openDataset(datasetId)
     property var runs: []
     property string runId: ""
     property var run: null
@@ -217,7 +219,7 @@ Item {
     Shortcut { sequences: view.keymap["page.import"] ?? []; enabled: view.visible && !tools.current && !view.typing && view.modelId !== ""; onActivated: uploadDialog.open() }
     Shortcut {
         sequences: view.keymap["page.solve"] ?? []
-        enabled: view.visible && !tools.current && !view.typing && view.runId === "" && view.datasetId !== "" && !!view.roads && !view.roads.needs_permission
+        enabled: view.visible && !tools.current && !view.typing && view.runId === "" && view.datasetId !== "" && view.canMeasure
         onActivated: view.start(true)
     }
     Shortcut { sequences: view.keymap["page.replan"] ?? []; enabled: view.visible && !tools.current && !view.typing && planButton.enabled && planButton.visible; onActivated: view.inspect("edits") }
@@ -830,7 +832,7 @@ Item {
             StudioButton {
                 id: planButton
                 visible: !!view.modelId && !!view.card && !view.pane && !view.comparison && (!!view.runId || !!view.datasetId)
-                enabled: view.runId ? view.run?.id === view.runId && !!view.run?.plan_digest : !!view.roads && !view.roads.needs_permission
+                enabled: view.runId ? view.run?.id === view.runId && !!view.run?.plan_digest : !!view.roads && !view.roads.blocked
                 text: qsTr("Inspect plan")
                 onClicked: view.inspect("view")
             }
@@ -1152,17 +1154,23 @@ Item {
                         Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: disclosure.implicitHeight + Theme.space(6)
-                            visible: !!view.roads?.travels && !view.roads.allowed && (!view.roads.cached || !!view.roads.source?.modes)
+                            visible: !!view.roads?.travels && (!view.roads.cached || !!view.roads.source?.modes)
                             color: Theme.surface
-                            border.color: Theme.amber
+                            border.color: view.roads?.blocked ? Theme.amber : Theme.separator
                             ColumnLayout {
                                 id: disclosure
                                 anchors.fill: parent
                                 anchors.margins: Theme.space(3)
                                 spacing: Theme.space(1)
-                                Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.amber; text: view.roads?.blocked === "offline" ? qsTr("Offline mode prevents this road download.")
-                                    : view.roads?.blocked === "openstreetmap_off" ? qsTr("OpenStreetMap roads are disabled in Network settings.")
-                                    : view.roads?.due ? qsTr("Road access is needed to measure travel.") : qsTr("Drawing routes may download roads. Solving can use the stored matrix offline.") }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    elide: Text.ElideNone
+                                    color: view.roads?.blocked ? Theme.amber : Theme.text
+                                    text: view.roads?.blocked ? (view.roads?.due ? qsTr("Road downloads are off in Settings → Network")
+                                        : qsTr("Solving uses the stored matrix. Drawing routes needs downloads in Settings → Network."))
+                                        : view.roads?.due ? qsTr("Measuring travel downloads roads.") : qsTr("Drawing routes may download roads. Solving uses the stored matrix.")
+                                }
                                 Meta {
                                     Layout.fillWidth: true
                                     wrapMode: Text.WrapAnywhere
@@ -1180,11 +1188,9 @@ Item {
                                 }
                                 Meta { text: view.roads?.attribution ?? "" }
                                 StudioButton {
-                                    text: view.roads?.blocked ? qsTr("Open network settings") : qsTr("Allow download")
-                                    onClicked: {
-                                        if (view.roads?.blocked) view.networkSettings()
-                                        else view.call("roads", "workbench.roads_allow", {dataset: view.datasetId})
-                                    }
+                                    visible: !!view.roads?.blocked
+                                    text: qsTr("Open network settings")
+                                    onClicked: view.networkSettings()
                                 }
                             }
                         }
@@ -1231,13 +1237,13 @@ Item {
                             visible: view.datasetId !== ""
                             StudioButton {
                                 text: qsTr("Evaluate")
-                                enabled: view.roads !== null && !view.roads.needs_permission
+                                enabled: view.canMeasure
                                 onClicked: view.start(false)
                             }
                             StudioButton {
                                 kind: "primary"
                                 text: qsTr("Solve")
-                                enabled: view.roads !== null && !view.roads.needs_permission
+                                enabled: view.canMeasure
                                 onClicked: view.start(true)
                             }
                         }

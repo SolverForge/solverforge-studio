@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 26;
+pub const SCHEMA_VERSION: u32 = 27;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -130,11 +130,8 @@ pub fn migrations() -> &'static [&'static str] {
             run TEXT NOT NULL REFERENCES wb_runs(id), elapsed_ms INTEGER NOT NULL,
             score TEXT NOT NULL, PRIMARY KEY (run, elapsed_ms)
          );",
-        // v6: road-network downloads the user allowed, disclosed first
-        // (PLAN §5.4): one pinned demo network or one dataset's area.
-        "CREATE TABLE wb_road_grants (
-            key TEXT PRIMARY KEY, dataset TEXT NOT NULL, granted_at TEXT NOT NULL
-         );",
+        // Preserve the retired v6 slot for existing databases.
+        "",
         // v7: profiles get stable ids so a rename keeps their runs; a
         // dataset records where it came from, its size and the patch that
         // made it; a model demo becomes a dataset once and one the user
@@ -335,6 +332,7 @@ pub fn migrations() -> &'static [&'static str] {
          DROP TABLE conversations;
          ALTER TABLE session_history RENAME TO conversations;
          CREATE INDEX conversations_project ON conversations(project_id,gateway_profile);",
+        "DROP TABLE IF EXISTS wb_road_grants;",
     ]
 }
 
@@ -559,12 +557,15 @@ mod tests {
                 [],
             )
             .unwrap();
+            conn.execute_batch("CREATE TABLE wb_road_grants (key TEXT PRIMARY KEY, dataset TEXT NOT NULL, granted_at TEXT NOT NULL);
+                                INSERT INTO wb_road_grants VALUES ('old','dataset','1');").unwrap();
         }
         {
             let conn = open(&db).unwrap();
             for table in [
                 "legacy_agent_requests",
                 "legacy_agent_grants",
+                "wb_road_grants",
                 "wb_import_records",
                 "wb_imports",
             ] {

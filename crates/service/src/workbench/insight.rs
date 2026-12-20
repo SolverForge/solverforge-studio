@@ -347,14 +347,8 @@ impl Service {
             let cache = self
                 .roads_cache()
                 .ok_or_else(|| ServiceError::new("storage", "no road cache"))?;
-            if status["cached"] != true
-                && status["allowed"] != true
-                && (command == "view" || roads_due(&plan))
-            {
-                return Err(ServiceError::new(
-                    "roads_access_required",
-                    "Allow road access for this dataset first",
-                ));
+            if command == "view" || roads_due(&plan) {
+                Self::require_roads(status["blocked"].as_str())?;
             }
             if let Some((network, _)) = self.pinned_roads(&dataset.id, &desc, &plan)?
                 && status["cached"] != true

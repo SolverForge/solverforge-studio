@@ -1,4 +1,4 @@
-//! Network preferences, permissions and local cache management.
+//! Network preferences and local cache management.
 
 use crate::dispatch::{Service, ServiceError, now};
 use rusqlite::{OptionalExtension, params};
@@ -47,41 +47,33 @@ fn usage(dir: &Path) -> (u64, u64) {
         })
 }
 
-impl Service {
-    /// A preference's value: the user's, or the default.
-    pub(crate) fn preference(&self, key: &str) -> Result<Value, ServiceError> {
-        let preference = find(key)?;
-        let stored: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT value FROM preferences WHERE key=?1",
-                params![key],
-                |r| r.get(0),
-            )
-            .optional()?;
-        Ok(stored
-            .and_then(|v| serde_json::from_str(&v).ok())
-            .filter(Value::is_boolean)
-            .unwrap_or_else(|| json!(preference.default)))
-    }
-
-    /// Whether a road download the user allowed may happen now: offline
-    /// allows none, and OpenStreetMap off allows no area around a dataset.
-    pub(crate) fn road_download_allowed(&self, grant: &str) -> Result<bool, ServiceError> {
-        if self.preference("network.offline")? == true {
-            return Ok(false);
-        }
-        if grant.starts_with("openstreetmap:") && self.preference("network.openstreetmap")? != true
-        {
-            return Ok(false);
-        }
-        Ok(self.conn.query_row(
-            "SELECT count(*) > 0 FROM wb_road_grants WHERE key=?1",
-            params![grant],
+fn preference_value(conn: &rusqlite::Connection, key: &str) -> Result<Value, ServiceError> {
+    let preference = find(key)?;
+    let stored: Option<String> = conn
+        .query_row(
+            "SELECT value FROM preferences WHERE key=?1",
+            params![key],
             |r| r.get(0),
-        )?)
-    }
+        )
+        .optional()?;
+    Ok(stored
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .filter(Value::is_boolean)
+        .unwrap_or_else(|| json!(preference.default)))
+}
+pub(crate) fn road_network_block(
+    conn: &rusqlite::Connection,
+) -> Result<Option<&'static str>, ServiceError> {
+    Ok(if preference_value(conn, "network.offline")? == true {
+        Some("offline")
+    } else if preference_value(conn, "network.openstreetmap")? != true {
+        Some("openstreetmap_off")
+    } else {
+        None
+    })
+}
 
+impl Service {
     fn map_project<'a>(&self, args: &'a Value) -> Result<&'a str, ServiceError> {
         let project = args["project"]
             .as_str()
@@ -108,26 +100,12 @@ impl Service {
             )?;
             values.push(json!({
                 "key": preference.key,
-                "value": self.preference(preference.key)?,
+                "value": preference_value(&self.conn, preference.key)?,
                 "default": json!(preference.default),
                 "source": if stored { "user" } else { "default" },
                 "expected": "true or false",
             }));
         }
-        let mut grants = self.conn.prepare(
-            "SELECT g.key, g.dataset, coalesce(d.name, ''), g.granted_at
-             FROM wb_road_grants g LEFT JOIN wb_datasets d ON d.id = g.dataset
-             ORDER BY g.granted_at DESC",
-        )?;
-        let grants: Vec<Value> = grants
-            .query_map([], |r| {
-                Ok(
-                    json!({"key": r.get::<_, String>(0)?, "dataset": r.get::<_, String>(1)?,
-                          "dataset_name": r.get::<_, String>(2)?,
-                          "granted_at": r.get::<_, String>(3)?}),
-                )
-            })?
-            .collect::<Result<_, _>>()?;
         let database = self.conn.path().map(Path::new);
         let data = database.and_then(Path::parent);
         let place = |dir: Option<&Path>| {
@@ -147,7 +125,6 @@ impl Service {
             "ok": true,
             "values": values,
             "parallel_solves": self.queue.slots(),
-            "road_grants": grants,
             "storage": {
                 "data": place(data),
                 "database_bytes": database_bytes,
@@ -250,21 +227,7 @@ impl Service {
                 }
                 self.preferences_view()
             }
-            "settings.road_revoke" => {
-                let key = args["key"].as_str().unwrap_or_default();
-                let removed = self
-                    .conn
-                    .execute("DELETE FROM wb_road_grants WHERE key=?1", params![key])?;
-                if removed == 0 {
-                    return Err(ServiceError::new(
-                        "not_found",
-                        format!("no road download allowed as {key}"),
-                    ));
-                }
-                self.preferences_view()
-            }
-            // Downloaded networks are fetched again, with permission, when a
-            // run needs them; a solve reading them now keeps them.
+            // Clearing the cache cannot interrupt a running solve.
             "settings.roads_clear" => {
                 let solving: i64 = self.conn.query_row(
                     "SELECT count(*) FROM wb_runs WHERE status IN ('queued','solving')",

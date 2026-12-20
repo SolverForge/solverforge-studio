@@ -21,6 +21,7 @@ mod trends;
 mod watch;
 
 use crate::dispatch::{Command, Service, ServiceError, now};
+use crate::preferences::road_network_block;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -800,7 +801,7 @@ fn demo_roads_url(roads: &DemoRoads) -> String {
 }
 
 /// The pinned road network a stock demo runs on, downloaded, verified and
-/// unpacked into Studio's own road cache once, after the user allowed it.
+/// unpacked into Studio's road cache when network settings permit it.
 /// A failed download leaves the run without roads: nothing else is
 /// contacted in its place. A body that does not match its pin is refused.
 fn install_demo_roads(cache_dir: &Path, roads: &DemoRoads) -> Result<(), ServiceError> {
@@ -1260,7 +1261,14 @@ fn drive_run(work: &mut RunWork, store: &RunStore, queue: &Queue) -> Result<(), 
         work.request["roads"] = json!({"cache_dir": cache_dir});
         if roads_due(&work.request["plan"]) {
             let model = work.request["model"].as_str().unwrap_or_default();
-            if let Some(roads) = demo_roads(model, demo.as_deref()) {
+            // A queued run may outlive the network setting it was admitted under.
+            let pinned = demo_roads(model, demo.as_deref());
+            let cached = pinned.is_some_and(|roads| cache_dir.join(roads.name).is_file());
+            if !cached || !unmeasured_modes(&work.request["plan"]).is_empty() {
+                let blocked = road_network_block(store.conn).map_err(|e| ("failed", e))?;
+                Service::require_roads(blocked).map_err(|e| ("failed", e))?;
+            }
+            if let Some(roads) = pinned {
                 install_demo_roads(cache_dir, roads).map_err(|e| ("invalid", e))?;
             }
             let measure = json!({
@@ -1525,15 +1533,6 @@ fn value_in(run: &Value, field: &str, key: &str, wanted: &Value, value: &str) ->
         .map_or(Value::Null, |item| item[value].clone())
 }
 
-/// What a road-access grant covers: one pinned demo network, or the
-/// OpenStreetMap area around one dataset's places.
-fn roads_grant(dataset: &str, pinned: Option<&DemoRoads>) -> String {
-    match pinned {
-        Some(roads) => format!("demo:{}", roads.name),
-        None => format!("openstreetmap:{dataset}"),
-    }
-}
-
 /// The south-west and north-east corners a pinned network's name encodes.
 fn bbox(name: &str) -> Value {
     let corners: Vec<f64> = name
@@ -1545,10 +1544,17 @@ fn bbox(name: &str) -> Value {
 }
 
 impl Service {
-    /// What a dataset's road travel needs before a run, disclosed before any
-    /// network access (PLAN §5.4): whether its travel is due, where the
-    /// roads would come from, whether they are already cached, and whether
-    /// the user allowed the download.
+    fn require_roads(blocked: Option<&str>) -> Result<(), ServiceError> {
+        if let Some(reason) = blocked {
+            return Err(ServiceError::new(
+                reason,
+                "Road downloads are off in Settings → Network",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Cached car roads do not cover unmeasured bicycle or foot travel.
     fn roads_status(&mut self, dataset: &str) -> Result<Value, ServiceError> {
         let (model, _, _settings, digest) = self.wb_dataset(dataset)?;
         let described = described(self, &model)?;
@@ -1569,10 +1575,6 @@ impl Service {
         } else {
             Vec::new()
         };
-        let granted = |key: &str| self.road_download_allowed(key);
-        let roads_allowed = granted(&roads_grant(dataset, pinned))?;
-        let modes_allowed = modes.is_empty() || granted(&roads_grant(dataset, None))?;
-        let allowed = roads_allowed && modes_allowed;
         let overpass = "https://overpass-api.de/api/interpreter";
         let mut source = match pinned {
             Some(roads) => json!({
@@ -1595,27 +1597,14 @@ impl Service {
         } else {
             json!({"kind": "openstreetmap", "url": overpass, "travel": modes})
         };
-        let needs_permission = due && !((cached || roads_allowed) && modes_allowed);
-        // What the user's network settings refuse, so allowing the download
-        // alone would not help.
-        let blocked = if !needs_permission {
-            Value::Null
-        } else if self.preference("network.offline")? == true {
-            json!("offline")
-        } else if (pinned.is_none() || !modes.is_empty())
-            && self.preference("network.openstreetmap")? != true
-        {
-            json!("openstreetmap_off")
-        } else {
-            Value::Null
-        };
+        let network = road_network_block(&self.conn)?;
+        let blocked = network.filter(|_| travels && (!cached || !modes.is_empty()));
         Ok(json!({
             "dataset": dataset,
             "travels": travels,
             "due": due,
             "cached": cached,
-            "allowed": allowed,
-            "needs_permission": needs_permission,
+            "allowed": network.is_none(),
             "blocked": blocked,
             "source": if travels { source } else { Value::Null },
             "attribution": if travels { json!(MAP_ATTRIBUTION) } else { Value::Null },
@@ -1679,11 +1668,7 @@ impl Service {
         Ok(None)
     }
 
-    /// A changed plan with its road travel measured before it is checked
-    /// and saved, as upstream measures it, when that reads only roads
-    /// already on this computer or allowed for the dataset it was made
-    /// from; otherwise the plan as it is, so a change never reaches the
-    /// network undisclosed.
+    /// Keep edits usable offline. Defer measurement only when it needs a download.
     pub(super) fn measured_change(
         &mut self,
         parent: &str,
@@ -1698,20 +1683,12 @@ impl Service {
             .roads_cache()
             .ok_or_else(|| ServiceError::new("storage", "no road cache"))?;
         let pinned = self.inherited_roads(Some(parent.to_string()), described, &plan)?;
-        let granted = |key: &str| self.road_download_allowed(key);
-        let anywhere = granted(&roads_grant(parent, None))?;
         let cached = pinned
             .as_ref()
             .is_some_and(|(roads, _)| cache.join(roads.name).is_file());
-        let demo_allowed = match &pinned {
-            Some((roads, _)) => granted(&roads_grant(parent, Some(roads)))?,
-            None => false,
-        };
-        let roads_ok = cached || demo_allowed || anywhere;
-        let modes_ok = unmeasured_modes(&plan).is_empty() || anywhere;
-        // Roads the user has not allowed: the change is saved unmeasured
-        // and its own road status discloses what measuring it reads.
-        if !(roads_ok && modes_ok) {
+        if (!cached || !unmeasured_modes(&plan).is_empty())
+            && road_network_block(&self.conn)?.is_some()
+        {
             return Ok(plan);
         }
         if let Some((roads, _)) = pinned
@@ -1926,27 +1903,8 @@ impl Service {
         let (model, _demo, own, digest) = self.wb_dataset(dataset)?;
         let overrides = settings::check(overrides)?;
         let roads = self.roads_status(dataset)?;
-        if let Some(blocked) = roads["blocked"].as_str() {
-            return Err(ServiceError::new(
-                blocked,
-                if blocked == "offline" {
-                    "this dataset travels on roads not yet on this computer, and Studio is \
-                     offline; turn offline mode off in Settings → Network"
-                } else {
-                    "this dataset travels on roads read from OpenStreetMap, which is turned \
-                     off in Settings → Network"
-                },
-            ));
-        }
-        if roads["needs_permission"] == true {
-            return Err(ServiceError::new(
-                "roads_access_required",
-                format!(
-                    "this dataset travels on roads not yet on this computer; allow the \
-                     download from {} first (workbench.roads_allow)",
-                    roads["source"]["url"].as_str().unwrap_or_default()
-                ),
-            ));
+        if roads["due"] == true {
+            Self::require_roads(roads["blocked"].as_str())?;
         }
         let described = described(self, &model)?;
         let travels = described["roads"] == true;
@@ -2146,29 +2104,6 @@ impl Service {
                 let dataset = args["dataset"]
                     .as_str()
                     .ok_or_else(|| invalid_argument("a dataset id"))?;
-                Ok(json!({"ok": true, "roads": self.roads_status(dataset)?}))
-            }
-            "workbench.roads_allow" => {
-                let dataset = args["dataset"]
-                    .as_str()
-                    .ok_or_else(|| invalid_argument("a dataset id"))?;
-                let (model, _, _, digest) = self.wb_dataset(dataset)?;
-                let described = described(self, &model)?;
-                let plan = self.dataset_plan(digest.as_deref())?;
-                let pinned = self
-                    .pinned_roads(dataset, &described, &plan)?
-                    .map(|(roads, _)| roads);
-                let mut grants = vec![roads_grant(dataset, pinned)];
-                if pinned.is_some() && !unmeasured_modes(&plan).is_empty() {
-                    grants.push(roads_grant(dataset, None));
-                }
-                for grant in grants {
-                    self.conn.execute(
-                        "INSERT OR IGNORE INTO wb_road_grants (key, dataset, granted_at)
-                         VALUES (?1, ?2, ?3)",
-                        params![grant, dataset, now()],
-                    )?;
-                }
                 Ok(json!({"ok": true, "roads": self.roads_status(dataset)?}))
             }
             "workbench.models" => {

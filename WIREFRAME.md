@@ -99,10 +99,10 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `workbench.export` / `workbench.export_optimizer` / `workbench.export_dispatch` | yes | Export data, an optimizer or the dispatch case |
 | `workbench.model_preview` / `workbench.watch` | no | Preview registration; poll with a per-desktop cursor |
 | `workbench.cancel` / `workbench.run_update` | yes | Stop a run keeping its best plan; rename a run |
-| `workbench.roads` / `workbench.roads_allow` / `workbench.tile` | no / yes / no | Road status, download grant and one visible map tile |
+| `workbench.roads` / `workbench.tile` | no | Road status under global Network settings and one visible map tile |
 | `workbench.trends` | no | Score history by model |
 | `settings.get` | no | Network keys `network.offline`, `network.openstreetmap`, solve slots and cache usage |
-| `settings.set` / `settings.reset` / `settings.road_revoke` / `settings.roads_clear` | yes | Edit or reset settings, revoke a grant or clear cached roads |
+| `settings.set` / `settings.reset` / `settings.roads_clear` | yes | Edit or reset settings, or clear cached roads |
 | `settings.map_style` / `settings.set_map_style` | no / yes | Read or store the project's map appearance |
 
 ### workbench modules — the model engine surface

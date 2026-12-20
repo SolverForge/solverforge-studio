@@ -24,8 +24,7 @@ impl Service {
         };
         let (x, y) = (axis("x")?, axis("y")?);
         let online = args["allow_download"] == true
-            && self.preference("network.offline")? == false
-            && self.preference("network.openstreetmap")? == true;
+            && crate::preferences::road_network_block(&self.conn)?.is_none();
         let file = self
             .roads_cache()
             .ok_or_else(|| ServiceError::new("storage", "No map cache"))?

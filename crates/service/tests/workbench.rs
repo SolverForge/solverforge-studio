@@ -878,12 +878,11 @@ fn every_stock_model_runs_the_full_matrix() {
         // demo: seeded as a dataset with a stored plan.
         let dataset = f.first_demo_dataset(model);
 
-        // roads: a model that travels discloses its road download before
-        // any network access, and runs only once the user allowed it.
+        // Show the actual network source before downloading.
         let roads = f.call("rd", "workbench.roads", json!({"dataset": dataset}))["roads"].clone();
         assert_eq!(roads["travels"], card["roads"], "{roads}");
         if card["roads"] == true {
-            assert_eq!(roads["needs_permission"], true, "{roads}");
+            assert!(roads["blocked"].is_null(), "{roads}");
             assert_eq!(roads["source"]["kind"], "demo", "{roads}");
             assert!(
                 roads["source"]["url"]
@@ -897,21 +896,6 @@ fn every_stock_model_runs_the_full_matrix() {
                     .as_str()
                     .is_some_and(|a| a.contains("OpenStreetMap"))
             );
-            let refused = f.service.dispatch(&cmd(
-                "e0",
-                "workbench.evaluate",
-                json!({"dataset": dataset}),
-            ));
-            assert_eq!(code(&refused), "roads_access_required");
-            let drawing = f.service.dispatch(&cmd(
-                "blocked-view",
-                "workbench.view",
-                json!({"dataset":dataset}),
-            ));
-            assert_eq!(code(&drawing), "roads_access_required");
-            let allowed =
-                f.call("ra", "workbench.roads_allow", json!({"dataset": dataset}))["roads"].clone();
-            assert_eq!(allowed["needs_permission"], false, "{allowed}");
         }
 
         // evaluate: the untouched plan scores without solving.
@@ -994,6 +978,11 @@ fn every_stock_model_runs_the_full_matrix() {
 
             // Bicycle travel reads its own roads from OpenStreetMap: the
             // change is saved unmeasured and discloses that download.
+            f.call(
+                "disable-osm",
+                "settings.set",
+                json!({"key":"network.openstreetmap","value":false}),
+            );
             let travellers = if stored["vehicles"].is_array() {
                 "vehicles"
             } else {
@@ -1014,7 +1003,7 @@ fn every_stock_model_runs_the_full_matrix() {
             let bike = f.call("rbs", "workbench.roads", json!({"dataset": bikes}))["roads"].clone();
             assert_eq!(bike["due"], true, "{bike}");
             assert_eq!(bike["cached"], true, "{bike}");
-            assert_eq!(bike["needs_permission"], true, "{bike}");
+            assert_eq!(bike["blocked"], "openstreetmap_off", "{bike}");
             assert_eq!(
                 bike["source"]["modes"]["travel"],
                 json!(["bicycle"]),
@@ -1023,7 +1012,12 @@ fn every_stock_model_runs_the_full_matrix() {
             let refused =
                 f.service
                     .dispatch(&cmd("rbe", "workbench.evaluate", json!({"dataset": bikes})));
-            assert_eq!(code(&refused), "roads_access_required", "{refused}");
+            assert_eq!(code(&refused), "openstreetmap_off", "{refused}");
+            f.call(
+                "enable-osm",
+                "settings.set",
+                json!({"key":"network.openstreetmap","value":true}),
+            );
         }
 
         // solve: background, history kept, final plan stored.
@@ -1815,6 +1809,50 @@ fn a_solve_orphaned_by_a_dead_service_fails_as_interrupted() {
 }
 
 #[test]
+fn roads_follow_the_network_setting() {
+    let mut f = fixture("road-network");
+    let args = json!({"dataset": f.first_demo_dataset("field-service-routing")});
+    for (key, disabled, reason) in [
+        ("network.offline", true, "offline"),
+        ("network.openstreetmap", false, "openstreetmap_off"),
+    ] {
+        f.call(key, "settings.set", json!({"key":key,"value":disabled}));
+        let status = f.call("status", "workbench.roads", args.clone());
+        assert_eq!(status["roads"]["cached"], false);
+        assert_eq!(status["roads"]["blocked"], reason);
+        for op in ["workbench.evaluate", "workbench.solve", "workbench.view"] {
+            let response = f
+                .service
+                .dispatch(&cmd(&format!("{reason}-{op}"), op, args.clone()));
+            assert_eq!(code(&response), reason, "{response}");
+            assert_eq!(
+                response["error"],
+                "Road downloads are off in Settings → Network"
+            );
+        }
+        f.call(
+            &format!("restore-{key}"),
+            "settings.reset",
+            json!({"key":key}),
+        );
+    }
+    let accepted = f.call("online", "workbench.evaluate", args.clone());
+    let finished = f.wait_finished(
+        accepted["run"]["id"].as_str().unwrap(),
+        Duration::from_secs(900),
+    );
+    assert_eq!(finished["status"], "completed", "{finished}");
+    f.call(
+        "offline-again",
+        "settings.set",
+        json!({"key":"network.offline","value":true}),
+    );
+    let cached = f.call("cached", "workbench.roads", args.clone());
+    assert_eq!(cached["roads"]["cached"], true);
+    assert!(cached["roads"]["blocked"].is_null());
+    f.call("local-view", "workbench.view", args);
+}
+#[test]
 fn solve_limits_are_one_off_and_network_preferences_persist() {
     let mut f = fixture("settings");
     let start = f.call("g", "settings.get", json!({}));
@@ -1852,30 +1890,14 @@ fn solve_limits_are_one_off_and_network_preferences_persist() {
     assert_eq!(next["settings"]["solve"]["seconds"], 60);
     assert_eq!(next["settings"]["solve"]["unimproved_seconds"], 20);
 
-    // An allowed road download is refused offline, and its grant is listed
-    // and revocable.
-    let routed = f.first_demo_dataset("field-service-routing");
-    f.call("ra", "workbench.roads_allow", json!({"dataset": routed}));
-    let allowed = f.call("rd", "workbench.roads", json!({"dataset": routed}))["roads"].clone();
-    if allowed["cached"] != true {
-        assert_eq!(allowed["needs_permission"], false, "{allowed}");
-        f.call(
-            "off",
-            "settings.set",
-            json!({"key": "network.offline", "value": true}),
-        );
-        let offline = f.call("rd2", "workbench.roads", json!({"dataset": routed}))["roads"].clone();
-        assert_eq!(offline["blocked"], "offline", "{offline}");
-        let run = f
-            .service
-            .dispatch(&cmd("ev", "workbench.evaluate", json!({"dataset": routed})));
-        assert_eq!(code(&run), "offline");
-    }
+    f.call(
+        "off",
+        "settings.set",
+        json!({"key":"network.offline","value":true}),
+    );
+    f.service = Service::open(&f.dir).unwrap();
     let view = f.call("g2", "settings.get", json!({}));
-    let grant = view["road_grants"][0]["key"].as_str().unwrap().to_string();
-    assert_eq!(view["road_grants"][0]["dataset"], routed.as_str());
-    let revoked = f.call("rv", "settings.road_revoke", json!({"key": grant}));
-    assert_eq!(revoked["road_grants"].as_array().map(Vec::len), Some(0));
+    assert_eq!(value(&view, "network.offline")["value"], true);
 
     // Reset a section, then everything.
     let network = f.call("rs", "settings.reset", json!({"section":"network"}));
