@@ -60,6 +60,7 @@ fn main() {
                 "qml/DatasetPane.qml",
                 "qml/ProfilesPane.qml",
                 "qml/RegisterPopup.qml",
+                "qml/BuildIdentity.qml",
                 "qml/VariantEditor.qml",
                 "qml/Sigil.qml",
                 "qml/Digest.qml",

@@ -2378,6 +2378,7 @@ impl Service {
                 ] {
                     card[key] = described[key].clone();
                 }
+                card["build_identity"] = described["build_identity"].clone();
                 card["demo_ids"] = described["demos"].clone();
                 card["datasets"] = Value::Array(datasets);
                 card["profiles"] = Value::Array(profiles);

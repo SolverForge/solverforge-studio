@@ -478,6 +478,70 @@ fn drafts_survive_reopen_and_record_the_proposer() {
 }
 
 #[test]
+#[ignore = "builds the parent and accepted variant with cargo"]
+fn accepted_variant_builds_with_identity() {
+    use sha2::{Digest, Sha256};
+    let mut wb = bench("identity");
+    let root = wb.project("crew-tasks");
+    let (_, parent) = wb.register(json!({"path": root}));
+    assert_eq!(parent["status"], "done", "{parent}");
+    let source = wb.call("workbench.variant_source", json!({"model":"crew-tasks"}));
+    let path = root.with_file_name("accepted");
+    let settings = format!(
+        "{}\n# accepted\n",
+        source["sources"]["solver.toml"].as_str().unwrap()
+    );
+    let copy = wb.call(
+        "workbench.variant_create",
+        json!({
+            "model":"crew-tasks", "revision":source["revision"], "path":path,
+            "edits":{"solver.toml":settings}
+        }),
+    );
+    let (_, build) = wb.register(json!({
+        "path":path, "model":"accepted", "candidate":copy["record"]["variant"]
+    }));
+    assert_eq!(build["status"], "done", "{build}");
+    let folder = wb
+        .dir
+        .join("custom/accepted")
+        .join(build["id"].as_str().unwrap());
+    let identity: Value =
+        serde_json::from_slice(&std::fs::read(folder.join("build.json")).unwrap()).unwrap();
+    assert_eq!(identity, build["build_identity"]);
+    let hash = |file: PathBuf| format!("{:x}", Sha256::digest(std::fs::read(file).unwrap()));
+    let binary = format!(
+        "solverforge-workbench-accepted{}",
+        std::env::consts::EXE_SUFFIX
+    );
+    assert_eq!(identity["binary_sha256"], hash(folder.join(binary)));
+    assert_eq!(
+        identity["cargo_lock_sha256"],
+        hash(folder.join("Cargo.lock"))
+    );
+    assert_eq!(
+        identity["solver_toml_sha256"],
+        hash(path.join("solver.toml"))
+    );
+    assert_ne!(
+        identity["source_tree"],
+        parent["build_identity"]["source_tree"]
+    );
+    assert_eq!(identity["profile"], "release");
+    let host = format!("host: {}", identity["target"].as_str().unwrap());
+    assert!(
+        identity["rustc"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .any(|line| line == host)
+    );
+    wb.service = Service::open(&wb.dir).unwrap();
+    let model = wb.call("workbench.model", json!({"model":"accepted"}));
+    assert_eq!(model["model"]["build_identity"], identity);
+}
+
+#[test]
 #[ignore = "builds a custom engine with cargo; make acceptance runs it"]
 fn stale_build_is_refused_and_previous_build_kept() {
     let mut wb = bench("stale-build");

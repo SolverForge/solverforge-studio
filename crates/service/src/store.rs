@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 41;
+pub const SCHEMA_VERSION: u32 = 42;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -428,6 +428,8 @@ pub fn migrations() -> &'static [&'static str] {
             proposed_by TEXT NOT NULL, updated TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
          );
          CREATE INDEX wb_draft_parent ON wb_variant_drafts(parent, updated DESC);",
+        // v42: legacy builds have no recorded compiler or input digests.
+        "ALTER TABLE wb_builds ADD COLUMN identity_json TEXT;",
     ]
 }
 

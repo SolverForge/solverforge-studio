@@ -40,6 +40,22 @@ The host accepts both the generated `0.32.2` requirement and an exact `=0.32.2`
 pin. To use the same release outside Studio, run `cargo update -p solverforge
 --precise 0.32.2` in your project and keep its `Cargo.lock`.
 
+## Edit a variant
+
+Open the registered model and choose **Edit variant…**. Select a Rust file
+or `solver.toml`. Studio saves edits as a draft and restores the newest draft
+when you return. The draft selector also lists changes proposed by your agent.
+
+Choose **Review** to see additions and removals. **Revise** keeps your edits;
+**Discard** deletes the draft. Choose a new folder and model ID, then **Accept**
+to build the copy. The original folder stays untouched.
+
+The completed build shows the binary, source, `Cargo.lock` and `solver.toml`
+hashes alongside the compiler, target and profile. Hover for full values or
+open `build.json` beside the executable. **Base build** shows these details
+when editing another variant. If you edit the source on disk, choose **Build
+again** before starting another solve or experiment.
+
 ## Give another engineer the optimizer
 
 If your colleague only needs the plan, export it as JSON. To let them solve

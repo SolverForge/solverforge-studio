@@ -10,6 +10,7 @@ WorkPage {
     required property AppController app
     signal created(string folder, string modelId, string candidate)
     property string original
+    property var baseBuild: null
     property string revision
     property string selected
     property var sources: ({})
@@ -65,13 +66,15 @@ WorkPage {
         pending = "variant:" + (++serial) + ":" + op
         app.workbench(pending, "workbench." + op, JSON.stringify(args))
     }
-    function begin(model: string, path: string) {
+    function begin(model: string, path: string, identity: var) {
         if (busy) {
             open()
             if (original !== model) notice = qsTr("Finish or discard the edits to %1 before opening another variant.").arg(original)
             return
         }
         original = model
+        baseBuild = identity ?? null
+        showBuild.checked = false
         selected = ""
         sources = ({})
         edits = ({})
@@ -153,6 +156,12 @@ WorkPage {
             }
             Meta { text: editor.saving ? qsTr("Saving…") : editor.dirty ? qsTr("Unsaved") : qsTr("Files: %1").arg(editor.changed.length) }
             StudioButton {
+                id: showBuild
+                visible: !!editor.baseBuild
+                checkable: true
+                text: checked ? qsTr("Hide build") : qsTr("Base build")
+            }
+            StudioButton {
                 visible: editor.dirty && !!editor.notice && !editor.pending
                 text: qsTr("Abandon local edits")
                 onClicked: {
@@ -168,6 +177,11 @@ WorkPage {
                 text: qsTr("Close")
                 onClicked: editor.flush("close")
             }
+        }
+        BuildIdentity {
+            Layout.fillWidth: true
+            identity: showBuild.checked ? editor.baseBuild : null
+            monoFamily: editor.app.monoFamily
         }
         RowLayout {
             ComboBox {

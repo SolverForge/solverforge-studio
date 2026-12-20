@@ -96,7 +96,7 @@ WorkPage {
                 if (!reply.built) {
                     popup.registered(reply.model.id)
                     popup.notice = ""
-                    popup.build = {status: "done", phase: qsTr("Already built: the project has not changed."), compiled: 0, total: 0, log: ""}
+                    popup.build = {status: "done", phase: qsTr("Up to date"), build_identity: reply.model.build_identity}
                     return
                 }
                 popup.build = reply.build
@@ -168,10 +168,15 @@ WorkPage {
                 color: Theme.separator
                 Rectangle { height: parent.height; width: parent.width * (popup.build?.compiled ?? 0) / Math.max(1, popup.build?.total ?? 1); color: Theme.mint }
             }
+            BuildIdentity {
+                Layout.fillWidth: true
+                identity: popup.build?.build_identity ?? null
+                monoFamily: popup.app.monoFamily
+            }
             ScrollView {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 140
-                visible: (popup.build?.log ?? "") !== "" || (popup.build?.error?.errors?.length ?? 0) > 0
+                visible: popup.build?.status !== "done" && ((popup.build?.log ?? "") !== "" || (popup.build?.error?.errors?.length ?? 0) > 0)
                 clip: true
                 TextArea {
                     readOnly: true

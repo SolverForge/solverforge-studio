@@ -1127,7 +1127,7 @@ Item {
                                 visible: !view.removing
                                 StudioButton {
                                     text: qsTr("Edit variant…")
-                                    onClicked: variantEditor.begin(view.modelId, view.card.source)
+                                    onClicked: variantEditor.begin(view.modelId, view.card.source, view.card.build_identity)
                                 }
                                 StudioButton {
                                     text: qsTr("Build again")

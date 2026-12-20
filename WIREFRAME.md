@@ -92,7 +92,10 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `workbench.profile_export` / `workbench.profile_import` | yes | Write or read a profile file |
 | `workbench.experiment_create` / `workbench.experiment_cancel` / `workbench.experiment_delete` | yes | Queue, stop or remove a comparison |
 | `workbench.move_preview` / `workbench.move_apply` | no / yes | Compute a proposed move; apply it to a child |
-| `workbench.variant_source` / `workbench.variant_create` | no / yes | Read source and branch a registered model |
+| `workbench.variant_source` / `workbench.variant_review` | no | Read source and preview the unified diff |
+| `workbench.variant_drafts` | no | List drafts with their proposers, newest first |
+| `workbench.variant_draft_save` / `workbench.variant_draft_discard` | yes | Save or remove a draft |
+| `workbench.variant_create` | yes | Copy the accepted source and record its parent and accepting actor |
 | `workbench.optimizer_preview` | no | Show files to be exported |
 | `workbench.export` / `workbench.export_optimizer` / `workbench.export_dispatch` | yes | Export data, an optimizer or the dispatch case |
 | `workbench.model_preview` / `workbench.watch` | no | Preview registration; poll with a per-desktop cursor |
@@ -242,8 +245,10 @@ experiment and artifact lists. `SettingsView.qml` owns user preferences.
 `DatasetPane.qml` marks held-out inputs. `ExperimentPane.qml` previews cost,
 tracks wall, CPU, memory and disk limits and exports the report.
 `ExperimentMatrix.qml` separates held-out columns and opens individual repeats.
-`VariantEditor.qml` edits and reviews a model variant;
-`RegisterPopup.qml` registers and builds one.
+`VariantEditor.qml` restores drafts and shows the diff before Accept, Revise
+or Discard. Accept opens `RegisterPopup.qml` for the new model.
+`BuildIdentity.qml` shows the source, lockfile, settings and binary digests,
+compiler, target and profile below build progress and under Base build.
 
 `PlanInspector.qml` follows solver updates, holds a drawing for inspection and
 replays saved snapshots. `PlanDrawing.qml`, `RouteDrawing.qml` and

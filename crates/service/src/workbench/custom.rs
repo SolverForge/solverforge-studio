@@ -988,10 +988,12 @@ impl Progress<'_> {
     }
 }
 
-fn host_triple(dir: &Path, env: &[(String, std::ffi::OsString)]) -> Option<String> {
-    let rustc = cargo()
-        .ok()?
-        .with_file_name(format!("rustc{}", std::env::consts::EXE_SUFFIX));
+fn compiler(
+    cargo: &Path,
+    dir: &Path,
+    env: &[(String, std::ffi::OsString)],
+) -> Option<(String, String)> {
+    let rustc = cargo.with_file_name(format!("rustc{}", std::env::consts::EXE_SUFFIX));
     let rustc = if rustc.is_file() {
         rustc
     } else {
@@ -1004,9 +1006,15 @@ fn host_triple(dir: &Path, env: &[(String, std::ffi::OsString)]) -> Option<Strin
         .envs(env.iter().map(|(k, v)| (k, v)))
         .output()
         .ok()?;
-    String::from_utf8_lossy(&output.stdout)
+    if !output.status.success() {
+        return None;
+    }
+    let rustc = String::from_utf8(output.stdout).ok()?;
+    let target = rustc
         .lines()
-        .find_map(|l| l.strip_prefix("host:").map(|h| h.trim().to_string()))
+        .find_map(|l| l.strip_prefix("host: "))?
+        .to_owned();
+    Some((rustc, target))
 }
 
 /// How many packages the build compiles; resolving also fetches the
@@ -1014,6 +1022,7 @@ fn host_triple(dir: &Path, env: &[(String, std::ffi::OsString)]) -> Option<Strin
 fn crate_count(
     cargo: &Path,
     manifest: &Path,
+    target: &str,
     env: &[(String, std::ffi::OsString)],
 ) -> Result<usize, CustomError> {
     let mut command = crate::process::background(cargo);
@@ -1026,9 +1035,7 @@ fn crate_count(
         .arg(manifest)
         .env_clear()
         .envs(env.iter().map(|(k, v)| (k, v)));
-    if let Some(triple) = host_triple(dir, env) {
-        command.args(["--filter-platform", &triple]);
-    }
+    command.args(["--filter-platform", target]);
     let output = command
         .output()
         .map_err(|e| refuse("build_failed", e.to_string()))?;
@@ -1055,8 +1062,13 @@ fn tail(text: &str) -> String {
     text[start..].to_string()
 }
 
-/// Generates the engine crate for `project` and builds it; answers the
-/// installed engine binary.
+struct BuiltEngine {
+    engine: PathBuf,
+    rustc: String,
+    target: String,
+}
+
+/// Generates the engine crate and records the compiler used in its build environment.
 fn build(
     project: &Project,
     model_id: &str,
@@ -1064,7 +1076,7 @@ fn build(
     custom_dir: &Path,
     target_dir: &Path,
     progress: &mut Progress,
-) -> Result<PathBuf, CustomError> {
+) -> Result<BuiltEngine, CustomError> {
     let sources = sources()?;
     let crate_dir = custom_dir.join(model_id).join("engine");
     let fingerprint = handoff::source::fingerprint(&project.root).ok();
@@ -1105,7 +1117,13 @@ fn build(
             project.root.display()
         )),
     );
-    let total = crate_count(&cargo, &manifest, &env)?;
+    let (rustc, target) = compiler(&cargo, &crate_dir, &env).ok_or_else(|| {
+        refuse(
+            "build_failed",
+            "Cannot identify the compiler with rustc -vV",
+        )
+    })?;
+    let total = crate_count(&cargo, &manifest, &target, &env)?;
     progress.report(Some("Compiling"), Some(0), Some(total), None);
     let mut child = crate::process::background(&cargo)
         .args([
@@ -1235,7 +1253,11 @@ fn build(
                 format!("the built engine could not be installed: {e}"),
             )
         })?;
-    Ok(engine)
+    Ok(BuiltEngine {
+        engine,
+        rustc,
+        target,
+    })
 }
 
 /// Where custom engines and their shared cargo target live.
@@ -1289,7 +1311,11 @@ fn run_build(db_path: PathBuf, build_id: String, expected: String) {
             ));
         }
         let custom = custom_dir(&db_path);
-        let engine = build(
+        let BuiltEngine {
+            engine,
+            rustc,
+            target,
+        } = build(
             &project,
             &model,
             &name,
@@ -1311,6 +1337,14 @@ fn run_build(db_path: PathBuf, build_id: String, expected: String) {
         })?;
         described["model"] = json!(model);
         described["name"] = json!(name);
+        let source_tree = tree_hash(&project.root);
+        let solver = project.root.join("solver.toml");
+        let failed_io = |e: std::io::Error| refuse("build_failed", e.to_string());
+        let solver_hash = match std::fs::read(&solver) {
+            Ok(bytes) => Some(format!("{:x}", Sha256::digest(bytes))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(failed_io(e)),
+        };
         if custom_version(&project.root)? != version {
             return Err(refuse(
                 "project_changed",
@@ -1320,6 +1354,15 @@ fn run_build(db_path: PathBuf, build_id: String, expected: String) {
         let warnings = json!(project.warnings);
         let (candidate, domain) = handoff::source::identities(&project.root).unwrap_or_default();
         let digest = engine_digest(&engine).map_err(|e| refuse("build_failed", e.message))?;
+        let lock = std::fs::read(engine.with_file_name("Cargo.lock")).map_err(failed_io)?;
+        let identity = json!({
+            "source_tree":source_tree, "cargo_lock_sha256":format!("{:x}", Sha256::digest(lock)),
+            "solver_toml_sha256":solver_hash, "rustc":rustc, "target":target,
+            "profile":"release", "binary_sha256":digest,
+        });
+        std::fs::write(engine.with_file_name("build.json"), identity.to_string())
+            .map_err(failed_io)?;
+        described["build_identity"] = identity;
         progress.flush();
         // A crash cannot publish a new default without its matching build record.
         let failed = |e: rusqlite::Error| refuse("build_failed", e.to_string());
@@ -1327,10 +1370,10 @@ fn run_build(db_path: PathBuf, build_id: String, expected: String) {
         let updated = tx
             .execute(
                 "UPDATE wb_builds SET status='done', phase='Ready', finished_at=?1,
-             engine=?2, build_digest=?3, source_version=?4, domain_digest=?6,
+             engine=?2, build_digest=?3, source_version=?4, domain_digest=?6, identity_json=?8,
              (parent_model,parent_revision,variant_patch)=(SELECT parent,revision,patch FROM wb_variants WHERE path=wb_builds.path AND candidate=?7)
              WHERE id=?5 AND status='building'",
-                params![now(), engine.to_string_lossy(), digest, version, build_id, domain, candidate],
+                params![now(), engine.to_string_lossy(), digest, version, build_id, domain, candidate, described["build_identity"].to_string()],
             )
             .map_err(failed)?;
         if updated != 1 {
@@ -1384,6 +1427,7 @@ pub(crate) fn interrupt_builds(conn: &rusqlite::Connection) -> Result<(), Servic
 
 fn build_view(row: &rusqlite::Row) -> rusqlite::Result<Value> {
     let error: Option<String> = row.get(10)?;
+    let identity: Option<String> = row.get(18)?;
     Ok(json!({
         "id": row.get::<_, String>(0)?,
         "model_id": row.get::<_, String>(1)?,
@@ -1403,10 +1447,11 @@ fn build_view(row: &rusqlite::Row) -> rusqlite::Result<Value> {
         "source_version": row.get::<_, Option<String>>(15)?,
         "parent_model": row.get::<_, Option<String>>(16)?,
         "domain_digest": row.get::<_, Option<String>>(17)?,
+        "build_identity": identity.map(|s| serde_json::from_str::<Value>(&s)).transpose().map_err(|e| rusqlite::Error::FromSqlConversionFailure(18, rusqlite::types::Type::Text, Box::new(e)))?,
     }))
 }
 
-const BUILD_COLUMNS: &str = "id, model, name, path, status, phase, compiled, total, log, warnings, error, created_at, started_at, finished_at, build_digest, source_version, parent_model, domain_digest";
+const BUILD_COLUMNS: &str = "id, model, name, path, status, phase, compiled, total, log, warnings, error, created_at, started_at, finished_at, build_digest, source_version, parent_model, domain_digest, identity_json";
 
 impl Service {
     fn build_record(&self, id: &str) -> Result<Value, ServiceError> {
