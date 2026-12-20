@@ -29,11 +29,21 @@ pub(super) fn spawn(
     memory_mb: u64,
     timeout: Duration,
 ) -> io::Result<Child> {
-    let mut helper = std::env::current_exe()?;
-    if helper.parent().is_some_and(|p| p.ends_with("deps")) {
-        helper.pop();
-    }
-    helper.set_file_name("studio-service");
+    // The service binary nearest this executable: beside it when installed,
+    // and up the profile directory for test binaries, which Cargo places in
+    // `deps/` or, since its build-dir layout, in `build/<package>/<hash>/out/`.
+    let this = std::env::current_exe()?;
+    let helper = this
+        .ancestors()
+        .skip(1)
+        .map(|dir| dir.join("studio-service"))
+        .find(|candidate| candidate.is_file())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("studio-service not found above {}", this.display()),
+            )
+        })?;
     let mask = cpus
         .iter()
         .map(usize::to_string)

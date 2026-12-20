@@ -27,6 +27,11 @@ const MODELS: [&str; 4] = [
     "field-service-routing",
 ];
 
+/// Time limit for each stock model's full-matrix solve. The engine runs in a
+/// one-core scope, and construction of the largest stock dataset (task
+/// scheduling's "Factory week") needs more than 10 s of one laptop core.
+const MATRIX_SECONDS: u64 = 30;
+
 /// `STUDIO_WORKBENCH_ENGINE` is process-global: tests that point it
 /// anywhere unusual hold this lock for their whole run.
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -1525,7 +1530,7 @@ fn every_stock_model_runs_the_full_matrix() {
         let run = f.call(
             "s",
             "workbench.solve",
-            json!({"dataset": dataset, "overrides": {"solve": {"seconds": 10}}}),
+            json!({"dataset": dataset, "overrides": {"solve": {"seconds": MATRIX_SECONDS}}}),
         )["run"]["id"]
             .as_str()
             .unwrap()
@@ -1564,7 +1569,7 @@ fn every_stock_model_runs_the_full_matrix() {
         let request: Value =
             serde_json::from_slice(&std::fs::read(kit.join("solve.json")).unwrap()).unwrap();
         assert_eq!(request["model"], model);
-        assert_eq!(request["termination"]["seconds"], 10);
+        assert_eq!(request["termination"]["seconds"], MATRIX_SECONDS);
         assert!(request.get("roads").is_none());
         let replay = std::process::Command::new(ENGINE)
             .stdin(std::fs::File::open(kit.join("evaluate.json")).unwrap())
