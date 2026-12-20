@@ -3,6 +3,7 @@ name = "studio-service"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 studio-project = { path = "../project" }

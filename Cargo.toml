@@ -9,6 +9,11 @@ exclude = ["engine", "crates/service/tests/fixtures"]
 version = "0.1.0"
 edition = "2024"
 publish = false
+license = "Apache-2.0"
+
+# Generated manifests are owned by SolverForge. Record the sample's license here.
+[workspace.metadata.generated-licenses]
+"workers/solverforge/dispatch/Cargo.toml" = "Apache-2.0"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

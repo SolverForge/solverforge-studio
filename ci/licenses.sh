@@ -9,8 +9,12 @@ mkdir -p "$(dirname "$out")"
 : > "$out"
 for manifest in Cargo.toml engine/Cargo.toml; do
     cargo metadata --format-version 1 --locked --manifest-path "$manifest" |
-        jq -er --arg manifest "$manifest" '.packages | sort_by(.name,.version)[] |
-            [$manifest,.name,.version,(.source // "local"),
-            (.license // (if .source == null then "Apache-2.0" else error(.name + " missing license") end))] | @tsv' >> "$out"
+        jq -er --arg manifest "$manifest" '
+            (.workspace_root + "/") as $root |
+            (.metadata["generated-licenses"] // {}) as $generated |
+            .packages | sort_by(.name,.version)[] |
+            (.license // $generated[.manifest_path | ltrimstr($root)]) as $license |
+            if ($license | length) == 0 then error(.name + " missing license") end |
+            [$manifest,.name,.version,(.source // "local"),$license] | @tsv' >> "$out"
 done
 echo "$out"
