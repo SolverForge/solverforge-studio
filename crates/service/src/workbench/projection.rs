@@ -42,7 +42,134 @@ fn matches_variable(d: &Value, var: &custom::Variable, values: &BTreeMap<&str, u
         })
 }
 
+pub(super) fn check_plan(
+    limits: &Allocation,
+    store: &RunStore<'_>,
+    binding: &Value,
+    plan: &Value,
+) -> Result<Value, ServiceError> {
+    use std::io::Write;
+    let variable: custom::Variable =
+        serde_json::from_value(binding["variable"].clone()).map_err(|_| mismatch())?;
+    let assignments = Service::scalar_decisions(plan, &variable)?;
+    let storage = |e: std::io::Error| ServiceError::new("storage", e.to_string());
+    let load = |key: &str| {
+        store
+            .artifacts
+            .get_verified(binding[key].as_str().ok_or_else(mismatch)?)
+            .map_err(|e| ServiceError::new("storage", e.to_string()))?
+            .ok_or_else(|| {
+                ServiceError::new("invalid_artifact", "Missing or altered formulation input")
+            })
+    };
+    let mapping: Value = serde_json::from_slice(&load("mapping")?).map_err(|_| mismatch())?;
+    let source = load("source")?;
+    let ext = Path::new(binding["file"].as_str().ok_or_else(mismatch)?)
+        .extension()
+        .and_then(|s| s.to_str())
+        .ok_or_else(mismatch)?
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "lp" | "mps") {
+        return Err(mismatch());
+    }
+    let root = store
+        .conn
+        .path()
+        .and_then(|p| Path::new(p).parent())
+        .ok_or_else(mismatch)?;
+    let snapshot = root.join(format!(
+        "{}.{ext}",
+        studio_project::RequestId::generate().as_str()
+    ));
+    let exe = match std::env::var_os("STUDIO_DISPATCH_WORKER") {
+        Some(path) => std::path::PathBuf::from(path),
+        None => std::env::current_exe()
+            .map_err(storage)?
+            .with_file_name(format!("studio-check{}", std::env::consts::EXE_SUFFIX)),
+    };
+    let mut file = std::fs::File::create_new(&snapshot).map_err(storage)?;
+    let result = (|| {
+        file.write_all(&source).map_err(storage)?;
+        drop(file);
+        answer(
+            limits,
+            &exe,
+            &json!({"snapshot":snapshot,"mapping":mapping,"assignments":assignments,"variable":variable.field}),
+            "judged",
+            EVALUATE_TIMEOUT,
+        )
+    })();
+    std::fs::remove_file(snapshot).map_err(storage)?;
+    let mut report = result?["report"].take();
+    if report["digest"] != binding["source"]
+        || !matches!(report["sense"].as_str(), Some("minimize" | "maximize"))
+        || !matches!(
+            report["original_feasibility"].as_str(),
+            Some("pass" | "fail")
+        )
+        || !matches!(
+            report["domain_feasibility"].as_str(),
+            Some("pass" | "fail" | "unknown")
+        )
+        || !(report["objective"].is_number()
+            || (report["original_feasibility"] == "fail" && report["objective"].is_null()))
+    {
+        return Err(ServiceError::new(
+            "validation_unknown",
+            "Incomplete or mismatched formulation verdict",
+        ));
+    }
+    report["file"] = binding["file"].clone();
+    report["mapping_digest"] = binding["mapping"].clone();
+    let score = if report["objective"].is_null() {
+        "infeasible".to_owned()
+    } else {
+        report["objective"].to_string()
+    };
+    Ok(
+        json!({"score":score,"feasible":report["original_feasibility"]=="pass" && report["domain_feasibility"]!="fail", "report":report}),
+    )
+}
+
 impl Service {
+    // Copies and replans inherit the nearest saved Check, never a filename match.
+    pub(super) fn formulation_binding(&self, dataset: &str) -> Result<Option<Value>, ServiceError> {
+        let mut next = Some(dataset.to_owned());
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = next {
+            let row = self.dataset_record(&id)?;
+            if !seen.insert(id) {
+                return Err(mismatch());
+            }
+            if let Some(binding) = row
+                .patch
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|p| p["op"] == "formulation")
+            {
+                let checked =
+                    self.artifact_json(binding["artifact"].as_str().ok_or_else(mismatch)?)?;
+                if checked["digest"] != binding["source"]
+                    || checked["mapping_digest"] != binding["mapping"]
+                    || checked["file"] != binding["file"]
+                    || checked["candidate"]["model"] != row.model
+                {
+                    return Err(mismatch());
+                }
+                let mut target = checked["candidate"].clone();
+                target["dataset"] = json!(row.id);
+                target["plan_digest"] = json!(row.plan_digest);
+                let (_, variable) = self.projection_model(&target)?;
+                let mut frozen = binding.clone();
+                frozen["variable"] = json!(variable);
+                return Ok(Some(frozen));
+            }
+            next = row.parent;
+        }
+        Ok(None)
+    }
+
     pub(crate) fn save_projection(
         &mut self,
         checked: &Value,

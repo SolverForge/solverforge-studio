@@ -552,7 +552,8 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
                     r.telemetry, r.analysis, r.kpis, r.issues, r.error, r.created_at,
                     r.started_at, r.finished_at, d.name, p.name, r.experiment, r.judged_score, r.judged_feasible, r.judge_error,
                     r.submitted_project, r.submitted_by, workspace.name, r.termination,
-                    r.judge_config IS NOT NULL AND r.score IS NOT NULL AND r.status IN ('completed','incomplete') AND r.judged_score IS NULL AND r.judge_error IS NULL
+                    r.judge_config IS NOT NULL AND r.score IS NOT NULL AND r.status IN ('completed','incomplete') AND r.judged_score IS NULL AND r.judge_error IS NULL,
+                    json_extract(r.judge_config,'$.formulation.file')
              FROM wb_runs r LEFT JOIN wb_datasets d ON d.id = r.dataset
                             LEFT JOIN wb_profiles p ON p.id = r.profile
                             LEFT JOIN projects workspace ON workspace.id = r.submitted_project
@@ -594,6 +595,7 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
                     "project_name": r.get::<_, Option<String>>(30)?,
                     "termination": r.get::<_, Option<String>>(31)?,
                     "check_pending": r.get::<_, bool>(32)?,
+                    "formulation_file": r.get::<_, Option<String>>(33)?,
                 }))
             },
         )

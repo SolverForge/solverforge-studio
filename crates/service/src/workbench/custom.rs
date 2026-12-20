@@ -75,7 +75,7 @@ impl From<CustomError> for ServiceError {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Record {
     pub plural: String,
     pub type_name: String,
@@ -83,7 +83,7 @@ pub(super) struct Record {
     pub label_field: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Variable {
     pub entity: Record,
     pub field: String,

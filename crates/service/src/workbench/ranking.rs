@@ -86,7 +86,14 @@ fn compare_scores(a: &Value, b: &Value) -> Ordering {
 fn order(a: &Value, b: &Value) -> Ordering {
     (b["feasible"] == true)
         .cmp(&(a["feasible"] == true))
-        .then_with(|| compare_scores(&b["score"], &a["score"]))
+        .then_with(|| {
+            let cmp = compare_scores(&b["score"], &a["score"]);
+            if a["sense"] == "minimize" {
+                cmp.reverse()
+            } else {
+                cmp
+            }
+        })
 }
 
 /// A report without a saved plan is still evidence for time to target.
@@ -145,6 +152,7 @@ fn observations(group: &mut [Value], runs: &[Value], repeats: u64) {
             let judged = evaluated(r);
             json!({"run_id":r["id"],"status":r["status"],"repeat":(cell["runs"] == repeats).then_some(i+1),
                 "elapsed_ms":r["telemetry"]["elapsed_ms"].as_u64(),
+                "sense":r["config"]["formulation_check"]["sense"],"formulation_check":r["config"]["formulation_check"],
                 "score":judged.then_some(&r["judged_score"]), "feasible":judged.then_some(&r["judged_feasible"])})
         }).collect::<Vec<_>>());
     }
@@ -176,8 +184,8 @@ fn observations(group: &mut [Value], runs: &[Value], repeats: u64) {
                 if time > ms {
                     return false;
                 }
-                let quality = compare_scores(&other["score"], &row["score"]);
-                quality.is_gt() || (quality.is_eq() && time < ms)
+                let quality = order(other, row);
+                quality.is_lt() || (quality.is_eq() && time < ms)
             });
             row["frontier"] = json!(!dominated);
         }
@@ -201,7 +209,7 @@ fn cell(dataset: &Value, profile: &Value, column: usize, runs: &[Value]) -> Valu
             continue;
         }
         ranked.push(
-            json!({"run_id":r["id"],"score":r["judged_score"],"feasible":r["judged_feasible"]}),
+            json!({"run_id":r["id"],"score":r["judged_score"],"feasible":r["judged_feasible"],"sense":r["config"]["formulation_check"]["sense"]}),
         );
         if let Some(ms) = r["telemetry"]["elapsed_ms"].as_f64() {
             elapsed.push(ms);
@@ -268,6 +276,9 @@ pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
             .enumerate()
         {
             let mut item = cell(d, p, column, runs);
+            if let Some(run) = runs.iter().find(|r| r["dataset"] == *d) {
+                item["formulation_file"] = run["formulation_file"].clone();
+            }
             item["column"] = json!(column);
             item["version"] = report["versions"][column].clone();
             cells.push(item);
@@ -304,30 +315,22 @@ pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
         let total = |key: &str| mine.iter().filter_map(|c| c[key].as_u64()).sum::<u64>();
         let finished = total("finished");
         let feasible = total("feasible");
-        let share = if finished == 0 {
+        let attempts = total("runs");
+        let share = if attempts == 0 {
             -1.
         } else {
-            feasible as f64 / finished as f64
+            feasible as f64 / attempts as f64
         };
         let avg = places.get(&(column as u64)).map(|v| {
             (100. * v.iter().sum::<usize>() as f64 / v.len() as f64).round_ties_even() / 100.
         });
-        let medians = mine
-            .iter()
-            .filter(|c| !c["median"].is_null())
-            .map(|c| levels(&c["median"]))
-            .collect::<Vec<_>>();
-        ranking.push((share,avg.unwrap_or(f64::INFINITY),medians,json!({"column":column,"version":report["versions"][column],"profile_id":p,"profile":profiles.get(p).and_then(Value::as_str).unwrap_or(p),"finished":finished,"feasible":feasible,"runs":total("runs"),"average_place":avg})));
+        ranking.push((share,avg.unwrap_or(f64::INFINITY),json!({"column":column,"version":report["versions"][column],"profile_id":p,"profile":profiles.get(p).and_then(Value::as_str).unwrap_or(p),"finished":finished,"feasible":feasible,"runs":attempts,"average_place":avg})));
     }
-    ranking.sort_by(|a, b| {
-        b.0.total_cmp(&a.0)
-            .then_with(|| a.1.total_cmp(&b.1))
-            .then_with(|| b.2.partial_cmp(&a.2).unwrap_or(Ordering::Equal))
-    });
+    ranking.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.total_cmp(&b.1)));
     let ranking = ranking
         .into_iter()
         .enumerate()
-        .map(|(i, (_, _, _, mut r))| {
+        .map(|(i, (_, _, mut r))| {
             r["place"] = json!(i + 1);
             r
         })
@@ -346,6 +349,19 @@ pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
     report["dataset_names"] = Value::Object(names);
     report["profile_names"] = Value::Object(profiles);
     report["kpis"] = json!(kpis);
+}
+
+#[test]
+fn formulation_direction_controls_place_and_frontier_without_negating_costs() {
+    let mut report = json!({"datasets":["a"],"profiles":["base","trial"],"repeats":1});
+    let run = |id: &str, score: &str| {
+        json!({"id":id,"dataset":"a","profile":id,"status":"completed",
+        "judged_score":score,"judged_feasible":true,"telemetry":{"elapsed_ms":10},"config":{"formulation_check":{"sense":"minimize"}}})
+    };
+    summarize(&mut report, &[run("base", "9.0"), run("trial", "6.0")]);
+    assert_eq!(report["ranking"][0]["profile_id"], "trial");
+    assert_eq!(report["cells"][0]["samples"][0]["frontier"], false);
+    assert_eq!(report["cells"][1]["best"]["score"], "6.0");
 }
 
 #[test]

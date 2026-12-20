@@ -222,7 +222,7 @@ ColumnLayout {
         visible: !!pane.report
         Layout.fillWidth: true
         wrapMode: Text.Wrap
-        text: !pane.report ? "" : qsTr("Scored by the original model · %1 · %2 · %3 awaiting evaluation").arg(pane.report.judge_name ?? pane.report.judge).arg(Object.entries(pane.report.statuses).map(pair => pair[1] + " " + pair[0]).join("  ·  ")).arg(pane.report.awaiting_judge)
+        text: !pane.report ? "" : qsTr("%1 · %2 awaiting evaluation").arg(Object.entries(pane.report.statuses).map(pair => pair[1] + " " + pair[0]).join("  ·  ")).arg(pane.report.awaiting_judge)
     }
     Caption {
         visible: !!pane.report?.judge_errors?.length
@@ -290,6 +290,13 @@ ColumnLayout {
                 Meta { visible: !pane.frontierOnly; text: qsTr("%1/%2 evaluated").arg(cell.modelData.finished).arg(cell.modelData.runs) }
                 StudioButton { visible: !pane.frontierOnly; text: qsTr("Open best"); enabled: !!cell.modelData.best; onClicked: pane.inspect(cell.modelData.version.model,cell.modelData.best.run_id) }
             }
+            Caption {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: cell.modelData.formulation_file
+                    ? qsTr("Formulation: %1").arg(cell.modelData.formulation_file) + (cell.modelData.best?.sense ? " · " + cell.modelData.best.sense : "")
+                    : qsTr("Scored by the original model · %1").arg(pane.report?.judge_name ?? pane.report?.judge ?? "")
+            }
             Meta { visible: !pane.frontierOnly && !!cell.modelData.best; text: qsTr("Best %1   ·   Median %2   ·   Worst %3   ·   %4 ms").arg(cell.modelData.best?.score ?? "—").arg(cell.modelData.median ?? "—").arg(cell.modelData.worst ?? "—").arg(cell.modelData.mean_elapsed_ms ?? "—") }
             Caption { visible: !pane.frontierOnly; Layout.fillWidth: true; wrapMode: Text.Wrap; text: (pane.report?.kpis ?? []).filter(k => cell.modelData.kpis[k.id] !== undefined).map(k => k.label + "  " + cell.modelData.kpis[k.id] + " " + k.unit).join("   ·   ") }
             Repeater {
@@ -310,6 +317,7 @@ ColumnLayout {
                         wrapMode: Text.WrapAnywhere
                         color: sample.record.feasible === false ? Theme.coral : Theme.text
                         text: [sample.record.score ?? qsTr("No comparison score"), sample.record.status,
+                            sample.record.formulation_check ? qsTr("Original: %1 · Domain: %2").arg(sample.record.formulation_check.original_feasibility).arg(sample.record.formulation_check.domain_feasibility) : "",
                             sample.record.elapsed_ms != null ? sample.record.elapsed_ms + " ms" : qsTr("Time unavailable"),
                             sample.record.feasible === false ? qsTr("Infeasible") : ""].filter(Boolean).join("  ·  ")
                     }

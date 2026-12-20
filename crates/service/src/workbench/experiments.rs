@@ -447,6 +447,9 @@ impl Service {
             frozen["engine"] = json!(plan.engines[&plan.judge_build]);
             frozen["model"] = json!(judge.model);
             frozen["expected_build"] = json!(plan.judge_build);
+            if let Some(binding) = self.formulation_binding(dataset)? {
+                frozen["formulation"] = binding;
+            }
             for (column, version) in plan.versions.iter().enumerate() {
                 let receipt = self.start_run(
                     cmd,
@@ -604,8 +607,7 @@ impl Service {
     }
 }
 
-/// The solve worker retains its slot until the host has evaluated the output
-/// under the shared settings. This is profile comparison, not business validation.
+/// Keep the solve slot until the frozen judge has checked the output.
 pub(super) fn judge(
     limits: &Allocation,
     store: &RunStore<'_>,
@@ -623,10 +625,25 @@ pub(super) fn judge(
         .get_verified(&digest)
         .map_err(|e| ServiceError::new("storage", e.to_string()))?
         .ok_or_else(|| ServiceError::new("invalid_artifact", "Missing result plan"))?;
-    let mut plan = parse(&bytes)?;
+    let plan = parse(&bytes)?;
+    let result = if let Some(binding) = judge.get("formulation") {
+        projection::check_plan(limits, store, binding, &plan)?
+    } else {
+        evaluate_parent(limits, &model, &config, &judge, plan)?
+    };
+    persist_verdict(store, id, result)
+}
+
+fn evaluate_parent(
+    limits: &Allocation,
+    model: &str,
+    config: &Value,
+    judge: &Value,
+    mut plan: Value,
+) -> Result<Value, ServiceError> {
     settings::with_params(&mut plan, &judge["params"]);
     let mut request = json!({
-        "command":"evaluate", "model":judge["model"].as_str().unwrap_or(&model), "plan":plan,
+        "command":"evaluate", "model":judge["model"].as_str().unwrap_or(model), "plan":plan,
         "weights":comparison_weights(&judge["weights"],&config["weights"]),
         "max_matches":0
     });
@@ -654,6 +671,10 @@ pub(super) fn judge(
         "evaluated",
         EVALUATE_TIMEOUT,
     )?;
+    Ok(json!({"score":result["score"],"feasible":result["feasible"]}))
+}
+
+fn persist_verdict(store: &RunStore<'_>, id: &str, result: Value) -> Result<(), ServiceError> {
     let (Some(score), Some(feasible)) = (result["score"].as_str(), result["feasible"].as_bool())
     else {
         return Err(ServiceError::new(
@@ -668,7 +689,8 @@ pub(super) fn judge(
     let prior: u64 = tx.query_row("SELECT judge_bytes FROM wb_runs WHERE id=?1", [id], |r| {
         r.get(0)
     })?;
-    let bytes = score.len() as u64 + 1;
+    let report = result.get("report").map(Value::to_string);
+    let bytes = (score.len() + 1 + report.as_ref().map_or(0, String::len)) as u64;
     if bytes > prior
         && let Err(error) = budget::charge(&tx, id, bytes - prior)
     {
@@ -676,8 +698,9 @@ pub(super) fn judge(
         return Err(error);
     }
     tx.execute(
-        "UPDATE wb_runs SET reserved_memory_mb=0,judged_score=?1,judged_feasible=?2,judge_bytes=max(judge_bytes,?4) WHERE id=?3",
-        params![score, feasible, id, bytes],
+        "UPDATE wb_runs SET reserved_memory_mb=0,judged_score=?1,judged_feasible=?2,judge_bytes=max(judge_bytes,?4),
+         config=CASE WHEN ?5 IS NULL THEN config ELSE json_set(config,'$.formulation_check',json(?5)) END WHERE id=?3",
+        params![score, feasible, id, bytes, report],
     )?;
     tx.commit()?;
     Ok(())

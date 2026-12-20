@@ -1462,7 +1462,7 @@ Item {
                             ScoreReadout { value: view.run?.initial_score ?? "—" }
                             Meta { text: qsTr("Feasible") }
                             Caption { text: view.run?.feasible === true ? qsTr("yes") : view.run?.feasible === false ? qsTr("no") : "—" }
-                            Meta { visible: checkResult.visible; text: view.run?.experiment_id ? qsTr("Comparison score") : qsTr("Scored by the original model") }
+                            Meta { visible: checkResult.visible; text: view.run?.formulation_file ? qsTr("Formulation objective") : qsTr("Scored by the original model") }
                             Caption {
                                 id: checkResult
                                 visible: !!view.run?.check_pending || !!view.run?.judged_score || !!view.run?.judge_error
@@ -1474,6 +1474,8 @@ Item {
                                     if (result?.check_pending) return qsTr("Checking…")
                                     if (result?.judge_error) return qsTr("Unknown · %1").arg(result.judge_error.error)
                                     if (!result?.judged_score) return ""
+                                    const check = result.config?.formulation_check
+                                    if (check) return qsTr("%1 · %2 %3 · Original: %4 · Domain: %5").arg(check.file).arg(check.sense).arg(result.judged_score).arg(check.original_feasibility).arg(check.domain_feasibility)
                                     const verdict = result.judged_feasible ? qsTr("Feasible") : qsTr("Infeasible")
                                     return (mismatch ? qsTr("Score mismatch · ") : "") + verdict + " · " + result.judged_score
                                 }

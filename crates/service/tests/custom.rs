@@ -346,6 +346,32 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
         json!({"dataset":target["dataset"],"include_plan":true}),
     );
     assert_eq!(stored["dataset"]["plan"], plan);
+
+    let comparison = wb.call("workbench.experiment_create",json!({"datasets":[child["dataset"]["id"]],"profiles":["Standard"],"budget_cpu_s":60,"budget_wall_s":90,"overrides":{"solve":{"seconds":2}}}));
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let best = loop {
+        let response = wb.call(
+            "workbench.experiment",
+            json!({"experiment":comparison["experiment"]["id"]}),
+        );
+        let report = &response["experiment"];
+        assert_eq!(report["judge_errors"], json!([]), "{report}");
+        if report["done"] == true {
+            assert_eq!(report["cells"][0]["finished"], 1, "{report}");
+            break report["cells"][0]["best"].clone();
+        }
+        assert!(Instant::now() < deadline, "{report}");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert_eq!(best["score"], "6.0", "{best}");
+    assert_eq!(best["sense"], "minimize");
+    assert_eq!(best["feasible"], true);
+    let result = wb.call("workbench.run", json!({"run":best["run_id"]}));
+    let check = &result["run"]["config"]["formulation_check"];
+    assert_eq!(check["mapping_digest"], auxiliary["mapping_digest"]);
+    assert_eq!(check["original_feasibility"], "pass");
+    assert_eq!(check["domain_feasibility"], "unknown");
+    assert_eq!(check["auxiliary_completion"], true);
 }
 
 #[test]
