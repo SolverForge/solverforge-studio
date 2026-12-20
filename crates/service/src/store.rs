@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 40;
+pub const SCHEMA_VERSION: u32 = 41;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -421,6 +421,13 @@ pub fn migrations() -> &'static [&'static str] {
         "SELECT 1;",
         // v40: refresh the export and retire external journals, including on v39 installs.
         "SELECT 1;",
+        // v41: unbuilt proposals survive a restart and retain their original author.
+        "CREATE TABLE wb_variant_drafts (
+            id TEXT PRIMARY KEY NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+            parent TEXT NOT NULL, revision TEXT NOT NULL, edits TEXT NOT NULL,
+            proposed_by TEXT NOT NULL, updated TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+         );
+         CREATE INDEX wb_draft_parent ON wb_variant_drafts(parent, updated DESC);",
     ]
 }
 

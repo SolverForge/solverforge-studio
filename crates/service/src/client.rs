@@ -323,6 +323,7 @@ fn reply_timeout(op: &str) -> Duration {
         "workbench.model_register",
         "workbench.variant_source",
         "workbench.variant_review",
+        "workbench.variant_draft_save",
         "workbench.variant_create",
         "workbench.profile_import",
     ];

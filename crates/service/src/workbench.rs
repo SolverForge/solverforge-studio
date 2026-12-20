@@ -2208,8 +2208,14 @@ impl Service {
                 }
             }
         }
-        // Run creation needs the submitting envelope, not fields in the plan.
+        // Run and variant provenance comes from the submitting envelope.
         match cmd.op.as_str() {
+            op @ ("workbench.variant_source"
+            | "workbench.variant_draft_save"
+            | "workbench.variant_drafts"
+            | "workbench.variant_draft_discard"
+            | "workbench.variant_review"
+            | "workbench.variant_create") => return self.variant(&cmd.args, op, &cmd.actor),
             "workbench.experiment_final" => return self.final_experiment(cmd),
             "workbench.experiment_create" => return self.create_experiment(cmd),
             "workbench.solve" | "workbench.evaluate" => {
@@ -2646,9 +2652,6 @@ impl Service {
             "workbench.dataset_table" => self.dataset_table(args),
             op if op.starts_with("workbench.dataset") => self.datasets_op(op, args),
             op if op.starts_with("workbench.profile_") => self.profiles_op(op, args),
-            op @ ("workbench.variant_source"
-            | "workbench.variant_review"
-            | "workbench.variant_create") => self.variant(args, op),
             "workbench.model_preview"
             | "workbench.model_register"
             | "workbench.model_build"

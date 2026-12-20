@@ -936,7 +936,21 @@ fn every_catalog_tool_answers_through_the_adapter() {
     assert_eq!(text["code"], "invalid_path", "{text}");
 
     // A stock model cannot go, so there is nothing to ask.
+    used.insert("solverforge_studio_variant_drafts".to_owned());
+    assert_eq!(mcp.call("variant_drafts", json!({}))["drafts"], json!([]));
+    used.insert("solverforge_studio_variant_draft_discard".to_owned());
+    assert_eq!(
+        mcp.call(
+            "variant_draft_discard",
+            json!({"id":"missing","request_id":"missing-draft"})
+        )["code"],
+        "stale"
+    );
     for (tool, args) in [
+        (
+            "variant_draft_save",
+            json!({"model":model,"revision":"stock","edits":{},"request_id":"stock-draft"}),
+        ),
         ("variant_source", json!({"model":model})),
         (
             "variant_review",
@@ -1071,7 +1085,36 @@ fn an_agent_builds_and_removes_a_custom_model() {
     );
     assert_eq!(review["changes"][0]["file"], file, "{review}");
     assert!(!bench.folder.join("alternate").exists());
+    let mut save = json!({"model":model,"revision":source["revision"],"edits":args["edits"],"request_id":"draft-1"});
+    let first = mcp.call("variant_draft_save", save.clone());
+    assert!(first["id"].is_string(), "{first}");
+    assert_eq!(first, mcp.call("variant_draft_save", save.clone()));
+    save["request_id"] = json!("draft-2");
+    save["id"] = first["id"].clone();
+    let next = mcp.call("variant_draft_save", save.clone());
+    assert_ne!(first["id"], next["id"]);
+    save["request_id"] = json!("late");
+    assert_eq!(
+        mcp.call("variant_draft_save", save.clone())["code"],
+        "stale"
+    );
+    let drafts = mcp.call("variant_drafts", json!({"model":model}));
+    assert_eq!(drafts["drafts"].as_array().unwrap().len(), 1);
+    assert_eq!(drafts["drafts"][0]["proposed_by"], "mcp:hermes");
+    assert_eq!(drafts["drafts"][0]["edits"], args["edits"]);
+    let discard = json!({"id":next["id"],"request_id":"discard-draft"});
+    let removed = mcp.call("variant_draft_discard", discard.clone());
+    assert_eq!(removed["discarded"], next["id"]);
+    assert_eq!(removed, mcp.call("variant_draft_discard", discard));
+    save.as_object_mut().unwrap().remove("id");
+    save["request_id"] = json!("draft-3");
+    args["id"] = mcp.call("variant_draft_save", save)["id"].clone();
     let result = mcp.call("variant_create", args.clone());
+    assert_eq!(result["record"]["accepted_by"], "mcp:hermes", "{result}");
+    assert_eq!(
+        mcp.call("variant_drafts", json!({"model":model}))["drafts"],
+        json!([])
+    );
     assert_eq!(result["record"]["variant"], review["variant"]);
     assert_eq!(result["ok"], true, "{result}");
     assert_eq!(mcp.call("variant_create", args), result);

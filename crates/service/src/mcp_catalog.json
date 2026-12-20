@@ -20,9 +20,24 @@
   "inputSchema":{"type":"object","properties":{"model":{"type":"string"},"revision":{"type":"string"},"edits":{"type":"object"}},"required":["model","revision","edits"],"additionalProperties":false}
  },
  {
+  "name":"solverforge_studio_variant_draft_save","op":"workbench.variant_draft_save",
+  "description":"Save a proposed change without building. Supply the previous id to replace a draft. Use the returned new id for subsequent edits.",
+  "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"model":{"type":"string"},"revision":{"type":"string"},"edits":{"type":"object"},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["model","revision","edits","request_id"],"additionalProperties":false}
+ },
+ {
+  "name":"solverforge_studio_variant_drafts","op":"workbench.variant_drafts",
+  "description":"List proposed changes newest first, optionally for one model.",
+  "inputSchema":{"type":"object","properties":{"model":{"type":"string"}},"required":[],"additionalProperties":false}
+ },
+ {
+  "name":"solverforge_studio_variant_draft_discard","op":"workbench.variant_draft_discard",
+  "description":"Delete a saved proposal by its current id.",
+  "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["id","request_id"],"additionalProperties":false}
+ },
+ {
   "name":"solverforge_studio_variant_create","op":"workbench.variant_create",
   "description":"Create a separate CLI project in a new folder. Provide changed files as a map from exact source names to complete replacement text. Review and register under a new model ID to build it.",
-  "inputSchema":{"type":"object","properties":{"model":{"type":"string"},"revision":{"type":"string"},"edits":{"type":"object"},"path":{"type":"string"},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["model","revision","edits","path","request_id"],"additionalProperties":false}
+  "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"model":{"type":"string"},"revision":{"type":"string"},"edits":{"type":"object"},"path":{"type":"string"},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["model","revision","edits","path","request_id"],"additionalProperties":false}
  },
  {
   "name":"solverforge_studio_view","op":"workbench.view",

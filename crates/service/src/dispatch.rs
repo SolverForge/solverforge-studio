@@ -229,6 +229,7 @@ impl Service {
             | "workbench.model_preview"
             | "workbench.variant_source"
             | "workbench.variant_review"
+            | "workbench.variant_drafts"
             | "workbench.optimizer_preview"
             | "workbench.dataset_table"
             | "workbench.settings"

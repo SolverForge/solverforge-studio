@@ -6,7 +6,42 @@ impl Service {
         &self,
         args: &Value,
         op: &str,
+        actor: &str,
     ) -> Result<Value, ServiceError> {
+        let draft = args["id"].as_str();
+        if args.get("id").is_some() && draft.is_none_or(str::is_empty) {
+            return Err(invalid_argument("a draft id"));
+        }
+        let stale = || ServiceError::new("stale", "Draft changed or removed. Reload drafts.");
+        if op == "workbench.variant_drafts" {
+            let mut query = self.conn.prepare(
+                "SELECT id,parent,revision,edits,proposed_by,updated FROM wb_variant_drafts
+                 WHERE ?1 IS NULL OR parent=?1 ORDER BY updated DESC,rowid DESC",
+            )?;
+            let mut rows = query.query([args["model"].as_str()])?;
+            let mut drafts = Vec::new();
+            while let Some(row) = rows.next()? {
+                let edits: Value = serde_json::from_str(&row.get::<_, String>(3)?)
+                    .map_err(|e| ServiceError::new("storage", e.to_string()))?;
+                drafts.push(
+                    json!({"id":row.get::<_, String>(0)?,"parent":row.get::<_, String>(1)?,
+                    "revision":row.get::<_, String>(2)?,"edits":edits,
+                    "proposed_by":row.get::<_, String>(4)?,"updated":row.get::<_, String>(5)?}),
+                );
+            }
+            return Ok(json!({"ok":true,"drafts":drafts}));
+        }
+        if op == "workbench.variant_draft_discard" {
+            let key = draft.ok_or_else(|| invalid_argument("a draft id"))?;
+            if self
+                .conn
+                .execute("DELETE FROM wb_variant_drafts WHERE id=?1", [key])?
+                == 0
+            {
+                return Err(stale());
+            }
+            return Ok(json!({"ok":true,"discarded":key}));
+        }
         let id = args["model"]
             .as_str()
             .ok_or_else(|| invalid_argument("a registered model"))?;
@@ -54,6 +89,7 @@ impl Service {
             .as_object()
             .ok_or_else(|| invalid_argument("a map of changed files"))?;
         let mut changes = Vec::new();
+        let saving = op == "workbench.variant_draft_save";
         let review = op == "workbench.variant_review";
         let mut patch = String::new();
         for (name, value) in edits {
@@ -66,6 +102,11 @@ impl Service {
                 .filter(|s| !s.contains('\0'))
                 .ok_or_else(|| invalid_argument("source text"))?;
             if old != text.as_bytes() {
+                if saving {
+                    *old = text.as_bytes().to_vec();
+                    changes.push(json!(name));
+                    continue;
+                }
                 let before =
                     std::str::from_utf8(old).map_err(|_| invalid_argument("UTF-8 source"))?;
                 let diff = similar::TextDiff::configure()
@@ -102,6 +143,29 @@ impl Service {
         if changes.is_empty() || files.values().map(Vec::len).sum::<usize>() > 32 * 1024 * 1024 {
             return Err(invalid_argument("a changed model of at most 32 MiB"));
         }
+        if saving {
+            // Replace the key on each save: a stale editor cannot overwrite another revision.
+            let key: String = if let Some(key) = draft {
+                self.conn
+                    .query_row(
+                        "UPDATE wb_variant_drafts SET id=lower(hex(randomblob(16))), edits=?4,
+                     updated=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                     WHERE id=?1 AND parent=?2 AND revision=?3 RETURNING id",
+                        params![key, id, revision, args["edits"].to_string()],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .ok_or_else(stale)?
+            } else {
+                self.conn.query_row(
+                    "INSERT INTO wb_variant_drafts(parent,revision,edits,proposed_by)
+                     VALUES (?1,?2,?3,?4) RETURNING id",
+                    params![id, revision, args["edits"].to_string(), actor],
+                    |r| r.get(0),
+                )?
+            };
+            return Ok(json!({"ok":true,"id":key}));
+        }
         let candidate = source::digest(&files);
         if review {
             return Ok(json!({"ok":true,"revision":revision,"variant":candidate,
@@ -118,7 +182,16 @@ impl Service {
         if guards::project_dir(parent, data.as_deref())?.starts_with(&root) {
             return Err(invalid_argument("a folder outside the original project"));
         }
-        let record = json!({"parent":id,"revision":revision,"variant":candidate,"changes":changes});
+        let proposed_by = if let Some(key) = draft {
+            self.conn.query_row(
+                "SELECT proposed_by FROM wb_variant_drafts WHERE id=?1 AND parent=?2 AND revision=?3 AND edits=?4",
+                params![key,id,revision,args["edits"].to_string()], |r| r.get::<_, String>(0),
+            ).optional()?.ok_or_else(stale)?
+        } else {
+            actor.to_owned()
+        };
+        let record = json!({"parent":id,"revision":revision,"variant":candidate,"changes":changes,
+            "accepted_by":actor,"proposed_by":proposed_by});
         let provenance = record.to_string();
         let mut output: Vec<_> = files
             .iter()
@@ -130,6 +203,10 @@ impl Service {
             "INSERT OR REPLACE INTO wb_variants(path,parent,revision,candidate,changes,patch) VALUES (?1,?2,?3,?4,?5,?6)",
             params![destination,id,revision,candidate,record["changes"].to_string(),patch],
         )?;
+        if let Some(key) = draft {
+            self.conn
+                .execute("DELETE FROM wb_variant_drafts WHERE id=?1", [key])?;
+        }
         Ok(json!({"ok":true,"path":destination,"record":record}))
     }
 }
