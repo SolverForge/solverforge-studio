@@ -1437,58 +1437,81 @@ Item {
                             }
                         }
 
-                        // What the search did, exactly as the engine reported it.
-                        GridLayout {
+                        ColumnLayout {
+                            id: searchStats
                             Layout.fillWidth: true
-                            visible: (view.run?.telemetry?.moves_evaluated ?? 0) > 0
-                            columns: 2
-                            columnSpacing: Theme.space(6)
-                            rowSpacing: Theme.space(1)
-                            Meta { text: qsTr("Moves generated") }
-                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.telemetry?.moves_generated?.toLocaleString() ?? "not measured" }
-                            Meta { text: qsTr("Moves evaluated") }
-                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.telemetry?.moves_evaluated?.toLocaleString() ?? "not measured" }
-                            Meta { text: qsTr("Accepted") }
-                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.telemetry?.moves_accepted?.toLocaleString() ?? "not measured" }
-                            Meta { text: qsTr("Applied") }
-                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.telemetry?.moves_applied?.toLocaleString() ?? "not measured" }
-                            Meta { text: qsTr("Not doable") }
-                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.telemetry?.moves_not_doable?.toLocaleString() ?? "not measured" }
-                            Meta { text: qsTr("Acceptor rejected") }
-                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.telemetry?.moves_acceptor_rejected?.toLocaleString() ?? "not measured" }
-                            Meta { text: qsTr("Forager ignored") }
-                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.telemetry?.moves_forager_ignored?.toLocaleString() ?? "not measured" }
-                            Meta { text: qsTr("Moves per second") }
-                            Text { color: Theme.text; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeUi; text: view.run?.telemetry?.moves_per_second?.toLocaleString() ?? "not measured" }
-                        }
-                        Caption {
-                            Layout.fillWidth: true
-                            visible: (view.run?.telemetry?.moves_evaluated ?? 0) > 0
-                            text: {
-                                const rows = view.run?.telemetry?.selectors ?? []
-                                if (!rows.length) return ""
-                                return rows.map(s =>
-                                    qsTr("%1: %2 tried · %3 accepted · %4 not doable · %5 rejected · %6 ignored")
-                                        .arg(s.label)
-                                        .arg(s.moves_generated.toLocaleString())
-                                        .arg(s.moves_accepted.toLocaleString())
-                                        .arg(s.moves_not_doable.toLocaleString())
-                                        .arg(s.moves_acceptor_rejected.toLocaleString())
-                                        .arg(s.moves_forager_ignored.toLocaleString())
-                                ).join("\n")
+                            visible: !!view.run
+                            readonly property var dataRecord: view.run?.telemetry ?? null
+                            function count(n: var): string {
+                                return typeof n === "number" ? n.toLocaleString(Qt.locale(), "f", 0) : qsTr("not measured")
                             }
-                        }
-                        Caption {
-                            Layout.fillWidth: true
-                            visible: (view.run?.telemetry?.phases ?? []).length > 0
-                            text: {
-                                const rows = view.run?.telemetry?.phases ?? []
-                                return rows.map(p =>
-                                    qsTr("%1 · %2 · %3")
-                                        .arg(p.phase_type)
-                                        .arg(p.steps.toLocaleString())
-                                        .arg(view.seconds(p.elapsed_ms) || qsTr("not measured"))
-                                ).join("\n")
+                            Heading { text: qsTr("Search") }
+                            Caption { visible: !searchStats.dataRecord; text: qsTr("Search statistics not measured") }
+                            component MoveRow: RowLayout {
+                                id: moveRow
+                                required property string label
+                                required property var counts
+                                property bool header: false
+                                Layout.fillWidth: true
+                                Caption {
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 180
+                                    color: moveRow.header ? Theme.muted : Theme.text
+                                    text: moveRow.label
+                                    wrapMode: Text.WrapAnywhere
+                                    elide: Text.ElideNone
+                                }
+                                Repeater {
+                                    model: [qsTr("Tried"), qsTr("Accepted"), qsTr("Not doable"), qsTr("Rejected"), qsTr("Ignored")]
+                                    delegate: Caption {
+                                        required property int index
+                                        required property string modelData
+                                        readonly property string field: ["moves_evaluated", "moves_accepted", "moves_not_doable", "moves_acceptor_rejected", "moves_forager_ignored"][index]
+                                        Layout.preferredWidth: 96
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignRight
+                                        elide: Text.ElideNone
+                                        wrapMode: Text.Wrap
+                                        font.family: view.app.monoFamily
+                                        color: moveRow.header ? Theme.muted : Theme.text
+                                        text: moveRow.header ? modelData : searchStats.count(moveRow.counts?.[field])
+                                    }
+                                }
+                            }
+                            MoveRow { visible: !!searchStats.dataRecord; label: qsTr("Move selector"); counts: null; header: true }
+                            Repeater {
+                                model: searchStats.dataRecord?.selectors ?? []
+                                delegate: MoveRow {
+                                    required property var modelData
+                                    label: modelData.label
+                                    counts: modelData
+                                }
+                            }
+                            Caption { visible: !!searchStats.dataRecord && !(searchStats.dataRecord.selectors?.length); text: qsTr("Move selectors not measured") }
+                            Rule { visible: !!searchStats.dataRecord }
+                            MoveRow { visible: !!searchStats.dataRecord; label: qsTr("Total"); counts: searchStats.dataRecord }
+                            Caption {
+                                Layout.fillWidth: true
+                                visible: !!searchStats.dataRecord
+                                wrapMode: Text.Wrap
+                                elide: Text.ElideNone
+                                text: qsTr("Generated: %1    Applied: %2    Moves/s: %3")
+                                    .arg(searchStats.count(searchStats.dataRecord?.moves_generated))
+                                    .arg(searchStats.count(searchStats.dataRecord?.moves_applied))
+                                    .arg(searchStats.count(searchStats.dataRecord?.moves_per_second))
+                            }
+                            Meta { visible: !!searchStats.dataRecord; text: qsTr("Search phases") }
+                            Caption { visible: !!searchStats.dataRecord && !searchStats.dataRecord.phases?.length; text: qsTr("Phase times not measured") }
+                            Repeater {
+                                model: searchStats.dataRecord?.phases ?? []
+                                delegate: Caption {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideNone
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("%1 · %2 steps · %3 ms").arg(modelData.phase_type)
+                                        .arg(searchStats.count(modelData.steps)).arg(searchStats.count(modelData.elapsed_ms))
+                                }
                             }
                         }
                         Rule {}

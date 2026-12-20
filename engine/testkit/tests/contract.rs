@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solverforge_workbench_host::{entry, run_io};
 use solverforge_workbench_testkit::toy;
 
@@ -205,7 +205,10 @@ fn solve_finishes_feasible_and_keeps_pinned_assignments() {
     // labelled selector, and the time building the object itself.
     let report = &done["telemetry"];
     assert!(report["elapsed_ms"].as_u64().unwrap_or(0) > 0, "{report}");
-    assert!(report["moves_generated"].as_u64().unwrap_or(0) >= report["moves_evaluated"].as_u64().unwrap_or(1));
+    assert!(
+        report["moves_generated"].as_u64().unwrap_or(0)
+            >= report["moves_evaluated"].as_u64().unwrap_or(1)
+    );
     assert!(report["telemetry_ms"].is_u64(), "no telemetry_ms: {report}");
     let phases = report["phases"].as_array().expect("no phases");
     assert!(!phases.is_empty(), "{report}");
@@ -213,7 +216,11 @@ fn solve_finishes_feasible_and_keeps_pinned_assignments() {
     assert!(phases[0]["elapsed_ms"].is_u64());
     let selectors = report["selectors"].as_array().expect("no selectors");
     assert!(!selectors.is_empty(), "{report}");
-    assert!(selectors[0]["label"].as_str().is_some_and(|l| !l.is_empty()));
+    assert!(
+        selectors[0]["label"]
+            .as_str()
+            .is_some_and(|l| !l.is_empty())
+    );
     assert!(selectors[0]["moves_generated"].is_u64());
     assert!(selectors[0]["evaluation_ms"].is_u64());
 }
@@ -299,10 +306,12 @@ fn fill_applies_one_option_and_returns_the_plan() {
     assert_eq!(filled["applied"]["item"], "Shift#3");
     let shifts = filled["plan"]["shifts"].as_array().unwrap();
     assert_eq!(shifts[3]["nurse_idx"], 2);
-    assert!(shifts
-        .iter()
-        .enumerate()
-        .all(|(n, s)| n == 3 || s["nurse_idx"].is_null()));
+    assert!(
+        shifts
+            .iter()
+            .enumerate()
+            .all(|(n, s)| n == 3 || s["nurse_idx"].is_null())
+    );
 }
 
 #[test]
