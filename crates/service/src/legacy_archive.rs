@@ -129,6 +129,56 @@ pub(crate) fn publish(path: &Path, archive: &Value) -> Result<()> {
     result
 }
 
+/// A failed database commit may leave a complete file. Reuse it only if the
+/// contents match; never replace a different export made on the same date.
+pub(crate) fn archive_once(db: &Connection) -> Result<()> {
+    let Some(root) = db
+        .path()
+        .filter(|p| !p.is_empty())
+        .and_then(|p| Path::new(p).parent())
+    else {
+        return Ok(());
+    };
+    let archive = snapshot(root, db)?;
+    if archive["studies"] == json!([]) && archive["related"] == json!([]) {
+        return Ok(());
+    }
+    let dir = root.join("exports");
+    if dir.is_symlink() {
+        return Err("The exports directory cannot be a symbolic link".into());
+    }
+    std::fs::create_dir_all(&dir)?;
+    let date: String = db.query_row("SELECT date('now')", [], |row| row.get(0))?;
+    let mut path = dir.join(format!("studies-{date}.json"));
+    let existing = path.try_exists()?;
+    let reusable = existing
+        && !path.is_symlink()
+        && path.is_file()
+        && serde_json::from_reader::<_, Value>(File::open(&path)?)
+            .ok()
+            .as_ref()
+            == Some(&archive);
+    if existing && !reusable {
+        path = dir.join(format!(
+            "studies-{date}-{}.json",
+            studio_project::RequestId::generate().as_str()
+        ));
+    }
+    if !reusable {
+        publish(&path, &archive)?;
+    }
+    #[cfg(unix)]
+    {
+        File::open(&dir)?.sync_all()?;
+        File::open(root)?.sync_all()?;
+    }
+    db.execute(
+        "INSERT OR REPLACE INTO meta(key,value) VALUES ('comparison_archive',?1)",
+        [path.to_str().ok_or("Archive path is not UTF-8")?],
+    )?;
+    Ok(())
+}
+
 pub fn export(root: &Path, path: &Path) -> Result<()> {
     let db =
         Connection::open_with_flags(root.join("service.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;

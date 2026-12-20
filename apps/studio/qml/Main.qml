@@ -148,6 +148,7 @@ ApplicationWindow {
     ApprovalPicker { id: approvals; deck: globalPages; chat: root.activeChat }
     readonly property bool hasProject: focused !== controller
     property string listError: ""
+    property string archivePath: ""
     property int listGeneration: 0
     property int historyGeneration: 0
     function refreshProjects() {
@@ -437,6 +438,12 @@ ApplicationWindow {
         workbenchProject: root.hasProject ? root.focused.projectId : ""
         onUserSettingsChanged: root.syncConnections()
         onWorkbenchReply: (tag, text) => {
+            if (tag === "archive:dismiss") {
+                const result = JSON.parse(text)
+                if (result.ok) root.archivePath = ""
+                else root.listError = result.error
+                return
+            }
             if (tag === "local:engine") {
                 engineInfo.finish(JSON.parse(text))
                 return
@@ -464,6 +471,7 @@ ApplicationWindow {
             const reply = JSON.parse(text)
             if (!reply.ok) root.listError = reply.error
             else if (reply.projects) {
+                root.archivePath = reply.comparison_archive ?? ""
                 root.projects = reply.projects
                 const previous = root.projects.find(p => p.id === root.restore?.id)
                 const saved = root.restore?.detached
@@ -1014,6 +1022,35 @@ ApplicationWindow {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+
+        Rectangle {
+            visible: !!root.archivePath
+            Layout.fillWidth: true
+            implicitHeight: archiveRow.implicitHeight + Theme.space(4)
+            color: Theme.raised
+            RowLayout {
+                id: archiveRow
+                anchors.centerIn: parent
+                width: parent.width - Theme.space(8)
+                Heading { text: qsTr("Past comparisons archived"); color: Theme.mint }
+                TextInput {
+                    Layout.fillWidth: true
+                    readOnly: true
+                    selectByMouse: true
+                    text: root.archivePath
+                    font.family: controller.monoFamily
+                    font.pixelSize: Theme.sizeUi
+                    color: Theme.text
+                    selectionColor: Theme.mint
+                    selectedTextColor: Theme.canvas
+                    clip: true
+                }
+                StudioButton {
+                    text: qsTr("Dismiss")
+                    onClicked: controller.workbench("archive:dismiss", "settings.dismiss_archive", JSON.stringify({path:root.archivePath}))
+                }
+            }
+        }
 
         RowLayout {
             Layout.fillHeight: true

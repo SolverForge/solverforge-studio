@@ -330,7 +330,22 @@ impl Service {
             )),
             "project.open_folder" => self.open_folder(cmd),
             "project.open" => self.record_snapshot(&cmd.args),
-            "project.list" => self.project_list(),
+            "project.list" => {
+                let mut reply = self.project_list()?;
+                if cmd.actor == "ui"
+                    && let Some(path) = self
+                        .conn
+                        .query_row(
+                            "SELECT value FROM meta WHERE key='comparison_archive'",
+                            [],
+                            |row| row.get::<_, String>(0),
+                        )
+                        .optional()?
+                {
+                    reply["comparison_archive"] = Value::String(path);
+                }
+                Ok(reply)
+            }
             "project.rename" => {
                 let id = cmd.args["id"]
                     .as_str()

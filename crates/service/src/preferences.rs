@@ -139,6 +139,13 @@ impl Service {
     pub(crate) fn preferences_op(&mut self, op: &str, args: &Value) -> Result<Value, ServiceError> {
         match op {
             "settings.get" => self.preferences_view(),
+            "settings.dismiss_archive" => {
+                self.conn.execute(
+                    "DELETE FROM meta WHERE key='comparison_archive' AND value=?1",
+                    [args["path"].as_str()],
+                )?;
+                Ok(json!({"ok":true}))
+            }
             "settings.set" => {
                 let key = args["key"].as_str().unwrap_or_default();
                 let preference = find(key)?;

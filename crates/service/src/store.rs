@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 38;
+pub const SCHEMA_VERSION: u32 = 39;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -417,6 +417,8 @@ pub fn migrations() -> &'static [&'static str] {
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
          );
          CREATE INDEX wb_findings_experiment ON wb_findings(experiment);",
+        // v39: archive the frozen matrices and their external journals before retirement.
+        "SELECT 1;",
     ]
 }
 
@@ -493,6 +495,14 @@ fn migrate(conn: &Connection) -> Result<(), ServiceError> {
     for (i, script) in migrations().iter().enumerate() {
         let version = (i + 1) as u32;
         if version > current {
+            if version == 39 && current != 0 {
+                crate::legacy_archive::archive_once(&tx).map_err(|error| {
+                    ServiceError::new(
+                        "archive_failed",
+                        format!("Cannot archive past comparisons: {error}"),
+                    )
+                })?;
+            }
             tx.execute_batch(script)?;
             tx.execute(
                 "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)
@@ -508,6 +518,60 @@ fn migrate(conn: &Connection) -> Result<(), ServiceError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_upgrade_preserves_existing_exports_and_retries_safely() {
+        use serde_json::{Value, json};
+        let dir = std::env::temp_dir().join(studio_project::RequestId::generate().as_str());
+        let db = dir.join("service.db");
+        let artifacts = crate::artifact::ArtifactStore::open(dir.join("artifacts")).unwrap();
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            INSERT INTO meta VALUES('schema_version','38');",
+        )
+        .unwrap();
+        for sql in &migrations()[..38] {
+            conn.execute_batch(sql).unwrap();
+        }
+        let matrix = json!({"schema":"studio-study/1","matrix":[{"seed":17}]});
+        let key = artifacts
+            .put(&serde_json::to_vec(&matrix).unwrap())
+            .unwrap();
+        let receipt = json!({"state":"frozen","artifact":key}).to_string();
+        conn.execute(
+            "INSERT INTO receipts VALUES('p','ui','key','hash',?1,'t')",
+            [receipt],
+        )
+        .unwrap();
+        let exports = dir.join("exports");
+        std::fs::write(&exports, "occupied").unwrap();
+        assert_eq!(migrate(&conn).unwrap_err().code, "archive_failed");
+        assert_eq!(schema_version(&conn).unwrap(), 38);
+        std::fs::remove_file(&exports).unwrap();
+        std::fs::create_dir(&exports).unwrap();
+        let date: String = conn
+            .query_row("SELECT date('now')", [], |r| r.get(0))
+            .unwrap();
+        let prior = exports.join(format!("studies-{date}.json"));
+        std::fs::write(&prior, "another archive").unwrap();
+        drop(conn);
+        let conn = open(&db).unwrap();
+        let path: String = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key='comparison_archive'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let saved: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved["studies"][0]["study"], matrix);
+        assert_eq!(std::fs::read_to_string(prior).unwrap(), "another archive");
+        drop(conn);
+        drop(open(&db).unwrap());
+        assert_eq!(std::fs::read_dir(exports).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn refused_versions_and_failed_upgrade_leave_the_original_untouched() {
