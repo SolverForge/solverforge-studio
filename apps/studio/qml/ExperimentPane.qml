@@ -13,7 +13,13 @@ ColumnLayout {
     property var card: null
     property var report: null
     property var datasets: []
-    property var profiles: []
+    property var versions: []
+    readonly property var choicesList: (card?.version_choices ?? []).map(entry => ({
+        id: JSON.stringify(entry.version), name: versionLabel(entry.version, entry.name)
+    }))
+    function versionLabel(version: var, profile: string): string {
+        return version ? version.model + " · " + profile + " · " + (version.build?.slice(0, 12) ?? qsTr("unknown build")) : profile
+    }
     property string error: ""
     property bool removing: false
     property bool frontierOnly: false
@@ -22,12 +28,12 @@ ColumnLayout {
         return frontierOnly ? cells.filter(cell => (cell.samples ?? []).some(sample => sample.frontier === true)) : cells
     }
     onFrontierOnlyChanged: results.positionViewAtBeginning()
-    readonly property int total: datasets.length * profiles.length * repeats.value
+    readonly property int total: (card?.datasets ?? []).filter(d => datasets.includes(d.id) && !d.held_out).length * versions.length * repeats.value
     property var preview: null
     property string previewTag: ""
     readonly property var budget: report?.budget ?? null
-    readonly property string proposal: !card || report || !total || total > 200 || judge.currentIndex < 0 || !card.profiles[judge.currentIndex] ? "" : JSON.stringify({
-        datasets, profiles, judge: card.profiles[judge.currentIndex].id, repeats: repeats.value,
+    readonly property string proposal: !card || report || !datasets.length || !versions.length || total > 200 || judge.currentIndex < 0 || !card.profiles[judge.currentIndex] ? "" : JSON.stringify({
+        datasets, versions: versions.map(key => JSON.parse(key)), judge: card.profiles[judge.currentIndex].id, repeats: repeats.value,
         priority: priority.value, overrides: {solve: {seconds: seconds.value}},
         budget_wall_s: wall.value, budget_cpu_s: cpu.value, memory_mb_per_run: memory.value, disk_mb: disk.value
     })
@@ -68,8 +74,8 @@ ColumnLayout {
     function choose(id: string) {
         card = null
         datasets = []
-        profiles = []
-        request("model", {model:id})
+        versions = []
+        request("model", {model:id, include_versions:true})
     }
     function toggle(ids: var, key: string): var {
         return ids.includes(key) ? ids.filter(k => k !== key) : ids.concat(key)
@@ -94,8 +100,8 @@ ColumnLayout {
                 if (pane.models.length) { modelChoice.currentIndex = 0; pane.choose(pane.models[0].id) }
             } else if (reply.model) {
                 pane.card = reply.model
-                pane.datasets = reply.model.datasets.slice(0,1).map(d => d.id)
-                pane.profiles = reply.model.profiles.filter(p => p.read_only).map(p => p.id)
+                pane.datasets = reply.model.datasets.filter(d => !d.held_out).slice(0,1).map(d => d.id)
+                pane.versions = reply.model.version_choices.filter(v => v.selected).map(v => JSON.stringify(v.version))
                 judge.currentIndex = Math.max(0, reply.model.profiles.findIndex(p => p.read_only))
             } else if (reply.experiment) pane.report = reply.experiment
         }
@@ -161,7 +167,7 @@ ColumnLayout {
             }
         }
         Choices { title: qsTr("Datasets"); entries: pane.card?.datasets ?? []; selected: pane.datasets; onPicked: key => pane.datasets = pane.toggle(pane.datasets,key) }
-        Choices { title: qsTr("Profiles"); entries: pane.card?.profiles ?? []; selected: pane.profiles; onPicked: key => pane.profiles = pane.toggle(pane.profiles,key) }
+        Choices { title: qsTr("Optimizer versions"); entries: pane.choicesList; selected: pane.versions; onPicked: key => pane.versions = pane.toggle(pane.versions,key) }
     }
     GridLayout {
         visible: !pane.report
@@ -189,7 +195,7 @@ ColumnLayout {
         spacing: Theme.space(6)
         Meter {
             Layout.fillWidth: true
-            label: qsTr("Datasets %1  ×  Profiles %2  ×  Repeats %3").arg(pane.datasets.length - (pane.preview?.held_out_count ?? 0)).arg(pane.profiles.length).arg(repeats.value)
+            label: qsTr("Datasets %1  ×  Versions %2  ×  Repeats %3").arg(pane.datasets.length - (pane.preview?.held_out_count ?? 0)).arg(pane.versions.length).arg(repeats.value)
                    + (pane.preview?.held_out_count ? qsTr(" · %1 held out").arg(pane.preview.held_out_count) : "")
             detail: !pane.preview ? "" : qsTr("%1 CPU s · about %2 s elapsed · %3").arg(pane.preview.cpu_s).arg(pane.preview.estimated_wall_s).arg(pane.preview.fits ? qsTr("fits") : qsTr("partial results only"))
             used: pane.preview?.runs ?? pane.total
@@ -215,7 +221,8 @@ ColumnLayout {
     Caption {
         visible: !!pane.report
         Layout.fillWidth: true
-        text: !pane.report ? "" : qsTr("Comparison: %1  ·  %2  ·  %3 awaiting evaluation").arg(pane.report.judge_name ?? pane.report.judge).arg(Object.entries(pane.report.statuses).map(pair => pair[1] + " " + pair[0]).join("  ·  ")).arg(pane.report.awaiting_judge)
+        wrapMode: Text.Wrap
+        text: !pane.report ? "" : qsTr("Scored by the original model · %1 · %2 · %3 awaiting evaluation").arg(pane.report.judge_name ?? pane.report.judge).arg(Object.entries(pane.report.statuses).map(pair => pair[1] + " " + pair[0]).join("  ·  ")).arg(pane.report.awaiting_judge)
     }
     Caption {
         visible: !!pane.report?.judge_errors?.length
@@ -267,7 +274,9 @@ ColumnLayout {
                 model: pane.frontierOnly ? [] : pane.report?.ranking ?? []
                 delegate: Heading {
                     required property var modelData
-                    text: qsTr("%1.  %2   ·   %3/%4 feasible   ·   mean place %5").arg(modelData.place).arg(modelData.profile).arg(modelData.feasible).arg(modelData.finished).arg(modelData.average_place ?? "—")
+                    width: results.width
+                    wrapMode: Text.Wrap
+                    text: qsTr("%1.  %2   ·   %3/%4 feasible   ·   mean place %5").arg(modelData.place).arg(pane.versionLabel(modelData.version,modelData.profile)).arg(modelData.feasible).arg(modelData.runs).arg(modelData.average_place ?? "—")
                 }
             }
         }
@@ -277,9 +286,9 @@ ColumnLayout {
             width: results.width - Theme.space(5)
             Rule {}
             RowLayout {
-                Caption { Layout.fillWidth: true; text: (pane.report?.held_out_datasets?.includes(cell.modelData.dataset_id) ? qsTr("Held out · ") : "") + (pane.report?.dataset_names[ cell.modelData.dataset_id ] ?? cell.modelData.dataset_id) + "  ·  " + (pane.report?.profile_names[cell.modelData.profile_id] ?? cell.modelData.profile_id) }
+                Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; text: (pane.report?.held_out_datasets?.includes(cell.modelData.dataset_id) ? qsTr("Held out · ") : "") + (pane.report?.dataset_names[ cell.modelData.dataset_id ] ?? cell.modelData.dataset_id) + "  ·  " + pane.versionLabel(cell.modelData.version,pane.report?.profile_names[cell.modelData.profile_id] ?? cell.modelData.profile_id) }
                 Meta { visible: !pane.frontierOnly; text: qsTr("%1/%2 evaluated").arg(cell.modelData.finished).arg(cell.modelData.runs) }
-                StudioButton { visible: !pane.frontierOnly; text: qsTr("Open best"); enabled: !!cell.modelData.best; onClicked: pane.inspect(pane.report.model_id,cell.modelData.best.run_id) }
+                StudioButton { visible: !pane.frontierOnly; text: qsTr("Open best"); enabled: !!cell.modelData.best; onClicked: pane.inspect(cell.modelData.version.model,cell.modelData.best.run_id) }
             }
             Meta { visible: !pane.frontierOnly && !!cell.modelData.best; text: qsTr("Best %1   ·   Median %2   ·   Worst %3   ·   %4 ms").arg(cell.modelData.best?.score ?? "—").arg(cell.modelData.median ?? "—").arg(cell.modelData.worst ?? "—").arg(cell.modelData.mean_elapsed_ms ?? "—") }
             Caption { visible: !pane.frontierOnly; Layout.fillWidth: true; wrapMode: Text.Wrap; text: (pane.report?.kpis ?? []).filter(k => cell.modelData.kpis[k.id] !== undefined).map(k => k.label + "  " + cell.modelData.kpis[k.id] + " " + k.unit).join("   ·   ") }
@@ -294,7 +303,7 @@ ColumnLayout {
                     StudioButton {
                         text: sample.record.repeat ? qsTr("Run %1").arg(sample.record.repeat) : qsTr("Open run")
                         Accessible.name: text + " · " + sample.record.run_id
-                        onClicked: pane.inspect(pane.report.model_id, sample.record.run_id)
+                        onClicked: pane.inspect(cell.modelData.version.model, sample.record.run_id)
                     }
                     Caption {
                         Layout.fillWidth: true
@@ -310,7 +319,7 @@ ColumnLayout {
                         kind: "quiet"
                         text: qsTr("Δ %1 vs %2").arg(sample.record.delta ?? "—").arg(pane.report?.profile_names?.[pane.report.profiles[0]] ?? "")
                         Accessible.name: qsTr("Open paired baseline: %1").arg(text)
-                        onClicked: pane.inspect(pane.report.model_id, sample.record.baseline_run)
+                        onClicked: pane.inspect(pane.report.versions[0].model, sample.record.baseline_run)
                     }
                 }
             }

@@ -2345,6 +2345,9 @@ impl Service {
                 card["demo_ids"] = described["demos"].clone();
                 card["datasets"] = Value::Array(datasets);
                 card["profiles"] = Value::Array(profiles);
+                if args["include_versions"] == true {
+                    card["version_choices"] = self.version_choices(&model)?;
+                }
                 card["default_profile"] = json!(default_profile);
                 card["latest_run"] = latest_solve(self, &model)?;
                 Ok(json!({"ok": true, "model": card}))

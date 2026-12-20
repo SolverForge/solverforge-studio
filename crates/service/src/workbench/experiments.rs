@@ -93,6 +93,36 @@ struct MatrixColumns<'a> {
     priority: i64,
 }
 impl Service {
+    pub(super) fn version_choices(&self, model: &str) -> Result<Value, ServiceError> {
+        let current = engine_digest(&engine_for(&self.conn, model)?)?;
+        let mut builds = vec![(model.to_owned(), current.clone())];
+        let mut query = self.conn.prepare(
+            "SELECT b.model,b.build_digest FROM wb_builds b
+             WHERE b.status='done' AND b.build_digest IS NOT NULL AND
+             (b.model=?1 OR (b.parent_model=?1 AND EXISTS(
+                 SELECT 1 FROM wb_builds p WHERE p.model=?1 AND p.build_digest=?2
+                 AND p.domain_digest=b.domain_digest AND p.status='done')))
+             ORDER BY b.created_at DESC,b.rowid DESC",
+        )?;
+        for row in query.query_map(params![model, current], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })? {
+            let pair = row?;
+            if !builds.contains(&pair) {
+                builds.push(pair);
+            }
+        }
+        let mut choices = Vec::new();
+        for (index, (owner, build)) in builds.into_iter().enumerate() {
+            self.ensure_standard_profile(&owner)?;
+            for profile in self.profiles_of(&owner)? {
+                choices.push(json!({"version":{"model":owner,"build":build,"profile":profile.id},
+                    "name":profile.name,"current":index==0,"selected":index==0 && profile.readonly}));
+            }
+        }
+        Ok(Value::Array(choices))
+    }
+
     fn experiment_selection(
         &self,
         args: &Value,
