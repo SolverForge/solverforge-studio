@@ -2,6 +2,7 @@
 #include <QPainter>
 #include <QSet>
 #include <QQuickWindow>
+#include <QQuickGraphicsConfiguration>
 #include <QSGImageNode>
 #include <QSGVertexColorMaterial>
 #include <algorithm>
@@ -94,11 +95,11 @@ void LoadSurface::projectFaces() {
         const QPointF along = foot[1] - foot[0], across = foot[2] - foot[0];
         for (int i = 1; i < int(shell.a); ++i) {
             const auto a = foot[0] + along * (double(i) / shell.a);
-            faces.append(Face{{a, a + across, a + across, a}, {}, Qt::transparent, grid, 1});
+            faces.append(Face{{a, a + across, a + across, a}, {}, grid, grid, 1});
         }
         for (int j = 1; j < int(shell.b); ++j) {
             const auto a = foot[0] + across * (double(j) / shell.b);
-            faces.append(Face{{a, a + along, a + along, a}, {}, Qt::transparent, grid, 1});
+            faces.append(Face{{a, a + along, a + along, a}, {}, grid, grid, 1});
         }
     }
     struct Cell { const Box *box; double cut, depth; };
@@ -185,37 +186,75 @@ QSGNode *LoadSurface::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         node->setFiltering(QSGTexture::Linear);
         return node;
     }
-    // One streamed triangle batch for the shell, crate faces and their outlines.
-    auto *node = static_cast<QSGGeometryNode *>(old);
-    const int count = int(faces.size()) * 30;
-    if (!node) {
-        node = new QSGGeometryNode;
-        auto *geometry = new QSGGeometry(QSGGeometry::defaultAttributes_ColoredPoint2D(), count);
-        geometry->setDrawingMode(QSGGeometry::DrawTriangles);
-        geometry->setVertexDataPattern(QSGGeometry::StreamPattern);
-        node->setGeometry(geometry);
-        node->setFlag(QSGNode::OwnsGeometry);
-        node->setMaterial(new QSGVertexColorMaterial);
-        node->setFlag(QSGNode::OwnsMaterial);
-    }
-    auto *geometry = node->geometry();
-    if (geometry->vertexCount() != count) geometry->allocate(count);
-    auto *vertex = geometry->vertexDataAsColoredPoint2D();
-    auto quad = [&](QPointF a, QPointF b, QPointF c, QPointF d, QColor color) {
-        const auto rgba = qPremultiply(color.rgba());
-        for (const auto &p : {a,b,c,a,c,d})
-            (vertex++)->set(p.x(),p.y(),qRed(rgba),qGreen(rgba),qBlue(rgba),qAlpha(rgba));
-    };
-    for (const auto &face : std::as_const(faces)) {
-        const auto &p = face.polygon;
-        quad(p[0],p[1],p[2],p[3],face.fill);
-        for (int i = 0; i < 4; ++i) {
-            const auto a = p[i], b = p[(i+1)%4], delta = b-a;
-            const auto normal = QPointF(-delta.y(),delta.x()) * (face.line / (2*std::max(0.001,QLineF(a,b).length())));
-            quad(a-normal,b-normal,b+normal,a+normal,face.edge);
+    // Qt's opaque pass uses strict depth testing. At a shared depth the first
+    // fragment wins, so submit solid quads front to back, outlines first.
+    // Glass and everything behind a partial opacity must use painter order.
+    auto *root = old ? old : new QSGNode;
+    auto *next = root->firstChild();
+    auto stream = [&](int first, int end, bool frontToBack) {
+        auto *node = static_cast<QSGGeometryNode *>(next);
+        if (node) {
+            next = node->nextSibling();
+        } else {
+            node = new QSGGeometryNode;
+            auto *geometry = new QSGGeometry(QSGGeometry::defaultAttributes_ColoredPoint2D(), 0);
+            geometry->setDrawingMode(QSGGeometry::DrawTriangles);
+            geometry->setVertexDataPattern(QSGGeometry::StreamPattern);
+            node->setGeometry(geometry);
+            node->setFlag(QSGNode::OwnsGeometry);
+            auto *material = new QSGVertexColorMaterial;
+            node->setMaterial(material);
+            node->setFlag(QSGNode::OwnsMaterial);
+            root->appendChildNode(node);
         }
+        node->material()->setFlag(QSGMaterial::Blending, !frontToBack);
+        node->markDirty(QSGNode::DirtyMaterial);
+        const int count = (end - first) * 30;
+        auto *geometry = node->geometry();
+        if (geometry->vertexCount() != count) geometry->allocate(count);
+        auto *vertex = geometry->vertexDataAsColoredPoint2D();
+        if (frontToBack) vertex += count;
+        auto quad = [&](QPointF a, QPointF b, QPointF c, QPointF d, QColor color) {
+            const auto rgba = qPremultiply(color.rgba());
+            if (frontToBack) vertex -= 6;
+            auto *out = vertex;
+            if (!frontToBack) vertex += 6;
+            for (const auto &p : {a,b,c,a,c,d})
+                (out++)->set(p.x(),p.y(),qRed(rgba),qGreen(rgba),qBlue(rgba),qAlpha(rgba));
+        };
+        for (int index = first; index < end; ++index) {
+            const auto &face = faces.at(index);
+            const auto &p = face.polygon;
+            quad(p[0],p[1],p[2],p[3],face.fill);
+            for (int i = 0; i < 4; ++i) {
+                const auto a = p[i], b = p[(i+1)%4], delta = b-a;
+                const auto normal = QPointF(-delta.y(),delta.x()) * (face.line / (2*std::max(0.001,QLineF(a,b).length())));
+                quad(a-normal,b-normal,b+normal,a+normal,face.edge);
+            }
+        }
+        geometry->markVertexDataDirty();
+        node->markDirty(QSGNode::DirtyGeometry);
+    };
+    int split = 0;
+    bool depth = window()->graphicsConfiguration().isDepthBufferEnabledFor2D();
+    for (QQuickItem *item = this; depth && item; item = item->parentItem())
+        depth = item->opacity() == 1;
+    if (depth) {
+        while (split < faces.size() && faces.at(split).fill.alpha() == 255 && faces.at(split).edge.alpha() == 255)
+            ++split;
     }
-    geometry->markVertexDataDirty();
-    node->markDirty(QSGNode::DirtyGeometry);
-    return node;
+    // Qt Quick can generate 16-bit indices even for non-indexed triangles.
+    // Keep each node below that limit without cutting through a face.
+    constexpr int batch = 1024;
+    for (int i = 0; i < split; i += batch)
+        stream(i, std::min(i + batch, split), true);
+    for (int i = split; i < faces.size(); i += batch)
+        stream(i, std::min(i + batch, int(faces.size())), false);
+    while (next) {
+        auto *unused = next;
+        next = next->nextSibling();
+        root->removeChildNode(unused);
+        delete unused;
+    }
+    return root;
 }

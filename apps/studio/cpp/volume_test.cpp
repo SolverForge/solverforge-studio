@@ -40,18 +40,35 @@ void exerciseVolume(QQuickWindow *desktop) {
     if (colored < 100) qFatal("Crates not visible");
     qInfo() << "Volume API" << window.rendererInterface()->graphicsApi() << "colored samples" << colored;
     QSignalSpy picks(scene, SIGNAL(picked(QString,QString)));
-    auto pick = [&](int i) {
-        picks.clear();
-        // The last layer starts at slot 968. Aim at the center of a known roof.
+    auto projected = [&](double x, double y, double z) {
         const double yaw = scene->property("yaw").toDouble();
         const double c = std::cos(yaw), s = std::sin(yaw);
         const double t = std::sin(0.44), u = std::cos(0.44);
         auto *strip = scene->findChild<QQuickItem *>("loadVolume");
         const double h = strip->height() - 36;
         const double scale = 0.91 * std::min(strip->width() / (22*c + 11*s), h / ((22*s + 11*c)*t + 5*u));
-        const double x = i%22 - 10.5, y = -5, z = 2.5 - (scene->property("exploded").toBool() ? 0.14 : 0.0175);
         const QPointF local(strip->width()/2 + scale*(c*x-s*y), h/2 + scale*((s*x+c*y)*t-u*z));
-        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, strip->mapToScene(local).toPoint());
+        return strip->mapToScene(local);
+    };
+    // A truncated triangle stream still paints the middle and passes hit testing.
+    // Check both ends of the depth order against the rendered frame.
+    auto verifyFace = [&](QPointF center) {
+        const auto point = (center * window.devicePixelRatio()).toPoint();
+        if (!image.rect().contains(point)) qFatal("Face outside volume");
+        const auto pixel = image.pixelColor(point);
+        if (pixel.green() <= pixel.red() + 20)
+            qFatal("Missing crate face at %d,%d", point.x(), point.y());
+    };
+    for (int i = 0; i < 22; ++i) {
+        verifyFace(projected(i - 10.5, -5, 2.5 - 0.0175));
+        verifyFace(projected(i - 10.5, 5.5 - 0.0175, -2));
+    }
+    auto pick = [&](int i) {
+        picks.clear();
+        // The last layer starts at slot 968. Aim at the center of a known roof.
+        const double gap = scene->property("exploded").toBool() ? 0.14 : 0.0175;
+        const auto roof = projected(i%22 - 10.5, -5, 2.5 - gap);
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, roof.toPoint());
         if (picks.size() != 1 || picks.first().last().toString() != QString("Crate-%1").arg(968+i%22))
             qFatal("Wrong crate at step %d: %s", i, picks.isEmpty() ? "no hit" : qPrintable(picks.first().last().toString()));
         return picks.first().last().toString();
