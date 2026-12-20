@@ -592,6 +592,23 @@ impl Service {
             }
             runs.push(record);
         }
+        // Only a recorded copy of the exact checked plan establishes a
+        // target time. A variant's intermediate scores use its own weights.
+        let mut first_seen = self
+            .conn
+            .prepare("SELECT min(elapsed_ms) FROM wb_run_points WHERE run=?1 AND plan_digest=?2")?;
+        for record in &mut runs {
+            if record["judged_score"].is_string() {
+                record["checked_plan_ms"] = json!(first_seen.query_row(
+                    params![record["id"].as_str(), record["plan_digest"].as_str()],
+                    |row| { row.get::<_, Option<u64>>(0) }
+                )?);
+                record["unassigned"] = record["config"]
+                    .get("judged_unassigned")
+                    .cloned()
+                    .unwrap_or_else(|| json!(super::ranking::unassigned(&record["kpis"])));
+            }
+        }
         super::ranking::summarize(&mut report, &runs);
         if !report["final_run_at"].is_null() {
             let held = &report["held_out_datasets"];
@@ -708,7 +725,9 @@ fn evaluate_parent(
         "evaluated",
         EVALUATE_TIMEOUT,
     )?;
-    Ok(json!({"score":result["score"],"feasible":result["feasible"]}))
+    Ok(
+        json!({"score":result["score"],"feasible":result["feasible"],"unassigned":super::ranking::unassigned(&result["kpis"])}),
+    )
 }
 
 fn persist_verdict(store: &RunStore<'_>, id: &str, result: Value) -> Result<(), ServiceError> {
@@ -727,7 +746,11 @@ fn persist_verdict(store: &RunStore<'_>, id: &str, result: Value) -> Result<(), 
         r.get(0)
     })?;
     let report = result.get("report").map(Value::to_string);
-    let bytes = (score.len() + 1 + report.as_ref().map_or(0, String::len)) as u64;
+    let open = result.get("unassigned").map(Value::to_string);
+    let bytes = (score.len()
+        + 1
+        + report.as_ref().map_or(0, String::len)
+        + open.as_ref().map_or(0, String::len)) as u64;
     if bytes > prior
         && let Err(error) = budget::charge(&tx, id, bytes - prior)
     {
@@ -736,8 +759,8 @@ fn persist_verdict(store: &RunStore<'_>, id: &str, result: Value) -> Result<(), 
     }
     tx.execute(
         "UPDATE wb_runs SET reserved_memory_mb=0,judged_score=?1,judged_feasible=?2,judge_bytes=max(judge_bytes,?4),
-         config=CASE WHEN ?5 IS NULL THEN config ELSE json_set(config,'$.formulation_check',json(?5)) END WHERE id=?3",
-        params![score, feasible, id, bytes, report],
+         config=CASE WHEN ?5 IS NULL THEN json_set(config,'$.judged_unassigned',json(?6)) ELSE json_set(config,'$.formulation_check',json(?5)) END WHERE id=?3",
+        params![score, feasible, id, bytes, report, open],
     )?;
     tx.commit()?;
     Ok(())

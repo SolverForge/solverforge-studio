@@ -56,7 +56,7 @@ fn results(out: &mut String, section: &Value, title: &str) {
         )
         .unwrap();
     }
-    out.push_str("\n| Dataset | Run | Version | Repeat | Status | Checked result | Delta | Elapsed ms |\n|---|---|---|---|---|---|---|---|\n");
+    out.push_str("\n| Dataset | Run | Version | Repeat | Status | Checked result | Unassigned | Delta | Checked plan first saved (ms) | Elapsed ms |\n|---|---|---|---|---|---|---|---|---|---|\n");
     for cell in section["cells"].as_array().into_iter().flatten() {
         let col = cell["column"].as_u64().unwrap_or_default() + 1;
         for row in cell["samples"].as_array().into_iter().flatten() {
@@ -74,12 +74,14 @@ fn results(out: &mut String, section: &Value, title: &str) {
             };
             writeln!(
                 out,
-                "| {} | {} | {col} | {} | {} | {verdict} {} | {delta} | {} |",
+                "| {} | {} | {col} | {} | {} | {verdict} {} | {} | {delta} | {} | {} |",
                 field(&cell["dataset_id"]),
                 field(&row["run_id"]),
                 field(&row["repeat"]),
                 field(&row["status"]),
                 field(&row["score"]),
+                field(&row["unassigned"]),
+                field(&row["checked_plan_ms"]),
                 field(&row["elapsed_ms"])
             )
             .unwrap();

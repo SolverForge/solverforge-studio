@@ -507,6 +507,11 @@ fn experiment_runs_in_parallel_within_its_budget() {
             assert_eq!(sample["run_id"], cell["run_ids"][1 - i]);
             assert_eq!(sample["repeat"], i + 1);
             assert!(sample["elapsed_ms"].is_number(), "{sample}");
+            assert!(sample["unassigned"].is_u64(), "{sample}");
+            assert!(
+                sample["checked_plan_ms"].as_u64().unwrap()
+                    <= sample["elapsed_ms"].as_u64().unwrap()
+            );
             assert_eq!(sample["frontier"].is_boolean(), sample["feasible"] == true);
             if cell["profile_id"] != report["profiles"][0] {
                 assert!(sample["delta"].is_string(), "{sample}");
