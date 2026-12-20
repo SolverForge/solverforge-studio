@@ -929,6 +929,25 @@ fn every_catalog_tool_answers_through_the_adapter() {
         json!({"experiment":experiment,"report_digest":preview["report_digest"],"path":path,"request_id":"export-matrix"}),
     );
     assert_eq!(std::fs::read_to_string(path).unwrap(), markdown);
+    let saved = call(
+        "experiment_save_finding",
+        json!({"experiment":experiment,"report_digest":preview["report_digest"],
+            "claim":"The final run completed", "conditions":"Held-out dataset with the selected build", "request_id":"finding-matrix"}),
+    );
+    let updated = call(
+        "experiment",
+        json!({"experiment":experiment,"include_report":true}),
+    );
+    assert_eq!(
+        updated["experiment"]["findings"][0]["id"],
+        saved["finding_id"]
+    );
+    assert!(
+        updated["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("The final run completed")
+    );
     call(
         "experiment_cancel",
         json!({"experiment":experiment,"request_id":"cancel-matrix"}),

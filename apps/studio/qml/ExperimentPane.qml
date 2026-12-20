@@ -22,6 +22,8 @@ ColumnLayout {
         markdown = ""
         savedPath = ""
         destination.clear()
+        claim.clear()
+        conditions.clear()
         sourceMode.checked = false
         error = ""
     }
@@ -141,6 +143,13 @@ ColumnLayout {
             pane.pending = ""
             const reply = JSON.parse(text)
             if (!reply.ok) { pane.error = reply.error; return }
+            if (reply.finding_id) {
+                claim.clear()
+                conditions.clear()
+                pane.savedPath = ""
+                pane.request("experiment", {experiment:pane.report.id, include_report:true})
+                return
+            }
             if (reply.path && reply.report_digest === pane.reportDigest) {
                 pane.savedPath = reply.path
                 return
@@ -448,6 +457,33 @@ ColumnLayout {
         selectedRun: pane.searchRun
         onSelectRun: key => pane.searchRun = key
         onInspect: (model,run) => pane.inspect(model,run,null)
+    }
+    RowLayout {
+        visible: pane.reviewing && !sourceMode.checked
+        enabled: !pane.pending
+        Layout.fillWidth: true
+        Heading { text: qsTr("Findings (%1)").arg(pane.report?.findings?.length ?? 0) }
+        TextField {
+            id: claim
+            Layout.fillWidth: true
+            placeholderText: qsTr("What did you observe?")
+            Accessible.name: placeholderText
+        }
+        TextField {
+            id: conditions
+            Layout.fillWidth: true
+            placeholderText: qsTr("Under what conditions?")
+            Accessible.name: placeholderText
+        }
+        StudioButton {
+            text: qsTr("Save with %1 runs").arg(pane.allCells.reduce((count, c) => count + c.samples.length, 0))
+            enabled: !!pane.report?.done && !!claim.text.trim() && !!conditions.text.trim()
+                && pane.allCells.some(c => !!c.best)
+            onClicked: pane.request("experiment_save_finding", {
+                experiment:pane.report.id, report_digest:pane.reportDigest,
+                claim:claim.text.trim(), conditions:conditions.text.trim()
+            })
+        }
     }
     ScrollView {
         visible: pane.reviewing

@@ -776,6 +776,50 @@ fn budget_spent_stops_admission_and_keeps_results() {
 }
 
 #[test]
+fn finding_freezes_all_attempts_and_requires_conditions() {
+    let mut f = fixture("finding");
+    let e = spent_experiment(&mut f);
+    let preview = json!({"experiment":e["id"],"include_report":true});
+    let reviewed = f.call("preview", "workbench.experiment", preview.clone());
+    let op = "workbench.experiment_save_finding";
+    let mut args = json!({"experiment":e["id"], "report_digest":reviewed["report_digest"],
+        "claim":"One attempt finished", "conditions":"   "});
+    assert_eq!(
+        f.service.dispatch(&cmd("blank", op, args.clone()))["code"],
+        "invalid_argument"
+    );
+    args["conditions"] = json!("Two CPU seconds");
+    let receipt = f.call("save", op, args.clone());
+    f.service = Service::open(&f.dir).unwrap();
+    assert_eq!(f.call("save", op, args.clone()), receipt);
+    assert_eq!(
+        f.service.dispatch(&cmd("stale", op, args))["code"],
+        "stale_report"
+    );
+    let result = f.call("preview", "workbench.experiment", preview);
+    let entries = result["experiment"]["findings"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    let evidence = &entries[0]["evidence"];
+    assert_eq!(evidence["versions"], e["versions"]);
+    assert_eq!(evidence["runs"].as_array().unwrap().len(), 4);
+    for id in e["cells"][0]["run_ids"].as_array().unwrap() {
+        assert!(
+            evidence["runs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["id"] == *id)
+        );
+    }
+    assert!(
+        result["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Conditions: Two CPU seconds")
+    );
+}
+
+#[test]
 fn report_lists_every_run_and_the_budget() {
     let mut f = fixture("report-export");
     let e = spent_experiment(&mut f);

@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 37;
+pub const SCHEMA_VERSION: u32 = 38;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -406,6 +406,17 @@ pub fn migrations() -> &'static [&'static str] {
         "ALTER TABLE wb_variants ADD COLUMN patch TEXT;
          ALTER TABLE wb_builds ADD COLUMN variant_patch TEXT;
          ALTER TABLE wb_builds ADD COLUMN parent_revision TEXT;",
+        // v38: a later final run must not change the evidence for an earlier claim.
+        "CREATE TABLE wb_findings (
+            id INTEGER PRIMARY KEY,
+            experiment TEXT NOT NULL REFERENCES wb_experiments(id) ON DELETE CASCADE,
+            claim TEXT NOT NULL CHECK(length(trim(claim)) > 0),
+            conditions TEXT NOT NULL CHECK(length(trim(conditions)) > 0),
+            report_digest TEXT NOT NULL,
+            evidence TEXT NOT NULL CHECK(json_array_length(evidence, '$.runs') > 0),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+         );
+         CREATE INDEX wb_findings_experiment ON wb_findings(experiment);",
     ]
 }
 

@@ -634,18 +634,23 @@ impl Service {
         }
         budget::attach(&self.conn, id, &mut report)?;
         if op == "workbench.experiment_export"
+            || op == "workbench.experiment_save_finding"
             || (op == "workbench.experiment" && args["include_report"] == true)
         {
+            report["findings"] = super::report::findings(&self.conn, id)?;
             let markdown = super::report::markdown(&self.conn, &report, &runs)?;
             let digest = hex_digest(markdown.as_bytes());
+            if op != "workbench.experiment" && args["report_digest"] != digest {
+                return Err(ServiceError::new(
+                    "stale_report",
+                    "Results changed. Open the report again before saving.",
+                ));
+            }
+            if op == "workbench.experiment_save_finding" {
+                return super::report::save_finding(&self.conn, args, &report, &runs);
+            }
             if op == "workbench.experiment_export" {
                 use std::io::Write;
-                if args["report_digest"] != digest {
-                    return Err(ServiceError::new(
-                        "stale_report",
-                        "Results changed. Open the report again before exporting.",
-                    ));
-                }
                 let path = guards::write_markdown(
                     args["path"]
                         .as_str()

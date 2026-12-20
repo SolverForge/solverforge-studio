@@ -2253,6 +2253,7 @@ impl Service {
 
             "workbench.experiment"
             | "workbench.experiment_export"
+            | "workbench.experiment_save_finding"
             | "workbench.experiment_cancel"
             | "workbench.experiment_delete" => self.experiment(op, args),
             "workbench.status" => {

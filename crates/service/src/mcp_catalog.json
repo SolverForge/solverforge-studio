@@ -45,6 +45,10 @@
   "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"include_report":{"type":"boolean"}},"required":["experiment"],"additionalProperties":false}
  },
  {
+  "name":"solverforge_studio_experiment_save_finding","op":"workbench.experiment_save_finding","description":"Save a finding with its conditions and all attempts from the reviewed experiment. Use the report_digest from experiment with include_report=true.",
+  "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"claim":{"type":"string"},"conditions":{"type":"string"},"report_digest":{"type":"string"},"request_id":{"type":"string"}},"required":["experiment","claim","conditions","report_digest","request_id"],"additionalProperties":false}
+ },
+ {
   "name":"solverforge_studio_experiment_export","op":"workbench.experiment_export","description":"Save the previewed experiment report to a new .md file. Preview again if results changed.",
   "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"path":{"type":"string"},"report_digest":{"type":"string"},"request_id":{"type":"string"}},"required":["experiment","path","report_digest","request_id"],"additionalProperties":false}
  },

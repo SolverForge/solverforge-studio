@@ -135,6 +135,75 @@ fn reproduce(out: &mut String, report: &Value, runs: &[Value]) {
     }
 }
 
+pub(super) fn findings(conn: &rusqlite::Connection, id: &str) -> Result<Value, ServiceError> {
+    let mut statement = conn.prepare(
+        "SELECT id, claim, conditions, report_digest, evidence, created_at
+         FROM wb_findings WHERE experiment=?1 ORDER BY id DESC",
+    )?;
+    let mut rows = statement.query([id])?;
+    let mut entries = Vec::new();
+    while let Some(row) = rows.next()? {
+        let evidence: Value = serde_json::from_str(&row.get::<_, String>(4)?)
+            .map_err(|_| ServiceError::new("invalid_evidence", "Cannot read finding evidence"))?;
+        entries.push(json!({
+            "id":row.get::<_, i64>(0)?, "claim":row.get::<_, String>(1)?,
+            "conditions":row.get::<_, String>(2)?, "report_digest":row.get::<_, String>(3)?,
+            "evidence":evidence, "created_at":row.get::<_, String>(5)?
+        }));
+    }
+    Ok(Value::Array(entries))
+}
+
+pub(super) fn save_finding(
+    conn: &rusqlite::Connection,
+    args: &Value,
+    report: &Value,
+    runs: &[Value],
+) -> Result<Value, ServiceError> {
+    let required = |key: &str| {
+        args[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 4096)
+            .ok_or_else(|| invalid_argument(key))
+    };
+    let claim = required("claim")?;
+    let conditions = required("conditions")?;
+    if report["done"] != true || !runs.iter().any(|r| r["judged_score"].is_string()) {
+        return Err(ServiceError::new(
+            "missing_evidence",
+            "A finding needs a finished experiment with a checked result",
+        ));
+    }
+    // Include failed attempts as well. A caller cannot supply a more favorable subset.
+    let attempts = runs
+        .iter()
+        .rev()
+        .map(|run| {
+            json!({
+                "id":run["id"], "status":run["status"], "dataset":run["dataset"],
+                "input":run["config"]["input_digest"], "plan":run["plan_digest"],
+                "score":run["judged_score"], "feasible":run["judged_feasible"]
+            })
+        })
+        .collect::<Vec<_>>();
+    let evidence = json!({"runs":attempts, "versions":report["versions"], "judge":report["judge"],
+        "budget":report["budget"], "final_run_at":report["final_run_at"]});
+    let finding = conn.query_row(
+        "INSERT INTO wb_findings(experiment,claim,conditions,report_digest,evidence)
+         VALUES (?1,?2,?3,?4,?5) RETURNING id",
+        params![
+            report["id"].as_str(),
+            claim,
+            conditions,
+            args["report_digest"].as_str(),
+            evidence.to_string()
+        ],
+        |r| r.get::<_, i64>(0),
+    )?;
+    Ok(json!({"ok":true,"finding_id":finding}))
+}
+
 pub(super) fn markdown(
     conn: &rusqlite::Connection,
     report: &Value,
@@ -198,6 +267,20 @@ pub(super) fn markdown(
         .is_some_and(|a| !a.is_empty())
     {
         out.push_str("\nHeld-out datasets have not been run.\n");
+    }
+    if let Some(entries) = report["findings"].as_array().filter(|v| !v.is_empty()) {
+        out.push_str("\n## Findings\n");
+        for entry in entries {
+            let ids = entry["evidence"]["runs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|r| field(&r["id"]))
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(out, "\n### Finding {} · {} UTC\n\n{}\n\nConditions: {}\n\nRuns: {ids}\n\nReviewed report: {}",
+                entry["id"],field(&entry["created_at"]),field(&entry["claim"]),field(&entry["conditions"]),field(&entry["report_digest"])).unwrap();
+        }
     }
     out.push_str("\n## Exceptions and failed attempts\n\n");
     let mut exceptions = 0;
