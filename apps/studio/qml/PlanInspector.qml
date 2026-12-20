@@ -565,8 +565,8 @@ WorkPage {
                                 Layout.preferredWidth: 310
                                 Layout.maximumWidth: 340
                                 Caption { Layout.fillWidth: true; color: Theme.text; font.weight: Font.DemiBold; text: option.modelData.label ?? option.modelData.id }
-                                Caption { Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone; font.family: inspector.app.monoFamily; text: option.modelData.score; color: option.modelData.feasible ? Theme.mint : Theme.amber }
-                                Caption { Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone; text: "Δ  " + option.modelData.delta }
+                                ScoreReadout { Layout.fillWidth: true; value: option.modelData.score; ink: option.modelData.feasible ? Theme.mint : Theme.amber }
+                                RowLayout { Meta { text: "Δ" } ScoreReadout { value: option.modelData.delta; difference: true } }
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true

@@ -82,7 +82,7 @@ Rectangle {
                 required property var modelData
                 Layout.fillWidth: true
                 Caption { Layout.fillWidth: true; text: cost.modelData.name }
-                Meta { font.family: card.app.monoFamily; text: cost.modelData.score }
+                ScoreReadout { value: cost.modelData.score; pixelSize: Theme.sizeMeta }
             }
         }
         RowLayout {

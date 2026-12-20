@@ -96,7 +96,7 @@ ColumnLayout {
             height: 44
             Meta { text: Theme.when(entry.modelData.finished_at) }
             Caption { Layout.fillWidth: true; text: entry.modelData.dataset + " · " + (entry.modelData.profile ?? "") }
-            Meta { text: entry.modelData.score; color: entry.modelData.feasible ? Theme.mint : Theme.coral }
+            ScoreReadout { value: entry.modelData.score; pixelSize: Theme.sizeMeta; ink: entry.modelData.feasible ? Theme.mint : Theme.coral }
             StudioButton { text: qsTr("Inspect"); onClicked: pane.inspect(entry.modelData.run_id) }
         }
     }

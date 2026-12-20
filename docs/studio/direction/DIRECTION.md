@@ -96,13 +96,13 @@ Each one is a QML file in `apps/studio/qml/`. They replace stock controls and ad
 | Component | Replaces | Notes |
 |---|---|---|
 | app `palette` (Main) | stock control colours | Every palette role is set from Theme, so stock `TextField`, `ComboBox`, `SpinBox` and `CheckBox` render on graphite whatever the platform palette is. This fixes D1 at the root, so the four planned field components were cut. |
-| `ScoreReadout` | `0hard/0medium/-353495soft` | one mono number per level with the level named; zero levels faint, a broken hard level coral |
+| `ScoreReadout` | `0hard/0medium/-353495soft` | square H for hard, clipped M for medium, round S for soft; exact mono values, quiet zeros, negative hard scores in coral; expose names on hover and to screen readers |
 | `Sigil`, `Digest` | bare digests | 5×5 mirrored mark from the digest's first hex digits, beside an 8‑character prefix; the full digest is the accessible name |
 | `Witness` | "· fail" text | one authority: edge, shape (square fail, ring pass, triangle unknown), word, detail in mono |
 | `Comb` | grey "98 loaded" lanes | one tick per unit, decade gaps, a capacity wall. Overflow is a coral band around every contributor, so no single item is blamed. |
 | `EquationText` | LP text | the row typeset in STIX Two Math: mathematical italic variables, real subscripts, ≤ ≥ |
 | `SpecRow` | label/value stacks | label, dotted leader, value (mono, with a sigil when it is a digest) |
-| `ConstraintMix` | `127   56 / 3 / 68` | total in mono and one bar split hard / medium / soft |
+| `ConstraintMix` | `127   56 / 3 / 68` | total in mono, a proportional bar and counts with the same level symbols as scores and search traces |
 | `Meter` | budget text | segmented: one segment per run or wave, so cost can be counted |
 | `RuleList` | condition paragraphs | one marked line per condition |
 | Selection tags (Main) | IDs pasted into the draft | `scope` on the conversation: typed tags above the composer, sent ahead of the next message, cleared with × |

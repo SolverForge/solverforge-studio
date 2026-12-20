@@ -115,8 +115,8 @@ Rectangle {
                     required property int index
                     Layout.fillHeight: true
                     readonly property string raw: trace.cursor?.score.split("/")[index] ?? ""
-                    readonly property color ink: modelData.name === "hard" && parseFloat(raw) < 0 ? Theme.coral : modelData.name === "medium" ? Theme.amber : Theme.mint
-                    Meta { Layout.preferredWidth: 64; color: Theme.muted; text: level.modelData.name }
+                    readonly property color ink: Theme.levelColor(modelData.name)
+                    ScoreLevel { tier: level.modelData.name }
                     Caption { Layout.preferredWidth: 100; horizontalAlignment: Text.AlignRight; font.family: trace.monoFamily; color: level.ink; text: level.raw.replace(/[a-zA-Z]+$/, "") }
                 }
             }
@@ -166,7 +166,7 @@ Rectangle {
                 ctx.stroke()
                 dataRows.forEach((row, i) => {
                     if (!isFinite(row.low) || !isFinite(row.high)) return
-                    ctx.strokeStyle = row.name === "hard" ? Theme.coral : row.name === "medium" ? Theme.amber : Theme.mint
+                    ctx.strokeStyle = Theme.levelColor(row.name)
                     ctx.lineWidth = 1.6
                     ctx.beginPath()
                     let prev = 0

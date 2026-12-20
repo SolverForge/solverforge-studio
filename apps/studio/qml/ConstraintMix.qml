@@ -11,11 +11,14 @@ RowLayout {
     property int hard: 0
     property int medium: 0
     property int soft: 0
-    property int barWidth: 96
+    property bool compact: false
+    readonly property int barWidth: 80
+    readonly property var tiers: ["hard", "medium", "soft"]
+    readonly property var counts: [hard, medium, soft]
 
     readonly property int total: hard + medium + soft
 
-    spacing: Theme.space(3)
+    spacing: compact ? 4 : 8
     Accessible.role: Accessible.StaticText
     Accessible.name: qsTr("%1 constraints: %2 hard, %3 medium, %4 soft").arg(total).arg(hard).arg(medium).arg(soft)
 
@@ -29,24 +32,31 @@ RowLayout {
     }
     Row {
         id: bar
+        visible: !mix.compact
         Layout.preferredWidth: mix.barWidth
         Layout.preferredHeight: 6
         spacing: 1
         Repeater {
-            model: [[mix.hard, Theme.coral], [mix.medium, Theme.amber], [mix.soft, Theme.blue]]
+            model: mix.tiers
             Rectangle {
                 required property var modelData
-                visible: modelData[0] > 0
-                width: mix.total ? Math.max(2, (mix.barWidth - 2) * modelData[0] / mix.total) : 0
+                required property int index
+                visible: mix.counts[index] > 0
+                width: mix.total ? Math.max(2, (mix.barWidth - 2) * mix.counts[index] / mix.total) : 0
                 height: bar.height
-                color: modelData[1]
+                color: Theme.levelColor(modelData)
             }
         }
     }
-    Text {
-        color: Theme.faint
-        font.family: "JetBrains Mono"
-        font.pixelSize: Theme.sizeMeta
-        text: mix.hard + " · " + mix.medium + " · " + mix.soft
+    Repeater {
+        model: mix.tiers
+        delegate: RowLayout {
+            id: part
+            required property int index
+            required property string modelData
+            spacing: 3
+            ScoreLevel { tier: part.modelData; size: 18 }
+            Meta { font.family: "JetBrains Mono"; text: mix.counts[part.index] }
+        }
     }
 }

@@ -31,6 +31,9 @@ QtObject {
     /// L .80 C .12 on the same wheel. Past eight, repeat with a dash pattern.
     readonly property var series: ["#5ED7B5", "#EDB161", "#93BEFF", "#FF9E99",
                                    "#B1CA70", "#DEA5F0", "#4ED0F0", "#F99DC6"]
+    function levelColor(level: string): color {
+        return level === "hard" ? coral : level === "medium" ? amber : level === "soft" ? blue : muted
+    }
     function seriesColor(i: int): color {
         return series[((i % series.length) + series.length) % series.length]
     }

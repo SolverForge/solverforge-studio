@@ -6,6 +6,20 @@ TestCase {
     name: "Instruments"
     EquationText { id: equation }
     ScoreReadout { id: score }
+    ScoreLevel { id: symbol; tier: "hard" }
+
+    function test_level_identity() {
+        for (const tier of ["hard", "medium", "soft"]) {
+            symbol.tier = tier
+            verify(symbol.Accessible.name.toLowerCase().startsWith(tier))
+            compare(symbol.implicitWidth, symbol.size)
+            tryCompare(symbol.children[0], "status", Image.Ready)
+            verify(symbol.children[0].source.toString().endsWith("level-" + tier + ".svg"))
+        }
+        symbol.tier = "custom"
+        compare(symbol.Accessible.name, "custom")
+        compare(symbol.explanation, "")
+    }
 
     InspectorSplit {
         id: split

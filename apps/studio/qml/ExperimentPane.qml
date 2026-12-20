@@ -606,7 +606,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         spacing: Theme.space(1)
                         Meta { text: stat.modelData[0] }
-                        ScoreReadout { value: String(stat.modelData[1] ?? "—") }
+                        ScoreReadout { Layout.fillWidth: true; difference: stat.modelData[0].startsWith("Δ"); value: String(stat.modelData[1] ?? "—") }
                     }
                 }
             }

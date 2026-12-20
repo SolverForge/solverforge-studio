@@ -629,8 +629,9 @@ Item {
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 color: Theme.text
-                text: handoff.saved ? handoff.saved.model + " · " + handoff.saved.dataset_name + " · " + handoff.saved.score : ""
+                text: handoff.saved ? handoff.saved.model + " · " + handoff.saved.dataset_name : ""
             }
+            ScoreReadout { visible: !!value; value: handoff.saved?.score ?? "" }
             Text {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
@@ -1132,14 +1133,17 @@ Item {
                             Text { leftPadding: 8 + Theme.space(2); width: parent.width - Theme.space(3); color: Theme.faint; font.pixelSize: Theme.sizeMeta; elide: Text.ElideRight; textFormat: Text.PlainText; text: modelRow.modelData.summary ?? "" }
                         }
                         ConstraintMix {
-                            Layout.preferredWidth: view.narrowCatalog ? 148 : 260
+                            compact: view.narrowCatalog
+                            Layout.preferredWidth: compact ? 166 : 260
                             hard: modelRow.modelData.levels.hard
                             medium: modelRow.modelData.levels.medium
                             soft: modelRow.modelData.levels.soft
                         }
                         Cell { Layout.preferredWidth: view.narrowCatalog ? 108 : 80; text: view.narrowCatalog ? view.count(modelRow.modelData.datasets, qsTr("dataset"), qsTr("datasets")) : modelRow.modelData.datasets }
                         ScoreReadout {
+                            Layout.fillWidth: false
                             Layout.preferredWidth: Math.max(240, implicitWidth)
+                            Layout.maximumWidth: Layout.preferredWidth
                             value: modelRow.modelData.latest_run?.score ?? "—"
                         }
                     }
@@ -1789,7 +1793,8 @@ Item {
                                         Layout.fillWidth: true
                                         Layout.topMargin: Theme.space(2)
                                         Text { Layout.fillWidth: true; color: Theme.text; font.pixelSize: Theme.sizeUi; font.weight: Font.DemiBold; elide: Text.ElideRight; textFormat: Text.PlainText; text: why.modelData.name }
-                                        Text { color: Theme.muted; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeMeta; text: qsTr("Rule total · %1").arg(why.modelData.score ?? "") }
+                                        Meta { text: qsTr("Rule total") }
+                                        ScoreReadout { value: why.modelData.score ?? ""; pixelSize: Theme.sizeMeta }
                                     }
                                     Meta {
                                         readonly property int shown: why.modelData.matches?.length ?? 0
@@ -1810,7 +1815,7 @@ Item {
                                                 leftPadding: Theme.space(2)
                                                 text: (hit.modelData.entities ?? []).map(e => e.label && e.id != null && e.label !== String(e.id) ? e.label + " (" + e.id + ")" : e.label ?? e.id).join("  ·  ")
                                             }
-                                            Text { color: Theme.faint; font.family: view.app.monoFamily; font.pixelSize: Theme.sizeMeta; text: hit.modelData.score ?? "" }
+                                            ScoreReadout { value: hit.modelData.score ?? ""; pixelSize: Theme.sizeMeta }
                                         }
                                     }
 

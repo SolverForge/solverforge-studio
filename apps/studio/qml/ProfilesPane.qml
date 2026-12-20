@@ -222,7 +222,7 @@ ColumnLayout {
                 ToolTip.text: weightRow.modelData.description ?? ""
                 HoverHandler { id: weightHover }
             }
-            Meta { Layout.preferredWidth: 60; text: weightRow.modelData.level }
+            ScoreLevel { tier: weightRow.modelData.level }
             TextField {
                 Layout.preferredWidth: 110
                 Accessible.name: qsTr("Weight of %1").arg(weightRow.modelData.name)
