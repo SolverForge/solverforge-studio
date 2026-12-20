@@ -127,7 +127,7 @@ pub(super) fn engine_sources() -> Option<PathBuf> {
         exe_dir.join("workbench"),
         exe_dir.join("../share/solverforge-studio/workbench"),
         exe_dir.join("../Resources/workbench"),
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/host-runtime"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine"),
     ];
     candidates
         .into_iter()

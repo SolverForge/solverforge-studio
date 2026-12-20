@@ -3,12 +3,11 @@ repos:
     rev: v4.5.0
     hooks:
     -   id: check-yaml
-    # Third-party files stay byte-for-byte: the font licenses and the
-    # vendored Workbench engine (workers/workbench/PROVENANCE).
+    # Preserve the original font license texts.
     -   id: end-of-file-fixer
-        exclude: ^(apps/studio/fonts/licenses/|workers/workbench/engine/)
+        exclude: ^apps/studio/fonts/licenses/
     -   id: trailing-whitespace
-        exclude: ^(apps/studio/fonts/licenses/|workers/workbench/engine/)
+        exclude: ^apps/studio/fonts/licenses/
     -   id: check-merge-conflict
     -   id: check-added-large-files
 

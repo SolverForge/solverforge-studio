@@ -1,8 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["docs/studio/case", "crates/project", "crates/service", "apps/studio", "workers/highs", "crates/validation", "crates/agent", "workers/solverforge/dispatch"]
-# Preserve the upstream workspace for baseline comparisons. The Studio build
-# stages those same sources with the engine workspace pins in engine/.
+# The engine builds independently and ships as source for user models.
 # Custom-model fixtures are solverforge-cli projects of their own.
 exclude = ["engine", "crates/service/tests/fixtures"]
 
@@ -19,10 +18,6 @@ thiserror = "2"
 rusqlite = { version = "0.37", features = ["bundled"] }
 rand = "0.9"
 libc = "0.2"
-
-# The desktop inspects the same city-scale graphs as the release worker.
-[profile.dev.package.solverforge-maps]
-opt-level = 3
 
 # Verifying every staged worker consumes the investigation's CPU allowance.
 [profile.dev.package.sha2]

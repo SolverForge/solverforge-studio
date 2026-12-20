@@ -741,9 +741,6 @@ impl qobject::AppController {
         std::thread::spawn(move || {
             let reply = match workbench_args(&op, &args) {
                 Err(message) => Ok(json!({"ok":false,"code":"invalid_argument","error":message})),
-                Ok(Value::Object(_)) if op == "workbench.install" => {
-                    Ok(client::workbench_command(&data, "install"))
-                }
                 Ok(body @ Value::Object(_)) if study => {
                     client::ensure_service(&data).and_then(|socket| client::call(&socket,
                         &json!({"v":1,"actor":"ui","op":op,"project":project,"expected_revision":revision,"id":studio_project::RequestId::generate(),"args":body})))

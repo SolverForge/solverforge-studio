@@ -97,19 +97,16 @@ clippy: banner $(HIGHS_LIB)/pkgconfig/highs.pc
 
 WORKBENCH_EXE := target/workbench/solverforge-workbench
 
-target/host-runtime/Cargo.toml: engine/Cargo.toml engine/Cargo.lock packaging/model-host.sh ci/installed-host.sh $(shell git ls-files engine)
-	rm -rf target/host-runtime
-	bash packaging/model-host.sh target/host-runtime
-
-$(WORKBENCH_EXE): target/host-runtime/Cargo.toml | banner
-	cargo build --locked --release --manifest-path target/host-runtime/Cargo.toml \
+.PHONY: $(WORKBENCH_EXE)
+$(WORKBENCH_EXE): | banner
+	cargo build --locked --release --manifest-path engine/Cargo.toml \
 	  --target-dir target/workbench-build -p solverforge-workbench -p solverforge-workbench-testkit
 	mkdir -p target/workbench target/debug
 	cp target/workbench-build/release/solverforge-workbench $@
 	# The engine's own test model, which the dataset and profile tests run on.
 	cp target/workbench-build/release/workbench-testkit target/workbench/
 
-# The staged host shares the packaged runtime without changing the baseline.
+# Let Cargo track the engine workspace, including local edits and deleted files.
 .PHONY: workbench
 workbench: banner $(WORKBENCH_EXE)
 	@$(call step,Stage the pinned engine and test model)
@@ -154,15 +151,15 @@ case: banner $(HIGHS_LIB)/pkgconfig/highs.pc
 	  cargo run --locked --release -q -p studio-capacity-check -- docs/studio/case/load.lp \
 	  | diff - docs/studio/case/observed.txt
 	@$(call step,The probe fails when the capacity is wrong)
-	@neg=$$(mktemp --suffix .lp); log=$$neg.log; \
+	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	neg=$$tmp/load.lp; log=$$tmp/probe.log; \
 	awk '/^ van2:/ {sub(/<= 2$$/, "<= 1")} {print}' docs/studio/case/load.lp > "$$neg"; \
 	set +e; \
 	RUSTFLAGS="-L native=$(HIGHS_LIB)" LD_LIBRARY_PATH="$(HIGHS_LIB)" \
 	  cargo run --locked --release -q -p studio-capacity-check -- "$$neg" > "$$log" 2>&1; \
 	status=$$?; set -e; \
 	test $$status -eq 101 || { cat "$$log"; echo "the probe exited $$status on a wrong capacity" >&2; exit 1; }; \
-	grep -F 'Some(([2, 2], 15))' "$$log" || { cat "$$log"; exit 1; }; \
-	rm -f "$$neg" "$$log"
+	grep -F 'Some(([2, 2], 15))' "$$log" || { cat "$$log"; exit 1; }
 
 acceptance: case workbench
 	@$(call step,Exercise live Hermes / IPC / models and import)

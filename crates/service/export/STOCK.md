@@ -1,6 +1,6 @@
 # SolverForge stock optimizer
 
-`model.json` names the selected model. The four stock models share one native executable. Studio includes the complete upstream workspace so the model and its host build together. `PROVENANCE` records the upstream baseline. The root Cargo manifest and lockfile use Studio’s SolverForge 0.32.2 runtime instead of the upstream 0.31.1 pin.
+`model.json` names the selected model. The four stock models share one native executable. The included engine workspace builds the model and its host together using the dependencies pinned in `Cargo.lock`.
 
 On Linux, use Rust 1.95 or later with Cargo, a C linker, GNU coreutils and jq. Run `sh replay.sh` here. Cargo needs access to the locked crates on first build. The script verifies checksums, builds the release executable and asks it for the model description. A source-only export stops there. No Studio or agent is needed.
 

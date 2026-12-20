@@ -251,16 +251,14 @@ pub fn workbench_command(data: &Path, action: &str) -> Value {
             })
         }
         _ => {
-            json!({"ok":false,"code":"invalid_argument","error":"Expected status, install, models or runs"})
+            json!({"ok":false,"code":"invalid_argument","error":"Expected status, models or runs"})
         }
     }
 }
 
 /// What the service may know of the desktop's environment: where the
 /// user's files, tools and Hermes live, and how to reach the network.
-/// Nothing else passes, so no credential or token reaches it. Without these
-/// it could find neither cargo for a custom build nor the engine's
-/// database to import.
+/// Nothing else passes, so no credential or token reaches it. Custom builds need Cargo on the service path.
 const SERVICE_ENV: [&str; 27] = [
     "STUDIO_WORKBENCH_ENGINE",
     "PATH",

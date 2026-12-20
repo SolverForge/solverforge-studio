@@ -661,30 +661,21 @@ ApplicationWindow {
             }
             open()
             if (pending) return false
-            failed = verb !== "status" && verb !== "install"
+            failed = verb !== "status"
             if (failed) {
-                message = qsTr("Use /solverforge-workbench followed by status, install, models or runs.")
+                message = qsTr("Use /solverforge-workbench followed by status, models or runs.")
                 return false
             }
             pending = verb
-            message = verb === "install" ? qsTr("Downloading and verifying the stock engine…") : qsTr("Checking the engine…")
+            message = qsTr("Checking the engine…")
             controller.workbench("local:engine", "workbench." + verb, "{}")
             return true
         }
         function finish(reply: var) {
-            const installing = pending === "install"
             pending = ""
             failed = !reply.ok
             if (failed) {
                 message = reply.code + ": " + reply.error
-            } else if (installing) {
-                message = (reply.reused ? qsTr("Verified existing engine %1") : qsTr("Installed and verified engine %1")).arg(reply.version)
-                    + "\n" + reply.path + "\n\nSHA-256\n" + reply.sha256
-                const catalog = workbench.item as WorkbenchView
-                if (catalog) {
-                    catalog.call("status", "workbench.status", {})
-                    catalog.refreshCatalog()
-                }
             } else {
                 const s = reply.status
                 message = qsTr("Engine %1 · %2 solving · %3 queued · %4 slots").arg(s.engine.version).arg(s.solving).arg(s.queued).arg(s.parallel_solves)
@@ -693,7 +684,7 @@ ApplicationWindow {
         }
         body: ColumnLayout {
             spacing: 14
-            Heading { text: qsTr("SolverForge Workbench") }
+            Heading { text: qsTr("Model engine") }
             TextEdit {
                 Layout.fillWidth: true
                 readOnly: true
@@ -711,7 +702,6 @@ ApplicationWindow {
     function go(action: var) {
         switch (action.kind) {
         case "engineStatus": engineInfo.run("status"); break
-        case "engineInstall": engineInfo.run("install"); break
         case "beside": root.openBeside("", ""); break
         case "section": if (action.section === "sessions") root.showSessions(); else if (action.section === "projects") root.findProjects(); else root.navigate(action.section); break
         case "new": naming.begin(null); break
@@ -981,8 +971,7 @@ ApplicationWindow {
                 command("open", qsTr("Open folder…"), "folder", root.keyLabel("project.open")),
                 command("new", qsTr("New project"), "folder"),
                 command("newModel", qsTr("New model with Hermes"), "shapes"),
-                command("engineStatus", qsTr("Workbench engine status"), "activity"),
-                command("engineInstall", qsTr("Install Workbench engine"), "hard-drive", qsTr("Download from GitHub and verify SHA-256")),
+                command("engineStatus", qsTr("Model engine status"), "activity"),
                 command("newChat", qsTr("Start chat"), "messages-square"),
                 command("dispatch", qsTr("Try the van loading example"), "box"),
                 command("beside", qsTr("Open models beside the chat"), "panel-left-open"),
@@ -2295,7 +2284,7 @@ ApplicationWindow {
                             font.pixelSize: Theme.sizeMeta
                             color: Theme.muted
                             elide: Text.ElideRight
-                            text: root.localCommand ? qsTr("Local command · status, install, models or runs · Enter to run")
+                            text: root.localCommand ? qsTr("Local command · status, models or runs · Enter to run")
                                   : send.intent === "stop" ? qsTr("Hermes is working · Enter or Esc stops")
                                   : send.intent === "redirect" ? qsTr("Enter redirects this turn · Esc stops")
                                   : send.intent === "steer" ? qsTr("Enter steers this turn · Esc stops")
