@@ -85,6 +85,30 @@ impl Gateway {
                 "the gateway that answered is not the one discovery named".into(),
             ));
         }
+        Self::identified(connection, endpoint, stale_owner, describe, tunnel)
+    }
+
+    pub fn connect_remote(
+        address: &crate::GatewayAddress,
+        credential: &crate::Credential,
+    ) -> Result<Self, AgentError> {
+        let mut connection = Connection::connect_remote(address, credential)?;
+        let describe = connection.call("runtime.describe", json!({}), CALL)?;
+        let endpoint: Endpoint = serde_json::from_value(describe.clone())
+            .map_err(|_| AgentError::Protocol("Gateway did not describe its identity".into()))?;
+        if endpoint.instance_id.is_empty() || endpoint.profile_id.is_empty() {
+            return Err(AgentError::Protocol("Missing gateway identity".into()));
+        }
+        Self::identified(connection, endpoint, false, describe, None)
+    }
+
+    fn identified(
+        connection: Connection,
+        endpoint: Endpoint,
+        stale_owner: bool,
+        describe: Value,
+        tunnel: Option<crate::ssh::Tunnel>,
+    ) -> Result<Self, AgentError> {
         let mut gateway = Self {
             connection,
             _tunnel: tunnel,

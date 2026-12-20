@@ -10,4 +10,8 @@ base64 = "0.23"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-tungstenite = "0.30"
+tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+ureq = "3"
+rand.workspace = true
+sha2.workspace = true
+percent-encoding = "2"

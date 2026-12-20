@@ -1,5 +1,25 @@
-//! The WebSocket ticket is the connection's only credential. It is never
-//! printed: Debug and Display redact it, and it is consumed by one dial.
+//! Local single-use tickets and remote credentials never print their values.
+
+pub struct Credential(String);
+
+impl Credential {
+    pub fn new(value: String) -> Result<Self, crate::AgentError> {
+        if value.trim().is_empty() || value.chars().any(char::is_control) {
+            return Err(crate::AgentError::SignIn);
+        }
+        Ok(Self(value))
+    }
+
+    pub(crate) fn query_value(&self) -> impl std::fmt::Display + '_ {
+        percent_encoding::utf8_percent_encode(&self.0, percent_encoding::NON_ALPHANUMERIC)
+    }
+}
+
+impl std::fmt::Debug for Credential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Credential(<redacted>)")
+    }
+}
 
 pub struct Ticket(String);
 

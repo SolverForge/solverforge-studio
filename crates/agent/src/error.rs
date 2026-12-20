@@ -9,7 +9,9 @@ pub enum AgentError {
     /// The gateway answered with a non-attachable verdict.
     #[error("gateway {state}: {message}")]
     Refused { state: String, message: String },
-    /// The endpoint is not a loopback WebSocket or chose another protocol.
+    #[error("Sign in again")]
+    SignIn,
+    /// The gateway address or protocol was rejected.
     #[error("gateway endpoint rejected: {0}")]
     Endpoint(String),
     #[error("transport: {0}")]
@@ -32,6 +34,7 @@ pub enum AgentError {
 impl AgentError {
     pub fn code(&self) -> &'static str {
         match self {
+            Self::SignIn => "sign_in_required",
             Self::Unavailable(_) => "hermes_unavailable",
             Self::Refused { .. } => "gateway_refused",
             Self::Endpoint(_) => "endpoint_rejected",
