@@ -23,6 +23,16 @@ if engine < invalid.json > "$work/rejection"; then
     exit 1
 fi
 jq -e 'select(.event=="error" and .error.code=="invalid_plan") | .error' "$work/rejection"
+# An evaluation must never enter the solve control loop, even as a second line.
+jq -c . solve.json evaluate.json > "$work/multiple"
+for input in evaluate.json "$work/multiple"; do
+    status=0
+    timeout 5 sh solve.sh "$input" > "$work/output" 2> "$work/error" || status=$?
+    if [ "$status" != 1 ] || [ -s "$work/output" ]; then
+        printf '%s\n' 'Expected solve.sh to reject the request before starting the engine.' >&2
+        exit 1
+    fi
+done
 sh solve.sh > "$work/events"
 jq -e 'select(.event=="done" and .status=="completed" and (.plan|type)=="object") | {score,feasible}' "$work/events"
 sha256sum --strict --quiet -c SHA256SUMS
