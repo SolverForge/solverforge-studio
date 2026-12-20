@@ -1,7 +1,7 @@
-//! Hermes owns tool policy. Studio resolves project context and runs the same operations as the desktop.
+//! One-shot terminal commands share project context and operations with the desktop.
 use crate::client;
 use serde_json::{Value, json};
-use std::io::{self, BufRead, Read, Write};
+use std::io::Read;
 use std::path::Path;
 use std::sync::OnceLock;
 use studio_project::RequestId;
@@ -9,7 +9,7 @@ use studio_project::RequestId;
 /// Tool definitions advertised by the Studio service.
 fn catalog() -> &'static [Value] {
     static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
-    TOOLS.get_or_init(|| serde_json::from_str(include_str!("mcp_catalog.json")).unwrap_or_default())
+    TOOLS.get_or_init(|| serde_json::from_str(include_str!("commands.json")).unwrap_or_default())
 }
 
 /// Top-level shape only; the service checks every value itself.
@@ -38,10 +38,7 @@ fn fits(schema: &Value, args: &Value) -> bool {
 }
 
 fn unbound(name: &Value) -> bool {
-    matches!(
-        name.as_str(),
-        Some("solverforge_studio_project_list" | "solverforge_studio_project_open_folder")
-    )
+    matches!(name.as_str(), Some("project_list" | "project_open_folder"))
 }
 struct Adapter<'a> {
     data: &'a Path,
@@ -87,7 +84,7 @@ fn project_tools() -> impl Iterator<Item = Tool> {
 
 impl Tool {
     fn name(&self) -> String {
-        format!("solverforge_studio_{}", self.suffix)
+        self.suffix.to_owned()
     }
     fn schema(&self) -> Value {
         let mut properties = json!({});
@@ -127,7 +124,7 @@ impl Adapter<'_> {
         self.request_at(op, id, args, &Value::Null)
     }
     fn request_at(&self, op: &str, id: &str, args: Value, revision: &Value) -> Value {
-        client::ensure_service(self.data).and_then(|socket|client::call(&socket,&json!({"v":1,"id":id,"actor":"mcp:hermes","project":self.project,"op":op,"args":args,"expected_revision":revision})))
+        client::ensure_service(self.data).and_then(|socket|client::call(&socket,&json!({"v":1,"id":id,"actor":"cli","project":self.project,"op":op,"args":args,"expected_revision":revision})))
             .unwrap_or_else(|_|json!({"ok":false,"code":"transport","error":"Studio unavailable. Check run history before retrying a write."}))
     }
     fn invoke(&self, params: &mut Value, context: Value) -> Value {
@@ -230,77 +227,43 @@ impl Adapter<'_> {
         }
         scoped.invoke(params, context)
     }
-    fn answer(&self, mut req: Value) -> Option<Value> {
-        let id = req.get("id")?;
-        let method = req["method"].as_str().unwrap_or_default();
-        let result = match method {
-            "initialize" => {
-                let version = req["params"]["protocolVersion"]
-                    .as_str()
-                    .filter(|v| matches!(*v, "2025-11-25" | "2025-06-18" | "2025-03-26"))
-                    .unwrap_or("2024-11-05");
-                json!({"protocolVersion":version,"capabilities":{"tools":{}},
-                    "serverInfo":{"name":"solverforge-studio","version":env!("CARGO_PKG_VERSION")}})
-            }
-            "ping" => json!({}),
-            "tools/list" => {
-                let mut available: Vec<_> = catalog().iter()
-                    .map(|t| json!({"name":t["name"],"description":t["description"],"inputSchema":t["inputSchema"]}))
-                    .chain(project_tools().map(|t|t.schema())).collect();
-                for tool in &mut available {
-                    if unbound(&tool["name"]) {
-                        continue;
-                    }
-                    let schema = &mut tool["inputSchema"];
-                    schema["properties"]["project"] = json!({"type":"string","minLength":1,"description":"Studio project ID from project_list or project_open_folder"});
-                    let mut required = schema["required"]
-                        .take()
-                        .as_array()
-                        .cloned()
-                        .unwrap_or_default();
-                    required.push(json!("project"));
-                    schema["required"] = Value::Array(required);
-                }
-                json!({"tools":available})
-            }
-            "tools/call" => {
-                let reply = self.call_tool(&mut req["params"]);
-                json!({"isError":reply["ok"]!=true,"content":[{"type":"text","text":reply.to_string()}],"structuredContent":reply})
-            }
-            _ => {
-                return Some(
-                    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}}),
-                );
-            }
-        };
-        Some(json!({"jsonrpc":"2.0","id":req["id"],"result":result}))
-    }
 }
 
-pub fn serve(data: &Path) -> io::Result<()> {
-    let adapter = Adapter {
+/// The same operation names and schemas used by `call`.
+pub fn list() -> Value {
+    let mut available: Vec<_> = catalog().iter()
+                    .map(|t| json!({"name":t["name"],"description":t["description"],"inputSchema":t["inputSchema"]}))
+                    .chain(project_tools().map(|t|t.schema())).collect();
+    for tool in &mut available {
+        if unbound(&tool["name"]) {
+            continue;
+        }
+        let schema = &mut tool["inputSchema"];
+        schema["properties"]["project"] = json!({"type":"string","minLength":1,"description":"Studio project ID from project_list or project_open_folder"});
+        let mut required = schema["required"]
+            .take()
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        required.push(json!("project"));
+        schema["required"] = Value::Array(required);
+    }
+    json!({"ok":true,"tools":available})
+}
+
+/// One command per process. Keep paths and private inputs out of argv.
+pub fn call(data: &Path, name: &str, input: impl Read) -> Value {
+    const LIMIT: u64 = 1024 * 1024;
+    let mut bytes = Vec::new();
+    if input.take(LIMIT + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > LIMIT {
+        return json!({"ok":false,"code":"invalid_argument","error":"Expected at most 1 MiB on stdin"});
+    }
+    let Ok(Value::Object(arguments)) = serde_json::from_slice(&bytes) else {
+        return json!({"ok":false,"code":"invalid_argument","error":"Pass one JSON object on stdin"});
+    };
+    Adapter {
         data,
         project: None,
-    };
-    let mut input = io::stdin().lock();
-    let mut output = io::stdout().lock();
-    loop {
-        let mut line = String::new();
-        if input.by_ref().take(1024 * 1024).read_line(&mut line)? == 0 {
-            return Ok(());
-        }
-        if !line.ends_with('\n') {
-            return Err(io::Error::other("Invalid MCP frame"));
-        }
-        let reply = match serde_json::from_str(&line) {
-            Ok(value) => adapter.answer(value),
-            Err(_) => Some(
-                json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}),
-            ),
-        };
-        if let Some(value) = reply {
-            writeln!(output, "{value}")?;
-            output.flush()?;
-        }
     }
+    .call_tool(&mut json!({"name":name,"arguments":arguments}))
 }

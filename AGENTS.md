@@ -98,7 +98,7 @@ then `export QMAKE=/usr/bin/qmake6`.
   listener's queue; the accept loop closes idle connections on purpose.
 - Windows `canonicalize` returns verbatim `\\?\` paths, and `Path::join` against a
   verbatim base resolves `..` lexically — a component-based escape check never sees
-  the parent ref. Keep paths plain until the guard that judges them (see `mcp.rs`).
+  the parent ref. Keep paths plain until the guard that judges them (see `commands.rs`).
 - Forgejo CI shares this disk with dind runners — never launch the heavy SolverForge
   gate while a Forgejo job is running.
 - Never bare-push to the local Forgejo remote (browser OAuth prompt); use the operate-local-forgejo

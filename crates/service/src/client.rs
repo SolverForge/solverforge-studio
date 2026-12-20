@@ -159,7 +159,7 @@ pub(crate) fn snapshot_folder(folder: &Path) -> io::Result<Value> {
 pub fn ensure_service(data: &Path) -> io::Result<PathBuf> {
     let absolute = std::path::absolute(data)?;
     let data = absolute.as_path();
-    // Folder load, catalog discovery and MCP can all arrive at startup.
+    // Folder load, catalog discovery and terminal commands can all arrive at startup.
     // Only one caller may retire a stale service and claim its replacement.
     std::fs::create_dir_all(data)?;
     let startup = std::fs::File::options()

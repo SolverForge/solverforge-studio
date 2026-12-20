@@ -185,7 +185,7 @@ fn receipt_survives_restart_and_a_change_of_client() {
     drop(service);
     let mut service = Service::open(&dir).unwrap();
     let mut agent = ui;
-    agent.actor = "mcp:hermes".into();
+    agent.actor = "cli".into();
     std::fs::write(folder.join("new.txt"), "not part of the original snapshot").unwrap();
     assert_eq!(service.dispatch(&agent), receipt);
     agent.args["path"] = serde_json::json!(dir);

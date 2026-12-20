@@ -192,7 +192,7 @@ acceptance: case workbench
 	cargo test --locked -p studio-service --test workbench
 	# Custom models: generated engines built with cargo, one at a time.
 	cargo test --locked -p studio-service --test custom -- --include-ignored --test-threads 1
-	cargo test --locked -p studio-service --test mcp -- --include-ignored --test-threads 1
+	cargo test --locked -p studio-service --test commands -- --include-ignored --test-threads 1
 
 # Windows build from Linux (PLAN §9 S01b, exercised under Wine). Needs:
 #   rustup target add x86_64-pc-windows-gnullvm

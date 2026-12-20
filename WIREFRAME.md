@@ -128,7 +128,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `trends.rs` / `watch.rs` / `preferences.rs` | Score history; per-desktop cursors; network preferences and local cache management |
 | `limits/` | Bound parallel runs with Linux cgroups or Windows Job Objects; refuse launch when enforcement fails |
 | `dispatch/investigation.rs` | Proposals bound to revision + plan digest and mapping-based capacity checks |
-| `mcp.rs` / `mcp_catalog.json` | One stdio MCP adapter exposing the catalog to Hermes (`serve`, `operation`); `studio-service --data-dir DIR --mcp`, project selected per call |
+| `commands.rs` / `commands.json` | One-shot `studio-service catalog` and `studio-service call NAME` commands, project selected per call |
 | `process.rs` | `background(program)`: launch a long-lived child with a cleared environment |
 
 ### Service module entry points
@@ -141,7 +141,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `patching::apply`, `PatchError` | function, error | Apply JSON edits or report the failed operation |
 | `settings::MAX_WEIGHT`, `standard`, `check`, `check_weight_names`, `check_params` | constant, functions | Profile defaults, bounds and model-specific validation |
 | `settings::merge`, `merge_traced`, `apply_solve`, `with_params` | functions | Resolve precedence, retain origins and apply overrides to the request or plan |
-| `mcp::serve` | function | Dispatch JSON-RPC requests from standard input using `mcp_catalog.json` |
+| `commands::call` | function | Read one JSON object from standard input and return the service result |
 | `optimizer::export_dispatch` | function | Write the sample optimizer package |
 | `Service::experiment_plan`, `create_experiment`, `final_experiment` | methods | Preview the budget, start working runs and admit the explicit final run |
 

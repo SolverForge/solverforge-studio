@@ -1,6 +1,6 @@
-//! Real stdio adapter and independent owner client sharing one service.
+//! One-shot CLI and independent owner client sharing one service.
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use studio_service::client;
@@ -51,66 +51,79 @@ fn stop(data: &Path, server: Server) {
     let _ = std::fs::remove_dir_all(data);
 }
 
-struct Mcp {
-    child: std::process::Child,
-    output: BufReader<std::process::ChildStdout>,
-    seq: u64,
+struct Cli {
+    data: PathBuf,
     project: String,
 }
 
-impl Mcp {
-    fn spawn(data: &Path, project: &str) -> Mcp {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_studio-service"))
-            .arg("--data-dir")
-            .arg(data)
-            .arg("--mcp")
+impl Cli {
+    fn new(data: &Path, project: &str) -> Self {
+        Self {
+            data: data.to_owned(),
+            project: project.to_owned(),
+        }
+    }
+    fn command(&self) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_studio-service"));
+        cmd.arg("--data-dir").arg(&self.data);
+        cmd
+    }
+    fn catalog(&self) -> Value {
+        let result = self.command().arg("catalog").output().unwrap();
+        assert!(result.status.success());
+        serde_json::from_slice(&result.stdout).unwrap()
+    }
+    fn call(&self, tool: &str, mut arguments: Value) -> Value {
+        if !matches!(tool, "project_list" | "project_open_folder") && !self.project.is_empty() {
+            arguments["project"] = json!(self.project);
+        }
+        let mut child = self
+            .command()
+            .args(["call", tool])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let output = BufReader::new(child.stdout.take().unwrap());
-        Mcp {
-            child,
-            output,
-            seq: 0,
-            project: project.to_owned(),
-        }
+        writeln!(child.stdin.take().unwrap(), "{arguments}").unwrap();
+        let output = child.wait_with_output().unwrap();
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.success(), reply["ok"] == true, "{reply}");
+        reply
     }
-    fn rpc(&mut self, method: &str, params: Value) -> Value {
-        self.seq += 1;
-        let msg = json!({"jsonrpc":"2.0","id":self.seq,"method":method,"params":params});
-        writeln!(self.child.stdin.as_mut().unwrap(), "{msg}").unwrap();
-        let mut line = String::new();
-        self.output.read_line(&mut line).unwrap();
-        let mut reply: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(reply["id"], self.seq);
-        reply["result"].take()
+}
+
+#[test]
+fn invalid_input_and_retired_server_never_launch_a_service() {
+    let data = std::env::temp_dir().join(format!("sf-no-server-{}", std::process::id()));
+    let cli = Cli::new(&data, "");
+    for args in [
+        &["--mcp"][..],
+        &["call"],
+        &["call", "project_list"],
+        &["catalog", "extra"],
+    ] {
+        assert!(
+            !cli.command()
+                .args(args)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
     }
-    fn call(&mut self, tool: &str, mut arguments: Value) -> Value {
-        if !matches!(tool, "project_list" | "project_open_folder") && !self.project.is_empty() {
-            arguments["project"] = json!(self.project);
-        }
-        self.rpc(
-            "tools/call",
-            json!({"name":format!("solverforge_studio_{tool}"),"arguments":arguments}),
-        )["structuredContent"]
-            .take()
-    }
-    fn close(mut self) {
-        drop(self.child.stdin.take());
-        assert!(self.child.wait().unwrap().success());
-    }
+    assert!(!data.exists());
 }
 
 #[test]
 fn a_session_without_a_project_lists_and_opens_projects() {
     let bench = Catalog::new("unbound");
-    let mut mcp = Mcp::spawn(&bench.data, "");
-    let tools = mcp.rpc("tools/list", json!({}));
+    let cli = Cli::new(&bench.data, "");
+    let tools = cli.catalog();
     for tool in tools["tools"].as_array().unwrap() {
         let global = matches!(
             tool["name"].as_str(),
-            Some("solverforge_studio_project_list" | "solverforge_studio_project_open_folder")
+            Some("project_list" | "project_open_folder")
         );
         assert_eq!(
             tool["inputSchema"]["required"]
@@ -122,41 +135,40 @@ fn a_session_without_a_project_lists_and_opens_projects() {
         );
     }
     assert_eq!(
-        mcp.call("check_inspect", json!({}))["code"],
+        cli.call("check_inspect", json!({}))["code"],
         "missing_project"
     );
     let path = bench.root.join("new");
     std::fs::create_dir(&path).unwrap();
     let args = json!({"path":path,"request_id":"new-folder"});
-    let opened = mcp.call("project_open_folder", args.clone());
+    let opened = cli.call("project_open_folder", args.clone());
     assert_eq!(opened["ok"], true, "{opened}");
-    assert_eq!(mcp.call("project_open_folder", args), opened);
-    let projects = mcp.call("project_list", json!({}));
+    assert_eq!(cli.call("project_open_folder", args), opened);
+    let projects = cli.call("project_list", json!({}));
     assert_eq!(projects["projects"].as_array().unwrap().len(), 2);
     for project in [opened["project"]["id"].clone(), json!(bench.id)] {
-        assert_eq!(mcp.call("status", json!({"project":project}))["ok"], true);
+        assert_eq!(cli.call("status", json!({"project":project}))["ok"], true);
     }
-    mcp.close();
 }
 
 #[test]
 fn hermes_can_open_a_folder_with_the_same_path_checks() {
     let bench = Catalog::new("folder-checks");
-    let mut mcp = Mcp::spawn(&bench.data, "");
+    let cli = Cli::new(&bench.data, "");
     for (id, path) in [
         ("relative", PathBuf::from("relative")),
         ("missing", bench.root.join("missing")),
         ("service", bench.data.clone()),
         ("parent", bench.folder.join("../project")),
     ] {
-        let answer = mcp.call("project_open_folder", json!({"request_id":id,"path":path}));
+        let answer = cli.call("project_open_folder", json!({"request_id":id,"path":path}));
         assert_eq!(answer["ok"], false, "{answer}");
     }
     #[cfg(unix)]
     {
         let link = bench.folder.join("escape");
         std::os::unix::fs::symlink(&bench.data, &link).unwrap();
-        let via_agent = mcp.call(
+        let via_agent = cli.call(
             "project_open_folder",
             json!({"request_id":"symlink","path":link}),
         );
@@ -165,44 +177,40 @@ fn hermes_can_open_a_folder_with_the_same_path_checks() {
         assert_eq!(via_agent["code"], via_desktop["code"]);
     }
     assert_eq!(
-        mcp.call("project_list", json!({}))["projects"]
+        cli.call("project_list", json!({}))["projects"]
             .as_array()
             .unwrap()
             .len(),
         1
     );
-    let plain = mcp.call(
+    let plain = cli.call(
         "project_open_folder",
         json!({"request_id":"plain","path":bench.folder}),
     );
     assert_eq!(plain["project"]["id"], bench.id);
     assert_eq!(plain["formulations"], json!(["load.lp"]));
-    mcp.close();
 }
 #[test]
 fn hermes_project_binding_needs_no_studio_grant() {
     let bench = Catalog::new("direct");
-    let mut mcp = bench.mcp();
-    let status = mcp.call("status", json!({}));
+    let cli = bench.cli();
+    let status = cli.call("status", json!({}));
     assert_eq!(status["status"]["custom_models"]["solverforge"], "0.32.2");
     assert_eq!(status["status"]["custom_models"]["cli"], "4.3.1");
-    let list = mcp.rpc("tools/list", json!({}));
+    let list = cli.catalog();
     let tools = list["tools"].as_array().unwrap();
     for suffix in ["solve", "check_inspect", "dataset_delete"] {
         assert!(
-            tools
-                .iter()
-                .any(|t| t["name"] == format!("solverforge_studio_{suffix}")),
+            tools.iter().any(|t| t["name"] == suffix),
             "missing {suffix}"
         );
     }
-    let models = mcp.call("models", json!({}));
+    let models = cli.call("models", json!({}));
     assert!(models["models"].as_array().unwrap().len() >= 4);
-    mcp.close();
 }
 #[test]
 fn disconnect_during_solve_preserves_the_run_and_retries_are_idempotent() {
-    let data = std::env::temp_dir().join(format!("sf-mcp-{}", std::process::id()));
+    let data = std::env::temp_dir().join(format!("sf-cli-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data);
     let server = start(&data);
     let project = client::open_sample(&data).unwrap();
@@ -211,21 +219,17 @@ fn disconnect_during_solve_preserves_the_run_and_retries_are_idempotent() {
     let card = ui("workbench.model", json!({"model":"employee-scheduling"}));
     let dataset = &card["model"]["datasets"][0]["id"];
     assert!(dataset.is_string(), "{card}");
-    let mut mcp = Mcp::spawn(&data, id);
-    assert_eq!(
-        mcp.rpc("initialize", json!({"protocolVersion":"2025-06-18"}))["protocolVersion"],
-        "2025-06-18"
-    );
+    let cli = Cli::new(&data, id);
     let solve =
         || json!({"dataset":dataset,"request_id":"first","overrides":{"solve":{"seconds":5}}});
     let mut outside = solve();
     outside["path"] = json!("../protected");
-    assert_eq!(mcp.call("solve", outside)["code"], "invalid_argument");
-    let first = mcp.call("solve", solve());
+    assert_eq!(cli.call("solve", outside)["code"], "invalid_argument");
+    let first = cli.call("solve", solve());
     assert_eq!(first["ok"], true, "{first}");
     let run = &first["run"]["id"];
     assert!(run.is_string());
-    assert_eq!(mcp.call("solve", solve()), first);
+    assert_eq!(cli.call("solve", solve()), first);
     let socket = client::ensure_service(&data).unwrap();
     let desktop = |seconds| {
         client::call(&socket, &json!({"v":1,"actor":"ui","op":"workbench.solve",
@@ -235,23 +239,23 @@ fn disconnect_during_solve_preserves_the_run_and_retries_are_idempotent() {
     assert_eq!(desktop(4)["code"], "conflict");
     let mut changed = solve();
     changed["overrides"]["solve"]["seconds"] = json!(4);
-    assert_eq!(mcp.call("solve", changed)["code"], "conflict");
+    assert_eq!(cli.call("solve", changed)["code"], "conflict");
     let rename =
         || json!({"run":run,"label":"Agent draft","expected_label":"","request_id":"name"});
     let native = ui("workbench.run_update", json!({"run":run,"label":"Desktop"}));
     assert_eq!(native["run"]["label"], "Desktop");
-    let refused = mcp.call("run_update", rename());
+    let refused = cli.call("run_update", rename());
     assert_eq!(refused["code"], "stale", "{refused}");
     assert_eq!(
-        mcp.call("run", json!({"run":run}))["run"]["label"],
+        cli.call("run", json!({"run":run}))["run"]["label"],
         "Desktop"
     );
     let mut reviewed = rename();
     reviewed["expected_label"] = json!("Desktop");
     reviewed["request_id"] = json!("reviewed");
-    let saved = mcp.call("run_update", reviewed.clone());
+    let saved = cli.call("run_update", reviewed.clone());
     assert_eq!(saved["run"]["label"], "Agent draft");
-    assert_eq!(mcp.call("run_update", reviewed), saved);
+    assert_eq!(cli.call("run_update", reviewed), saved);
     let fetch = || ui("workbench.run", json!({"run":run}));
     let owner = fetch();
     assert_eq!(owner["run"]["dataset"], *dataset);
@@ -259,9 +263,7 @@ fn disconnect_during_solve_preserves_the_run_and_retries_are_idempotent() {
         matches!(owner["run"]["status"].as_str(), Some("queued" | "solving")),
         "{owner}"
     );
-    mcp.close();
-    let mut resumed = Mcp::spawn(&data, id);
-    resumed.rpc("initialize", json!({"protocolVersion":"2025-06-18"}));
+    let resumed = Cli::new(&data, id);
     let inspect = || json!({"run":run});
     let current = resumed.call("run", inspect());
     assert_eq!(current["run"]["id"], *run);
@@ -300,7 +302,6 @@ fn disconnect_during_solve_preserves_the_run_and_retries_are_idempotent() {
             ] {
                 assert_eq!(final_run["run"][key], result["run"][key], "{key}");
             }
-            resumed.close();
             break;
         }
         assert!(start.elapsed().as_secs() < 60);
@@ -313,14 +314,14 @@ fn disconnect_during_solve_preserves_the_run_and_retries_are_idempotent() {
 fn cancellation_crosses_clients_in_both_directions() {
     use std::time::{Duration, Instant};
     let bench = Catalog::new("cross-cancel");
-    let mut mcp = bench.mcp();
+    let cli = bench.cli();
     let model = bench.ui("workbench.model", json!({"model":"employee-scheduling"}));
     let dataset = &model["model"]["datasets"][0]["id"];
     for from_chat in [true, false] {
         let mut args = json!({"dataset":dataset,"overrides":{"solve":{"seconds":60}}});
         let started = if from_chat {
             args["request_id"] = json!("start-from-chat");
-            mcp.call("solve", args)
+            cli.call("solve", args)
         } else {
             bench.ui("workbench.solve", args)
         };
@@ -335,7 +336,7 @@ fn cancellation_crosses_clients_in_both_directions() {
         let cancelled = if from_chat {
             bench.ui("workbench.cancel", json!({"run":run}))
         } else {
-            mcp.call("cancel", json!({"run":run,"request_id":"cancel-from-chat"}))
+            cli.call("cancel", json!({"run":run,"request_id":"cancel-from-chat"}))
         };
         assert_eq!(cancelled["ok"], true, "{cancelled}");
         let terminal = loop {
@@ -352,12 +353,11 @@ fn cancellation_crosses_clients_in_both_directions() {
             bench.ui("workbench.cancel", json!({"run":run}))["code"],
             "finished"
         );
-        let readback = mcp.call("run", json!({"run":run}));
+        let readback = cli.call("run", json!({"run":run}));
         for field in ["id", "status", "termination", "finished_at", "plan_digest"] {
             assert_eq!(readback["run"][field], terminal["run"][field]);
         }
     }
-    mcp.close();
 }
 /// A local project and independent native client on the shared service.
 struct Catalog {
@@ -374,7 +374,7 @@ impl Catalog {
             .join("../../target")
             .canonicalize()
             .unwrap()
-            .join(format!("sf-mcp-{name}-{}", std::process::id()));
+            .join(format!("sf-cli-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let data = root.join("data");
         let folder = root.join("project");
@@ -403,10 +403,8 @@ impl Catalog {
     fn ui(&self, op: &str, args: Value) -> Value {
         client::request(&self.data, op, Some(&self.id), args).unwrap()
     }
-    fn mcp(&self) -> Mcp {
-        let mut mcp = Mcp::spawn(&self.data, &self.id);
-        mcp.rpc("initialize", json!({"protocolVersion":"2025-06-18"}));
-        mcp
+    fn cli(&self) -> Cli {
+        Cli::new(&self.data, &self.id)
     }
 }
 
@@ -427,62 +425,61 @@ fn check_tools_apply_the_exact_checked_preview_without_a_second_approval() {
     let socket = client::ensure_service(&bench.data).unwrap();
     let inspected = client::call(&socket, &json!({"v":1,"actor":"ui","op":"check.inspect","id":"inspect","project":bench.id,"expected_revision":rev,"args":{}})).unwrap();
     assert_eq!(inspected["ok"], true, "{inspected}");
-    let mut mcp = bench.mcp();
+    let cli = bench.cli();
     let parent = &inspected["active"];
-    assert_eq!(&mcp.call("check_inspect", json!({}))["active"], parent);
+    assert_eq!(&cli.call("check_inspect", json!({}))["active"], parent);
     let focus = |entity: &str, plan: &Value, id: &str| json!({"request_id":id,"revision":rev,"parent":plan,"entity":entity});
-    let selected = mcp.call("check_focus", focus("C-101", parent, "focus"));
+    let selected = cli.call("check_focus", focus("C-101", parent, "focus"));
     assert_eq!(selected["focus"]["entity"], "C-101", "{selected}");
     assert_eq!(
-        mcp.call("check_focus", focus("C-101", parent, "focus")),
+        cli.call("check_focus", focus("C-101", parent, "focus")),
         selected
     );
     assert_eq!(
-        mcp.call("check_focus", focus("C-101", &json!("other"), "wrong-plan"))["ok"],
+        cli.call("check_focus", focus("C-101", &json!("other"), "wrong-plan"))["ok"],
         false
     );
     assert_eq!(
-        mcp.call("check_focus", focus("apply", parent, "wrong-id"))["code"],
+        cli.call("check_focus", focus("apply", parent, "wrong-id"))["code"],
         "unmapped"
     );
     assert_eq!(
-        mcp.call("check_inspect", json!({}))["focus"]["sequence"],
+        cli.call("check_inspect", json!({}))["focus"]["sequence"],
         selected["sequence"]
     );
     assert_eq!(
-        mcp.call("check_capture", json!({"request_id":"save","revision":rev}))["ok"],
+        cli.call("check_capture", json!({"request_id":"save","revision":rev}))["ok"],
         true
     );
     let preview = |entity, key| json!({"revision":rev,"item":entity,"destination":"van-2","pins":["C-100"],"parent":parent,"request_id":key});
     assert_eq!(
-        mcp.call("check_preview", preview("C-100", "locked"))["code"],
+        cli.call("check_preview", preview("C-100", "locked"))["code"],
         "invalid_argument"
     );
-    let first = mcp.call("check_preview", preview("C-101", "first"));
+    let first = cli.call("check_preview", preview("C-101", "first"));
     let receipt = |p: &Value, key| json!({"revision":rev,"preview":p["preview"],"digest":p["digest"],"request_id":key});
     assert_eq!(
-        &mcp.call("check_discard", receipt(&first, "discard"))["digest"],
+        &cli.call("check_discard", receipt(&first, "discard"))["digest"],
         parent
     );
     assert_eq!(
-        mcp.call("check_apply", receipt(&first, "expired"))["code"],
+        cli.call("check_apply", receipt(&first, "expired"))["code"],
         "stale_preview"
     );
-    let second = mcp.call("check_preview", preview("C-101", "second"));
+    let second = cli.call("check_preview", preview("C-101", "second"));
     assert_eq!(second["diff"]["plan"]["objective"], 6., "{second}");
-    let result = mcp.call("check_apply", receipt(&second, "apply"));
+    let result = cli.call("check_apply", receipt(&second, "apply"));
     assert_eq!(result["ok"], true, "{result}");
-    assert_eq!(mcp.call("check_apply", receipt(&second, "apply")), result);
-    let state = mcp.call("check_inspect", json!({}));
+    assert_eq!(cli.call("check_apply", receipt(&second, "apply")), result);
+    let state = cli.call("check_inspect", json!({}));
     assert_eq!(state["child"], second["diff"]);
     assert_eq!(state["active"], result["digest"]);
     std::fs::write(bench.folder.join("other.lp"), "changed").unwrap();
     client::open_project(&bench.data, &bench.folder).unwrap();
     assert_eq!(
-        mcp.call("check_preview", preview("C-101", "old-revision"))["code"],
+        cli.call("check_preview", preview("C-101", "old-revision"))["code"],
         "stale_preview"
     );
-    mcp.close();
 }
 
 #[test]
@@ -490,61 +487,60 @@ fn catalog_uses_project_relative_paths_and_shared_file_checks() {
     let bench = Catalog::new("catalog");
     let (data, folder) = (&bench.data, &bench.folder);
     let ui = |op: &str, args: Value| bench.ui(op, args);
-    let mut mcp = bench.mcp();
-    let listed = mcp.rpc("tools/list", json!({}));
+    let cli = bench.cli();
+    let listed = cli.catalog();
     let names: Vec<&str> = listed["tools"]
         .as_array()
         .unwrap()
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert!(names.contains(&"solverforge_studio_check_focus"));
-    assert!(names.contains(&"solverforge_studio_experiment_plan"));
-    assert!(names.contains(&"solverforge_studio_experiment_final"));
-    let catalog: Vec<Value> =
-        serde_json::from_str(include_str!("../src/mcp_catalog.json")).unwrap();
+    assert!(names.contains(&"check_focus"));
+    assert!(names.contains(&"experiment_plan"));
+    assert!(names.contains(&"experiment_final"));
+    let catalog: Vec<Value> = serde_json::from_str(include_str!("../src/commands.json")).unwrap();
     let mut expected: Vec<_> = catalog
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     expected.extend([
-        "solverforge_studio_check_inspect",
-        "solverforge_studio_check_focus",
-        "solverforge_studio_check_preview",
-        "solverforge_studio_check_discard",
-        "solverforge_studio_check_apply",
-        "solverforge_studio_check_capture",
+        "check_inspect",
+        "check_focus",
+        "check_preview",
+        "check_discard",
+        "check_apply",
+        "check_capture",
     ]);
     expected.sort_unstable();
     let mut advertised = names.clone();
     advertised.sort_unstable();
     assert_eq!(advertised, expected);
-    assert!(names.contains(&"solverforge_studio_variant_source"));
-    assert!(names.contains(&"solverforge_studio_variant_review"));
-    assert!(names.contains(&"solverforge_studio_variant_create"));
-    assert!(names.contains(&"solverforge_studio_dataset_patch"));
-    assert!(names.contains(&"solverforge_studio_experiment_create"));
+    assert!(names.contains(&"variant_source"));
+    assert!(names.contains(&"variant_review"));
+    assert!(names.contains(&"variant_create"));
+    assert!(names.contains(&"dataset_patch"));
+    assert!(names.contains(&"experiment_create"));
 
-    let created = mcp.call(
+    let created = cli.call(
         "dataset_create",
         json!({"model":"employee-scheduling","demo":"","name":"Agent week","request_id":"make"}),
     );
     assert_eq!(created["ok"], true, "{created}");
     let dataset = created["dataset"]["id"].as_str().unwrap().to_owned();
-    let listed = mcp.call(
+    let listed = cli.call(
         "datasets",
         json!({"model":"employee-scheduling","query":"Agent week"}),
     );
     assert_eq!(listed["datasets"][0]["id"], dataset, "{listed}");
 
-    let exported = mcp.call(
+    let exported = cli.call(
         "export",
         json!({"dataset":dataset,"path":"plan.json","request_id":"out"}),
     );
     assert_eq!(exported["ok"], true, "{exported}");
     assert!(folder.join("plan.json").is_file());
     let source = json!({"model":"employee-scheduling","path":"plan.json"});
-    let check = mcp.call("dataset_check", source.clone());
+    let check = cli.call("dataset_check", source.clone());
     assert_eq!(check["valid"], true, "{check}");
     assert!(check["check_digest"].is_string());
     let original = std::fs::read(folder.join("plan.json")).unwrap();
@@ -555,17 +551,17 @@ fn catalog_uses_project_relative_paths_and_shared_file_checks() {
     save["name"] = json!("Copy");
     save["check_digest"] = check["check_digest"].clone();
     save["request_id"] = json!("changed-file");
-    let refused = mcp.call("dataset_create", save.clone());
+    let refused = cli.call("dataset_create", save.clone());
     assert_eq!(refused["code"], "stale_preview", "{refused}");
     std::fs::write(folder.join("plan.json"), original).unwrap();
     save["request_id"] = json!("copy");
-    let copy = mcp.call("dataset_create", save);
+    let copy = cli.call("dataset_create", save);
     assert_eq!(copy["ok"], true, "{copy}");
     for path in [
         "../escape.json".to_owned(),
         data.join("plan.json").display().to_string(),
     ] {
-        let refused = mcp.call(
+        let refused = cli.call(
             "export",
             json!({"dataset":dataset,"path":path,"request_id":format!("p-{path}")}),
         );
@@ -576,14 +572,14 @@ fn catalog_uses_project_relative_paths_and_shared_file_checks() {
         let root = &bench.data;
         std::fs::write(root.join("secret.json"), "{}").unwrap();
         std::os::unix::fs::symlink(root.join("secret.json"), folder.join("link.json")).unwrap();
-        let refused = mcp.call(
+        let refused = cli.call(
             "dataset_check",
             json!({"model":"employee-scheduling","path":"link.json"}),
         );
         assert_eq!(refused["code"], "protected_path", "{refused}");
     }
 
-    let deleted = mcp.call(
+    let deleted = cli.call(
         "dataset_delete",
         json!({"dataset":dataset,"request_id":"remove"}),
     );
@@ -592,7 +588,6 @@ fn catalog_uses_project_relative_paths_and_shared_file_checks() {
         ui("workbench.dataset", json!({"dataset":dataset}))["ok"],
         false
     );
-    mcp.close();
 }
 
 #[test]
@@ -605,8 +600,8 @@ fn missing_engine_refuses_solve_before_creating_a_run() {
     let before = bench.ui("workbench.runs", args.clone());
     drop(bench.server.take());
     bench.server = Some(start_with_engine(&bench.data, &bench.root.join("absent")));
-    let mut mcp = bench.mcp();
-    let refusal = mcp.call("solve", json!({"dataset":dataset,"request_id":"no-worker"}));
+    let cli = bench.cli();
+    let refusal = cli.call("solve", json!({"dataset":dataset,"request_id":"no-worker"}));
     assert_eq!(refusal["code"], "engine_missing", "{refusal}");
     assert!(
         refusal["error"]
@@ -615,12 +610,11 @@ fn missing_engine_refuses_solve_before_creating_a_run() {
             .contains("Reinstall Studio")
     );
     assert_eq!(bench.ui("workbench.runs", args), before);
-    mcp.close();
 }
 #[test]
 fn changed_move_digest_is_refused_without_creating_a_child_on_either_transport() {
     let bench = Catalog::new("changed-review");
-    let mut mcp = bench.mcp();
+    let cli = bench.cli();
     let model = json!({"model":"employee-scheduling"});
     let made = bench.ui(
         "workbench.dataset_create",
@@ -631,7 +625,7 @@ fn changed_move_digest_is_refused_without_creating_a_child_on_either_transport()
     let view = bench.ui("workbench.view", json!({"dataset":id}));
     let mut args = json!({"dataset":id,"item":fill["items"][0]["id"],
         "lane":view["view"]["model"]["lanes"][1]["id"],"expected_revision":view["revision"]});
-    let preview = mcp.call("move_preview", args.clone());
+    let preview = cli.call("move_preview", args.clone());
     let mut digest = preview["review"].as_str().unwrap().to_owned();
     digest.replace_range(..1, if digest.starts_with('0') { "1" } else { "0" });
     args["review"] = json!(digest);
@@ -644,22 +638,21 @@ fn changed_move_digest_is_refused_without_creating_a_child_on_either_transport()
     )
     .unwrap();
     assert_eq!(native["code"], "stale", "{native}");
-    args["request_id"] = json!("changed-mcp");
-    let agent = mcp.call("move_apply", args);
+    args["request_id"] = json!("changed-cli");
+    let agent = cli.call("move_apply", args);
     assert_eq!(agent["code"], native["code"], "{agent}");
     assert_eq!(bench.ui("workbench.datasets", model), before);
     assert_eq!(bench.ui("workbench.view", json!({"dataset":id})), view);
-    mcp.close();
 }
 /// Exercise the entire Workbench catalog through the same project connection.
 #[test]
 fn every_catalog_tool_answers_through_the_adapter() {
     let bench = Catalog::new("tools");
-    let mut mcp = bench.mcp();
+    let cli = bench.cli();
     let mut used = std::collections::BTreeSet::new();
     let mut call = |tool: &str, args: Value| {
-        used.insert(format!("solverforge_studio_{tool}"));
-        let reply = mcp.call(tool, args);
+        used.insert(tool.to_string());
+        let reply = cli.call(tool, args);
         assert_eq!(reply["ok"], true, "{tool}: {reply}");
         reply
     };
@@ -903,7 +896,7 @@ fn every_catalog_tool_answers_through_the_adapter() {
     // Behavior outside the keys reaches agents unchanged.
     assert_eq!(patched["dataset"]["origin"], "copy");
     assert_eq!(patched["dataset"]["parent_id"], dataset);
-    let check = mcp.call("dataset_check", json!({"model":model,"path":"week.json"}));
+    let check = cli.call("dataset_check", json!({"model":model,"path":"week.json"}));
     assert!(
         check["size"]
             .as_array()
@@ -912,7 +905,7 @@ fn every_catalog_tool_answers_through_the_adapter() {
             .any(|s| s["count"] == 50 && s["label"] == "employees"),
         "{check}"
     );
-    let frozen = mcp.call(
+    let frozen = cli.call(
         "solve",
         json!({"dataset":dataset,"overrides":{"solve":{"freeze_before":"tomorrow"}},"request_id":"freeze"}),
     );
@@ -923,24 +916,24 @@ fn every_catalog_tool_answers_through_the_adapter() {
             .contains("local date-time"),
         "{frozen}"
     );
-    let bad = mcp.call(
+    let bad = cli.call(
         "dataset_patch",
         json!({"dataset":dataset,"operations":[{"op":"replace","path":"/nobody/[id=x]/name","value":"y"}],"request_id":"bad"}),
     );
     assert_eq!(bad["ok"], false, "{bad}");
     assert!(!bad["error"].as_str().unwrap().is_empty());
-    let text = mcp.call(
+    let text = cli.call(
         "export",
         json!({"dataset":dataset,"path":"week.txt","request_id":"txt"}),
     );
     assert_eq!(text["code"], "invalid_path", "{text}");
 
     // A stock model cannot go, so there is nothing to ask.
-    used.insert("solverforge_studio_variant_drafts".to_owned());
-    assert_eq!(mcp.call("variant_drafts", json!({}))["drafts"], json!([]));
-    used.insert("solverforge_studio_variant_draft_discard".to_owned());
+    used.insert("variant_drafts".to_owned());
+    assert_eq!(cli.call("variant_drafts", json!({}))["drafts"], json!([]));
+    used.insert("variant_draft_discard".to_owned());
     assert_eq!(
-        mcp.call(
+        cli.call(
             "variant_draft_discard",
             json!({"id":"missing","request_id":"missing-draft"})
         )["code"],
@@ -965,18 +958,18 @@ fn every_catalog_tool_answers_through_the_adapter() {
             json!({"model":model,"revision":"stock","path":"variant","edits":{},"request_id":"stock-variant"}),
         ),
     ] {
-        used.insert(format!("solverforge_studio_{tool}"));
-        let refusal = mcp.call(tool, args);
+        used.insert(tool.to_string());
+        let refusal = cli.call(tool, args);
         assert_eq!(refusal["code"], "invalid_argument", "{refusal}");
         assert!(!bench.folder.join("variant").exists());
     }
-    used.insert("solverforge_studio_model_remove".to_owned());
-    let stock = mcp.call("model_remove", json!({"model":model,"request_id":"rm"}));
+    used.insert("model_remove".to_owned());
+    let stock = cli.call("model_remove", json!({"model":model,"request_id":"rm"}));
     assert_eq!(stock["code"], "stock_model", "{stock}");
-    used.insert("solverforge_studio_model_register".to_owned());
+    used.insert("model_register".to_owned());
     std::fs::create_dir_all(bench.folder.join("crew")).unwrap();
     assert_eq!(
-        mcp.call("model_register", json!({"path":"crew","request_id":"reg"}))["code"],
+        cli.call("model_register", json!({"path":"crew","request_id":"reg"}))["code"],
         "not_a_project"
     );
     for (tool, args) in [
@@ -989,21 +982,21 @@ fn every_catalog_tool_answers_through_the_adapter() {
             json!({"dataset":patched["dataset"]["id"],"request_id":"ddel"}),
         ),
     ] {
-        used.insert(format!("solverforge_studio_{tool}"));
-        let reply = mcp.call(tool, args);
+        used.insert(tool.to_string());
+        let reply = cli.call(tool, args);
         assert_eq!(reply["ok"], true, "{reply}");
     }
     // A deleted demo stays deleted when the catalog is read again.
-    let demos = mcp.call("datasets", json!({"model":"task-scheduling"}));
+    let demos = cli.call("datasets", json!({"model":"task-scheduling"}));
     let demo = &demos["datasets"][0];
     assert_eq!(demo["origin"], "demo", "{demos}");
-    let detail = mcp.call("dataset", json!({"dataset":demo["id"]}));
-    let gone = mcp.call(
+    let detail = cli.call("dataset", json!({"dataset":demo["id"]}));
+    let gone = cli.call(
         "dataset_delete",
         json!({"dataset":demo["id"],"expected_deletion":detail["dataset"]["deletion_token"],"request_id":"demo"}),
     );
     assert_eq!(gone["ok"], true, "{gone}");
-    let models = mcp.call("models", json!({}));
+    let models = cli.call("models", json!({}));
     let card = models["models"]
         .as_array()
         .unwrap()
@@ -1011,13 +1004,13 @@ fn every_catalog_tool_answers_through_the_adapter() {
         .find(|m| m["id"] == "task-scheduling")
         .unwrap();
     assert_eq!(card["datasets"], 0, "{card}");
-    let listed = mcp.rpc("tools/list", json!({}));
+    let listed = cli.catalog();
     let advertised: std::collections::BTreeMap<_, _> = listed["tools"]
         .as_array()
         .unwrap()
         .iter()
         .map(|t| (t["name"].as_str().unwrap().to_owned(), &t["inputSchema"]))
-        .filter(|(name, _)| !name.starts_with("solverforge_studio_check_"))
+        .filter(|(name, _)| !name.starts_with("check_"))
         .collect();
     // The catalog itself is the contract: every advertised tool must have
     // been exercised above, and nothing else may have been.
@@ -1025,7 +1018,6 @@ fn every_catalog_tool_answers_through_the_adapter() {
         assert!(used.remove(name), "missing or duplicate exercise: {name}");
     }
     assert!(used.is_empty(), "unmapped tools: {used:?}");
-    mcp.close();
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -1053,8 +1045,8 @@ fn an_agent_builds_and_removes_a_custom_model() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/custom/crew-tasks"),
         &bench.folder.join("crew-tasks"),
     );
-    let mut mcp = bench.mcp();
-    let started = mcp.call(
+    let cli = bench.cli();
+    let started = cli.call(
         "model_register",
         json!({"path":"crew-tasks","name":"Crew tasks","request_id":"reg"}),
     );
@@ -1063,7 +1055,7 @@ fn an_agent_builds_and_removes_a_custom_model() {
     if let Some(build) = started["build"]["id"].as_str() {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1800);
         loop {
-            let state = mcp.call("model_build", json!({"build":build}));
+            let state = cli.call("model_build", json!({"build":build}));
             match state["build"]["status"].as_str() {
                 Some("done") => break,
                 Some("failed") => panic!("{state}"),
@@ -1073,55 +1065,55 @@ fn an_agent_builds_and_removes_a_custom_model() {
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
     }
-    let card = mcp.call("model", json!({"model":model}));
+    let card = cli.call("model", json!({"model":model}));
     assert_eq!(card["ok"], true, "{card}");
-    let source = mcp.call("variant_source", json!({"model":model}));
+    let source = cli.call("variant_source", json!({"model":model}));
     let file = "src/constraints/spread_hours.rs";
     let original = source["sources"][file].as_str().unwrap();
     let edited = format!("{original}\n");
     let mut args = json!({"model":model,"revision":"stale","edits":{(file):edited},"path":"alternate","request_id":"stale"});
-    assert_eq!(mcp.call("variant_create", args.clone())["code"], "stale");
+    assert_eq!(cli.call("variant_create", args.clone())["code"], "stale");
     args["revision"] = source["revision"].clone();
     args["request_id"] = json!("branch");
-    let review = mcp.call(
+    let review = cli.call(
         "variant_review",
         json!({"model":model,"revision":source["revision"],"edits":args["edits"]}),
     );
     assert_eq!(review["changes"][0]["file"], file, "{review}");
     assert!(!bench.folder.join("alternate").exists());
     let mut save = json!({"model":model,"revision":source["revision"],"edits":args["edits"],"request_id":"draft-1"});
-    let first = mcp.call("variant_draft_save", save.clone());
+    let first = cli.call("variant_draft_save", save.clone());
     assert!(first["id"].is_string(), "{first}");
-    assert_eq!(first, mcp.call("variant_draft_save", save.clone()));
+    assert_eq!(first, cli.call("variant_draft_save", save.clone()));
     save["request_id"] = json!("draft-2");
     save["id"] = first["id"].clone();
-    let next = mcp.call("variant_draft_save", save.clone());
+    let next = cli.call("variant_draft_save", save.clone());
     assert_ne!(first["id"], next["id"]);
     save["request_id"] = json!("late");
     assert_eq!(
-        mcp.call("variant_draft_save", save.clone())["code"],
+        cli.call("variant_draft_save", save.clone())["code"],
         "stale"
     );
-    let drafts = mcp.call("variant_drafts", json!({"model":model}));
+    let drafts = cli.call("variant_drafts", json!({"model":model}));
     assert_eq!(drafts["drafts"].as_array().unwrap().len(), 1);
-    assert_eq!(drafts["drafts"][0]["proposed_by"], "mcp:hermes");
+    assert_eq!(drafts["drafts"][0]["proposed_by"], "cli");
     assert_eq!(drafts["drafts"][0]["edits"], args["edits"]);
     let discard = json!({"id":next["id"],"request_id":"discard-draft"});
-    let removed = mcp.call("variant_draft_discard", discard.clone());
+    let removed = cli.call("variant_draft_discard", discard.clone());
     assert_eq!(removed["discarded"], next["id"]);
-    assert_eq!(removed, mcp.call("variant_draft_discard", discard));
+    assert_eq!(removed, cli.call("variant_draft_discard", discard));
     save.as_object_mut().unwrap().remove("id");
     save["request_id"] = json!("draft-3");
-    args["id"] = mcp.call("variant_draft_save", save)["id"].clone();
-    let result = mcp.call("variant_create", args.clone());
-    assert_eq!(result["record"]["accepted_by"], "mcp:hermes", "{result}");
+    args["id"] = cli.call("variant_draft_save", save)["id"].clone();
+    let result = cli.call("variant_create", args.clone());
+    assert_eq!(result["record"]["accepted_by"], "cli", "{result}");
     assert_eq!(
-        mcp.call("variant_drafts", json!({"model":model}))["drafts"],
+        cli.call("variant_drafts", json!({"model":model}))["drafts"],
         json!([])
     );
     assert_eq!(result["record"]["variant"], review["variant"]);
     assert_eq!(result["ok"], true, "{result}");
-    assert_eq!(mcp.call("variant_create", args), result);
+    assert_eq!(cli.call("variant_create", args), result);
     assert_eq!(
         std::fs::read_to_string(bench.folder.join("alternate").join(file)).unwrap(),
         edited
@@ -1130,7 +1122,7 @@ fn an_agent_builds_and_removes_a_custom_model() {
         std::fs::read_to_string(bench.folder.join(model).join(file)).unwrap(),
         original
     );
-    let removed = mcp.call("model_remove", json!({"model":model,"request_id":"rm"}));
+    let removed = cli.call("model_remove", json!({"model":model,"request_id":"rm"}));
     assert_eq!(removed["ok"], true, "{removed}");
     assert!(
         bench
@@ -1138,8 +1130,7 @@ fn an_agent_builds_and_removes_a_custom_model() {
             .join("crew-tasks/solverforge.app.toml")
             .is_file()
     );
-    assert_eq!(mcp.call("model", json!({"model":model}))["ok"], false);
-    mcp.close();
+    assert_eq!(cli.call("model", json!({"model":model}))["ok"], false);
 }
 
 #[test]
@@ -1159,11 +1150,11 @@ fn check_preview_takes_the_destination_from_the_caller() {
     }
     std::fs::remove_file(bench.folder.join("load.lp")).unwrap();
     let project = client::open_project(&bench.data, &bench.folder).unwrap();
-    let mut mcp = bench.mcp();
-    let current = mcp.call("check_inspect", json!({}));
+    let cli = bench.cli();
+    let current = cli.call("check_inspect", json!({}));
     assert_eq!(current["ok"], true, "{current}");
     for (destination, cost) in [("Rack Y", 5.), ("Rack Z", 4.)] {
-        let preview=mcp.call("check_preview",json!({"revision":project["revision"]["id"],"parent":current["active"],"item":"A","destination":destination,"pins":["B","C"],"request_id":format!("move-{cost}")}));
+        let preview=cli.call("check_preview",json!({"revision":project["revision"]["id"],"parent":current["active"],"item":"A","destination":destination,"pins":["B","C"],"request_id":format!("move-{cost}")}));
         assert_eq!(preview["ok"], true, "{preview}");
         assert_eq!(preview["diff"]["plan"]["objective"], cost);
         assert_eq!(
@@ -1175,7 +1166,6 @@ fn check_preview_takes_the_destination_from_the_caller() {
             destination
         );
     }
-    mcp.close();
 }
 
 #[test]
@@ -1183,19 +1173,19 @@ fn sample_tools_and_desktop_share_preview_and_child_receipts() {
     let bench = Catalog::new("sample");
     let folder = bench.data.join("projects/van-loading");
     assert!(!folder.exists());
-    let mut mcp = Mcp::spawn(&bench.data, "");
+    let cli = Cli::new(&bench.data, "");
     let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../samples/van-loading")
         .canonicalize()
         .unwrap();
-    let opened = mcp.call(
+    let opened = cli.call(
         "project_open_folder",
         json!({"path":sample,"request_id":"sample-open"}),
     );
     assert_eq!(opened["ok"], true, "{opened}");
     let project = &opened["project"]["id"];
     let rev = &opened["revision"]["id"];
-    let check = mcp.call("check_inspect", json!({"project":project}));
+    let check = cli.call("check_inspect", json!({"project":project}));
     assert_eq!(check["ok"], true, "{check}");
     let args =
         json!({"parent":check["active"],"item":"C-101","destination":"van-2","pins":["C-100"]});
@@ -1205,12 +1195,11 @@ fn sample_tools_and_desktop_share_preview_and_child_receipts() {
         args["revision"] = rev.clone();
         args
     };
-    let preview = mcp.call("check_preview", agent(args.clone(), "sample-preview"));
+    let preview = cli.call("check_preview", agent(args.clone(), "sample-preview"));
     assert_eq!(preview["diff"]["plan"]["objective"], 6., "{preview}");
     let apply = json!({"preview":preview["preview"],"digest":preview["digest"]});
-    let child = mcp.call("check_apply", agent(apply.clone(), "sample-apply"));
+    let child = cli.call("check_apply", agent(apply.clone(), "sample-apply"));
     assert_eq!(child["ok"], true, "{child}");
-    mcp.close();
     let socket = client::ensure_service(&bench.data).unwrap();
     let desktop = |op: &str, id: &str, args: Value| {
         client::call(&socket,&json!({"v":1,"actor":"ui","op":op,"project":project,"expected_revision":rev,"id":id,"args":args})).unwrap()
@@ -1248,29 +1237,28 @@ fn checks_are_scoped_to_the_selected_file_even_for_identical_sources() {
     }
     let opened = client::open_project(&bench.data, &bench.folder).unwrap();
     let rev = &opened["revision"]["id"];
-    let mut mcp = bench.mcp();
-    let first = mcp.call("check_inspect", json!({}));
-    let other = mcp.call("check_inspect", json!({"file":"other.lp"}));
+    let cli = bench.cli();
+    let first = cli.call("check_inspect", json!({}));
+    let other = cli.call("check_inspect", json!({"file":"other.lp"}));
     assert_eq!(other["dossier"]["file"], "other.lp", "{other}");
     assert_eq!(first["active"], other["active"]);
-    let focus = mcp.call("check_focus",json!({"file":"other.lp","revision":rev,"parent":other["active"],"entity":"C-101","request_id":"select-other"}));
+    let focus = cli.call("check_focus",json!({"file":"other.lp","revision":rev,"parent":other["active"],"entity":"C-101","request_id":"select-other"}));
     assert_eq!(focus["ok"], true, "{focus}");
-    let preview=mcp.call("check_preview",json!({"file":"other.lp","revision":rev,"parent":other["active"],"item":"C-101","destination":"van-2","pins":["C-100"],"request_id":"other-preview"}));
+    let preview=cli.call("check_preview",json!({"file":"other.lp","revision":rev,"parent":other["active"],"item":"C-101","destination":"van-2","pins":["C-100"],"request_id":"other-preview"}));
     assert_eq!(preview["ok"], true, "{preview}");
     let apply = |file, key| json!({"file":file,"revision":rev,"preview":preview["preview"],"digest":preview["digest"],"request_id":key});
     assert_eq!(
-        mcp.call("check_apply", apply("load.lp", "wrong"))["code"],
+        cli.call("check_apply", apply("load.lp", "wrong"))["code"],
         "stale_preview"
     );
-    let child = mcp.call("check_apply", apply("other.lp", "right"));
+    let child = cli.call("check_apply", apply("other.lp", "right"));
     assert_eq!(child["ok"], true, "{child}");
-    let untouched = mcp.call("check_inspect", json!({"file":"load.lp"}));
+    let untouched = cli.call("check_inspect", json!({"file":"load.lp"}));
     assert_eq!(untouched["active"], first["active"]);
     assert!(untouched["focus"].is_null());
     assert!(untouched["child"].is_null());
     assert_eq!(
-        mcp.call("check_inspect", json!({"file":"other.lp"}))["active"],
+        cli.call("check_inspect", json!({"file":"other.lp"}))["active"],
         child["digest"]
     );
-    mcp.close();
 }

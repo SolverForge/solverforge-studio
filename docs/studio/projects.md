@@ -119,21 +119,28 @@ verified session token in the system credential store for that address and
 profile. Studio never saves your password. A former SSH alias needs a gateway
 address before Studio can connect.
 
-Solves run on this computer. A gateway on another computer can chat but cannot
-run the local Studio tool adapter. When you enter this computer’s network
-address, Studio checks that the gateway instance and profile match the running
-local owner and that the chat lists Studio tools. Use automatic discovery to
-manage the local registration.
+Studio uses the same workspace tools as Hermes Desktop. Hermes controls which
+tools are available and when they need approval. Solves run on this computer.
+A remote gateway can chat without access to this computer’s files or service.
 
-Under **Settings → Connections → SolverForge tools**, connect Studio once to
-your local Hermes profile. Every conversation in that profile can list projects
-or open a folder. Pass the project ID to subsequent tools to select the
-investigation and resolve relative paths. Runs appear in Studio whether
-started in chat or from the workspace. Use `/reload mcp` in existing chats.
+Where the Hermes terminal can run the local `studio-service` executable,
+`studio-service catalog` lists operations and their input schemas. Pass one
+JSON object on standard input. For example, in a shell:
 
-Hermes owns tool enablement and agent policy. The switch changes the connection
-in Hermes; it does not cancel existing jobs. With command approvals off,
-Studio adds no separate agent prompts.
+```sh
+printf '%s\n' '{}' | studio-service call project_list
+```
+
+Use the returned `project` ID in subsequent calls. Relative paths resolve
+against that project. Keep the same `request_id` when retrying a write.
+Each command exits after printing its result; ongoing solves stay in Studio.
+
+**Upgrading:** If you previously connected Studio as an MCP server, open
+Hermes Connections and inspect the server commands. Remove only entries that
+launch `studio-service` with `--mcp`, including any per-project copies. Leave
+other servers, including standalone SolverForge Workbench, in place. Studio
+never edits your profile.
+
 Every caller still needs a current revision for edits and a matching digest
 to apply a checked preview.
 
@@ -145,7 +152,7 @@ one.
 Projects lists the folders you've added. Open as many as you like; each keeps
 its formulation, revision history and conversations while you work in another.
 Switch projects at the top of the sidebar. The three most recent Studio chats
-stay within reach. Open **Sessions** (`Ctrl+J`) to search all your Studio
+stay within reach. Use `Ctrl+N` for a new chat, `Ctrl+B` for the sidebar and `Ctrl+J` for the chat pane. Open **Sessions** (`Ctrl+Shift+F`) to search all your Studio
 conversations, pin a favorite or filter by project. Other [Hermes](https://hermes-agent.nousresearch.com)
 conversations stay out of the list.
 

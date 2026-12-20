@@ -217,10 +217,10 @@ fn explanations_never_replay_write_receipts_or_create_new_ones() {
     );
     let mut write = cmd("evaluate", "workbench.evaluate", json!({"dataset":dataset}));
     write.project = Some(serde_json::from_value(project["project"]["id"].clone()).unwrap());
-    write.actor = "mcp:hermes".into();
+    write.actor = "cli".into();
     let receipt = f.service.dispatch(&write);
     let id = receipt["run"]["id"].as_str().expect("evaluation run");
-    assert_eq!(receipt["run"]["submitted_by"], "mcp:hermes");
+    assert_eq!(receipt["run"]["submitted_by"], "cli");
     assert_eq!(
         receipt["run"]["submitted_project"],
         project["project"]["id"]
@@ -237,7 +237,7 @@ fn explanations_never_replay_write_receipts_or_create_new_ones() {
     read.args["constraint"] = finished["analysis"][0]["name"].clone();
     let runs = f.call("history", "workbench.runs", json!({}));
     assert_eq!(runs["runs"][0]["project_name"], "Roster");
-    assert_eq!(runs["runs"][0]["submitted_by"], "mcp:hermes");
+    assert_eq!(runs["runs"][0]["submitted_by"], "cli");
     let filtered = f.service.dispatch(&read);
     assert_eq!(filtered["constraints"].as_array().unwrap().len(), 1);
     assert_eq!(filtered["constraints"][0]["name"], read.args["constraint"]);
@@ -837,7 +837,8 @@ fn report_lists_every_run_and_the_budget() {
     }
     let plan = md
         .lines()
-        .find_map(|s| s.strip_prefix("    solverforge_studio_experiment_plan "))
+        .skip_while(|s| s.trim() != "studio-service call experiment_plan")
+        .nth(1)
         .unwrap();
     let replay = f.call(
         "replan",

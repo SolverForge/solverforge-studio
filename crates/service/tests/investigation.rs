@@ -1417,7 +1417,7 @@ fn reviewed_move_can_be_applied_from_another_client() {
         None,
         json!({"preview":p["preview"],"digest":p["digest"]}),
     ));
-    apply.actor = "mcp:hermes".into();
+    apply.actor = "cli".into();
     let result = f.service.dispatch(&apply);
     assert_eq!(result["applied"], true, "{result}");
     assert_eq!(result["digest"], p["diff"]["plan"]["digest"]);

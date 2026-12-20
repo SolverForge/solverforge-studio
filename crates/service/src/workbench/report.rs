@@ -90,7 +90,7 @@ fn results(out: &mut String, section: &Value, title: &str) {
 }
 
 fn reproduce(out: &mut String, report: &Value, runs: &[Value]) {
-    out.push_str("\n## Reproduce with Studio MCP\n\nCheck the saved inputs, profile settings and build identities before rerunning. Use a fresh request ID for each new experiment.\n");
+    out.push_str("\n## Reproduce with studio-service\n\nFor each command, add the project ID from `studio-service call project_list` to the JSON as `project` and pass the object on standard input. Use `{}` for project_list. Check the saved inputs, profile settings and build identities before rerunning. Use a fresh request ID for each new experiment.\n");
     let mut datasets = report["datasets"].as_array().cloned().unwrap_or_default();
     datasets.extend(
         report["held_out_datasets"]
@@ -115,22 +115,27 @@ fn reproduce(out: &mut String, report: &Value, runs: &[Value]) {
         }
         args[key] = report["budget"][key].clone();
     }
-    block(out, &format!("solverforge_studio_experiment_plan {args}"));
+    block(out, &format!("studio-service call experiment_plan\n{args}"));
     args["request_id"] = json!(format!("repeat-{}", text(&report["id"])));
     if let Some(first) = runs.last() {
         args["priority"] = first["priority"].clone();
     }
-    block(out, &format!("solverforge_studio_experiment_create {args}"));
+    block(
+        out,
+        &format!("studio-service call experiment_create\n{args}"),
+    );
     out.push_str("Replace NEW_ID with the returned experiment ID.\n");
     block(
         out,
-        r#"solverforge_studio_experiment {"experiment":"NEW_ID"}"#,
+        r#"studio-service call experiment
+{"experiment":"NEW_ID"}"#,
     );
     if !report["final_run_at"].is_null() {
         out.push_str("Only after the working runs finish, explicitly request the held-out run:\n");
         block(
             out,
-            r#"solverforge_studio_experiment_final {"experiment":"NEW_ID","request_id":"final-NEW_ID"}"#,
+            r#"studio-service call experiment_final
+{"experiment":"NEW_ID","request_id":"final-NEW_ID"}"#,
         );
     }
 }

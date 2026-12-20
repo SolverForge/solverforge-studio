@@ -90,13 +90,21 @@ fn main() {
                     .map(std::path::PathBuf::from)
                     .unwrap_or(data_dir)
             }
-            "--mcp" => {
-                if args.next().is_some() {
-                    eprintln!("Expected --data-dir DIR --mcp");
-                    std::process::exit(2);
-                }
-                if studio_service::mcp::serve(&data_dir).is_err() {
-                    eprintln!("Studio MCP transport closed");
+            "catalog" | "call" => {
+                let result = match (arg.as_str(), args.next(), args.next()) {
+                    ("catalog", None, None) => studio_service::commands::list(),
+                    ("call", Some(name), None) => {
+                        studio_service::commands::call(&data_dir, &name, std::io::stdin().lock())
+                    }
+                    _ => {
+                        eprintln!(
+                            "Usage: studio-service [--data-dir DIR] catalog | call NAME < arguments.json"
+                        );
+                        std::process::exit(2);
+                    }
+                };
+                println!("{result}");
+                if result["ok"] != true {
                     std::process::exit(1);
                 }
                 return;

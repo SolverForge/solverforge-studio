@@ -450,7 +450,7 @@ fn drafts_survive_reopen_and_record_the_proposer() {
         expected_revision: None,
         op: save.into(),
         args: proposal.clone(),
-        actor: "mcp:hermes".into(),
+        actor: "cli".into(),
     });
     assert_eq!(agent["ok"], true, "{agent}");
     wb.service = Service::open(&wb.dir).unwrap();
@@ -469,7 +469,7 @@ fn drafts_survive_reopen_and_record_the_proposer() {
     let record: Value =
         serde_json::from_slice(&std::fs::read(path.join("studio-variant.json")).unwrap()).unwrap();
     assert_eq!(record["accepted_by"], "ui");
-    assert_eq!(record["proposed_by"], "mcp:hermes");
+    assert_eq!(record["proposed_by"], "cli");
     assert_eq!(
         wb.call(list, model.clone())["drafts"],
         json!([drafts["drafts"][1]])

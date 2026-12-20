@@ -162,7 +162,7 @@ impl Service {
         // A transport may dispatch only the operations in its wire contract.
         if cmd.actor != "ui"
             && cmd.op != "service.handshake"
-            && (cmd.actor != "mcp:hermes" || !crate::mcp::operation(&cmd.op))
+            && (cmd.actor != "cli" || !crate::commands::operation(&cmd.op))
         {
             return Err(ServiceError::new(
                 "denied",
@@ -248,13 +248,13 @@ impl Service {
             .as_ref()
             .map(ProjectId::as_str)
             .unwrap_or_default();
-        // Both actor probes use the existing primary key. Historical databases
+        // Actor probes use the existing primary key. Historical databases
         // may have two effects: preserve each original caller's own receipt.
         let existing: Option<(String, String, String)> = self
             .conn
             .query_row(
                 "SELECT actor, body_hash, response FROM receipts
-                 WHERE project_id = ?1 AND actor IN ('ui','mcp:hermes') AND key = ?2
+                 WHERE project_id = ?1 AND actor IN ('ui','cli','mcp:hermes') AND key = ?2
                  ORDER BY actor = ?3 DESC LIMIT 1",
                 rusqlite::params![project_key, cmd.id, cmd.actor],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),

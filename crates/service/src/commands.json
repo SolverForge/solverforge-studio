@@ -1,100 +1,100 @@
 [
  {
-  "name":"solverforge_studio_project_list","op":"project.list",
+  "name":"project_list","op":"project.list",
   "description":"List local Studio projects, including their IDs and folders. No project required.",
   "inputSchema":{"type":"object","properties":{},"required":[],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_project_open_folder","op":"project.open_folder",
+  "name":"project_open_folder","op":"project.open_folder",
   "description":"Open an existing local folder by absolute path and snapshot its formulation files. Reuse request_id only when retrying the same open.",
   "inputSchema":{"type":"object","properties":{"path":{"type":"string"},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["path","request_id"],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_variant_source","op":"workbench.variant_source",
+  "name":"variant_source","op":"workbench.variant_source",
   "description":"Read the editable Rust files and solver settings of a built custom model. Use the returned revision to branch the project.",
   "inputSchema":{"type":"object","properties":{"model":{"type":"string"}},"required":["model"],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_variant_review","op":"workbench.variant_review",
+  "name":"variant_review","op":"workbench.variant_review",
   "description":"Preview changed lines and file hashes against the source revision without creating or building a variant. Send complete replacement text keyed by editable file name.",
   "inputSchema":{"type":"object","properties":{"model":{"type":"string"},"revision":{"type":"string"},"edits":{"type":"object"}},"required":["model","revision","edits"],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_variant_draft_save","op":"workbench.variant_draft_save",
+  "name":"variant_draft_save","op":"workbench.variant_draft_save",
   "description":"Save a proposed change without building. Supply the previous id to replace a draft. Use the returned new id for subsequent edits.",
   "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"model":{"type":"string"},"revision":{"type":"string"},"edits":{"type":"object"},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["model","revision","edits","request_id"],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_variant_drafts","op":"workbench.variant_drafts",
+  "name":"variant_drafts","op":"workbench.variant_drafts",
   "description":"List proposed changes newest first, optionally for one model.",
   "inputSchema":{"type":"object","properties":{"model":{"type":"string"}},"required":[],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_variant_draft_discard","op":"workbench.variant_draft_discard",
+  "name":"variant_draft_discard","op":"workbench.variant_draft_discard",
   "description":"Delete a saved proposal by its current id.",
   "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["id","request_id"],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_variant_check","op":"workbench.variant_check",
+  "name":"variant_check","op":"workbench.variant_check",
   "description":"Compare a built variant with its parent on working datasets. Run a separate full-assert solve and save regression examples for mismatches.",
   "inputSchema":{"type":"object","properties":{"model":{"type":"string"},"datasets":{"type":"array","items":{"type":"string"},"minItems":1,"uniqueItems":true},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["model","datasets","request_id"],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_variant_create","op":"workbench.variant_create",
+  "name":"variant_create","op":"workbench.variant_create",
   "description":"Create a separate CLI project in a new folder. Provide changed files as a map from exact source names to complete replacement text. Review and register under a new model ID to build it.",
   "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"model":{"type":"string"},"revision":{"type":"string"},"edits":{"type":"object"},"path":{"type":"string"},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["model","revision","edits","path","request_id"],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_view","op":"workbench.view",
+  "name":"view","op":"workbench.view",
   "description":"Inspect a dataset or run. For employee scheduling use view.model.lanes, their item ids and revision to preview a move.",
   "inputSchema":{"type":"object","properties":{"dataset":{"type":"string"},"run":{"type":"string"}},"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_move_preview","op":"workbench.move_preview",
+  "name":"move_preview","op":"workbench.move_preview",
   "description":"Evaluate a shift in another employee lane without saving. Use the same dataset or run and expected_revision from view.",
   "inputSchema":{"type":"object","properties":{"dataset":{"type":"string"},"run":{"type":"string"},"item":{"type":"string"},"lane":{"type":"string"},"expected_revision":{"type":"string"}},"required":["item","lane","expected_revision"],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_move_apply","op":"workbench.move_apply",
+  "name":"move_apply","op":"workbench.move_apply",
   "description":"Re-evaluate and save the exact move as a child roster. Repeat the preview arguments and supply its review token. Reuse request_id only for identical retries.",
   "inputSchema":{"type":"object","properties":{"dataset":{"type":"string"},"run":{"type":"string"},"item":{"type":"string"},"lane":{"type":"string"},"expected_revision":{"type":"string"},"review":{"type":"string"},"request_id":{"type":"string","minLength":1,"maxLength":128}},"required":["item","lane","expected_revision","review","request_id"],"additionalProperties":false}
  },
- {"name":"solverforge_studio_experiment_plan","op":"workbench.experiment_plan","description":"Preview matrix, maximum CPU seconds and estimated wall time for the selected budget without starting runs. Supply either profiles or pinned versions.","inputSchema":{"type":"object","properties":{"memory_mb_per_run":{"type":"integer","minimum":32,"maximum":1048576},"disk_mb":{"type":"integer","minimum":1},"datasets":{"type":"array","items":{"type":"string"},"minItems":1},"versions":{"type":"array","minItems":1,"maxItems":200,"items":{"type":"object","properties":{"model":{"type":"string"},"profile":{"type":"string"},"build":{"type":"string"}},"required":["model","build","profile"],"additionalProperties":false}},"profiles":{"type":"array","items":{"type":"string"},"minItems":1},"judge":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":10},"name":{"type":"string"},"overrides":{"type":"object"},"repeats":{"type":"integer","minimum":1,"maximum":20},"budget_cpu_s":{"type":"integer","minimum":1},"budget_wall_s":{"type":"integer","minimum":1}},"required":["datasets","budget_cpu_s","budget_wall_s"],"additionalProperties":false}},
+ {"name":"experiment_plan","op":"workbench.experiment_plan","description":"Preview matrix, maximum CPU seconds and estimated wall time for the selected budget without starting runs. Supply either profiles or pinned versions.","inputSchema":{"type":"object","properties":{"memory_mb_per_run":{"type":"integer","minimum":32,"maximum":1048576},"disk_mb":{"type":"integer","minimum":1},"datasets":{"type":"array","items":{"type":"string"},"minItems":1},"versions":{"type":"array","minItems":1,"maxItems":200,"items":{"type":"object","properties":{"model":{"type":"string"},"profile":{"type":"string"},"build":{"type":"string"}},"required":["model","build","profile"],"additionalProperties":false}},"profiles":{"type":"array","items":{"type":"string"},"minItems":1},"judge":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":10},"name":{"type":"string"},"overrides":{"type":"object"},"repeats":{"type":"integer","minimum":1,"maximum":20},"budget_cpu_s":{"type":"integer","minimum":1},"budget_wall_s":{"type":"integer","minimum":1}},"required":["datasets","budget_cpu_s","budget_wall_s"],"additionalProperties":false}},
  {
-  "name":"solverforge_studio_experiment_create","op":"workbench.experiment_create",
+  "name":"experiment_create","op":"workbench.experiment_create",
   "description":"Queue every dataset × version combination with one common evaluation profile. Supply profiles or the versions returned by experiment_plan. Up to 200 runs.",
   "inputSchema":{"type":"object","properties":{"memory_mb_per_run":{"type":"integer","minimum":32,"maximum":1048576},"disk_mb":{"type":"integer","minimum":1},"budget_cpu_s":{"type":"integer","minimum":1},"budget_wall_s":{"type":"integer","minimum":1},"datasets":{"type":"array","items":{"type":"string"},"minItems":1},"versions":{"type":"array","minItems":1,"maxItems":200,"items":{"type":"object","properties":{"model":{"type":"string"},"profile":{"type":"string"},"build":{"type":"string"}},"required":["model","build","profile"],"additionalProperties":false}},"profiles":{"type":"array","items":{"type":"string"},"minItems":1},"judge":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":10},"name":{"type":"string"},"overrides":{"type":"object"},"repeats":{"type":"integer","minimum":1,"maximum":20},"request_id":{"type":"string"}},"required":["datasets","budget_cpu_s","budget_wall_s","request_id"],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_experiment","op":"workbench.experiment","description":"Read progress and ranking. Set include_report to preview Markdown and obtain report_digest for export.",
+  "name":"experiment","op":"workbench.experiment","description":"Read progress and ranking. Set include_report to preview Markdown and obtain report_digest for export.",
   "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"include_report":{"type":"boolean"}},"required":["experiment"],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_experiment_save_finding","op":"workbench.experiment_save_finding","description":"Save a finding with its conditions and all attempts from the reviewed experiment. Use the report_digest from experiment with include_report=true.",
+  "name":"experiment_save_finding","op":"workbench.experiment_save_finding","description":"Save a finding with its conditions and all attempts from the reviewed experiment. Use the report_digest from experiment with include_report=true.",
   "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"claim":{"type":"string"},"conditions":{"type":"string"},"report_digest":{"type":"string"},"request_id":{"type":"string"}},"required":["experiment","claim","conditions","report_digest","request_id"],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_experiment_export","op":"workbench.experiment_export","description":"Save the previewed experiment report to a new .md file. Preview again if results changed.",
+  "name":"experiment_export","op":"workbench.experiment_export","description":"Save the previewed experiment report to a new .md file. Preview again if results changed.",
   "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"path":{"type":"string"},"report_digest":{"type":"string"},"request_id":{"type":"string"}},"required":["experiment","path","report_digest","request_id"],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_experiments","op":"workbench.experiments","description":"List experiments newest first, optionally for one model.",
+  "name":"experiments","op":"workbench.experiments","description":"List experiments newest first, optionally for one model.",
   "inputSchema":{"type":"object","properties":{"model":{"type":"string"}},"required":[],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_experiment_final","op":"workbench.experiment_final","description":"Run the finished experiment once on held-out datasets using its remaining budget.",
+  "name":"experiment_final","op":"workbench.experiment_final","description":"Run the finished experiment once on held-out datasets using its remaining budget.",
   "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"request_id":{"type":"string"}},"required":["experiment","request_id"],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_experiment_cancel","op":"workbench.experiment_cancel","description":"Cancel pending and running solves of an experiment.",
+  "name":"experiment_cancel","op":"workbench.experiment_cancel","description":"Cancel pending and running solves of an experiment.",
   "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"request_id":{"type":"string"}},"required":["experiment","request_id"],"additionalProperties":false}
  },
  {
-  "name":"solverforge_studio_experiment_delete","op":"workbench.experiment_delete","description":"Delete an experiment and its runs. Set confirmed to true to delete the entire experiment.",
+  "name":"experiment_delete","op":"workbench.experiment_delete","description":"Delete an experiment and its runs. Set confirmed to true to delete the entire experiment.",
   "inputSchema":{"type":"object","properties":{"experiment":{"type":"string"},"confirmed":{"type":"boolean"},"request_id":{"type":"string"}},"required":["experiment","confirmed","request_id"],"additionalProperties":false}
  },
  {
-  "name": "solverforge_studio_trends",
+  "name": "trends",
   "op": "workbench.trends",
   "description": "Finished solves and KPI series in time order for one model, with source run IDs.",
   "inputSchema": {
@@ -105,9 +105,9 @@
   }
  },
  {
-  "name": "solverforge_studio_status",
+  "name": "status",
   "op": "workbench.status",
-  "description": "Engine installation, stock models and running or queued solves. Before creating a custom model, read status.custom_models.solverforge (required runtime) and .cli (known compatible solverforge-cli version). Check the CLI's scaffold target with solverforge --version. Use solverforge new <name> --shell cli --skip-git in an empty parent, extend via solverforge generate, implement the rule predicates and data, run solverforge check and register the resulting project with solverforge_studio_model_register. Never overwrite an existing project.",
+  "description": "Engine installation, stock models and running or queued solves. Before creating a custom model, read status.custom_models.solverforge (required runtime) and .cli (known compatible solverforge-cli version). Check the CLI's scaffold target with solverforge --version. Use solverforge new <name> --shell cli --skip-git in an empty parent, extend via solverforge generate, implement the rule predicates and data, run solverforge check and register the resulting project with model_register. Never overwrite an existing project.",
   "inputSchema": {
    "type": "object",
    "properties": {},
@@ -116,7 +116,7 @@
   }
  },
  {
-  "name": "solverforge_studio_models",
+  "name": "models",
   "op": "workbench.models",
   "description": "List the optimization models: stock models and the user's custom ones, with constraint counts by level, demo datasets and how many datasets each has.",
   "inputSchema": {
@@ -127,7 +127,7 @@
   }
  },
  {
-  "name": "solverforge_studio_model",
+  "name": "model",
   "op": "workbench.model",
   "description": "One model in full: every constraint with its group, level (hard/medium/soft) and description, its parameters and KPIs, the demo datasets, the kind of plan view it draws, and its settings profiles.",
   "inputSchema": {
@@ -145,9 +145,9 @@
   }
  },
  {
-  "name": "solverforge_studio_model_register",
+  "name": "model_register",
   "op": "workbench.model_register",
-  "description": "Register a solverforge-cli project as a custom model, or bring a registered one up to date: the workbench reads the project (solverforge.app.toml, the domain and constraint sources), builds its engine with cargo (a few minutes the first time, then incremental) and lists it beside the stock models with datasets, profiles, solves, analysis, fill, the plan view, experiments and trends. The project must depend on the SolverForge release the workbench hosts. Returns: a refusal, the model when its engine is already current, or a build running in the background to follow with solverforge_studio_model_build; plus warnings to act on (a constraint without a description, a plan without constraint weights).",
+  "description": "Register a solverforge-cli project as a custom model, or bring a registered one up to date: the workbench reads the project (solverforge.app.toml, the domain and constraint sources), builds its engine with cargo (a few minutes the first time, then incremental) and lists it beside the stock models with datasets, profiles, solves, analysis, fill, the plan view, experiments and trends. The project must depend on the SolverForge release the workbench hosts. Returns: a refusal, the model when its engine is already current, or a build running in the background to follow with model_build; plus warnings to act on (a constraint without a description, a plan without constraint weights).",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -178,7 +178,7 @@
   }
  },
  {
-  "name": "solverforge_studio_model_build",
+  "name": "model_build",
   "op": "workbench.model_build",
   "description": "Follow custom model builds: one build by id, or the latest builds (of one model, or all). Each has its status (queued, building, done, failed), the phase in words, packages compiled of the total, cargo's last lines and, when it failed, the compiler errors.",
   "inputSchema": {
@@ -196,7 +196,7 @@
   }
  },
  {
-  "name": "solverforge_studio_model_remove",
+  "name": "model_remove",
   "op": "workbench.model_remove",
   "description": "Forget a custom model with all its datasets, runs, profiles and experiments, and delete its built engine. The project itself is left untouched.",
   "inputSchema": {
@@ -220,7 +220,7 @@
   }
  },
  {
-  "name": "solverforge_studio_dataset_create",
+  "name": "dataset_create",
   "op": "workbench.dataset_create",
   "description": "Create a dataset (a planning problem) for a model from exactly one source: a demo id, an inline JSON plan, or a path to a JSON file.",
   "inputSchema": {
@@ -313,7 +313,7 @@
   }
  },
  {
-  "name": "solverforge_studio_dataset_check",
+  "name": "dataset_check",
   "op": "workbench.dataset_check",
   "description": "Check a planning problem before saving it as a dataset, without storing anything: whether the model reads it, its size in the model's words, every issue (errors refuse it, warnings note it), and its score as it stands under the model's default profile with the rules that cost score.",
   "inputSchema": {
@@ -338,7 +338,7 @@
   }
  },
  {
-  "name": "solverforge_studio_datasets",
+  "name": "datasets",
   "op": "workbench.datasets",
   "description": "List datasets, newest first, with each one's latest run. Filter by model, name/id text or tag.",
   "inputSchema": {
@@ -359,7 +359,7 @@
   }
  },
  {
-  "name": "solverforge_studio_dataset",
+  "name": "dataset",
   "op": "workbench.dataset",
   "description": "One dataset: size, settings, lineage (parent, children) and all its runs. include_plan returns the full problem JSON.",
   "inputSchema": {
@@ -379,7 +379,7 @@
   }
  },
  {
-  "name": "solverforge_studio_dataset_update",
+  "name": "dataset_update",
   "op": "workbench.dataset_update",
   "description": "Rename a dataset, replace tags or mark it held out for final runs. Pass its edit_token as expected_edit to prevent overwriting concurrent edits.",
   "inputSchema": {
@@ -418,7 +418,7 @@
   }
  },
  {
-  "name": "solverforge_studio_changes",
+  "name": "changes",
   "op": "workbench.changes",
   "description": "Compare assignments between two saved points of one run using from_ms and to_ms. Omit both to compare against the run it replans or the previous solve of its dataset. Lists moved, added, opened and removed items and counts unchanged assignments. against is null when there is no previous plan.",
   "inputSchema": {
@@ -437,9 +437,9 @@
   }
  },
  {
-  "name": "solverforge_studio_edits",
+  "name": "edits",
   "op": "workbench.edits",
-  "description": "The changes a model offers for replanning a plan (a technician off for a day, a new visit, an employee off, a machine down...), each with its fields and, for choices, the options read from the plan. Give exactly one of run (its solved plan) or dataset (its input). Apply with solverforge_studio_dataset_patch using edits and the returned revision as expected_revision. For run choices set from_run to the same run.",
+  "description": "The changes a model offers for replanning a plan (a technician off for a day, a new visit, an employee off, a machine down...), each with its fields and, for choices, the options read from the plan. Give exactly one of run (its solved plan) or dataset (its input). Apply with dataset_patch using edits and the returned revision as expected_revision. For run choices set from_run to the same run.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -455,9 +455,9 @@
   }
  },
  {
-  "name": "solverforge_studio_dataset_patch",
+  "name": "dataset_patch",
   "op": "workbench.dataset_patch",
-  "description": "Make a new dataset from an existing one by changing it. edits are the model's own changes from solverforge_studio_edits, [{edit, args}], applied in order. operations are JSON Patch operations (add, remove, replace) whose paths may address records by id, e.g. /shifts/[id=S12]/employee or /employees/[id=E3]/unavailable/-, applied after the edits. from_run starts from that run's solved plan instead of the dataset's input (replanning with the published assignments). The original stays unchanged and the new dataset records it as its parent. Operations are checked by the engine before anything is saved. in_place changes the dataset itself instead, allowed only while no run has used it.",
+  "description": "Make a new dataset from an existing one by changing it. edits are the model's own changes from edits, [{edit, args}], applied in order. operations are JSON Patch operations (add, remove, replace) whose paths may address records by id, e.g. /shifts/[id=S12]/employee or /employees/[id=E3]/unavailable/-, applied after the edits. from_run starts from that run's solved plan instead of the dataset's input (replanning with the published assignments). The original stays unchanged and the new dataset records it as its parent. Operations are checked by the engine before anything is saved. in_place changes the dataset itself instead, allowed only while no run has used it.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -515,7 +515,7 @@
   }
  },
  {
-  "name": "solverforge_studio_dataset_delete",
+  "name": "dataset_delete",
   "op": "workbench.dataset_delete",
   "description": "Delete a dataset and all its runs. Children keep their plans but lose the parent link. Pass deletion_token from dataset as expected_deletion to reject changes since review.",
   "inputSchema": {
@@ -542,7 +542,7 @@
   }
  },
  {
-  "name": "solverforge_studio_profile_save",
+  "name": "profile_save",
   "op": "workbench.profile_save",
   "description": "Create or update a settings profile for a model: constraint weights, model parameters and solve settings. copy_from starts from another profile (e.g. Standard). Updating needs the profile id and the revision you last read. The Standard profile is read-only.",
   "inputSchema": {
@@ -628,7 +628,7 @@
   }
  },
  {
-  "name": "solverforge_studio_profile_default",
+  "name": "profile_default",
   "op": "workbench.profile_default",
   "description": "Make a profile the model's default for new solves.",
   "inputSchema": {
@@ -656,7 +656,7 @@
   }
  },
  {
-  "name": "solverforge_studio_profile_delete",
+  "name": "profile_delete",
   "op": "workbench.profile_delete",
   "description": "Delete a profile.",
   "inputSchema": {
@@ -684,7 +684,7 @@
   }
  },
  {
-  "name": "solverforge_studio_profile_export",
+  "name": "profile_export",
   "op": "workbench.profile_export",
   "description": "Write a profile to a JSON file that can be imported again.",
   "inputSchema": {
@@ -717,7 +717,7 @@
   }
  },
  {
-  "name": "solverforge_studio_profile_import",
+  "name": "profile_import",
   "op": "workbench.profile_import",
   "description": "Create a profile from an exported profile: a JSON file at path, or the exported document itself.",
   "inputSchema": {
@@ -747,9 +747,9 @@
   }
  },
  {
-  "name": "solverforge_studio_solve",
+  "name": "solve",
   "op": "workbench.solve",
-  "description": "Queue a solve of a dataset and return at once with the run id. The solve runs in the background; follow it with solverforge_studio_run. Settings apply in this order, later winning: model defaults, parent dataset, profile (default profile if omitted), overrides, the dataset's own settings.",
+  "description": "Queue a solve of a dataset and return at once with the run id. The solve runs in the background; follow it with run. Settings apply in this order, later winning: model defaults, parent dataset, profile (default profile if omitted), overrides, the dataset's own settings.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -824,7 +824,7 @@
   }
  },
  {
-  "name": "solverforge_studio_evaluate",
+  "name": "evaluate",
   "op": "workbench.evaluate",
   "description": "Score a dataset's plan exactly as it stands, without solving: total score, feasibility, every constraint's matches and the KPIs. Use it to check a hand-made or real-world plan.",
   "inputSchema": {
@@ -895,7 +895,7 @@
   }
  },
  {
-  "name": "solverforge_studio_run",
+  "name": "run",
   "op": "workbench.run",
   "description": "One run: status, score progress, final score and feasibility, KPIs, and per-constraint scores with a few example matches. include_plan returns the solved plan.",
   "inputSchema": {
@@ -920,7 +920,7 @@
   }
  },
  {
-  "name": "solverforge_studio_runs",
+  "name": "runs",
   "op": "workbench.runs",
   "description": "List runs, newest first; filter by dataset, model or status.",
   "inputSchema": {
@@ -949,7 +949,7 @@
   }
  },
  {
-  "name": "solverforge_studio_run_update",
+  "name": "run_update",
   "op": "workbench.run_update",
   "description": "Name a run (\"Overtime-light, 5 min\"); an empty label goes back to naming it by the time it started.",
   "inputSchema": {
@@ -982,7 +982,7 @@
   }
  },
  {
-  "name": "solverforge_studio_cancel",
+  "name": "cancel",
   "op": "workbench.cancel",
   "description": "Stop a queued or running solve. A running solve keeps the best plan it found (status incomplete).",
   "inputSchema": {
@@ -1006,7 +1006,7 @@
   }
  },
  {
-  "name": "solverforge_studio_explain",
+  "name": "explain",
   "op": "workbench.explain",
   "description": "Why a plan scores as it does: the matches of one constraint, or every match involving an entity (an employee, shift, visit... given by its id or by words of its label, such as a name). With neither, lists every constraint that costs or earns score.",
   "inputSchema": {
@@ -1034,9 +1034,9 @@
   }
  },
  {
-  "name": "solverforge_studio_fill",
+  "name": "fill",
   "op": "workbench.fill",
-  "description": "The best places for open items of a plan (an unassigned shift's employee, an unplanned visit's vehicle and position, a lesson's slot...), ranked by the score each reaches, each with the constraints it changes. Give exactly one of run (its solved plan) or dataset (its input). items lists item ids; omit it for every open item. Nothing changes until solverforge_studio_fill_apply.",
+  "description": "The best places for open items of a plan (an unassigned shift's employee, an unplanned visit's vehicle and position, a lesson's slot...), ranked by the score each reaches, each with the constraints it changes. Give exactly one of run (its solved plan) or dataset (its input). items lists item ids; omit it for every open item. Nothing changes until fill_apply.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -1072,9 +1072,9 @@
   }
  },
  {
-  "name": "solverforge_studio_fill_apply",
+  "name": "fill_apply",
   "op": "workbench.fill_apply",
-  "description": "Place one option in a new child dataset. Use the same source and profile as solverforge_studio_fill, with its item id, value id and revision. If stale, rank again before choosing.",
+  "description": "Place one option in a new child dataset. Use the same source and profile as fill, with its item id, value id and revision. If stale, rank again before choosing.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -1092,7 +1092,7 @@
     },
     "expected_revision": {
      "type": "string",
-     "description": "The revision returned by solverforge_studio_fill for these options."
+     "description": "The revision returned by fill for these options."
     },
     "name": {
      "type": "string"
@@ -1117,7 +1117,7 @@
   }
  },
  {
-  "name": "solverforge_studio_compare",
+  "name": "compare",
   "op": "workbench.compare",
   "description": "Compare two or more runs side by side: scores, per-constraint scores, KPIs, profile and solve time.",
   "inputSchema": {
@@ -1138,7 +1138,7 @@
   }
  },
  {
-  "name": "solverforge_studio_export",
+  "name": "export",
   "op": "workbench.export",
   "description": "Write a run's solved plan, or a dataset's problem, to a JSON file.",
   "inputSchema": {
