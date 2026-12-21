@@ -241,17 +241,24 @@ case: banner $(HIGHS_LIB)/pkgconfig/highs.pc
 	test $$status -eq 101 || { cat "$$log"; echo "the probe exited $$status on a wrong capacity" >&2; exit 1; }; \
 	grep -F 'Some(([2, 2], 15))' "$$log" || { cat "$$log"; exit 1; }
 
-acceptance: case workbench pi-runtime
+# `check` already runs the non-ignored service tests via cargo test --workspace.
+# Standalone acceptance also needs those tests; pre-release adds only the rest.
+.PHONY: acceptance-service acceptance-extra
+acceptance: acceptance-service acceptance-extra
+
+acceptance-service: case workbench
+	cargo test --locked -p studio-service --test ipc --test workbench
+	cargo test --locked -p studio-service --test custom --test commands -- --test-threads 1
+
+acceptance-extra: case workbench pi-runtime
 	cargo build --locked -p studio-service --bin studio-service
 	cargo run --locked -p studio-agent --example pi_contract -- target/debug/pi/pi
 	bash ci/scenario-a.sh
-	@$(call step,Exercise sandboxed Hermes / IPC / models and import)
+	@$(call step,Exercise sandboxed Hermes and generated models)
 	cargo test --locked -p studio-agent --test live_gateway --test manual_approval -- --ignored --test-threads 1
-	cargo test --locked -p studio-service --test ipc
-	cargo test --locked -p studio-service --test workbench
-	# Custom models: generated engines built with cargo, one at a time.
-	cargo test --locked -p studio-service --test custom -- --include-ignored --test-threads 1
-	cargo test --locked -p studio-service --test commands -- --include-ignored --test-threads 1
+	# Share Cargo artifacts, not service data. Print failures before the suite ends.
+	cargo test --locked -p studio-service --test custom -- --ignored --test-threads 1 --nocapture
+	STUDIO_CUSTOM_TARGET="$(CURDIR)/target/custom-models" cargo test --locked -p studio-service --test commands -- --ignored --test-threads 1 --nocapture
 
 # Windows build from Linux (PLAN §9 S01b, exercised under Wine). Needs:
 #   rustup target add x86_64-pc-windows-gnullvm
@@ -351,7 +358,7 @@ bump-dry: banner
 	@$(call step,Preview the next release)
 	csemver --dry-run
 
-pre-release: check acceptance package bump-dry
+pre-release: check acceptance-extra package bump-dry
 	@$(palette)
 	printf '%s$(CHECK)  Ready to tag the next release of Studio %s%s\n' "$$mint" '$(VERSION)' "$$reset"
 
