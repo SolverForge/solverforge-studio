@@ -14,6 +14,7 @@ use std::pin::Pin;
 
 fn main() {
     let mut app = QGuiApplication::new();
+    native::ffi::configure_renderer();
     // Faces are registered and applied before any QML window exists.
     let (data_dir, _) = bridge::launcher_options();
     fonts::install(&data_dir);

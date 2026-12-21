@@ -8,6 +8,8 @@
 
 namespace studio {
 
+void configure_renderer();
+
 // Registers the faces compiled into the binary. Returns how many failed.
 int register_bundled_fonts();
 

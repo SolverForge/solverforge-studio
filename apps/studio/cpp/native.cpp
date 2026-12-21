@@ -11,8 +11,46 @@
 #include <QtGui/QClipboard>
 #include <QtGui/QImage>
 #include <QtCore/QSaveFile>
+#ifdef Q_OS_WIN
+#include <QtQuick/QQuickWindow>
+#include <dxgi.h>
+#endif
 
 namespace studio {
+
+void configure_renderer()
+{
+#ifdef Q_OS_WIN
+    // On display-only adapters D3D11 emulates a GPU on the CPU. Use Qt's
+    // raster scene graph instead, without overriding an explicit backend.
+    if (!qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND") ||
+        !qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND") ||
+        !qEnvironmentVariableIsEmpty("QSG_RHI_PREFER_SOFTWARE_RENDERER"))
+        return;
+    IDXGIFactory1 *factory = nullptr;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
+        return;
+    for (UINT i = 0; ; ++i) {
+        IDXGIAdapter1 *adapter = nullptr;
+        const HRESULT result = factory->EnumAdapters1(i, &adapter);
+        if (result == DXGI_ERROR_NOT_FOUND) {
+            QQuickWindow::setSceneGraphBackend(QStringLiteral("software"));
+            break;
+        }
+        if (FAILED(result))
+            break;
+        DXGI_ADAPTER_DESC1 desc{};
+        const HRESULT status = adapter->GetDesc1(&desc);
+        adapter->Release();
+        // The display-attached Microsoft Basic Render Driver can report
+        // flags=0 even though its headless twin carries the software flag.
+        const bool basic = desc.VendorId == 0x1414 && desc.DeviceId == 0x008c;
+        if (FAILED(status) || (!basic && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)))
+            break;
+    }
+    factory->Release();
+#endif
+}
 
 bool save_clipboard_image(const QString& path)
 {

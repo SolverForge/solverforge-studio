@@ -11,6 +11,8 @@ pub mod ffi {
 
         include!("native.h");
         #[namespace = "studio"]
+        fn configure_renderer();
+        #[namespace = "studio"]
         fn register_bundled_fonts() -> i32;
         #[namespace = "studio"]
         fn apply_application_font(family: &QString);
