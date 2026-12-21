@@ -11,6 +11,7 @@ cp -R "${1:?windeployqt directory}" "$stage/payload"
 cp apps/studio/assets/brand/studio.ico "$stage/payload/"
 bash packaging/model-host.sh "$stage/payload/workbench"
 bash packaging/sample.sh "$stage/payload/samples"
+bash packaging/pi.sh "$stage/payload" windows x64
 mkdir -p "$stage/payload/licenses"
 cp -R apps/studio/fonts/licenses "$stage/payload/licenses/fonts"
 cp LICENSE NOTICE "$stage/payload/licenses/"

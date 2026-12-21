@@ -112,7 +112,11 @@ lint: banner fmt-check clippy qmllint
 	printf '%s$(CHECK)  Lint passed%s\n' "$$mint" "$$reset"
 
 .PHONY: build run
-build: banner $(HIGHS_LIB)/pkgconfig/highs.pc workbench
+.PHONY: pi-runtime
+pi-runtime:
+	@bash packaging/pi.sh target/debug
+
+build: banner $(HIGHS_LIB)/pkgconfig/highs.pc workbench pi-runtime
 	@$(call step,Build the desktop / service and workers)
 	cargo build --locked -p studio -p studio-service -p studio-validation --bins
 
@@ -236,7 +240,8 @@ case: banner $(HIGHS_LIB)/pkgconfig/highs.pc
 	test $$status -eq 101 || { cat "$$log"; echo "the probe exited $$status on a wrong capacity" >&2; exit 1; }; \
 	grep -F 'Some(([2, 2], 15))' "$$log" || { cat "$$log"; exit 1; }
 
-acceptance: case workbench
+acceptance: case workbench pi-runtime
+	cargo run --locked -p studio-agent --example pi_contract -- target/debug/pi/pi
 	bash ci/scenario-a.sh
 	@$(call step,Exercise sandboxed Hermes / IPC / models and import)
 	cargo test --locked -p studio-agent --test live_gateway --test manual_approval -- --ignored --test-threads 1
@@ -303,6 +308,7 @@ stage: banner $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
 	rm -rf dist/$(BUNDLE) && mkdir -p dist/$(BUNDLE)/bin dist/$(BUNDLE)/licenses/fonts
 	install -m 0755 target/release/studio target/release/studio-service target/release/studio-check $(WORKBENCH_EXE) dist/$(BUNDLE)/bin/
 	cp -P $(HIGHS_LIB)/libhighs.so* dist/$(BUNDLE)/bin/
+	bash packaging/pi.sh dist/$(BUNDLE)/bin
 	bash packaging/linux-qt.sh dist/$(BUNDLE)
 	bash packaging/model-host.sh dist/$(BUNDLE)/share/solverforge-studio/workbench
 	bash packaging/sample.sh dist/$(BUNDLE)/bin/samples
