@@ -1,11 +1,14 @@
 name: Studio distribution
 on:
+  # Manual qualification runs native tests only, without producing distributions.
+  workflow_dispatch:
   push:
     tags: ['v*']
 permissions:
   contents: read
 jobs:
   linux:
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -29,6 +32,7 @@ jobs:
           if-no-files-found: error
   native:
     needs: linux
+    if: ${{ !cancelled() && (needs.linux.result == 'success' || github.event_name == 'workflow_dispatch') }}
     strategy:
       fail-fast: false
       matrix:
@@ -106,6 +110,7 @@ jobs:
           cargo test --locked --workspace
           cargo test --locked -p studio-validation --features seed-capacity-fault --test scenario_a
           cargo test --locked -p dispatch --features seed-capacity-fault --test benchmark
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then exit 0; fi
           cargo build --locked --release -p studio -p studio-service
           # --bin filters every listed package, so the worker builds on its own.
           cargo build --locked --release -p studio-validation --bin studio-check
@@ -118,11 +123,13 @@ jobs:
             bash packaging/macos.sh
           fi
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
         with:
           name: ${{ matrix.artifact }}
           path: dist/
           if-no-files-found: error
   msi:
+    if: github.event_name == 'push'
     needs: native
     runs-on: ubuntu-24.04
     steps:
