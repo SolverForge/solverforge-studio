@@ -135,23 +135,25 @@ ApplicationWindow {
             controller.rememberWorkspace(focused.projectId, place)
         }
     }
+    readonly property bool preferPi: hasSetting("prefer_pi")
+    function harnessName(pi: bool): string { return pi ? "Pi" : "Hermes" }
     function openSession(s: var) {
         globalPages.leave()
         if (typeof s.address !== "string") {
             listError = qsTr("This project used an SSH connection, which Studio no longer supports. Enter the gateway's address.")
             return
         }
-        resumeChat(s.project ?? "", s.path ?? "", s.request_id, false, true, s.address)
+        resumeChat(s.project ?? "", s.path ?? "", s.request_id, false, true, s.address, s.harness === "pi")
     }
-    function newSession() {
+    function newSession(usePi = root.preferPi) {
         if (switcher.visible) {
             const project = root.projects.find(p => p.id === root.sessionFilter)
             switcher.close()
-            resumeChat(project?.id ?? "", project?.data_dir ?? "", "", true, true)
+            resumeChat(project?.id ?? "", project?.data_dir ?? "", "", true, true, null, usePi)
         } else if (activeChat !== idleChat && ["full", "beside", "hud"].includes(chatMode)) {
-            resumeChat(activeChat.owner, activeChat.folderPath, "", true, true, activeChat.host)
+            resumeChat(activeChat.owner, activeChat.folderPath, "", true, true, activeChat.pi === usePi ? activeChat.host : null, usePi)
         } else {
-            resumeChat(focused.projectId, focused.projectPath, "", true, true)
+            resumeChat(focused.projectId, focused.projectPath, "", true, true, null, usePi)
         }
     }
     function showSessions() {
@@ -198,11 +200,11 @@ ApplicationWindow {
         if (space.analysis) { space.analysis.destroy(); space.analysis = null }
         space.destroy()
     }
-    function resumeChat(projectId: string, path: string, binding: string, fresh: bool, show: bool, originalHost = null) {
-        const host = originalHost ?? controller.gatewayHost
-        let chat = fresh ? null : chats.find(c => c.host === host && c.owner === projectId && (!binding || c.bindingId === binding || c.request === binding))
+    function resumeChat(projectId: string, path: string, binding: string, fresh: bool, show: bool, originalHost = null, usePi = root.preferPi) {
+        const host = usePi ? "" : (originalHost ?? controller.gatewayHost)
+        let chat = fresh ? null : chats.find(c => c.pi === usePi && c.host === host && c.owner === projectId && (!binding || c.bindingId === binding || c.request === binding))
         if (!chat) {
-            chat = chatFactory.createObject(root, {owner: projectId, folderPath: path, request: binding, fresh: fresh, host: host})
+            chat = chatFactory.createObject(root, {owner: projectId, folderPath: path, request: binding, fresh: fresh, host: host, pi: usePi})
             chats = [chat].concat(chats)
         }
         chat.start()
@@ -230,10 +232,13 @@ ApplicationWindow {
         for (const space of workspaces) {
             const enabled = root.hasSetting("hermes:" + space.projectId)
             if (enabled && !space.automatic)
-                resumeChat(space.projectId, space.projectPath, "", false, false, controller.resumeAddress(space.projectId))
+                resumeChat(space.projectId, space.projectPath, "", false, false, controller.resumeAddress(space.projectId), false)
             if (!enabled && space.automatic)
-                for (const chat of chats.filter(c => c.owner === space.projectId)) chat.disconnectBackend()
+                for (const chat of chats.filter(c => !c.pi && c.owner === space.projectId)) chat.disconnectBackend()
             space.automatic = enabled
+            const local = root.hasSetting("pi:" + space.projectId)
+            if (local && !space.piAutomatic) resumeChat(space.projectId, space.projectPath, "", false, false, null, true)
+            space.piAutomatic = local
         }
     }
 
@@ -379,9 +384,15 @@ ApplicationWindow {
                 connectBackend(controller.dataDir, owner, folderPath, bindingId || request, host, fresh)
             }
             onTitleChanged: root.refreshSessions()
+            onModelChanged: if (bindingId) root.refreshSessions()
+            property Timer idleTimer: Timer {
+                interval: 120000
+                running: chat.pi && chat !== root.activeChat && chat.backendState === "ready" && !chat.busy && !chat.question && !chat.pendingApproval
+                onTriggered: chat.disconnectBackend()
+            }
             onBranched: binding => {
                 root.refreshSessions()
-                if (root.activeChat === chat) root.resumeChat(chat.owner, chat.folderPath, binding, false, true, chat.host)
+                if (root.activeChat === chat) root.resumeChat(chat.owner, chat.folderPath, binding, false, true, chat.host, chat.pi)
             }
             onBackendStateChanged: if (backendState === "ready") root.refreshSessions()
             Component.onDestruction: chat.disconnectBackend()
@@ -392,6 +403,7 @@ ApplicationWindow {
     component Workspace: AppController {
         property var savedPanel: null
         property bool automatic: false
+        property bool piAutomatic: false
         property string modelBrief: ""
         property string lastPage: ""
         property var analysis: null
@@ -620,7 +632,7 @@ ApplicationWindow {
         }
         body: ColumnLayout {
             spacing: 10
-            Heading { text: naming.creatingModel ? qsTr("New model with Hermes") : qsTr("Project name") }
+            Heading { text: naming.creatingModel ? qsTr("New model with %1").arg(root.harnessName(root.preferPi)) : qsTr("Project name") }
             RowLayout {
                 TextField {
                     id: nameField
@@ -654,7 +666,7 @@ ApplicationWindow {
                 visible: naming.creatingModel
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: qsTr("Opens as a draft for Hermes.")
+                text: qsTr("Opens as a draft for %1.").arg(root.harnessName(root.preferPi))
             }
             RowLayout {
                 visible: !naming.project
@@ -847,7 +859,13 @@ ApplicationWindow {
         origin: qsTr("Studio")
         destinationName: qsTr("Sessions")
         onOpened: historySearch.forceActiveFocus()
-        onClosed: { historySearch.clear(); root.sessionFilter = "" }
+        function clearFilters() {
+            historySearch.clear()
+            root.sessionFilter = ""
+            harnessFilter.currentIndex = 0
+            modelFilter.currentIndex = 0
+        }
+        onClosed: clearFilters()
         function groupFor(s: var): string {
             if (root.hasSetting("pin:" + s.request_id)) return qsTr("Pinned")
             const day = new Date()
@@ -863,6 +881,11 @@ ApplicationWindow {
             spacing: 10
             RowLayout {
                 Heading { text: qsTr("Conversation history"); Layout.fillWidth: true }
+                HarnessPicker {
+                    currentIndex: root.preferPi ? 1 : 0
+                    Accessible.name: qsTr("Harness for new sessions")
+                    onActivated: index => controller.preferPi(index === 1)
+                }
                 StudioButton {
                     id: createSession
                     text: qsTr("New session")
@@ -878,6 +901,17 @@ ApplicationWindow {
                     Keys.onDownPressed: history.incrementCurrentIndex()
                     Keys.onUpPressed: history.decrementCurrentIndex()
                     onAccepted: if (history.currentIndex >= 0) root.openSession(history.model[history.currentIndex])
+                }
+                HarnessPicker {
+                    id: harnessFilter
+                    filter: true
+                    Accessible.name: qsTr("Filter by harness")
+                }
+                ComboBox {
+                    id: modelFilter
+                    Layout.preferredWidth: 160
+                    model: [qsTr("All models")].concat(root.sessions.map(s => s.model).filter((v, i, a) => !!v && a.indexOf(v) === i).sort())
+                    Accessible.name: qsTr("Filter by model")
                 }
                 ComboBox {
                     id: projectFilter
@@ -918,10 +952,12 @@ ApplicationWindow {
                 clip: true
                 ScrollBar.vertical: ScrollBar {}
                 model: {
-                    const rows = root.sessions.filter(s => !root.sessionFilter || root.sessionFilter === (s.project || "none"))
+                    const rows = root.sessions.filter(s => (!root.sessionFilter || root.sessionFilter === (s.project || "none"))
+                        && (harnessFilter.currentIndex <= 0 || s.harness === harnessFilter.currentText.toLowerCase())
+                        && (modelFilter.currentIndex <= 0 || s.model === modelFilter.currentText))
                     const query = historySearch.text.trim()
                     if (query) {
-                        const items = rows.map(s => ({title:s.title || qsTr("Untitled conversation"), group:s.name || qsTr("No project"), detail:[s.path, s.session_id, s.profile, Theme.when(s.created_at)].join(" "), session:s}))
+                        const items = rows.map(s => ({title:s.title || qsTr("Untitled conversation"), group:s.name || qsTr("No project"), detail:[s.harness, s.model, s.path, s.session_id, s.profile, Theme.when(s.created_at)].join(" "), session:s}))
                         return JSON.parse(controller.search(query, JSON.stringify(items))).map(r => Object.assign({}, r.item.session, {hits:r.hits}))
                     }
                     const matches = rows
@@ -936,7 +972,7 @@ ApplicationWindow {
                     actions: [{ text: root.sessions.length ? qsTr("Clear filters") : qsTr("New session"), kind: "primary" }]
                     onTriggered: {
                         if (!root.sessions.length) createSession.clicked()
-                        else { historySearch.clear(); root.sessionFilter = "" }
+                        else switcher.clearFilters()
                     }
                 }
                 delegate: Column {
@@ -962,7 +998,9 @@ ApplicationWindow {
                             Layout.preferredHeight: 54
                             hoverEnabled: true
                             text: result.live?.title || result.modelData.title || qsTr("Untitled conversation")
-                            Accessible.name: text + ", " + details.text
+                            Accessible.name: root.harnessName(result.modelData.harness === "pi") + ", " + text + ", " + details.text
+                            leftPadding: 32
+                            HarnessIcon { x: 10; anchors.verticalCenter: parent.verticalCenter; pi: result.modelData.harness === "pi" }
                             onClicked: root.openSession(result.modelData)
                             background: Rectangle {
                                 color: choose.hovered || choose.visualFocus || history.currentIndex === result.index ? Theme.hover : "transparent"
@@ -975,7 +1013,7 @@ ApplicationWindow {
                                     id: details
                                     Layout.leftMargin: 10
                                     Layout.fillWidth: true
-                                    text: [Theme.when(result.modelData.created_at), result.modelData.profile, result.modelData.name || qsTr("No project"), result.modelData.path].filter(Boolean).join(" · ")
+                                    text: [result.modelData.model, Theme.when(result.modelData.created_at), result.modelData.profile, result.modelData.name || qsTr("No project"), result.modelData.path].filter(Boolean).join(" · ")
                                 }
                             }
                         }
@@ -1024,15 +1062,16 @@ ApplicationWindow {
                                           place("artifacts", qsTr("Artifacts"), "archive")])
             for (const session of root.sessions)
                 entries.push({title: (session.title || session.name || qsTr("No project")) + " · " + Theme.when(session.created_at),
-                              group: qsTr("Sessions"), detail: [session.profile, session.path ?? session.session_id].join(" · "),
-                              icon: "messages-square", action: {kind: "session", session: session}})
+                              group: qsTr("Sessions"), detail: [root.harnessName(session.harness === "pi"), session.model, session.profile, session.path ?? session.session_id].join(" · "),
+                              displayDetail: [session.model, session.profile, session.path ?? session.session_id].filter(Boolean).join(" · "),
+                              icon: session.harness, action: {kind: "session", session: session}})
             for (const project of root.projects)
                 entries.push({title: project.name, group: qsTr("Projects"), detail: project.data_dir,
                               icon: "folder", action: {kind: "project", project: project}})
             return entries.concat([
                 command("open", qsTr("Open folder…"), "folder", root.keys("project.open")[0]),
                 command("new", qsTr("New project"), "folder"),
-                command("newModel", qsTr("New model with Hermes"), "shapes"),
+                command("newModel", qsTr("New model with %1").arg(root.harnessName(root.preferPi)), "shapes"),
                 command("engineStatus", qsTr("Model engine status"), "activity"),
                 command("newChat", qsTr("Start chat"), "messages-square"),
                 command("dispatch", qsTr("Open the sample project"), "box"),
@@ -1295,10 +1334,12 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 indent: 12
                                 selected: live === root.activeChat
+                                iconName: modelData.harness
+                                Accessible.name: root.harnessName(modelData.harness === "pi") + ", " + text
                                 text: live?.title || modelData.title || modelData.name || qsTr("Untitled conversation")
                                 detail: live?.pendingApproval || live?.question ? qsTr("Input") : live?.busy ? qsTr("Working") : ""
                                 ToolTip.visible: hovered
-                                ToolTip.text: [text, modelData.profile, modelData.path, Theme.when(modelData.created_at)].filter(Boolean).join("\n")
+                                ToolTip.text: [root.harnessName(modelData.harness === "pi"), text, modelData.profile, modelData.path, Theme.when(modelData.created_at)].filter(Boolean).join("\n")
                                 onClicked: root.openSession(modelData)
                             }
                         }
@@ -1542,8 +1583,8 @@ ApplicationWindow {
                                 project: root.focused
                                 approvalChat: root.activeChat
                                 onEditApprovals: approvals.review()
-                                conversation: root.chats.find(c => c.owner === root.focused.projectId) ?? idleChat
-                                onRetryHermes: root.resumeChat(root.focused.projectId, root.focused.projectPath, "", false, false)
+                                conversation: root.chats.find(c => !c.pi && c.owner === root.focused.projectId) ?? idleChat
+                                onRetryHermes: root.resumeChat(root.focused.projectId, root.focused.projectPath, "", false, false, null, false)
                             }
                         }
                         Component {
@@ -1611,6 +1652,7 @@ ApplicationWindow {
                     readonly property string connectionState: root.activeChat.backendState === "ready" ? qsTr("Connected")
                         : root.activeChat.backendState === "reconnecting" ? qsTr("Reconnecting")
                         : root.activeChat.backendState === "connecting" ? qsTr("Connecting") : qsTr("Offline")
+                    pi: root.activeChat.pi
                     status: [contextName, root.activeChat.model, root.activeChat.backendState === "ready" ? root.chatStatus : connectionState].filter(Boolean).join("  ·  ")
                     onChangeMode: next => root.chatMode = next
                     Rectangle {
@@ -1654,7 +1696,7 @@ ApplicationWindow {
                             }
                             StudioButton {
                                 kind: "quiet"
-                                visible: !renaming.visible && transcript.count > 0
+                                visible: !root.activeChat.pi && !renaming.visible && transcript.count > 0
                                 enabled: root.activeChat.backendState === "ready" && !root.activeChat.busy
                                 text: qsTr("History")
                                 onClicked: root.activeChat.historyAction("inspect", "", "")
@@ -1871,13 +1913,18 @@ ApplicationWindow {
                                     border.color: entry.kind === "notice" ? Theme.separator : "transparent"
                                     border.width: 1
                                     color: mine ? Theme.raised : "transparent"
-                                    height: (who.visible ? who.implicitHeight + who.anchors.topMargin : 0)
+                                    height: (author.visible ? author.height : who.visible ? who.implicitHeight + who.anchors.topMargin : 0)
                                             + body.anchors.topMargin + body.implicitHeight + cards.anchors.topMargin
                                             + cards.implicitHeight + (mine || entry.kind === "notice" ? Theme.space(3) : 0)
                                     radius: Theme.radius
                                     visible: entry.kind !== "tool"
                                     width: Math.min(880, entry.width - Theme.space(12))
 
+                                    HarnessIcon {
+                                        id: author
+                                        visible: entry.kind === "assistant"
+                                        pi: root.activeChat.pi
+                                    }
                                     Text {
                                         id: who
 
@@ -1897,7 +1944,7 @@ ApplicationWindow {
                                                  ? qsTr("You · attached %1").arg(entry.files.split("\u001F").join(", "))
                                                  : qsTr("You"))
                                               : entry.kind === "reasoning" ? qsTr("Thinking")
-                                              : entry.kind === "notice" ? "" : qsTr("Hermes")
+                                              : ""
                                         visible: text !== ""
                                     }
 
@@ -1908,8 +1955,8 @@ ApplicationWindow {
                                         anchors.leftMargin: bubble.mine || entry.kind === "notice" ? Theme.space(4) : 0
                                         anchors.right: parent.right
                                         anchors.rightMargin: anchors.leftMargin
-                                        anchors.top: who.visible ? who.bottom : parent.top
-                                        anchors.topMargin: who.visible ? Theme.space(1) : Theme.space(2)
+                                        anchors.top: author.visible ? author.bottom : who.visible ? who.bottom : parent.top
+                                        anchors.topMargin: author.visible || who.visible ? Theme.space(1) : Theme.space(2)
                                         Accessible.name: entry.text
                                         color: entry.kind === "notice" ? Theme.muted
                                               : entry.kind === "reasoning" ? Theme.faint : Theme.text
@@ -1953,7 +2000,7 @@ ApplicationWindow {
                             visible: !chatSurface.floating && transcript.count === 0
                             // The header already names the conversation; an empty
                             // one is named by what it is about.
-                            title: root.hasProject ? root.workspaceName : qsTr("Hermes")
+                            title: root.hasProject ? root.workspaceName : qsTr("New conversation")
                             note: root.activeChat.backendDetail || root.chatStatus
                             noteMono: !!root.activeChat.backendDetail
                             noteColor: root.focused.projectStatus === "" ? Theme.faint : Theme.coral
@@ -2356,7 +2403,8 @@ ApplicationWindow {
                                     enabled: root.activeChat !== idleChat
                                     placeholderText: root.activeChat.backendState !== "ready" ? qsTr("Write a draft…")
                                                      : root.activeChat.question !== "" ? qsTr("Answer the question…")
-                                                     : qsTr("Ask about the model, a run, or a decision · / for skills")
+                                                     : root.activeChat.pi ? qsTr("Ask about the model, a run, or a decision")
+                                      : qsTr("Ask about the model, a run, or a decision · / for skills")
                                     // Esc halts the turn unless it waits on the user.
                                     Keys.onEscapePressed: event => {
                                         if (root.activeChat.busy && root.activeChat.pendingApproval === "" && root.activeChat.question === "")
@@ -2411,13 +2459,13 @@ ApplicationWindow {
                             color: Theme.muted
                             elide: Text.ElideRight
                             text: root.localCommand ? qsTr("Local command · status, models or runs · Enter to run")
-                                  : send.intent === "stop" ? qsTr("Hermes is working · Enter or Esc stops")
+                                  : send.intent === "stop" ? qsTr("%1 is working · Enter or Esc stops").arg(root.harnessName(root.activeChat.pi))
                                   : send.intent === "redirect" ? qsTr("Enter redirects this turn · Esc stops")
                                   : send.intent === "steer" ? qsTr("Enter steers this turn · Esc stops")
                                   : send.intent === "queue" ? qsTr("Enter queues it for the next turn")
-                                  : root.activeChat.busy ? qsTr("Hermes is working…")
+                                  : root.activeChat.busy ? qsTr("%1 is working…").arg(root.harnessName(root.activeChat.pi))
                                   : root.activeChat.backendState === "ready" ? qsTr("Enter sends · Shift+Enter starts a new line")
-                                  : root.activeChat.backendState === "unavailable" ? qsTr("Draft only · Hermes is unavailable") : root.activeChat.backendDetail
+                                  : root.activeChat.backendState === "unavailable" ? qsTr("Draft only · %1 is unavailable").arg(root.harnessName(root.activeChat.pi)) : root.activeChat.backendDetail
                             width: send.x - Theme.space(8)
                         }
 
@@ -2493,9 +2541,9 @@ ApplicationWindow {
                 anchors.rightMargin: Theme.space(4)
                 spacing: Theme.space(5)
 
+                HarnessIcon { pi: root.activeChat.pi; Layout.alignment: Qt.AlignVCenter }
                 StatusItem {
                     filled: root.activeChat.backendState === "ready"
-                    label: qsTr("Hermes")
                     tone: root.activeChat.backendState === "ready" ? Theme.mint
                           : root.activeChat.backendState === "connecting" ? Theme.amber
                           : root.activeChat.backendState === "" || root.activeChat.backendState === "offline" ? Theme.faint
@@ -2503,6 +2551,7 @@ ApplicationWindow {
                     value: chatSurface.connectionState
                 }
                 StatusItem {
+                    visible: !root.activeChat.pi
                     label: qsTr("Gateway")
                     value: root.activeChat.host === "legacy" ? qsTr("Enter an address") : root.activeChat.host || qsTr("this computer")
                     textLimit: Math.min(300, root.width * 0.18)
@@ -2510,7 +2559,7 @@ ApplicationWindow {
 
                 StatusItem {
                     visible: root.activeChat.backendState === "ready"
-                    label: qsTr("Profile")
+                    label: root.activeChat.pi ? qsTr("Runtime") : qsTr("Profile")
                     value: root.activeChat.backendDetail
                     textLimit: Math.min(290, root.width * 0.18)
                 }
@@ -2522,7 +2571,7 @@ ApplicationWindow {
                     label: qsTr("Approvals")
                     tone: root.activeChat.approvalMode === "off" ? Theme.amber : Theme.faint
                     value: root.activeChat.approvalMode + " ▾"
-                    visible: root.activeChat.backendState === "ready"
+                    visible: !root.activeChat.pi && root.activeChat.backendState === "ready"
                 }
 
                 StatusItem {
@@ -2536,7 +2585,7 @@ ApplicationWindow {
                     link: true
                     onClicked: {
                         const chat = targets[0]
-                        if (chat?.bindingId) root.resumeChat(chat.owner, chat.folderPath, chat.bindingId, false, true, chat.host)
+                        if (chat?.bindingId) root.resumeChat(chat.owner, chat.folderPath, chat.bindingId, false, true, chat.host, chat.pi)
                     }
                 }
                 StatusItem {

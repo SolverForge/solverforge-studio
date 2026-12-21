@@ -186,7 +186,7 @@ WorkPage {
                 width: ListView.view.width
                 height: 48
                 color: current ? Theme.raised : hover.hovered ? Theme.hover : "transparent"
-                Accessible.name: modelData.item.title
+                Accessible.name: modelData.item.title + (modelData.item.action.kind === "session" ? ", " + modelData.item.icon : "")
                 Accessible.role: Accessible.ListItem
 
                 HoverHandler { id: hover }
@@ -208,7 +208,7 @@ WorkPage {
                     IconImage {
                         Layout.preferredHeight: 16
                         Layout.preferredWidth: 16
-                        color: entry.current ? Theme.mint : Theme.faint
+                        color: entry.modelData.item.action.kind === "session" ? "transparent" : entry.current ? Theme.mint : Theme.faint
                         source: "../assets/icons/" + entry.modelData.item.icon + ".svg"
                         sourceSize: Qt.size(16, 16)
                     }
@@ -231,7 +231,7 @@ WorkPage {
                             color: Theme.faint
                             elide: Text.ElideRight
                             font.pixelSize: Theme.sizeMeta
-                            text: entry.modelData.item.detail ?? ""
+                            text: entry.modelData.item.displayDetail ?? entry.modelData.item.detail ?? ""
                             textFormat: Text.PlainText
                             visible: text !== ""
                         }

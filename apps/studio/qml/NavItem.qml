@@ -62,7 +62,8 @@ AbstractButton {
             anchors.verticalCenter: parent.verticalCenter
             x: control.collapsed ? (parent.width - width) / 2 : Theme.space(3) + control.indent
             height: 18
-            color: control.selected ? Theme.mint : control.hovered ? Theme.text : Theme.muted
+            color: control.iconName === "pi" || control.iconName === "hermes" ? "transparent"
+                   : control.selected ? Theme.mint : control.hovered ? Theme.text : Theme.muted
             source: control.iconName === "" ? "" : "../assets/icons/" + control.iconName + ".svg"
             sourceSize: Qt.size(18, 18)
             visible: control.iconName !== "" && control.digest === ""

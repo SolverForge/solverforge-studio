@@ -5,7 +5,7 @@ or changing a public item; if you change one, change this file in the same commi
 
 Reading order follows the dependency direction: `project` defines identity,
 `service` persists it, `validation` and the workers judge and solve it, `agent`
-connects it to a Hermes gateway, `apps/studio` presents it.
+connects it to a Hermes gateway or local Pi, `apps/studio` presents it.
 
 ## crates/project — identity, revisions, candidates
 
@@ -198,7 +198,15 @@ CLI-generated (`solverforge new dispatch --shell cli`). Managed
 | `api::{PlanDto, TelemetryDto}` | struct | CLI/JSON surface (`dispatch demo-data`, `dispatch solve`, `dispatch evaluate`) |
 | tests/benchmark.rs | test | Runs the real binary: pinned optimum agrees, unpinned run exposes the seeded error |
 
-## crates/agent — the Hermes gateway link
+## crates/agent — Hermes and Pi
+
+`pi::Session::open` leases a single Studio binding and starts the bundled Pi
+with JSONL RPC. `call` correlates responses and `poll` drains events. Dropping
+the session stops its process group. `pi::login::configure` uses Pi’s own auth
+command. `pi_chat` maps the RPC stream into the same conversation model as
+Hermes. `HarnessPicker` selects the default for new chats or filters results;
+`HarnessIcon` identifies their owner. The service persists the harness and last
+model alongside each binding. No transcript is transferred between owners.
 
 Settings → Connections selects the gateway and manages the single local `studio`
 server through Hermes. The status bar shows gateway address, profile, connection

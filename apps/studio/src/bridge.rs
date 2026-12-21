@@ -85,6 +85,8 @@ pub mod qobject {
         #[qproperty(i32, text_scale, cxx_name = "textScale")]
         #[qproperty(QString, keymap)]
         #[qproperty(QStringList, user_settings, cxx_name = "userSettings")]
+        #[qproperty(bool, pi_busy, cxx_name = "piBusy")]
+        #[qproperty(QString, pi_detail, cxx_name = "piDetail")]
         #[qproperty(QString, gateway_host, cxx_name = "gatewayHost")]
         #[qproperty(QString, gateway_detail, cxx_name = "gatewayDetail")]
         #[qproperty(QString, gateway_methods, cxx_name = "gatewayMethods")]
@@ -120,6 +122,15 @@ pub mod qobject {
         #[cxx_name = "lastWorkspace"]
         fn last_workspace(self: &Self) -> QString;
 
+        #[qinvokable]
+        #[cxx_name = "configurePi"]
+        fn configure_pi(self: Pin<&mut Self>, provider: &QString, key: &QString, logout: bool);
+        #[qinvokable]
+        #[cxx_name = "preferPi"]
+        fn prefer_pi(self: Pin<&mut Self>, enabled: bool);
+        #[qinvokable]
+        #[cxx_name = "resumePi"]
+        fn resume_pi(self: Pin<&mut Self>, project: &QString, enabled: bool);
         #[qinvokable]
         #[cxx_name = "forgetGateway"]
         fn forget_gateway(self: Pin<&mut Self>);
@@ -295,6 +306,8 @@ pub struct AppControllerRust {
     text_scale: i32,
     keymap: QString,
     user_settings: QStringList,
+    pi_busy: bool,
+    pi_detail: QString,
     gateway_host: QString,
     gateway_detail: QString,
     gateway_methods: QString,
@@ -355,6 +368,41 @@ impl qobject::AppController {
         url.to_local_file().unwrap_or_default()
     }
 
+    pub fn prefer_pi(self: Pin<&mut Self>, enabled: bool) {
+        self.remember("prefer_pi", enabled.into());
+    }
+    pub fn resume_pi(self: Pin<&mut Self>, project: &QString, enabled: bool) {
+        if !project.is_empty() {
+            self.remember(&format!("pi:{project}"), enabled.into());
+        }
+    }
+    pub fn configure_pi(mut self: Pin<&mut Self>, provider: &QString, key: &QString, logout: bool) {
+        if self.pi_busy {
+            return;
+        }
+        let Some(data) = self.data_path.clone() else {
+            return;
+        };
+        let provider = provider.to_string();
+        let key = key.to_string();
+        self.as_mut().set_pi_busy(true);
+        self.as_mut().set_pi_detail(QString::default());
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            use studio_agent::pi;
+            let status = pi::executable()
+                .and_then(|path| pi::login::configure(&path, &data, &provider, key, logout));
+            let message = match status {
+                Ok(()) if logout => format!("Pi removed the {provider} key."),
+                Ok(()) => format!("Pi saved the {provider} key. Start or reconnect a Pi chat."),
+                Err(err) => err.to_string(),
+            };
+            let _ = qt.queue(move |mut app| {
+                app.as_mut().set_pi_busy(false);
+                app.set_pi_detail(QString::from(message.as_str()));
+            });
+        });
+    }
     pub fn forget_gateway(mut self: Pin<&mut Self>) {
         if self.gateway_busy || !self.gateway_remembered {
             return;
@@ -675,7 +723,7 @@ impl qobject::AppController {
                 .as_object()
                 .into_iter()
                 .flat_map(|s| s.keys())
-                .filter(|k| k.starts_with("hermes:"))
+                .filter(|k| k.starts_with("hermes:") || k.starts_with("pi:") || *k == "prefer_pi")
             {
                 if let Err(error) = crate::settings::remove(&data, name) {
                     self.as_mut().set_project_status(QString::from(

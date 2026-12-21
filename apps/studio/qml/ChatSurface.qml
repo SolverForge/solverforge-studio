@@ -7,6 +7,7 @@ import ai.solverforge.studio
 Rectangle {
     id: hud
     required property string mode
+    required property bool pi
     required property string title
     required property string status
     property bool running: false
@@ -48,8 +49,8 @@ Rectangle {
             Layout.preferredHeight: hud.floating ? 48 : Theme.headerHeight
             Layout.maximumHeight: Layout.preferredHeight
             spacing: 4
-            Image {
-                source: "../assets/brand/symbol-dark.svg"
+            HarnessIcon {
+                pi: hud.pi
                 sourceSize: Qt.size(48, 48)
                 Layout.preferredWidth: 24
                 Layout.preferredHeight: 24

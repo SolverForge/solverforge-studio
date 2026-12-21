@@ -58,6 +58,7 @@ Item {
             row("network.openstreetmap", "network", qsTr("OpenStreetMap roads"), qsTr("overpass map download")),
             row("data_dir", "data", qsTr("Data folder"), qsTr("location storage disk size")),
             row("roads_cache", "data", qsTr("Road cache"), qsTr("location storage clear size")),
+            row("pi", "connections", qsTr("Pi"), qsTr("local harness provider API key new sessions")),
             row("hermes", "connections", qsTr("Hermes"), qsTr("backend gateway connect")),
             row("approvals", "connections", qsTr("Command approvals"), qsTr("Hermes profile manual smart off")),
             row("version", "about", qsTr("Version"), qsTr("build service")),
@@ -633,10 +634,79 @@ Item {
                         section: "connections"
                         onReset: {
                             settings.app.enableHermes(settings.project.projectId, false)
+                            settings.app.resetSetting("connections")
                             gatewayRow.useLocal()
                         }
                     }
 
+                    SettingRow {
+                        title: qsTr("New sessions")
+                        visible: settings.sectionShown("connections") && settings.shows("pi")
+                        detail: qsTr("Existing conversations stay with their original harness.")
+                        source: defaultOwner.currentIndex === 1 ? "user" : "default"
+                        onReset: settings.app.preferPi(false)
+                        HarnessPicker {
+                            id: defaultOwner
+                            currentIndex: Array.from(settings.app.userSettings).includes("prefer_pi") ? 1 : 0
+                            Accessible.name: qsTr("Harness for new sessions")
+                            onActivated: index => settings.app.preferPi(index === 1)
+                        }
+                    }
+                    SettingRow {
+                        title: qsTr("Pi · this computer")
+                        visible: settings.sectionShown("connections") && settings.shows("pi")
+                        detail: (settings.app.piDetail ? settings.app.piDetail + "\n" : "")
+                            + qsTr("Pi stores the key. Its tools run as your account and can change files outside the project.")
+                        ColumnLayout {
+                            enabled: !settings.app.piBusy
+                            Layout.preferredWidth: 260
+                            TextField {
+                                id: piProvider
+                                Layout.fillWidth: true
+                                text: "openai"
+                                placeholderText: qsTr("Provider ID, e.g. anthropic")
+                                Accessible.name: qsTr("Pi provider ID")
+                                onTextEdited: piKey.clear()
+                            }
+                            TextField {
+                                id: piKey
+                                Layout.fillWidth: true
+                                echoMode: TextInput.Password
+                                placeholderText: qsTr("API key")
+                                Accessible.name: qsTr("Pi API key")
+                                onVisibleChanged: if (!visible) clear()
+                                onAccepted: if (piSave.enabled) piSave.clicked()
+                            }
+                            RowLayout {
+                                StudioButton {
+                                    id: piSave
+                                    enabled: !!piProvider.text.trim() && !!piKey.text
+                                    text: qsTr("Save key")
+                                    onClicked: { settings.app.configurePi(piProvider.text.trim(), piKey.text, false); piKey.clear() }
+                                }
+                                StudioButton {
+                                    enabled: !!piProvider.text.trim()
+                                    text: qsTr("Sign out")
+                                    onClicked: { piKey.clear(); settings.app.configurePi(piProvider.text.trim(), "", true) }
+                                }
+                            }
+                        }
+                    }
+                    SettingRow {
+                        id: piResume
+                        title: qsTr("Resume Pi")
+                        visible: settings.sectionShown("connections") && settings.shows("pi")
+                        readonly property bool automatic: Array.from(settings.app.userSettings).includes("pi:" + settings.project.projectId)
+                        source: automatic ? "user" : "default"
+                        onReset: settings.app.resumePi(settings.project.projectId, false)
+                        detail: settings.project.projectId ? qsTr("Automatically resume Pi for %1.").arg(settings.project.projectName) : qsTr("Select a project first.")
+                        Toggle {
+                            enabled: !!settings.project.projectId
+                            checked: piResume.automatic
+                            Accessible.name: qsTr("Resume Pi automatically")
+                            onClicked: settings.app.resumePi(settings.project.projectId, !piResume.automatic)
+                        }
+                    }
                     SettingRow {
                         id: gatewayRow
                         title: qsTr("Gateway address")
@@ -735,7 +805,7 @@ Item {
 
                     SettingRow {
                         id: approvalRow
-                        readonly property bool connected: settings.approvalChat.backendState === "ready"
+                        readonly property bool connected: !settings.approvalChat.pi && settings.approvalChat.backendState === "ready"
                         title: qsTr("Command approvals")
                         visible: settings.sectionShown("connections") && settings.shows("approvals")
                         detail: connected ? qsTr("All chats on %1").arg(settings.approvalChat.backendDetail)
