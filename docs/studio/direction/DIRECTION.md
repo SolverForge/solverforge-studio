@@ -1,5 +1,7 @@
 # Studio · visual direction
 
+The before/after captures below document the design changes. For current Linux and Windows screenshots, see the [desktop walkthrough](../README.md).
+
 Companion to PLAN §8. PLAN stays the authority; its §8 now carries the
 materials, the type and colour rules, "records, not headlines" and the sigil.
 

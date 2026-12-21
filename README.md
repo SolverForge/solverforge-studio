@@ -14,7 +14,7 @@ Your mixed-integer program takes hours to solve. Dispatch needs a plan in five m
 
 SolverForge Studio is a native desktop app for developing and testing heuristics. Use [SolverForge](https://solverforge.org/) to search for better plans and [HiGHS](https://highs.dev/) to check them against your original equations. Compare strategies on your own instances, then export the optimizer as source code your team can build and run without Studio.
 
-[See a failed check](#the-zero-minute-plan) · [Bring your own model](#bring-your-own-model) · [Install](#install) · [Build from source](#build-from-source)
+[See a failed check](#the-zero-minute-plan) · [Bring your own model](#bring-your-own-model) · [Install](#install) · [Build from source](#build-from-source) · [Studio walkthrough](docs/studio/README.md)
 
 ## The zero-minute plan
 
@@ -24,7 +24,7 @@ Van 3 has room for one more crate. A deliberately faulty heuristic puts two
 on board and reports **zero minutes of delay**. Run its scoring function again
 and you get the same answer.
 
-![Studio flags the extra crate above Van 3's load limit and shows the capacity row in load.lp](assets/screens/loads.webp)
+![Check highlights the crate above Van 3’s limit and reports the overload](assets/screens/loads.webp)
 
 You can check the result right here. In the [original LP](samples/van-loading/load.lp),
 `a3` means C-100 goes on Van 3 and `b3` means C-101 does. Both are binary.
@@ -56,7 +56,7 @@ In **Check**, select **C-101**, choose **van-2** and click **Preview move**.
 Van 2 goes from 98 to 99 crates. Van 3 drops to 100. The move adds six minutes.
 With C-100 fixed, HiGHS proves that no cheaper repair exists.
 
-![Transfer preview showing both loads within capacity and six additional minutes of delay](assets/screens/preview.webp)
+![After applying the transfer, both vans are within capacity](assets/screens/applied.webp)
 
 Choose **Apply** to keep both versions. Fixing the assignment leaves the
 faulty rule in place. **Save regression** keeps the overloaded plan so you can test the
@@ -106,11 +106,11 @@ same check. Keep a dataset aside for a final run and export the results as Markd
 *In the bundled Milan example, switch between the map and the driver's timeline
 to see where a route spends its time.*
 
-For [routing investigations on Linux](docs/studio/case/routing/README.md),
-choose seeds, protect cases against regressions and freeze the trial matrix
-before running it. Inspect saved routes alongside their checked costs. The
-worker reports when it found each plan. A bound on a pool of candidate routes
-only applies to that pool.
+Studio detects available CPUs and limits parallel runs to what the host can
+support. On a single CPU, runs take turns. [Compare the saved runs](docs/studio/plans.md#compare-optimizer-versions)
+to see which search phases improved the plan and how much budget was used.
+
+![Windows 11 experiment report with two stopped runs, budget use and score history](assets/screens/windows-experiment.webp)
 
 ## Take the optimizer with you
 
@@ -140,6 +140,10 @@ For a tagged version, sign in to GitHub and choose the matching
 | Linux | `linux` | [Verify the archive](docs/studio/installation.md#install), extract it and run `bin/studio` or `./install.sh`. Requires Qt 6.9 or newer with Qt Quick. |
 | Windows | `windows` | [Verify both downloads](docs/studio/installation.md#windows), then run the MSI or extract the portable ZIP and open `studio.exe`. |
 
+![SolverForge Studio running on Windows 11 with the Projects window and Windows taskbar visible](assets/screens/windows.webp)
+
+*The portable Windows build running in a Windows 11 VM. Open a folder to work on your own model, or open the sample to follow the example above.*
+
 For a first run without an agent or a Studio account, open **Datasets → A month of shifts**, set a time limit and press **Solve**. Open **Inspect plan** and
 choose **Hold view**. You can examine a shift while the search continues.
 
@@ -164,7 +168,7 @@ make run   # Builds and opens Studio
 | [Formulations](docs/studio/formulations.md) | Distinguish feasibility, a bound and a proof of optimality. |
 | [Packing](docs/studio/case/packing.md) | Trace a rule back to the items that violate it. |
 | [Projects and Hermes](docs/studio/projects.md) | Register a model, connect an agent or share a reproducible run. |
-
+| [Optimizer handoff](docs/studio/case/export.md#export-a-completed-optimizer-run) | Build outside Studio, replay the result and check a new plan. |
 | [Architecture](docs/studio/installation.md#how-it-fits-together) | Follow a request from the Qt desktop to the Rust service and its workers. |
 
 Contributors and coding agents: start with [AGENTS.md](AGENTS.md), the

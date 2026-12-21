@@ -42,6 +42,12 @@ pin. To use the same release outside Studio, run `cargo update -p solverforge
 
 ## Edit a variant
 
+![Registered model with its build identity, source review and parent information](../../assets/screens/build.webp)
+
+Record the build identity before comparing results. Two runs with the same
+model name can use different source. Match the build first, then compare the
+profile, dataset and termination settings.
+
 Open the registered model and choose **Edit variant…**. Select a Rust file
 or `solver.toml`. Studio saves edits as a draft and restores the newest draft
 when you return. The draft selector also lists changes proposed by your agent.
@@ -107,6 +113,12 @@ Under **Artifacts**, paste part of a SHA-256 digest and click
 **Inspect**. Studio verifies the whole file before showing the first 32 KiB.
 
 ## Connect Hermes
+
+![Windows 11 Connections settings with the local gateway and tool endpoint controls](../../assets/screens/connections.webp)
+
+Chat and local tools have separate connections. A working chat session alone
+does not confirm that Hermes can call the local Studio service. Check both
+entries here before asking the agent to edit a project.
 
 In **Settings → Connections**, leave **Gateway address** blank for automatic
 discovery on this computer. For another gateway, enter its HTTPS address and

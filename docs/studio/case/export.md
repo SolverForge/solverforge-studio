@@ -1,5 +1,13 @@
 # Check an exported model in Studio
 
+Choose the direction of the handoff:
+
+- **Out of Studio:** [export an optimizer](#export-a-completed-optimizer-run) to solve new instances without the desktop.
+- **Into Studio:** [check a saved solution](#check-a-saved-solution) against an LP or MPS, or [check a SolverForge run](#check-a-solverforge-run-with-auxiliary-variables) using a decision mapping.
+
+Exporting writes files. Building compiles the source. Checking evaluates a
+specific plan. None of these steps deploys a service.
+
 ## Export a completed optimizer run
 
 Choose **Export optimizer** on a saved run. Review the selected files for a registered model. By default the folder contains source, the locked build, `README.md`, model and license information, `mapping.json`, the v1 request and event schemas, scripts and `SHA256SUMS`. The mapping relates table paths and constraint levels to the engine description. For a registered project it also points to the planning variables in `model/solverforge.app.toml`.
@@ -39,6 +47,8 @@ For a different solver, replace the middle command. Read one JSON request with `
 End with exactly one completion or failure. Keep diagnostics on stderr. A successful check means the stream was valid: inspect `outcome.status` for `completed`, `no_incumbent` or `failed`. A bad intermediate assignment rejects the entire stream. Limits: 16 MiB each for source and output, 4,096 events and 256 candidates. Solver-reported times are not independent budget measurements.
 
 ## A benchmark that misses an overload
+
+![Regression replay in Check with the original overload visible above Van 3](../../../assets/screens/replay.webp)
 
 On Linux, after building HiGHS, run `bash ci/scenario-a.sh` from the repository root. It runs two SolverForge builds against the same `load.lp` and independent checker. With C-101 fixed to Van 2 both builds take six extra minutes. Free that crate and the faulty build puts both crates on Van 3 to save all six minutes. The van already holds 99 crates. Its limit is 100.
 

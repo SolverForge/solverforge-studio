@@ -33,6 +33,8 @@ switching builds. A missing or damaged file leaves the active build in place.
 
 ## Windows
 
+![The portable build running on Windows 11 in a virtual machine](../../assets/screens/windows.webp)
+
 Extract the `windows` artifact. In Git Bash, from the folder containing the
 MSI, ZIP and `.sha256` file, run `sha256sum --strict -c *.sha256`. Both
 files must report `OK`. To inspect a portable copy, extract the ZIP into
@@ -46,6 +48,19 @@ service and back up `%LOCALAPPDATA%\SolverForge\Studio` and your project
 folders. Run the newer MSI. To return to an earlier version, uninstall the
 newer version first, install the older MSI and restore a compatible backup.
 Keep the newer data separately. Never replace a live database.
+
+The MSI refuses an in-place downgrade. If you see error 1603, check the
+installer log for the reason before removing anything. A portable launch
+does not isolate your data. From the extracted directory, use a **new**
+directory for a trial run, for example in PowerShell:
+
+```powershell
+.\studio.exe --data-dir (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+```
+
+On a display-only Windows VM, Studio selects Qt software rendering when no
+hardware adapter is available. An explicit rendering override takes priority.
+The [Windows walkthrough](README.md#windows-11) records the VM measurements.
 
 ## Back up and roll back on Linux
 

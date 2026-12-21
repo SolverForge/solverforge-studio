@@ -63,7 +63,7 @@ directly from the manifest: 99 crates plus two makes 101, over the limit of
 100. That count uses neither solver's score nor the LP equation.
 
 <p align="center">
-  <img src="../../assets/screens/loads.webp" alt="Van 3 holds 101 crates. The extra crate sits above the load limit, with the corresponding LP row below." width="800">
+  <img src="../../assets/screens/loads.webp" alt="Van 3 holds 101 crates. The extra crate sits above the load limit in Check." width="800">
 </p>
 
 In **Check**, select the overload to identify both contributors. Under
@@ -74,6 +74,12 @@ Select the violated LP row to see its inequality. A business rule such as
 overlapping boxes need not have an equivalent inequality in the original file.
 
 ## Repair the plan and keep the counterexample
+
+![The original formulation assigns C-100 to Van 3 and C-101 to Van 2](../../assets/screens/formulation.webp)
+
+The original optimum tells you which assignment to use today. Keep the
+rejected assignment too: it distinguishes a corrected scoring rule from a
+solver that happened to pick a feasible plan. [Replay the counterexample](case/export.md#a-benchmark-that-misses-an-overload).
 
 Use **Assignments and restricted repairs** to compare moving C-100 for nine minutes with moving
 C-101 for six. To ask an agent about the overload, include both crates and the

@@ -2,9 +2,9 @@
 
 **The practitioner owns the mathematics. SolverForge does the search. Studio makes the result answerable to the original model.**
 
-Native desktop for Linux and Windows (macOS deferred) · Rust + Qt Quick via CXX-Qt · project root `~/dev/solverforge/solverforge-studio`.
+Native desktop · Rust + Qt Quick via CXX-Qt · [Installed application walkthrough](README.md).
 
-This file says what Studio is and the rules it keeps. The remaining work is tracked as GitHub issues, done in the order of section 9. `docs/studio/WORK.md` says how to work on them. Settled decisions live in `docs/agents/drift-guard.nisaba`; read them at the start of every session.
+This file defines the product. Section 9 records the completed implementation sequence. [WORK.md](WORK.md) describes the development process. Read `docs/agents/drift-guard.nisaba` at the start of each session.
 
 ## 1. Why Studio exists
 
@@ -314,7 +314,7 @@ lumen-cli feedback studio-dev
 
 Never drive the user's own project. Check names, clipping, focus, fonts and the actual result. Windows needs its own native check.
 
-## 9. Remaining work, in order
+## 9. Completed implementation sequence
 
 | Order | Issue | What the user gets |
 |---|---|---|
@@ -325,7 +325,7 @@ Never drive the user's own project. Check names, clipping, focus, fonts and the 
 | 5 | #2 One comparison: Experiments | Compare optimizer versions on the user's datasets, in parallel, inside one budget, on Linux and Windows; Studies removed |
 | 6 | #3 Author an optimizer | Change source, review it, build with identity, check it against its parent before comparing |
 | 7 | #10 Project chat | Studio uses the existing Hermes tools in the project workspace |
-| 8 | #6 Ship and qualify | Export runs without Studio; installed Linux and Windows builds pass every screen and speed check; no release |
+| 8 | [#6 Ship and qualify](https://github.com/SolverForge/solverforge-studio/issues/6) | Standalone exports and installed Linux and Windows builds checked. See the [accepted Windows VM timings](README.md#windows-11). No release. |
 
 Each issue states what already exists, the steps with exact files and tests, and the commands that prove it is done. Every issue that changes code also updates `WIREFRAME.md`, the architecture diagram (`assets/studio-architecture.svg`) and the user documents it affects, in the same branch.
 

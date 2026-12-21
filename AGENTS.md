@@ -3,7 +3,7 @@
 Native Linux/Windows/macOS desktop app (Rust + CXX-Qt 0.10, Qt 6.9.1) that pairs a
 generated SolverForge model with a native HiGHS worker and an independent judge.
 `docs/studio/PLAN.md` is the product authority — read it before changing behavior;
-`docs/agents/drift-guard.nisaba` holds settled decisions. Work on the open issues
+`docs/agents/drift-guard.nisaba` holds settled decisions. Development
 follows `docs/studio/WORK.md`.
 
 ## Session discipline

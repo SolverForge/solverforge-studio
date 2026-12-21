@@ -111,7 +111,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 
 | Module | Purpose |
 |---|---|
-| `workbench.rs` (`Queue`, `engine_path`) | The engine (`engine/`): process launch, run queue with parallel slots, solve/evaluate/view plumbing |
+| `workbench.rs` (`Queue`, `engine_path`) | Launch the engine, queue solves, evaluate and inspect. Automatic slots use the smaller of OS parallelism and the allowed CPU set. Explicit limits can only reduce capacity. |
 | `custom.rs` | Custom models: register a solverforge-cli project, build it into `custom/<model>/<build>/`, record identity, never replace a build |
 | `datasets.rs` | Datasets from a demo, an inline plan or a `.lp`; lineage; one source of truth per dataset |
 | `profiles.rs` / `settings.rs` | Settings profiles (read-only Standard per model) and effective run settings with precedence |

@@ -1,7 +1,7 @@
-# Working on the open issues
+# Studio development and verification
 
-This file tells you how to finish the open GitHub issues of
-`SolverForge/solverforge-studio`. Follow it literally. When this file and an
+The sequence below records the completed [Studio plan](PLAN.md). For
+current behavior, see the [desktop guide](README.md). When this file and an
 issue disagree, the issue wins for *what* to build and this file wins for *how*
 to work. `docs/studio/PLAN.md` explains why the product exists; you only need
 the sections an issue links to.
@@ -14,8 +14,9 @@ background. Pending CI delays issue closure, not non-release development.
 
 GitHub and Forgejo run `make dev-check` on pull requests, pushes to `master`
 and manual dispatches. A feature-branch push alone starts no build. GitHub
-cancels superseded checks on the same pull request. Only `v*` tag pushes
-start distribution builds, native qualification and installer tests.
+cancels superseded checks on the same pull request. Forgejo also runs the
+MSVC `studio-project` tests on `master` pushes. Use a manual Windows dispatch
+with `qualify=true` for a native artifact. Distribution runs use `v*` tags.
 Development CI does not replace the local checks below.
 
 | Step | Issue | What the user gets |
@@ -98,9 +99,7 @@ When #6 is merged, stop (section 8).
   runs only in an experiment's explicit final run. Nothing is hidden.
 - **Sample project**: the two-van case, shipped as data in
   `samples/van-loading/` after #8.
-- **Studies** (`crates/service/src/dispatch/investigation/study*`,
-  `trial*`, `StudyEditor.qml`): the old CVRPLIB-only comparison. #2 part F
-  removes it. Until then, do not extend it.
+- **Studies**: the retired CVRPLIB-only comparison. Use Experiments for all models.
 - **Variant**: a copy of a registered model with edited source
   (`crates/service/src/workbench/handoff/variant.rs`,
   `apps/studio/qml/VariantEditor.qml`).

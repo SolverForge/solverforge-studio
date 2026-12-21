@@ -45,7 +45,7 @@ the first snapshot and pins the second. **Back to replay** leaves the
 original pin in place.
 
 <p align="center">
-  <img src="../../assets/screens/roster.webp" alt="A roster held at 8.622 seconds. Search continued past the white marker. Two early shifts are flagged and two support shifts remain open on Monday." width="960">
+  <img src="../../assets/screens/roster.webp" alt="Windows 11: employee roster, shift assignments and the run inspector in Inspect plan" width="960">
 </p>
 
 Choose **Find a flagged shift** to jump to a rule violation on the roster.
@@ -95,8 +95,11 @@ several and keep working.
 3. Set repeats and seconds per solve. Check the run count and estimated cost
    against the wall deadline, total CPU seconds, memory per run and disk limit.
    Each square represents one repeat. The violet columns wait for the final run.
-4. Start the comparison. Runs share the budget and can use separate cores at
-   the same time. **Stop** keeps results already recorded. Studio refuses to
+4. Start the comparison. Studio detects CPUs available to the process, including
+   affinity restrictions. Automatic scheduling uses that capacity. An explicit
+   slot limit can reduce it. A run reserving several cores leaves fewer for
+   other runs. With one available CPU, single-core runs proceed one at a time.
+   **Stop** keeps results already recorded. Studio refuses to
    launch unbounded runs if the operating system cannot enforce the limits.
 5. Select a cell and use **Next repeat** to inspect individual runs. Compare
    the same repeat on the same dataset against the baseline. Repeat numbers
@@ -105,6 +108,13 @@ several and keep working.
    separate from the working ranking. Open **What did you learn?** to review
    exceptions, budget spent and reproduction commands. Save a finding with
    its conditions or choose **Export Markdown** to share the report.
+
+![Linux experiment report showing the score history, time spent in each phase and moves](../../assets/screens/measurements.webp)
+
+Read the status before comparing scores. Stopping a run can leave an incomplete
+plan. If the service dies, a failed run can still have a saved score. Neither
+status means the run completed normally. The CPU budget charged after an
+interruption can include the full reservation, even when the process used less.
 
 Choose **Observed frontier only** to keep feasible runs where no other
 measured run on that dataset was faster with an equal or better score, or
@@ -115,9 +125,11 @@ doesn't establish the best possible result.
 
 Open **Datasets → Milan, two days**. Studio reuses OpenStreetMap roads cached by
 `solverforge-maps`, including a larger area covering the route. On a cache
-miss it shows the Overpass source. Each travel mode uses its own network. If you're offline,
-**Open network settings** takes you to the switch. Return to the dataset,
-allow the download and start a solve.
+miss it shows the Overpass source. Each travel mode uses its own network.
+With downloads off, a covering network still works. If no usable network covers
+the area, Studio reports `roads_unavailable` without contacting Overpass.
+Use **Open network settings** to allow a download, then return to the dataset
+and start a solve. Clearing cached roads removes that offline coverage.
 
 <p align="center">
   <img src="../../assets/screens/milan.webp" alt="Routes through Milan with pickup and delivery stops and the search history above the map" width="960">
