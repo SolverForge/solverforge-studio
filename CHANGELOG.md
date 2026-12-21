@@ -249,6 +249,7 @@ All notable changes to this project will be documented in this file. See [Conven
 * **experiments:** align dataset columns and separate repeat selection from navigation 2b3d16c
 * **experiments:** allow parallel comparisons on small multicore hosts 47d580d
 * **experiments:** derive concurrency from available CPUs and affinity 0a19104
+* **experiments:** finish when the output budget cannot fit the verdict c4de6c4
 * **experiments:** keep the selected run and plots in the report e24cd42
 * **experiments:** make removal an explicit matrix action 29a04c5
 * **experiments:** plot judged quality and display the selected repeat 1e6c70d
