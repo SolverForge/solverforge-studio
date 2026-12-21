@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise actual Qt key events on the staged Linux desktop and its stock models.
+# Exercise actual Qt key events on the staged desktop and its stock models.
 set -euo pipefail
 app=${1:-$PWD/target/debug/studio}
 # Keep unattended CI displayless. On a real display let Qt select the
@@ -19,57 +19,70 @@ cleanup() {
     rm -rf "$sandbox"
 }
 trap cleanup EXIT
-libdir=$("${QMAKE:-qmake6}" -query QT_INSTALL_LIBS)
-export PKG_CONFIG_PATH="$libdir/pkgconfig:${PKG_CONFIG_PATH:-}"
-# shellcheck disable=SC2046
-"${CXX:-c++}" -std=c++17 -shared -fPIC -o "$sandbox/keys.so" apps/studio/cpp/catalog_keys_test.cpp \
-    apps/studio/cpp/schedule_test.cpp apps/studio/cpp/volume_test.cpp $(pkg-config --cflags --libs Qt6Quick Qt6Test)
+# Set STUDIO_KEYS_PLUGIN to the qmake build directory to exercise the
+# installed executable on Windows, where LD_PRELOAD is unavailable.
+if [[ -n ${STUDIO_KEYS_PLUGIN:-} ]]; then
+    driver=("QT_PLUGIN_PATH=$STUDIO_KEYS_PLUGIN" QT_QPA_GENERIC_PLUGINS=studio_keys)
+else
+    driver=("LD_PRELOAD=$sandbox/keys.so")
+    libdir=$("${QMAKE:-qmake6}" -query QT_INSTALL_LIBS)
+    export PKG_CONFIG_PATH="$libdir/pkgconfig:${PKG_CONFIG_PATH:-}"
+    # shellcheck disable=SC2046
+    "${CXX:-c++}" -std=c++17 -shared -fPIC -o "$sandbox/keys.so" apps/studio/cpp/catalog_keys_test.cpp \
+        apps/studio/cpp/schedule_test.cpp apps/studio/cpp/volume_test.cpp $(pkg-config --cflags --libs Qt6Quick Qt6Test)
+fi
 mkdir -p "$sandbox/data/ipc"
 socket="$sandbox/data/ipc/service.sock"
 "$(dirname "$app")/studio-service" --data-dir "$sandbox/data" --socket "$socket" &
 pid=$!
-for _ in {1..100}; do [[ -S $socket ]] && break; sleep .05; done
-test -S "$socket"
+if [[ $OSTYPE == msys* ]]; then
+    # Windows serves the same endpoint through a named pipe.
+    for _ in {1..100}; do [[ -s $sandbox/data/service.db ]] && break; sleep .05; done
+    test -s "$sandbox/data/service.db"
+else
+    for _ in {1..100}; do [[ -S $socket ]] && break; sleep .05; done
+    test -S "$socket"
+fi
 timeout 40 env \
-    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Experiments LD_PRELOAD="$sandbox/keys.so" \
+    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Experiments "${driver[@]}" \
     "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
 grep -q 'Experiment cells ok' "$sandbox/result"
 timeout 40 env \
-    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Routes LD_PRELOAD="$sandbox/keys.so" \
+    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Routes "${driver[@]}" \
     "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
 grep -q 'Route gaps ok' "$sandbox/result"
 for key in Return Enter Space; do
     timeout 40 env \
-        HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY="$key" LD_PRELOAD="$sandbox/keys.so" \
+        HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY="$key" "${driver[@]}" \
         "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
     grep -q "Escape, Tab, $key opened" "$sandbox/result"
 done
 mkdir "$sandbox/map-project"
 cp samples/van-loading/load.lp "$sandbox/map-project/"
 timeout 40 env \
-    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Map LD_PRELOAD="$sandbox/keys.so" \
+    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Map "${driver[@]}" \
     "$app" --data-dir "$sandbox/data" --project "$sandbox/map-project" 2>&1 | tee "$sandbox/result"
 grep -q 'Map styles ok' "$sandbox/result"
 mkdir "$sandbox/load"
 cp samples/van-loading/load.lp{,.mapping.json} "$sandbox/load/"
 timeout 40 env \
-    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Load LD_PRELOAD="$sandbox/keys.so" \
+    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Load "${driver[@]}" \
     "$app" --data-dir "$sandbox/data" --project "$sandbox/load" 2>&1 | tee "$sandbox/result"
 grep -q 'Tab and arrows selected C-100, C-101, C-100 in 3D' "$sandbox/result"
 mkdir "$sandbox/packing"
 cp docs/studio/case/packing.lp{,.mapping.json} "$sandbox/packing/"
 timeout 40 env \
-    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Check LD_PRELOAD="$sandbox/keys.so" \
+    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Check "${driver[@]}" \
     "$app" --data-dir "$sandbox/data" --project "$sandbox/packing" 2>&1 | tee "$sandbox/result"
 grep -q 'Check view ok' "$sandbox/result"
 for width in 1280 1440 1920; do
     for scale in 1 1.5 2; do
         timeout 60 env \
-            HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Volume LD_PRELOAD="$sandbox/keys.so" \
+            HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Volume "${driver[@]}" \
             STUDIO_TEST_WIDTH="$width" QT_SCALE_FACTOR="$scale" "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
         grep -q 'Volume 1000' "$sandbox/result"
         timeout 40 env \
-            HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Schedule LD_PRELOAD="$sandbox/keys.so" \
+            HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Schedule "${driver[@]}" \
             STUDIO_TEST_WIDTH="$width" QT_SCALE_FACTOR="$scale" "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
         grep -q 'Schedule arrows and board Fill passed' "$sandbox/result"
     done

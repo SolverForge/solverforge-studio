@@ -241,4 +241,20 @@ void start() {
     });
 }
 }
+#ifdef STUDIO_KEYS_PLUGIN
+// Installed Windows binaries can load this test-only plugin through Qt's
+// generic plugin path. Never put it in the application distribution.
+#include <QGenericPlugin>
+class CatalogKeys final : public QGenericPlugin {
+    Q_OBJECT
+    Q_PLUGIN_METADATA(IID QGenericPluginFactoryInterface_iid FILE "catalog_keys.json")
+public:
+    QObject *create(const QString &, const QString &) override {
+        start();
+        return new QObject;
+    }
+};
+#include "catalog_keys_test.moc"
+#else
 Q_COREAPP_STARTUP_FUNCTION(start)
+#endif
