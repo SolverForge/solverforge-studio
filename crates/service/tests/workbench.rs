@@ -456,6 +456,45 @@ fn held_out_datasets_run_only_in_the_final_run() {
     );
 }
 #[test]
+fn a_busy_writer_does_not_stop_the_engine_from_returning_its_plan() {
+    let mut f = fixture("writer-backpressure");
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let created = f.call(
+        "create",
+        "workbench.experiment_create",
+        json!({"budget_wall_s":60,"budget_cpu_s":2,"datasets":[dataset],"profiles":["Standard"],"overrides":{"solve":{"seconds":2}}}),
+    );
+    let db = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
+    let start = Instant::now();
+    loop {
+        let ready: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM wb_runs WHERE initial_score IS NOT NULL AND status='solving')", [], |row| row.get(0)).unwrap();
+        if ready {
+            break;
+        }
+        assert!(start.elapsed().as_secs() < 15);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Hold the writer past the engine watchdog, within the experiment deadline.
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    std::thread::sleep(Duration::from_secs(9));
+    db.execute_batch("COMMIT").unwrap();
+    loop {
+        let result = f.call(
+            "poll",
+            "workbench.experiment",
+            json!({"experiment":created["experiment"]["id"]}),
+        );
+        let e = &result["experiment"];
+        if e["done"] == true {
+            assert_eq!(e["cells"][0]["finished"], 1, "{}", e["statuses"]);
+            break;
+        }
+        assert!(start.elapsed().as_secs() < 45, "{e}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
 fn experiment_runs_in_parallel_within_its_budget() {
     let mut f = fixture("matrix-repeats");
     let status = f.call("slots", "workbench.status", json!({}));
@@ -507,7 +546,23 @@ fn experiment_runs_in_parallel_within_its_budget() {
     );
     assert_eq!(report["budget"]["spent_cpu_s"], 16);
     assert_eq!(report["ranking"].as_array().unwrap().len(), 2);
-    assert_eq!(report["ranking"][0]["finished"], 4);
+    if report["statuses"]["completed"] != 8 {
+        for cell in report["cells"].as_array().unwrap() {
+            for id in cell["run_ids"].as_array().unwrap() {
+                let result = f.call("diagnose", "workbench.run", json!({"run":id}));
+                let run = &result["run"];
+                eprintln!(
+                    "{id}: {} {} {}",
+                    run["status"], run["error"], run["termination"]
+                );
+            }
+        }
+    }
+    assert_eq!(
+        report["ranking"][0]["finished"], 4,
+        "{}",
+        report["statuses"]
+    );
     let cells = report["cells"].as_array().unwrap();
     assert_eq!(cells.len(), 4);
     let mut seen = std::collections::BTreeSet::new();

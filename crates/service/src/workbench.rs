@@ -1470,6 +1470,62 @@ fn add_point(store: &RunStore, run_id: &str, event: &Value, score: &str, digest:
     );
 }
 
+/// Drain the worker independently of SQLite writer waits. Keep at most 4 MiB
+/// of raw read-ahead per solve; parsing and output accounting stay ordered.
+struct SolveOutput {
+    chunks: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
+    current: std::io::Cursor<Vec<u8>>,
+}
+
+impl SolveOutput {
+    fn drain(mut stdout: ChildStdout) -> std::io::Result<Self> {
+        let (send, chunks) = std::sync::mpsc::sync_channel(512);
+        std::thread::Builder::new()
+            .name("solve-output".into())
+            .spawn(move || {
+                let mut buf = [0; 8192];
+                loop {
+                    match stdout.read(&mut buf) {
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Ok(0) => {
+                            let _ = send.send(Ok(Vec::new()));
+                            break;
+                        }
+                        Ok(n) => {
+                            if send.send(Ok(buf[..n].to_vec())).is_err() {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            let _ = send.send(Err(e));
+                            break;
+                        }
+                    }
+                }
+            })?;
+        Ok(Self {
+            chunks,
+            current: std::io::Cursor::default(),
+        })
+    }
+}
+
+impl Read for SolveOutput {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if self.current.position() == self.current.get_ref().len() as u64 {
+            let chunk = self
+                .chunks
+                .recv()
+                .map_err(|_| std::io::Error::other("engine reader stopped"))??;
+            self.current = std::io::Cursor::new(chunk);
+        }
+        self.current.read(buf)
+    }
+}
+
 /// Records a solve's progress as it streams: a point per report, the
 /// current best score, and the best plan at most every two seconds.
 /// Returns the final `done` or `error` event, if the engine sent one.
@@ -1480,8 +1536,16 @@ fn record_solve(
 ) -> Result<Option<Value>, ServiceError> {
     let mut last_plan_write: Option<Instant> = None;
     let mut outcome = None;
-    read_events(stdout, MAX_OUTPUT_BYTES, true, |event, bytes| {
-        budget::charge(store.conn, run_id, bytes)?;
+    let output =
+        SolveOutput::drain(stdout).map_err(|e| ServiceError::new("engine_io", e.to_string()))?;
+    read_events(output, MAX_OUTPUT_BYTES, true, |event, bytes| {
+        // Commit the charge, chart point and running snapshot together rather
+        // than contending for the WAL writer three times per notification.
+        let tx = store.conn.unchecked_transaction()?;
+        if let Err(error) = budget::charge(&tx, run_id, bytes) {
+            tx.commit()?; // Preserve the exhausted flag on a rejected event.
+            return Err(error);
+        }
         match event["event"].as_str() {
             Some(kind @ ("progress" | "best")) => {
                 let score = event["best_score"].as_str();
@@ -1509,6 +1573,7 @@ fn record_solve(
             Some("error") => outcome = Some(event),
             _ => {}
         }
+        tx.commit()?;
         Ok(())
     })?;
     Ok(outcome)
