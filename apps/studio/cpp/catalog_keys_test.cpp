@@ -67,7 +67,8 @@ void exerciseExperimentCells(QQuickWindow *desktop) {
         if (!item->isVisible()) return;
         if (item->property("pick").isValid()) tiles << item;
         if (item->property("sample").value<QJSValue>().hasProperty("run_id")) ticks << item;
-        if (item->property("modelData").value<QJSValue>().hasProperty("run_id")) dots << item;
+        // Qt can expose a delegate's modelData as a map rather than a JS value.
+        if (item->property("place").toInt() > 0) dots << item;
         for (auto *child : item->childItems()) visit(visit, child);
     };
     collect(collect, grid);
