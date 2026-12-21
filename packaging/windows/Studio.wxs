@@ -7,6 +7,9 @@
     <Media Id="1" Cabinet="studio.cab" EmbedCab="yes"/>
     <Icon Id="Studio.ico" SourceFile="payload/studio.ico"/>
     <Property Id="ARPPRODUCTICON" Value="Studio.ico"/>
+    <!-- The previous build may bundle newer DLLs from a different Windows SDK.
+         Costing precedes removal. Always copy our private runtime as a unit. -->
+    <Property Id="REINSTALLMODE" Value="amus"/>
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLDIR" Name="SolverForge Studio">
