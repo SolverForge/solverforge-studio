@@ -155,14 +155,27 @@ fn a_session_without_a_project_lists_and_opens_projects() {
 fn hermes_can_open_a_folder_with_the_same_path_checks() {
     let bench = Catalog::new("folder-checks");
     let cli = Cli::new(&bench.data, "");
+    // Joining onto a verbatim Windows path would erase the parent component.
+    let mut parent = bench.folder.as_os_str().to_owned();
+    let sep = std::path::MAIN_SEPARATOR;
+    parent.push(format!("{sep}..{sep}project"));
+    let parent = PathBuf::from(parent);
+    assert!(
+        parent
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    );
     for (id, path) in [
         ("relative", PathBuf::from("relative")),
         ("missing", bench.root.join("missing")),
         ("service", bench.data.clone()),
-        ("parent", bench.folder.join("../project")),
+        ("parent", parent),
     ] {
         let answer = cli.call("project_open_folder", json!({"request_id":id,"path":path}));
         assert_eq!(answer["ok"], false, "{answer}");
+        if id == "parent" {
+            assert_eq!(answer["code"], "invalid_path", "{answer}");
+        }
     }
     #[cfg(unix)]
     {
