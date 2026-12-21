@@ -9,6 +9,7 @@ pub fn create_constraints() -> impl ConstraintSet<Plan, HardSoftScore> {
     (
         super::route_capacity::constraint(),
         super::short_routes::constraint(),
+        super::late_visit::constraint(),
     )
     // @solverforge:end constraint-calls
 }

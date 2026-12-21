@@ -46,6 +46,11 @@ allows_unassigned = false
 enabled = true
 
 [[constraints]]
+name = "late_visit"
+module = "late_visit"
+enabled = true
+
+[[constraints]]
 name = "route_capacity"
 module = "route_capacity"
 enabled = true
@@ -65,7 +70,15 @@ lat = "depot_lat"
 lon = "depot_lon"
 unit = "microdegrees"
 
+[semantics.visits]
+late = "late_visit"
+
 [semantics.visits.place]
 lat = "lat"
 lon = "lon"
 unit = "microdegrees"
+
+[semantics.visits.time]
+arrival = "arrival"
+duration = "service"
+unit = "minutes"

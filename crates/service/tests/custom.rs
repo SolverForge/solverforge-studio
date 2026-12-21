@@ -1150,11 +1150,48 @@ fn declared_semantics_redraw_a_saved_run_as_routes_and_a_timeline() {
         .map(|v| v["stops"].as_array().unwrap().len())
         .sum();
     assert_eq!(stops, 10);
-    assert!(vans[0]["stops"][0]["lat"].as_f64().is_some());
+    // Arrivals are the model's cascading shadow, refreshed on the drawn plan.
     assert!(
-        view.get("timeline").is_none(),
-        "places without times draw no timeline"
+        vans.iter()
+            .flat_map(|v| v["stops"].as_array().unwrap())
+            .all(|s| s["arrival"]
+                .as_str()
+                .is_some_and(|a| a.starts_with("Day 1 0"))),
+        "{view}"
     );
+    // A stop is late exactly when the model's late constraint names it.
+    let analysed = wb.call(
+        "workbench.run",
+        json!({"run": run["id"], "max_matches": 50}),
+    );
+    let late_matches = analysed["run"]["analysis"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "late_visit")
+        .map_or(0, |c| c["match_count"].as_u64().unwrap());
+    let late_stops = vans
+        .iter()
+        .flat_map(|v| v["stops"].as_array().unwrap())
+        .filter(|s| s["late"] == true)
+        .count() as u64;
+    assert!(
+        late_matches >= 7,
+        "ten stops on three vans keep at most three promises: {analysed}"
+    );
+    assert_eq!(late_stops, late_matches, "{analysed}");
+    // Places with times draw the same plan as a timeline, one lane per van.
+    let lanes = view["timeline"]["model"]["lanes"].as_array().unwrap();
+    assert_eq!(
+        lanes.iter().map(|l| &l["label"]).collect::<Vec<_>>(),
+        ["Van 1", "Van 2", "Van 3"]
+    );
+    let amber = lanes
+        .iter()
+        .flat_map(|l| l["items"].as_array().unwrap())
+        .filter(|i| i["tone"] == "amber")
+        .count() as u64;
+    assert_eq!(amber, late_matches);
 
     // A model with times and no places is a timeline, one lane per press.
     let root = wb.project("press-line");

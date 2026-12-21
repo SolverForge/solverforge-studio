@@ -78,6 +78,13 @@ fn generate_plan(count_visits: usize, count_routes: usize) -> Plan {
             name: format!("{} {}", STREETS[idx % STREETS.len()], 1 + idx * 3),
             lat: 45_055_000 + (idx % 5) as i64 * 6_000,
             lon: 7_655_000 + (idx / 5) as i64 * 10_000,
+            // Promised by 08:10–08:14: a van can keep only its first promise.
+            promised: 8 * 60 + 10 + (idx % 3) as i64 * 2,
+            service: 10,
+            route: None,
+            route_previous: None,
+            route_next: None,
+            arrival: None,
         })
         .collect::<Vec<_>>();
 
