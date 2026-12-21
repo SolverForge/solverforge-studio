@@ -33,8 +33,6 @@ switching builds. A missing or damaged file leaves the active build in place.
 
 ## Windows
 
-![The portable build running on Windows 11 in a virtual machine](../../assets/screens/windows.webp)
-
 Extract the `windows` artifact. In Git Bash, from the folder containing the
 MSI, ZIP and `.sha256` file, run `sha256sum --strict -c *.sha256`. Both
 files must report `OK`. To inspect a portable copy, extract the ZIP into
@@ -58,9 +56,9 @@ directory for a trial run, for example in PowerShell:
 .\studio.exe --data-dir (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
 ```
 
-On a display-only Windows VM, Studio selects Qt software rendering when no
-hardware adapter is available. An explicit rendering override takes priority.
-The [Windows walkthrough](README.md#windows-11) records the VM measurements.
+In a virtual machine without a GPU, Studio falls back to Qt's software
+renderer. Large 3D loads are slower there; everything else behaves the same.
+An explicit `QSG_RHI_BACKEND` setting always wins.
 
 ## Back up and roll back on Linux
 

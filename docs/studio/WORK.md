@@ -1,7 +1,7 @@
 # Studio development and verification
 
 The sequence below records the completed [Studio plan](PLAN.md). For
-current behavior, see the [desktop guide](README.md). When this file and an
+current behavior, see the [README](../../README.md) and the [guides](plans.md). When this file and an
 issue disagree, the issue wins for *what* to build and this file wins for *how*
 to work. `docs/studio/PLAN.md` explains why the product exists; you only need
 the sections an issue links to.

@@ -45,7 +45,7 @@ the first snapshot and pins the second. **Back to replay** leaves the
 original pin in place.
 
 <p align="center">
-  <img src="../../assets/screens/roster.webp" alt="Windows 11: employee roster, shift assignments and the run inspector in Inspect plan" width="960">
+  <img src="../../assets/screens/roster.webp" alt="A roster held at 8.622 seconds. Search continued past the white marker. Two early shifts are flagged and two support shifts remain open on Monday." width="960">
 </p>
 
 Choose **Find a flagged shift** to jump to a rule violation on the roster.
@@ -109,7 +109,7 @@ several and keep working.
    exceptions, budget spent and reproduction commands. Save a finding with
    its conditions or choose **Export Markdown** to share the report.
 
-![Linux experiment report showing the score history, time spent in each phase and moves](../../assets/screens/measurements.webp)
+![Experiment report with the score history, time spent in each phase and the moves that helped](../../assets/screens/measurements.webp)
 
 Read the status before comparing scores. Stopping a run can leave an incomplete
 plan. If the service dies, a failed run can still have a saved score. Neither
@@ -123,13 +123,17 @@ doesn't establish the best possible result.
 
 ## Follow a delivery across Milan
 
-Open **Datasets → Milan, two days**. Studio reuses OpenStreetMap roads cached by
-`solverforge-maps`, including a larger area covering the route. On a cache
-miss it shows the Overpass source. Each travel mode uses its own network.
-With downloads off, a covering network still works. If no usable network covers
-the area, Studio reports `roads_unavailable` without contacting Overpass.
-Use **Open network settings** to allow a download, then return to the dataset
-and start a solve. Clearing cached roads removes that offline coverage.
+Open **Datasets → Milan, two days**. Roads come from the OpenStreetMap cache
+that `solverforge-maps` keeps on disk, and any cached area that covers the route
+will do, so you download a city once. Cars and bicycles each get their own
+network.
+
+With downloads off and nothing cached for the area, Studio says
+`roads_unavailable` and leaves the network alone. **Open network settings**
+lets you allow the one download; then go back to the dataset and solve.
+Clearing cached roads takes that offline coverage away again.
+
+![Field-service visits around Turin on cached roads, with the selected technician's day](../../assets/screens/turin.webp)
 
 <p align="center">
   <img src="../../assets/screens/milan.webp" alt="Routes through Milan with pickup and delivery stops and the search history above the map" width="960">

@@ -2,7 +2,7 @@
 
 **The practitioner owns the mathematics. SolverForge does the search. Studio makes the result answerable to the original model.**
 
-Native desktop · Rust + Qt Quick via CXX-Qt · [Installed application walkthrough](README.md).
+Native desktop · Rust + Qt Quick via CXX-Qt · [What it looks like](../../README.md).
 
 This file defines the product. Section 9 records the completed implementation sequence. [WORK.md](WORK.md) describes the development process. Read `docs/agents/drift-guard.nisaba` at the start of each session.
 
@@ -325,7 +325,7 @@ Never drive the user's own project. Check names, clipping, focus, fonts and the 
 | 5 | #2 One comparison: Experiments | Compare optimizer versions on the user's datasets, in parallel, inside one budget, on Linux and Windows; Studies removed |
 | 6 | #3 Author an optimizer | Change source, review it, build with identity, check it against its parent before comparing |
 | 7 | #10 Project chat | Studio uses the existing Hermes tools in the project workspace |
-| 8 | [#6 Ship and qualify](https://github.com/SolverForge/solverforge-studio/issues/6) | Standalone exports and installed Linux and Windows builds checked. See the [accepted Windows VM timings](README.md#windows-11). No release. |
+| 8 | [#6 Ship and qualify](https://github.com/SolverForge/solverforge-studio/issues/6) | Standalone exports and installed Linux and Windows builds checked. Windows VM rendering above 33 ms accepted (software rendering, no GPU). No release. |
 
 Each issue states what already exists, the steps with exact files and tests, and the commands that prove it is done. Every issue that changes code also updates `WIREFRAME.md`, the architecture diagram (`assets/studio-architecture.svg`) and the user documents it affects, in the same branch.
 

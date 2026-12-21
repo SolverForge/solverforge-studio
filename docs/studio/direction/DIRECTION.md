@@ -1,6 +1,6 @@
 # Studio · visual direction
 
-The before/after captures below document the design changes. For current Linux and Windows screenshots, see the [desktop walkthrough](../README.md).
+The before/after captures below record how the design changed. Current screenshots live in the [README](../../../README.md) and the [guides](../plans.md).
 
 Companion to PLAN §8. PLAN stays the authority; its §8 now carries the
 materials, the type and colour rules, "records, not headlines" and the sigil.

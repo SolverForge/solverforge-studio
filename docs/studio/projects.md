@@ -114,8 +114,6 @@ Under **Artifacts**, paste part of a SHA-256 digest and click
 
 ## Connect Hermes
 
-![Windows 11 Connections settings with the local gateway and tool endpoint controls](../../assets/screens/connections.webp)
-
 Chat and local tools have separate connections. A working chat session alone
 does not confirm that Hermes can call the local Studio service. Check both
 entries here before asking the agent to edit a project.

@@ -8,172 +8,173 @@
 
 </div>
 
-**Build a specialized optimizer and check its decisions against the mathematical model you already trust.**
+**Build a fast optimizer. Then catch it when it cheats.**
 
-Your mixed-integer program takes hours to solve. Dispatch needs a plan in five minutes. You try a heuristic and it comes back with a lower cost. Did it find a better plan, or did it miss a constraint?
+Your mixed-integer program takes hours. Dispatch needs a plan in five minutes.
+So you write a heuristic, and it comes back with a lower cost than the MIP ever
+found. Great news, or a missing constraint?
 
-SolverForge Studio is a native desktop app for developing and testing heuristics. Use [SolverForge](https://solverforge.org/) to search for better plans and [HiGHS](https://highs.dev/) to check them against your original equations. Compare strategies on your own instances, then export the optimizer as source code your team can build and run without Studio.
+Studio answers that question on your desk. It's a native app where you build
+the heuristic with [SolverForge](https://solverforge.org/), run it on your own
+instances, and hand every plan it produces to [HiGHS](https://highs.dev/) and an
+independent checker that knows your original equations. When you're happy,
+export the optimizer as source code and ship it without Studio.
 
-[See a failed check](#the-zero-minute-plan) · [Bring your own model](#bring-your-own-model) · [Install](#install) · [Build from source](#build-from-source) · [Studio walkthrough](docs/studio/README.md)
+[See it catch a bad plan](#the-zero-minute-plan) · [Bring your own model](#bring-your-own-model) · [Compare strategies](#compare-search-strategies) · [Install](#install)
 
 ## The zero-minute plan
 
-Choose **Projects → Open the sample project**. Studio copies the [sample](samples/van-loading/) once and reopens your copy on later visits.
+Open **Projects → Open the sample project**. Studio copies the
+[sample](samples/van-loading/) once and reopens your copy from then on.
 
-Van 3 has room for one more crate. A deliberately faulty heuristic puts two
-on board and reports **zero minutes of delay**. Run its scoring function again
-and you get the same answer.
+Van 3 has room for one more crate. A deliberately broken heuristic squeezes two
+on board and reports **zero minutes of delay**. Ask it to score the plan again
+and it happily agrees with itself.
 
-![Check highlights the crate above Van 3’s limit and reports the overload](assets/screens/loads.webp)
+![Check highlights the crate above Van 3's limit and reports the overload](assets/screens/loads.webp)
 
-You can check the result right here. In the [original LP](samples/van-loading/load.lp),
-`a3` means C-100 goes on Van 3 and `b3` means C-101 does. Both are binary.
-The [decision mapping](samples/van-loading/load.lp.mapping.json) gives us `a3 = 1`
-and `b3 = 1`. Here's the row they violate:
+Studio doesn't ask the heuristic. In the [original LP](samples/van-loading/load.lp),
+`a3` puts crate C-100 on Van 3 and `b3` puts C-101 there. The
+[decision mapping](samples/van-loading/load.lp.mapping.json) turns the plan into
+`a3 = 1` and `b3 = 1`, which breaks this row:
 
 ```text
 van3: a3 + b3 <= 1
 ```
 
-HiGHS rejects that assignment. An independent check counts the crates on the
-manifest: 99 already on board, plus two, puts Van 3 at **101 out of 100**.
+HiGHS rejects it. The checker counts the manifest on its own: 99 crates already
+loaded, plus two, is **101 out of 100**.
 
-| C-100 | C-101 | Original LP | Faulty model |
+| C-100 | C-101 | Original LP | Broken heuristic |
 |:--|:--|--:|--:|
 | Van 2 | Van 2 | 15 min | 15 min |
 | Van 2 | Van 3 | 9 min | 9 min |
 | Van 3 | Van 2 | **6 min** | **6 min** |
 | Van 3 | Van 3 | **Infeasible** | **0 min** |
 
-Both models accept the six-minute plan. Testing that plan alone would have
-missed the bug. [Inspect the recorded results](samples/van-loading/observed.txt)
-or run `make case` from the repository to reproduce the four assignments with
-HiGHS and a relaxed copy of the capacity row. You don't need Qt for this check.
+The two models agree on the six-minute plan, so testing that plan alone would
+never have found the bug. You can [read the recorded results](samples/van-loading/observed.txt)
+or run `make case` to replay all four assignments with HiGHS. No Qt required.
 
 ### Repair the plan
 
-In **Check**, select **C-101**, choose **van-2** and click **Preview move**.
-Van 2 goes from 98 to 99 crates. Van 3 drops to 100. The move adds six minutes.
-With C-100 fixed, HiGHS proves that no cheaper repair exists.
+In **Check**, select **C-101**, pick **van-2** and click **Preview move**. Van 2
+goes to 99 crates, Van 3 drops to 100, and the delivery takes six minutes
+longer. With C-100 fixed, HiGHS proves there's no cheaper repair.
 
-![After applying the transfer, both vans are within capacity](assets/screens/applied.webp)
+![After the transfer, both vans are within capacity](assets/screens/applied.webp)
 
-Choose **Apply** to keep both versions. Fixing the assignment leaves the
-faulty rule in place. **Save regression** keeps the overloaded plan so you can test the
-next build of the heuristic against the case it got wrong.
+**Apply** keeps both versions. The scoring bug is still there, though, so choose
+**Save regression** too. The next build of the heuristic has to face the exact
+plan it got wrong.
 
-[How SolverForge and HiGHS work together](docs/studio/formulations.md) ·
-[Try the reverse case: the equations accept an unqualified crew](docs/studio/case/export.md#when-the-cheapest-assignment-uses-unqualified-people)
+[How SolverForge and HiGHS split the work](docs/studio/formulations.md) ·
+[The reverse case: the equations accept an unqualified crew](docs/studio/case/export.md#when-the-cheapest-assignment-uses-unqualified-people)
 
 ## Bring your own model
 
-If you have an LP or MPS file, open its folder as a project and choose
-**Formulation → Solve original**. You can also [check a solution from your current solver](docs/studio/case/export.md#check-a-saved-solution).
+Got an LP or MPS file? Open its folder as a project and choose
+**Formulation → Solve original**. Already solving it elsewhere?
+[Check that solver's answer](docs/studio/case/export.md#check-a-saved-solution) instead.
 
-The formulation and the heuristic are separate models. An LP row tells you how
-many crates fit. It doesn't tell SolverForge whether to move a crate, swap two
-loads or rebuild a route. You make those choices in the SolverForge project.
-SolverForge constructs a plan and updates the affected parts of its score as it
-tries each move.
+The formulation and the heuristic are different models on purpose. An LP row
+knows how many crates fit. It has no idea whether to move a crate, swap two
+loads or rebuild a route. Those moves live in your SolverForge project, which
+builds a plan and rescores only what each move touches.
 
-- **Already have a SolverForge project?** [Register the folder](docs/studio/projects.md)
-  containing `solverforge.app.toml` and `Cargo.toml`. Each queued run keeps the
-  build it started with.
-- **Starting with a description?** Connect [Hermes](docs/studio/projects.md#connect-hermes)
-  through **Settings → Connections**. Sign in by gateway address for chat,
-  or leave it blank for local discovery. Connect the `studio` tool server once
-  for the local Hermes profile. Hermes controls tool access. Choose **Models → New model**
-  with local tools enabled. Review the prompt, then ask the agent to
-  generate a SolverForge project. You can inspect the code before you build it.
+- **You have a SolverForge project.** [Register its folder](docs/studio/projects.md)
+  (the one with `solverforge.app.toml` and `Cargo.toml`). Every queued run keeps
+  the build it started with.
+- **You have a description.** Connect [Hermes](docs/studio/projects.md#connect-hermes)
+  in **Settings → Connections**, then choose **Models → New model**. The agent
+  generates a SolverForge project, and you read the code before anything gets
+  built. Hermes decides what the agent may touch.
 
-To compare the two models, map business decisions to variables in the original
-file. Studio flags missing mappings. When checking a mapped plan, HiGHS can
-fill in auxiliary values such as arrival times, but it can't move a crate to
-another van to make the answer fit. [See the mapping and a worked example](docs/studio/case/export.md#check-a-solverforge-run-with-auxiliary-variables).
+To check the heuristic against the formulation, map each business decision to a
+variable in the original file. Studio points out anything unmapped. HiGHS can
+fill in auxiliary values such as arrival times, but it never moves a crate to
+make a plan pass. [See a mapping worked through](docs/studio/case/export.md#check-a-solverforge-run-with-auxiliary-variables).
 
 ## Compare search strategies
 
-Start with a question you can answer from a run. For example, does a different
-search strategy cut travel time on long routes without making short routes worse?
-
-In [Experiments](docs/studio/plans.md#compare-optimizer-versions), choose the
-builds and profiles to compare. Preview the cost of running them on the same
-datasets, then start the parallel runs under one budget. Each plan faces the
-same check. Keep a dataset aside for a final run and export the results as Markdown.
+Start with a question a run can answer. Say: does a new move cut driving time on
+long routes without hurting the short ones?
 
 ![Milan delivery routes with the search history above the map](assets/screens/milan.webp)
 
-*In the bundled Milan example, switch between the map and the driver's timeline
-to see where a route spends its time.*
+In [Experiments](docs/studio/plans.md#compare-optimizer-versions), pick the builds
+and profiles, preview the cost and start. Studio runs them side by side on the
+same datasets under one CPU budget, sized to the cores it finds. Each plan goes
+through the same check. Hold one dataset back for a final run, then export the
+results as Markdown.
 
-Studio detects available CPUs and limits parallel runs to what the host can
-support. On a single CPU, runs take turns. [Compare the saved runs](docs/studio/plans.md#compare-optimizer-versions)
-to see which search phases improved the plan and how much budget was used.
+![An experiment on Windows: two runs side by side, their budget and score history](assets/screens/windows-experiment.webp)
 
-![Windows 11 experiment report with two stopped runs, budget use and score history](assets/screens/windows-experiment.webp)
+*The same app on Windows. Two runs shared the budget here and were stopped
+halfway; Studio kept what they had found.*
 
 ## Take the optimizer with you
 
-Export JSON if your colleague needs today's plan. If they need to solve
-tomorrow's instance, choose **Export optimizer** on a completed run. The default
-export includes source and a Cargo lockfile. Your dataset stays private unless
-you include it. [Check which projects you can export and how to replay a run](docs/studio/projects.md#give-another-engineer-the-optimizer).
+If your colleague needs today's plan, export JSON. If they need tomorrow's,
+choose **Export optimizer** on a finished run. You get the source and a Cargo
+lockfile. Your data stays out unless you add it.
+[What you can export, and how to replay it](docs/studio/projects.md#give-another-engineer-the-optimizer).
 
-For the fixed two-crate example, choose **Check → Export sample optimizer**
-or run this with Studio's `bin` directory on your path:
+The van example has its own kit. Choose **Check → Export sample optimizer**, or
+with Studio's `bin` directory on your path:
 
 ```sh
 studio-service export-dispatch dispatch-kit
 ```
 
-The kit includes a separate checker. Follow `dispatch-kit/MODEL.md` to build it,
-reproduce the six-minute plan and confirm that the checker rejects the overload.
+`dispatch-kit/MODEL.md` walks you through building it, reproducing the
+six-minute plan and watching the bundled checker reject the overload.
 
 ## Install
 
-For `master`, [build from source](#build-from-source). Development checks don't produce installers.
-For a tagged version, sign in to GitHub and choose the matching
-[Studio distribution run](https://github.com/SolverForge/solverforge-studio/actions/workflows/distribution.yml).
+Tagged versions come from the
+[distribution workflow](https://github.com/SolverForge/solverforge-studio/actions/workflows/distribution.yml)
+(sign in to GitHub to download). For `master`, [build from source](#build-from-source).
 
-| Platform | Artifact | Launch |
-|:--|:--|:--|
-| Linux | `linux` | [Verify the archive](docs/studio/installation.md#install), extract it and run `bin/studio` or `./install.sh`. Requires Qt 6.9 or newer with Qt Quick. |
-| Windows | `windows` | [Verify both downloads](docs/studio/installation.md#windows), then run the MSI or extract the portable ZIP and open `studio.exe`. |
+| Artifact | Then |
+|:--|:--|
+| `linux` | [Verify the archive](docs/studio/installation.md#install), extract it and run `bin/studio` or `./install.sh`. Needs Qt 6.9 or newer. |
+| `windows` | [Verify the downloads](docs/studio/installation.md#windows), then run the MSI or open `studio.exe` from the portable ZIP. |
 
-![SolverForge Studio running on Windows 11 with the Projects window and Windows taskbar visible](assets/screens/windows.webp)
+No agent or account needed for a first look. Open **Datasets → A month of
+shifts**, set a time limit and press **Solve**. Then **Inspect plan → Hold view**
+lets you study one shift while the search keeps going.
 
-*The portable Windows build running in a Windows 11 VM. Open a folder to work on your own model, or open the sample to follow the example above.*
-
-For a first run without an agent or a Studio account, open **Datasets → A month of shifts**, set a time limit and press **Solve**. Open **Inspect plan** and
-choose **Hold view**. You can examine a shift while the search continues.
+![A task schedule in Inspect plan on Windows, with resource lanes and the selected task](assets/screens/windows-schedule.webp)
 
 [Installation, backups and rollback](docs/studio/installation.md) · [Replay a roster or follow a delivery](docs/studio/plans.md)
 
 ## Build from source
 
-On Linux, install the [build dependencies](docs/studio/installation.md#build-from-source), then run:
+Install the [build dependencies](docs/studio/installation.md#build-from-source), then:
 
 ```bash
 git clone https://github.com/SolverForge/solverforge-studio.git
 cd solverforge-studio
-make case  # Builds HiGHS if needed and checks the four assignments above
-make run   # Builds and opens Studio
+make case  # builds HiGHS if needed and checks the four assignments above
+make run   # builds and opens Studio
 ```
 
-## Guides and source
+## Guides
 
 | Read | When you want to |
 |:--|:--|
-| [Schedules and routes](docs/studio/plans.md) | Compare snapshots, explain a score or find a rule with Ctrl+P. |
-| [Formulations](docs/studio/formulations.md) | Distinguish feasibility, a bound and a proof of optimality. |
-| [Packing](docs/studio/case/packing.md) | Trace a rule back to the items that violate it. |
-| [Projects and Hermes](docs/studio/projects.md) | Register a model, connect an agent or share a reproducible run. |
-| [Optimizer handoff](docs/studio/case/export.md#export-a-completed-optimizer-run) | Build outside Studio, replay the result and check a new plan. |
-| [Architecture](docs/studio/installation.md#how-it-fits-together) | Follow a request from the Qt desktop to the Rust service and its workers. |
+| [Schedules and routes](docs/studio/plans.md) | Compare snapshots, explain a score, find a rule with Ctrl+P. |
+| [Formulations](docs/studio/formulations.md) | Tell feasible, bounded and proven-optimal apart. |
+| [Packing](docs/studio/case/packing.md) | Trace a broken rule back to the items that break it. |
+| [Projects and Hermes](docs/studio/projects.md) | Register a model, connect an agent, share a reproducible run. |
+| [Optimizer handoff](docs/studio/case/export.md) | Build outside Studio, replay the result, check a new plan. |
+| [Architecture](docs/studio/installation.md#how-it-fits-together) | Follow a click from the Qt desktop to the Rust service and its workers. |
 
-Contributors and coding agents: start with [AGENTS.md](AGENTS.md), the
-[crate API map](WIREFRAME.md) and the [product plan](docs/studio/PLAN.md).
-Run `make check` for formatting, lint, tests and the capacity example.
+Contributing, or pointing a coding agent at the repo? Start with
+[AGENTS.md](AGENTS.md), the [crate API map](WIREFRAME.md) and the
+[product plan](docs/studio/PLAN.md). `make check` runs formatting, lint, tests
+and the capacity example.
 
 ## License
 
