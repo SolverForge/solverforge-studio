@@ -359,6 +359,7 @@ fn matched_places(cells: &[Value], repeats: u64, places: &mut BTreeMap<u64, Vec<
 pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
     let mut statuses = BTreeMap::new();
     let mut waiting = 0;
+    let mut judge_failed = false;
     let mut errors = Vec::new();
     let mut names = Map::new();
     let mut profiles = Map::new();
@@ -374,6 +375,10 @@ pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
             if run["judge_error"].is_null() {
                 waiting += 1;
             } else {
+                // A verdict that no longer fits is terminal. Keep the reason visible
+                // and the unjudged score out of the comparison.
+                judge_failed |= run["termination"] != "budget_spent"
+                    || run["judge_error"]["code"] != "budget_spent";
                 errors.push(json!({"run":run["id"],"error":run["judge_error"]}));
             }
         }
@@ -461,7 +466,7 @@ pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
         })
         .collect::<Vec<_>>();
     let done = waiting == 0
-        && errors.is_empty()
+        && !judge_failed
         && !statuses.contains_key("queued")
         && !statuses.contains_key("solving")
         && !runs.is_empty();
@@ -474,6 +479,27 @@ pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
     report["dataset_names"] = Value::Object(names);
     report["profile_names"] = Value::Object(profiles);
     report["kpis"] = json!(kpis);
+}
+
+#[test]
+fn exhausted_verdict_budget_ends_the_experiment_without_ranking_a_partial_score() {
+    let mut report = json!({"datasets":["a"],"profiles":["base"],"repeats":1});
+    let mut run = json!({
+        "id":"r", "dataset":"a", "profile":"base", "status":"incomplete",
+        "score":"5soft", "termination":"budget_spent", "config":{"solve":{"seconds":4}}
+    });
+    summarize(&mut report, &[run.clone()]);
+    assert_eq!(report["awaiting_judge"], 1);
+    assert_eq!(report["done"], false);
+    run["judge_error"] = json!({"code":"budget_spent"});
+    summarize(&mut report, &[run.clone()]);
+    assert_eq!(report["done"], true);
+    assert_eq!(report["awaiting_judge"], 0);
+    assert_eq!(report["cells"][0]["finished"], 0);
+    assert_eq!(report["judge_errors"][0]["error"]["code"], "budget_spent");
+    run["judge_error"] = json!({"code":"invalid_artifact"});
+    summarize(&mut report, &[run]);
+    assert_eq!(report["done"], false);
 }
 
 #[test]
