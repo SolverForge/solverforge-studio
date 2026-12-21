@@ -31,7 +31,7 @@ printf '%s\n' "Qt $qt shared libraries and plugins" \
 cp packaging/windows/Studio.wxs "$stage/"
 cd "$stage"
 find payload -depth -type d -empty -delete
-for file in studio.exe studio-service.exe studio-check.exe solverforge-workbench.exe Qt6Core.dll platforms/qwindows.dll qml/QtQuick/qmldir; do
+for file in modeling/solverforge.exe modeling/solverforge-modeling/SKILL.md studio.exe studio-service.exe studio-check.exe solverforge-workbench.exe Qt6Core.dll platforms/qwindows.dll qml/QtQuick/qmldir; do
     test -s "payload/$file" || { echo "Missing $file" >&2; exit 1; }
 done
 (cd payload && find . -type f ! -path ./SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)

@@ -115,6 +115,7 @@ lint: banner fmt-check clippy qmllint
 .PHONY: pi-runtime
 pi-runtime:
 	@bash packaging/pi.sh target/debug
+	@bash packaging/modeling.sh target/debug
 
 build: banner $(HIGHS_LIB)/pkgconfig/highs.pc workbench pi-runtime
 	@$(call step,Build the desktop / service and workers)
@@ -241,6 +242,7 @@ case: banner $(HIGHS_LIB)/pkgconfig/highs.pc
 	grep -F 'Some(([2, 2], 15))' "$$log" || { cat "$$log"; exit 1; }
 
 acceptance: case workbench pi-runtime
+	cargo build --locked -p studio-service --bin studio-service
 	cargo run --locked -p studio-agent --example pi_contract -- target/debug/pi/pi
 	bash ci/scenario-a.sh
 	@$(call step,Exercise sandboxed Hermes / IPC / models and import)
@@ -266,6 +268,7 @@ windows: banner target/win-qmake
 	  cargo build --locked --target x86_64-pc-windows-gnullvm -p studio -p studio-service
 	cp $(WIN_QT)/bin/libc++.dll $(WIN_QT)/bin/libunwind.dll \
 	  target/x86_64-pc-windows-gnullvm/debug/
+	PATH="$(WIN_TOOLS):$(PATH)" bash packaging/modeling.sh target/x86_64-pc-windows-gnullvm/debug x86_64-pc-windows-gnullvm
 	@echo target/x86_64-pc-windows-gnullvm/debug/studio.exe
 
 # The Windows Qt's qmake is a Windows binary; the Linux qmake with a target
@@ -309,6 +312,7 @@ stage: banner $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
 	install -m 0755 target/release/studio target/release/studio-service target/release/studio-check $(WORKBENCH_EXE) dist/$(BUNDLE)/bin/
 	cp -P $(HIGHS_LIB)/libhighs.so* dist/$(BUNDLE)/bin/
 	bash packaging/pi.sh dist/$(BUNDLE)/bin
+	bash packaging/modeling.sh dist/$(BUNDLE)/bin
 	bash packaging/linux-qt.sh dist/$(BUNDLE)
 	bash packaging/model-host.sh dist/$(BUNDLE)/share/solverforge-studio/workbench
 	bash packaging/sample.sh dist/$(BUNDLE)/bin/samples

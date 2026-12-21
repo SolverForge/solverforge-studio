@@ -51,6 +51,7 @@ export QMAKE
 cargo build --locked --release -p studio -p studio-service
 mkdir -p dist
 cp target/release/{studio,studio-service,studio-check}.exe target/model-build/release/solverforge-workbench.exe target/highs/bin/*.dll dist/
+bash packaging/modeling.sh dist
 windeployqt --release --qmldir apps/studio/qml --no-translations dist/studio.exe
 if [[ ${STUDIO_EVENT:-push} == workflow_dispatch ]]; then
     # Keep the optional test driver outside the runtime used to make the MSI.

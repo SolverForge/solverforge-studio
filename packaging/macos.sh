@@ -32,6 +32,7 @@ plutil -insert CFBundleVersion -string "$version" "$plist"
 plutil -insert CFBundleShortVersionString -string "$version" "$plist"
 macdeployqt "$app" -qmldir="$PWD/apps/studio/qml" -always-overwrite
 bash packaging/pi.sh "$contents/MacOS"
+bash packaging/modeling.sh "$contents/MacOS"
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
 unset DYLD_LIBRARY_PATH QML_IMPORT_PATH QML2_IMPORT_PATH QT_PLUGIN_PATH

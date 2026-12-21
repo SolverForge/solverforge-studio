@@ -112,6 +112,7 @@ jobs:
           mkdir -p dist
           if [[ $RUNNER_OS == Windows ]]; then
             cp target/release/{studio,studio-service,studio-check}.exe target/workbench/solverforge-workbench.exe target/highs/bin/*.dll dist/
+            bash packaging/modeling.sh dist
             windeployqt --release --qmldir apps/studio/qml --no-translations dist/studio.exe
           else
             bash packaging/macos.sh
