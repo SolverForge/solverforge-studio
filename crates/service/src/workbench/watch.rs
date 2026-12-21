@@ -1,8 +1,11 @@
 //! Each desktop carries its own cursor. Polling one window must never consume
 //! another window's updates, or require a receipt for a read.
 use crate::dispatch::ServiceError;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
+
+/// The cursor's record of the newest finished build.
+const FINISHED_BUILDS: &str = "builds:finished";
 
 pub(super) fn poll(conn: &Connection, args: &Value) -> Result<Value, ServiceError> {
     // One SQLite snapshot for the job counters, progress and terminal transitions.
@@ -49,19 +52,46 @@ pub(super) fn poll(conn: &Connection, args: &Value) -> Result<Value, ServiceErro
         }
         cursor.insert(key, job);
     }
+    let busy = !cursor.is_empty();
     if let Some(old) = previous.as_object() {
         for (key, job) in old {
-            if !cursor.contains_key(key) {
+            if !cursor.contains_key(key) && key != FINISHED_BUILDS {
                 events.push(
                     json!({"kind":job["kind"],"id":job["id"],"model":job["model"],"finished":true}),
                 );
             }
         }
     }
+    // A build can start and finish between two polls (an incremental
+    // rebuild takes a second), so no poll ever sees it running. The count of
+    // finished builds still moves; report the newest one finished.
+    let finished: Option<(String, String, i64)> = conn
+        .query_row(
+            "SELECT id, model, (SELECT count(*) FROM wb_builds WHERE status IN ('done','failed'))
+             FROM wb_builds WHERE status IN ('done','failed')
+             ORDER BY finished_at DESC, rowid DESC LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    if let Some((id, model, count)) = finished {
+        let marker = json!({"id": id, "model": model, "count": count});
+        let reported = events
+            .iter()
+            .any(|e| e["kind"] == "build" && e["finished"] == true && e["id"] == marker["id"]);
+        if previous
+            .get(FINISHED_BUILDS)
+            .is_some_and(|seen| seen != &marker)
+            && !reported
+        {
+            events.push(json!({"kind":"build","id":id,"model":model,"finished":true}));
+        }
+        cursor.insert(FINISHED_BUILDS.into(), marker);
+    }
     // Apply run transitions before build transitions, including completions.
     events.sort_by_key(|event| event["kind"] == "build");
     Ok(
         json!({"ok":true,"status":{"queued":queued,"solving":solving},
-        "busy":!cursor.is_empty(),"cursor":cursor,"events":events}),
+        "busy":busy,"cursor":cursor,"events":events}),
     )
 }

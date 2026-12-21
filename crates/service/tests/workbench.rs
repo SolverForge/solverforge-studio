@@ -321,7 +321,23 @@ fn watch_reports_each_transition_once_per_window_even_when_scores_repeat() {
         done["events"],
         json!([{"kind":"build","model":"crew","id":"b","finished":true}])
     );
-    assert_eq!(poll(&done["cursor"]), idle);
+    let settled = poll(&done["cursor"]);
+    assert_eq!(settled["events"], json!([]));
+    assert_eq!(settled["busy"], false);
+
+    // A rebuild that starts and finishes between two polls is still reported.
+    db.execute_batch(
+        "INSERT INTO wb_builds(id,model,name,path,status,phase,compiled,total,created_at,finished_at)
+        VALUES ('b2','crew','Crew','/crew','done','Ready',90,90,'2','3');",
+    )
+    .unwrap();
+    let quick = poll(&settled["cursor"]);
+    assert_eq!(
+        quick["events"],
+        json!([{"kind":"build","model":"crew","id":"b2","finished":true}])
+    );
+    assert_eq!(quick["busy"], false);
+    assert_eq!(poll(&quick["cursor"])["events"], json!([]));
 }
 
 #[test]
