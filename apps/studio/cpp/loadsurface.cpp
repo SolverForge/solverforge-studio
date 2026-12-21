@@ -168,11 +168,22 @@ QSGNode *LoadSurface::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     if (window()->rendererInterface()->graphicsApi() == QSGRendererInterface::Software) {
         // The raster backend does not implement custom geometry. Rasterize at
         // logical resolution so scaling the desktop does not quadruple work.
-        const QSize size = boundingRect().size().toSize().boundedTo(QSize(2048,2048));
+        // Only composite the projected load. At high DPI the transparent
+        // margins around a tall or narrow load otherwise cost a full frame.
+        QRectF bounds;
+        for (const auto &face : std::as_const(faces))
+            bounds |= face.polygon.boundingRect();
+        const QRectF target = QRectF(bounds.adjusted(-2, -2, 2, 2).toAlignedRect()).intersected(boundingRect());
+        if (target.isEmpty()) {
+            delete old;
+            return nullptr;
+        }
+        const QSize size = target.toAlignedRect().size().boundedTo(QSize(2048,2048));
         QImage image(size, QImage::Format_ARGB32_Premultiplied);
         image.fill(Qt::transparent);
         QPainter painter(&image);
-        painter.scale(size.width()/width(), size.height()/height());
+        painter.scale(size.width()/target.width(), size.height()/target.height());
+        painter.translate(-target.topLeft());
         for (const auto &face : std::as_const(faces)) {
             painter.setBrush(face.fill);
             painter.setPen(QPen(face.edge, face.line > 1 ? face.line : 0));
@@ -182,7 +193,7 @@ QSGNode *LoadSurface::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
         auto *node = old ? static_cast<QSGImageNode *>(old) : window()->createImageNode();
         node->setOwnsTexture(true);
         node->setTexture(window()->createTextureFromImage(image));
-        node->setRect(boundingRect());
+        node->setRect(target);
         node->setFiltering(QSGTexture::Linear);
         return node;
     }
