@@ -17,16 +17,23 @@ Treat the returned records as binding. Studio’s own product plan governs devel
 ## Build & test
 
 ```bash
-make dev-check    # push/PR CI: workspace fmt + project and agent lint/unit tests
-make check        # fmt + clippy -D warnings + tests + qmllint + capacity case
+make              # the menu of every target
+make dev-check    # push/PR CI (= make ci-local): fmt-check + project and agent lint/unit tests
+make check        # fmt-check + clippy -D warnings + tests + qmllint + capacity case
+make fmt          # format; make fmt-check only checks
+make lint         # fmt-check + clippy + qmllint
+make test-one TEST=name
 make case         # HiGHS probe vs samples/van-loading/observed.txt (exact diff)
 make acceptance   # case + live gateway tests + service IPC tests
 make qmllint      # lint QML against the build-generated qmldir/qmltypes
+make install      # stage + install for this user; make rollback switches back
 make package      # dist/solverforge-studio-$V-linux-$(uname -m).tar.gz + sha256
+make bump-dry     # csemver --dry-run; make pre-release = check + acceptance + package + bump-dry
 make windows      # cross-build Windows exes (Qt win64_llvm_mingw + llvm-mingw)
 make win-test     # run the service IPC test under Wine
 make msi WIN_STAGE=<windeployqt dir>   # MSI + ZIP + checksums in dist/
 bash ci/linux.sh  # tag-only Linux distribution CI: check, package, install and launch
+bash ci/catalog-keys.sh  # real-desktop keyboard, page, size and render checks (run under xvfb-run)
 ```
 
 Environment (Makefile exports these; set them for bare `cargo` commands):

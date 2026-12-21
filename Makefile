@@ -50,50 +50,85 @@ endef
 
 help: banner
 	@$(palette)
-	printf '%s%sDevelopment%s\n' "$$bold" "$$cyan" "$$reset"
-	printf '  %s%-14s%s %s\n' "$$mint" 'build' "$$reset" 'Build the desktop, service and workers'
-	printf '  %s%-14s%s %s\n' "$$mint" 'run' "$$reset" 'Launch Studio  ARGS="--project /path/to/folder"'
-	printf '  %s%-14s%s %s\n' "$$mint" 'workbench' "$$reset" 'Stage the pinned engine and test model'
+	section() { printf '%s%s%s%s\n' "$$bold" "$$cyan" "$$1" "$$reset"; }
+	item() { printf '  %s%-16s%s %s\n' "$$mint" "$$1" "$$reset" "$$2"; }
+	section 'Build'
+	item build 'Build the desktop, service and workers (debug)'
+	item build-release 'Build them optimized'
+	item run 'Launch Studio  ARGS="--project /path/to/folder"'
+	item workbench 'Stage the pinned engine and test model'
+	item install 'Stage and install for this user (~/.local/opt, app menu)'
+	item rollback 'Switch back to the previously installed build'
 	printf '\n'
-	printf '%s%sVerification%s\n' "$$bold" "$$cyan" "$$reset"
-	printf '  %s%-14s%s %s\n' "$$mint" 'dev-check' "$$reset" 'Run fast push and pull request checks'
-	printf '  %s%-14s%s %s\n' "$$mint" 'check' "$$reset" 'Run the complete local gate'
-	printf '  %s%-14s%s %s\n' "$$mint" 'fmt' "$$reset" 'Check Rust formatting'
-	printf '  %s%-14s%s %s\n' "$$mint" 'clippy' "$$reset" 'Lint all workspace targets'
-	printf '  %s%-14s%s %s\n' "$$mint" 'test' "$$reset" 'Run workspace and seeded-fault tests'
-	printf '  %s%-14s%s %s\n' "$$mint" 'qmllint' "$$reset" 'Lint QML against the generated Qt module'
-	printf '  %s%-14s%s %s\n' "$$mint" 'case' "$$reset" 'Compare the capacity probe with the expected result'
-	printf '  %s%-14s%s %s\n' "$$mint" 'acceptance' "$$reset" 'Exercise live Hermes, IPC, models and import'
+	section 'Test'
+	item test 'Workspace, engine and seeded-fault tests'
+	item test-quick 'Project and agent unit tests (no Qt or HiGHS)'
+	item test-unit 'Unit tests in every crate'
+	item test-one 'One test  TEST=name'
+	item qmltest 'QML component tests'
+	item case 'Capacity probe against the expected result'
+	item acceptance 'Live Hermes, IPC, models and import'
 	printf '\n'
-	printf '%s%sDistribution%s\n' "$$bold" "$$cyan" "$$reset"
-	printf '  %s%-14s%s %s\n' "$$mint" 'stage' "$$reset" 'Build the runnable Linux application in dist/'
-	printf '  %s%-14s%s %s\n' "$$mint" 'package' "$$reset" 'Build the Linux archive and checksum'
-	printf '  %s%-14s%s %s\n' "$$mint" 'windows' "$$reset" 'Cross-build for Windows with LLVM-MinGW'
-	printf '  %s%-14s%s %s\n' "$$mint" 'win-test' "$$reset" 'Run Windows IPC tests under Wine'
-	printf '  %s%-14s%s %s\n' "$$mint" 'msi' "$$reset" 'Create the Windows installer and ZIP  WIN_STAGE=<dir>'
+	section 'Quality'
+	item fmt 'Format Rust code'
+	item fmt-check 'Check Rust formatting'
+	item clippy 'Lint every workspace target, warnings denied'
+	item qmllint 'Lint QML against the generated Qt module'
+	item lint 'fmt-check, clippy and qmllint'
+	item ci-local 'What push and pull request CI runs'
+	item check 'The complete local gate'
 	printf '\n'
+	section 'Distribution'
+	item stage 'Build the runnable Linux application in dist/'
+	item package 'Build the Linux archive and checksum'
+	item windows 'Cross-build for Windows with LLVM-MinGW'
+	item win-test 'Run Windows IPC tests under Wine'
+	item msi 'Create the Windows installer and ZIP  WIN_STAGE=<dir>'
+	printf '\n'
+	section 'Release'
+	item version 'Print the workspace version'
+	item bump-dry 'Preview the next csemver release'
+	item pre-release 'check, acceptance, package and bump-dry'
+	item clean 'Remove build output and dist/'
+	printf '\n%sReleases are tagged with csemver on request only; see docs/studio/PLAN.md.%s\n' "$$gray" "$$reset"
 
-.PHONY: dev-check check fmt clippy test qmllint case acceptance windows win-test stage package
+.PHONY: dev-check ci-local check fmt fmt-check lint clippy test test-quick test-unit test-one qmllint case acceptance \
+        windows win-test stage install rollback package build-release version bump-dry pre-release clean
 
 # Fast feedback without Qt, HiGHS or release workers.
-dev-check: fmt
+dev-check: fmt-check
+	@$(call step,Lint and test the project and agent crates)
 	cargo clippy --locked -p studio-project -p studio-agent --all-targets -- -D warnings
 	cargo test --locked -p studio-project -p studio-agent --lib
 
-check: banner fmt clippy test qmllint case
+ci-local: dev-check
+
+check: banner fmt-check clippy test qmllint case
 	@$(palette)
 	printf '%s$(CHECK)  All Studio checks passed%s\n' "$$mint" "$$reset"
+
+lint: banner fmt-check clippy qmllint
+	@$(palette)
+	printf '%s$(CHECK)  Lint passed%s\n' "$$mint" "$$reset"
 
 .PHONY: build run
 build: banner $(HIGHS_LIB)/pkgconfig/highs.pc workbench
 	@$(call step,Build the desktop / service and workers)
 	cargo build --locked -p studio -p studio-service -p studio-validation --bins
 
+build-release: banner $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
+	@$(call step,Build the desktop / service and workers optimized)
+	cargo build --locked --release -p studio -p studio-service -p studio-validation --bins
+
 run: build
 	@$(call step,Launch Studio)
 	target/debug/studio $(ARGS)
 
 fmt: banner
+	@$(call step,Format Rust code)
+	cargo fmt --all
+
+fmt-check: banner
 	@$(call step,Check Rust formatting)
 	cargo fmt --all -- --check
 
@@ -148,6 +183,19 @@ test: banner $(HIGHS_LIB)/pkgconfig/highs.pc workbench qmltest
 	# The seeded tests leave a fault-seeded worker in target/debug, which the
 	# service refuses; put the real one back for the desktop.
 	cargo build --locked -p studio-validation --bin studio-check
+
+test-quick: banner
+	@$(call step,Run project and agent unit tests)
+	cargo test --locked -p studio-project -p studio-agent --lib
+
+test-unit: banner $(HIGHS_LIB)/pkgconfig/highs.pc
+	@$(call step,Run unit tests in every crate)
+	cargo test --locked --workspace --lib --bins
+
+test-one: banner $(HIGHS_LIB)/pkgconfig/highs.pc
+	@$(call step,Run $(TEST))
+	test -n "$(TEST)" || { echo 'Name a test: make test-one TEST=name' >&2; exit 2; }
+	cargo test --locked --workspace "$(TEST)" -- --nocapture
 
 # Lint the QML against the module the build generated: its qmldir and
 # qmltypes, with the sources it names.
@@ -275,3 +323,29 @@ package: stage
 	cd dist && tar --owner=0 --group=0 --sort=name -czf $(BUNDLE).tar.gz $(BUNDLE) \
 	  && sha256sum $(BUNDLE).tar.gz > $(BUNDLE).tar.gz.sha256
 	@echo "dist/$(BUNDLE).tar.gz"
+
+# The staged bundle's own installer: verified copy, atomic switch, menu entry.
+install: stage
+	@$(call step,Install Studio for this user)
+	dist/$(BUNDLE)/install.sh install
+
+rollback: banner
+	@$(call step,Switch back to the previous build)
+	"$$HOME/.local/opt/solverforge-studio/current/install.sh" rollback
+
+version:
+	@printf '%s\n' '$(VERSION)'
+
+# Preview only: csemver writes nothing with --dry-run.
+bump-dry: banner
+	@$(call step,Preview the next release)
+	csemver --dry-run
+
+pre-release: check acceptance package bump-dry
+	@$(palette)
+	printf '%s$(CHECK)  Ready to tag the next release of Studio %s%s\n' "$$mint" '$(VERSION)' "$$reset"
+
+clean: banner
+	@$(call step,Remove build output and dist/)
+	cargo clean
+	rm -rf dist

@@ -95,7 +95,11 @@ cd solverforge-studio
 bash ci/highs.sh      # builds HiGHS 1.12.0 into target/highs
 make check            # formatting, lints and tests
 make run              # builds and starts Studio
+make install          # installs that build for you, with a menu entry
 ```
+
+`make` alone lists every target. `make rollback` returns to the build you
+had before the last `make install`.
 
 To build and verify a Linux archive from the same checkout:
 

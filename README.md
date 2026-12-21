@@ -156,8 +156,9 @@ Install the [build dependencies](docs/studio/installation.md#build-from-source),
 ```bash
 git clone https://github.com/SolverForge/solverforge-studio.git
 cd solverforge-studio
-make case  # builds HiGHS if needed and checks the four assignments above
-make run   # builds and opens Studio
+make case     # builds HiGHS if needed and checks the four assignments above
+make run      # builds and opens Studio
+make install  # installs it for you, with a menu entry (make rollback undoes it)
 ```
 
 ## Guides
