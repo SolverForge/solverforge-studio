@@ -276,6 +276,7 @@ All notable changes to this project will be documented in this file. See [Conven
 * **service:** a solve orphaned by a dead service fails as interrupted bbe9de0
 * **service:** adopt a demo dataset an earlier Workbench made fc8b90b
 * **service:** avoid contending with workers when polling runs b3ca756
+* **service:** enforce solve budgets on macOS instead of refusing every run 2d83c92
 * **service:** keep the socket within sun_path for deep data directories 9e281fa
 * **service:** launch desktop workers without console windows f92e6d0
 * **service:** let the service find the user's tools and files 7336a5c
@@ -413,6 +414,7 @@ All notable changes to this project will be documented in this file. See [Conven
 * **studio:** require the visual direction throughout every workflow 58e8820
 * **studio:** reset the plan around the practitioner's own loop 98febde, references #7 #1 #5 #8 #2 #3 #6
 * **studio:** restore the mascot and CI badge under the title 73a6077
+* **studio:** retire the completed plan and work guide ecdd26e
 * **studio:** scope project tools to Studio chats before qualification 6fcace1, references #10
 * **studio:** show how to check and export a specialized optimizer 57ea893
 * **studio:** show how to revisit a saved roster during search 2b71093
