@@ -19,7 +19,10 @@
 use super::*;
 use regex::Regex;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::io::Read;
+
+mod declared;
 
 /// Directories that never change what a project builds.
 const SKIPPED_DIRS: [&str; 5] = ["target", ".git", "node_modules", ".idea", ".vscode"];
@@ -51,8 +54,11 @@ const BUILD_ENV_KEYS: [&str; 20] = [
 const BUILD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const LOG_LINES: usize = 200;
 const WRITE_INTERVAL: Duration = Duration::from_millis(500);
-/// This file generates the engines; a change to it needs new ones.
-const GENERATOR: &str = include_str!("custom.rs");
+/// These files generate the engines; a change to them needs new ones.
+const GENERATOR: [&str; 2] = [
+    include_str!("custom.rs"),
+    include_str!("custom/declared.rs"),
+];
 
 /// A project Studio cannot host, with a stable code and the facts.
 #[derive(Debug)]
@@ -82,6 +88,17 @@ pub(super) struct Record {
     pub type_name: String,
     pub id_field: Option<String>,
     pub label_field: Option<String>,
+    /// The record's public fields, as its struct declares them.
+    #[serde(default)]
+    pub fields: Vec<RecordField>,
+}
+
+/// One public field of a record: `ty` without whitespace, `Option` unwrapped.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct RecordField {
+    pub name: String,
+    pub ty: String,
+    pub optional: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -94,6 +111,8 @@ pub(super) struct Variable {
 
 #[derive(Debug, Clone)]
 pub(super) struct Constraint {
+    /// The module under `src/constraints`, the id solverforge-cli uses.
+    pub module: String,
     pub name: String,
     pub level: &'static str,
     pub description: String,
@@ -110,6 +129,8 @@ pub(super) struct Project {
     pub variables: Vec<Variable>,
     pub constraints: Vec<Constraint>,
     pub weights_field: Option<String>,
+    /// `[semantics]` of `solverforge.app.toml`, keyed by collection plural.
+    pub semantics: BTreeMap<String, declared::Semantics>,
     pub warnings: Vec<String>,
 }
 
@@ -247,11 +268,27 @@ fn record(root: &Path, entry: &toml::Value) -> Record {
                 .is_match(&body)
         })
         .map(|f| f.to_string());
+    let fields = Regex::new(r"(?m)^\s*pub\s+(\w+)\s*:\s*(.+?)\s*,\s*(?://.*)?$")
+        .unwrap()
+        .captures_iter(&body)
+        .map(|c| {
+            let ty: String = c[2].chars().filter(|ch| !ch.is_whitespace()).collect();
+            let inner = ["Option<", "std::option::Option<"]
+                .iter()
+                .find_map(|p| ty.strip_prefix(p).and_then(|t| t.strip_suffix('>')));
+            RecordField {
+                name: c[1].to_string(),
+                ty: inner.unwrap_or(&ty).to_string(),
+                optional: inner.is_some(),
+            }
+        })
+        .collect();
     Record {
         plural: plural.to_string(),
         type_name,
         id_field: id,
         label_field: label,
+        fields,
     }
 }
 
@@ -304,6 +341,7 @@ fn constraint(root: &Path, entry: &toml::Value, warnings: &mut Vec<String>) -> C
         ));
     }
     Constraint {
+        module: module.to_string(),
         name,
         level,
         description,
@@ -482,8 +520,9 @@ pub(super) fn inspect(root: &Path, solverforge: &str) -> Result<Project, CustomE
             "the plan has no #[constraint_weights] field, so profiles cannot weight its constraints: add `#[constraint_weights] #[serde(default)] pub constraint_weights: ConstraintWeights,` to Plan in src/domain/plan.rs, initialise it with `ConstraintWeights::default()` in Plan::new, and register the project again".into(),
         );
     }
+    let semantics = declared::parse(&app)?;
     let package = cargo.get("package").and_then(toml::Value::as_table);
-    Ok(Project {
+    let project = Project {
         crate_name: package
             .and_then(|p| p.get("name"))
             .and_then(toml::Value::as_str)
@@ -501,8 +540,13 @@ pub(super) fn inspect(root: &Path, solverforge: &str) -> Result<Project, CustomE
         variables,
         constraints,
         weights_field,
+        semantics,
         warnings,
-    })
+    };
+    // A declaration Studio cannot draw refuses the project here, before a
+    // build, instead of drawing a board in silence.
+    declared::render(&project)?;
+    Ok(project)
 }
 
 /// Hash of every file that goes into the project's build.
@@ -545,7 +589,7 @@ pub(super) fn custom_version(project_root: &Path) -> Result<String, CustomError>
     let source = sources()?;
     let host = tree_hash(&source.join("host"));
     let runtime = host_solverforge(&source)?;
-    let generator = hex_digest(&Sha256::digest(GENERATOR.as_bytes()));
+    let generator = hex_digest(&Sha256::digest(GENERATOR.concat().as_bytes()));
     let text = format!("{}:{host}:{runtime}:{generator}", tree_hash(project_root));
     Ok(hex_digest(&Sha256::digest(text.as_bytes())))
 }
@@ -632,6 +676,8 @@ fn name_arms(project: &Project, by_index: bool) -> String {
 /// The generated engine's `main.rs`.
 pub(super) fn render_main(project: &Project, model_id: &str, name: &str) -> String {
     let lib = "app";
+    let (view_kind, view_body, view_fns) =
+        declared::render(project).expect("inspect refuses semantics it cannot draw");
     let lists: Vec<&Variable> = project.variables.iter().filter(|v| v.list).collect();
     let scalars: Vec<&Variable> = project.variables.iter().filter(|v| !v.list).collect();
     let catalog = project
@@ -732,6 +778,8 @@ use solverforge::prelude::*;
 use solverforge::{{{manager_imports}}};
 use solverforge_workbench_host::fill::{{self, FillAnswer, FillRequest, ListVar}};
 use solverforge_workbench_host::view::{{self, View}};
+#[allow(unused_imports)]
+use solverforge_workbench_host::view::declared;
 use solverforge_workbench_host::{{
     entry, run, Analysis, ConstraintInfo, EngineError, EntityName, Kpi, Level, Model,
 }};
@@ -814,11 +862,11 @@ impl Model for Custom {{
     }}
 
     fn view_kind() -> Option<&'static str> {{
-        Some("assignments")
+        Some({view_kind})
     }}
 
     fn view(plan: &Plan, analysis: &Analysis) -> Option<View> {{
-        view::assignments::<Self>(plan, analysis, &lists())
+{view_body}
     }}
 
     fn fill(plan: Plan, request: &FillRequest) -> Result<FillAnswer<Plan>, EngineError> {{
@@ -847,6 +895,7 @@ fn entity_descriptor(field: &str) -> usize {{
 }}
 
 {list_fns}
+{view_fns}
 fn lists() -> Vec<ListVar<Plan>> {{
     vec![
 {list_vars}
@@ -867,6 +916,9 @@ fn main() {{
         arms_id = name_arms(project, false),
         list_fns = list_fns.join("\n"),
         list_vars = list_vars.join("\n"),
+        view_kind = rust_str(&view_kind),
+        view_body = view_body,
+        view_fns = view_fns,
     )
 }
 
@@ -2010,6 +2062,71 @@ mod tests {
         let main = render_main(&found, "route-visits", "Route Visits");
         assert!(main.contains("fill::list::<Self>(plan, request, &lists())"));
         assert!(!main.contains("weights_mut"));
+    }
+
+    #[test]
+    fn declared_semantics_choose_the_plan_view() {
+        for (fixture, kind, call) in [
+            (
+                "delivery-rounds",
+                "routes",
+                "declared::routes(&drawn, analysis)",
+            ),
+            (
+                "press-line",
+                "timeline",
+                "declared::timeline(&drawn, analysis)",
+            ),
+            ("route-visits", "assignments", "view::assignments::<Self>"),
+        ] {
+            let found = inspect(&fixtures().join(fixture), &release()).unwrap();
+            let main = render_main(&found, fixture, fixture);
+            assert!(main.contains(&format!("Some(\"{kind}\")")), "{fixture}");
+            assert!(main.contains(call), "{fixture}: {main}");
+        }
+        let found = inspect(&fixtures().join("delivery-rounds"), &release()).unwrap();
+        let main = render_main(&found, "delivery-rounds", "Delivery Rounds");
+        assert!(main.contains("Some(record.lat as f64 / 1e6)"), "{main}");
+        assert!(
+            main.contains("Some(owner.depot_lat as f64 / 1e6)"),
+            "{main}"
+        );
+    }
+
+    #[test]
+    fn semantics_studio_cannot_draw_refuse_the_project() {
+        for (edit, says) in [
+            (
+                "[semantics.visits.place]\nlat = \"latitude\"\nlon = \"lon\"\nunit = \"microdegrees\"\n",
+                "no field `latitude`",
+            ),
+            (
+                "[semantics.visits.place]\nlat = \"name\"\nlon = \"lon\"\nunit = \"microdegrees\"\n",
+                "not i64 or i32 microdegrees",
+            ),
+            (
+                "[semantics.visits]\ncolour = \"red\"\n",
+                "unknown field `colour`",
+            ),
+            (
+                "[semantics.visits]\nlate = \"too_late\"\n",
+                "no constraint `too_late`",
+            ),
+            (
+                "[semantics.vans]\nlate = \"short_routes\"\n",
+                "no fact or entity collection",
+            ),
+        ] {
+            let root = copy("delivery-rounds");
+            let app = root.join("solverforge.app.toml");
+            let text = std::fs::read_to_string(&app).unwrap();
+            let kept = &text[..text.find("[semantics").unwrap()];
+            std::fs::write(&app, format!("{kept}{edit}")).unwrap();
+            let error = inspect(&root, &release()).unwrap_err();
+            assert_eq!(error.code, "invalid_semantics", "{edit}");
+            assert!(error.message.contains(says), "{edit}: {}", error.message);
+            std::fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]

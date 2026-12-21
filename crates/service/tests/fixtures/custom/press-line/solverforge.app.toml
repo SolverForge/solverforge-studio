@@ -1,0 +1,61 @@
+scalar_groups = []
+conflict_repairs = []
+
+[app]
+name = "press-line"
+starter = "neutral-shell"
+shell = "cli"
+cli_version = "4.3.1"
+
+[runtime]
+target = "solverforge 0.32.2"
+runtime_source = "crates.io: solverforge 0.32.2"
+
+[demo]
+default_size = "standard"
+available_sizes = [
+    "small",
+    "standard",
+    "large",
+]
+
+[solution]
+name = "Plan"
+score = "HardSoftScore"
+scalar_groups_path = ""
+conflict_repairs_path = ""
+
+[[facts]]
+name = "batch"
+plural = "batches"
+kind = "problem_fact"
+
+[[entities]]
+name = "press"
+plural = "presses"
+kind = "planning_entity"
+
+[[variables]]
+entity = "press"
+entity_plural = "presses"
+field = "batches"
+kind = "list"
+range = ""
+elements = "batches"
+allows_unassigned = false
+enabled = true
+
+[[constraints]]
+name = "press_capacity"
+module = "press_capacity"
+enabled = true
+
+[[constraints]]
+name = "short_runs"
+module = "short_runs"
+enabled = true
+
+[semantics.batches.time]
+start = "begin"
+duration = "length"
+unit = "minutes"

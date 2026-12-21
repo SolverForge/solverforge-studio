@@ -2669,6 +2669,8 @@ impl Service {
             "name": described["name"],
             "version": described["version"],
             "source": custom.as_ref().map(|c| c.0.clone()),
+            // What the registered engine was built from; a rebuild changes it.
+            "build": custom.as_ref().map(|c| c.1.clone()),
             "changed": custom.as_ref().map(|(source, version, _)| match version.as_str() {
                 "" => Value::Null,
                 version => custom::changed_since(source, version),

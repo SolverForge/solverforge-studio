@@ -1097,6 +1097,160 @@ fn a_scalar_project_is_a_model_with_weights_that_solves() {
 
 #[test]
 #[ignore = "builds a custom engine with cargo; make acceptance runs it"]
+fn declared_semantics_redraw_a_saved_run_as_routes_and_a_timeline() {
+    let mut wb = bench("semantics");
+    let root = wb.project("delivery-rounds");
+    let app = root.join("solverforge.app.toml");
+    let declared = std::fs::read_to_string(&app).unwrap();
+    let bare = &declared[..declared.find("[semantics").unwrap()];
+    std::fs::write(&app, bare).unwrap();
+
+    // Without semantics the model is a board.
+    let (_, build) = wb.register(json!({"path": root.to_str().unwrap()}));
+    assert_eq!(build["status"], "done", "{build}");
+    let dataset = wb.call(
+        "workbench.dataset_create",
+        json!({"model": "delivery-rounds", "demo": "SMALL"}),
+    )["dataset"]
+        .clone();
+    let run = wb.solve(&dataset);
+    assert_eq!(run["status"], "completed", "{run}");
+    let board = wb.call("workbench.view", json!({"run": run["id"]}));
+    assert_eq!(board["view"]["kind"], "assignments", "{board}");
+
+    // Declaring places redraws the same run on a map; nothing is solved again.
+    std::fs::write(&app, &declared).unwrap();
+    let (_, build) = wb.register(json!({"path": root.to_str().unwrap()}));
+    assert_eq!(build["status"], "done", "{build}");
+    let model = wb.call("workbench.model", json!({"model": "delivery-rounds"}))["model"].clone();
+    assert_eq!(model["view"], "routes", "{model}");
+    let after = wb.call("workbench.run", json!({"run": run["id"]}))["run"].clone();
+    assert_eq!(
+        (&after["score"], &after["plan_digest"]),
+        (&run["score"], &run["plan_digest"])
+    );
+    let map = wb.call("workbench.view", json!({"run": run["id"]}));
+    assert_ne!(map["revision"], board["revision"]);
+    let view = &map["view"];
+    assert_eq!(view["kind"], "routes", "{map}");
+    let vans = view["vehicles"].as_array().unwrap();
+    assert_eq!(
+        vans.iter().map(|v| &v["label"]).collect::<Vec<_>>(),
+        ["Van 1", "Van 2", "Van 3"]
+    );
+    for van in vans {
+        assert_eq!(van["start"]["label"], "Start");
+        assert_eq!(
+            (van["start"]["lat"].as_f64(), van["end"]["lon"].as_f64()),
+            (Some(45.062), Some(7.678))
+        );
+    }
+    let stops: usize = vans
+        .iter()
+        .map(|v| v["stops"].as_array().unwrap().len())
+        .sum();
+    assert_eq!(stops, 10);
+    assert!(vans[0]["stops"][0]["lat"].as_f64().is_some());
+    assert!(
+        view.get("timeline").is_none(),
+        "places without times draw no timeline"
+    );
+
+    // A model with times and no places is a timeline, one lane per press.
+    let root = wb.project("press-line");
+    let (_, build) = wb.register(json!({"path": root.to_str().unwrap()}));
+    assert_eq!(build["status"], "done", "{build}");
+    let dataset = wb.call(
+        "workbench.dataset_create",
+        json!({"model": "press-line", "demo": "SMALL"}),
+    )["dataset"]
+        .clone();
+    let run = wb.solve(&dataset);
+    let drawn = wb.call("workbench.view", json!({"run": run["id"]}));
+    let view = &drawn["view"];
+    assert_eq!(view["kind"], "timeline", "{drawn}");
+    let lanes = view["model"]["lanes"].as_array().unwrap();
+    assert_eq!(
+        lanes.iter().map(|l| &l["label"]).collect::<Vec<_>>(),
+        ["Press 1", "Press 2", "Press 3"]
+    );
+    let mut starts: Vec<i64> = lanes
+        .iter()
+        .flat_map(|l| l["items"].as_array().unwrap())
+        .map(|i| i["startMinute"].as_i64().unwrap())
+        .collect();
+    starts.sort_unstable();
+    // Batch n begins at 06:00 + 45 n minutes on the plan's first day.
+    assert_eq!(starts, (0..10).map(|n| 360 + 45 * n).collect::<Vec<_>>());
+}
+
+#[test]
+#[ignore = "builds a custom engine with cargo; make acceptance runs it"]
+fn a_scalar_model_with_times_draws_one_lane_per_value() {
+    let mut wb = bench("scalar-timeline");
+    let root = wb.project("crew-tasks");
+    let edit = |path: &str, from: &str, to: &str| {
+        let path = root.join(path);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{from}");
+        std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
+    };
+    edit(
+        "src/domain/task.rs",
+        "    pub hours: i64,\n",
+        "    pub hours: i64,\n    /// Start and end, in minutes from the start of the day.\n    pub start: i64,\n    pub end: i64,\n",
+    );
+    edit(
+        "src/domain/task.rs",
+        "            hours: 1,\n",
+        "            hours: 1,\n            start: 0,\n            end: 60,\n",
+    );
+    edit(
+        "src/data/data_seed.rs",
+        "                hours: 1 + (idx as i64 * 5) % 4,\n",
+        "                hours: 1 + (idx as i64 * 5) % 4,\n                start: 7 * 60 + idx as i64 * 30,\n                end: 7 * 60 + idx as i64 * 30 + (1 + (idx as i64 * 5) % 4) * 60,\n",
+    );
+    let app = root.join("solverforge.app.toml");
+    let text = std::fs::read_to_string(&app).unwrap();
+    std::fs::write(
+        &app,
+        text + "\n[semantics.tasks.time]\nstart = \"start\"\nend = \"end\"\nunit = \"minutes\"\n",
+    )
+    .unwrap();
+    let (_, build) = wb.register(json!({"path": root.to_str().unwrap()}));
+    assert_eq!(build["status"], "done", "{build}");
+    let dataset = wb.call(
+        "workbench.dataset_create",
+        json!({"model": "crew-tasks", "demo": "SMALL"}),
+    )["dataset"]
+        .clone();
+    // The unsolved plan: every task is open, every crew member has a lane.
+    let drawn = wb.call("workbench.view", json!({"dataset": dataset["id"]}));
+    let view = &drawn["view"];
+    assert_eq!(view["kind"], "timeline", "{drawn}");
+    let lanes = view["model"]["lanes"].as_array().unwrap();
+    assert_eq!(lanes[0]["id"], "unplanned");
+    let open = lanes[0]["items"].as_array().unwrap();
+    assert_eq!(open[0]["startMinute"], 420);
+    assert_eq!(open[0]["endMinute"], 480);
+    assert!(
+        lanes[1..]
+            .iter()
+            .all(|l| l["items"].as_array().unwrap().is_empty())
+    );
+    let run = wb.solve(&dataset);
+    let solved = wb.call("workbench.view", json!({"run": run["id"]}));
+    let lanes = solved["view"]["model"]["lanes"].as_array().unwrap();
+    let held: usize = lanes
+        .iter()
+        .filter(|l| l["id"] != "unplanned")
+        .map(|l| l["items"].as_array().unwrap().len())
+        .sum();
+    assert_eq!(held, open.len(), "{solved}");
+}
+
+#[test]
+#[ignore = "builds a custom engine with cargo; make acceptance runs it"]
 fn a_list_project_solves_its_rounds_without_weights() {
     let mut wb = bench("list");
     let root = wb.project("route-visits");

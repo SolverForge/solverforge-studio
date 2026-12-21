@@ -235,6 +235,23 @@ struct Source {
     digest: String,
 }
 
+/// Every point a routes view draws: starts, stops, ends and open stops.
+fn view_places(view: &Value) -> Vec<[f64; 2]> {
+    let point = |p: &Value| Some([p["lat"].as_f64()?, p["lon"].as_f64()?]);
+    let mut places = Vec::new();
+    for vehicle in view["vehicles"].as_array().into_iter().flatten() {
+        places.extend(point(&vehicle["start"]));
+        for stop in vehicle["stops"].as_array().into_iter().flatten() {
+            places.extend(point(stop));
+        }
+        places.extend(point(&vehicle["end"]));
+    }
+    for stop in view["unassigned"].as_array().into_iter().flatten() {
+        places.extend(point(stop));
+    }
+    places
+}
+
 impl Service {
     fn source_plan(&self, args: &Value) -> Result<Source, ServiceError> {
         let run = args["run"].as_str().filter(|v| !v.is_empty());
@@ -396,10 +413,12 @@ impl Service {
             }
         }
         request["plan"] = plan;
+        // The engine is part of what draws: a rebuilt model redraws the
+        // same plan under a new revision.
         let revision = if command == "edits" {
             digest
         } else {
-            hex_digest(request.to_string().as_bytes())
+            hex_digest(format!("{}\0{request}", exe.display()).as_bytes())
         };
         if command == "fill" {
             if let Some(expected) = args.get("expected_revision")
@@ -416,9 +435,23 @@ impl Service {
             let result = self.review_move(&dataset, args, &revision, request, apply)?;
             return Ok((dataset, what, revision, result));
         }
+        if command == "view"
+            && desc["roads"] != true
+            && desc["view"] == "routes"
+            && let Some(cache) = self.roads_cache()
+        {
+            // A model that measures no travel still draws its routes along
+            // roads, under the same download setting as the stock models;
+            // without a network its legs are reported, never drawn straight.
+            let offline = crate::preferences::road_network_block(&self.conn)?.is_some();
+            request["roads"] = json!({"cache_dir": cache, "offline": offline});
+        }
         let mut answer = engine_answer(&exe, &request, VIEW_TIMEOUT)?;
         if command == "view" && answer["view"]["kind"] == "routes" {
-            let places = tables::plan_places(&desc, &request["plan"]);
+            let mut places = tables::plan_places(&desc, &request["plan"]);
+            if places.is_empty() {
+                places = view_places(&answer["view"]);
+            }
             let cache = self.roads_cache();
             if let Some(cache) = cache {
                 answer["view"]["streets"] = streets::layer(&cache, &places).unwrap_or(Value::Null);
