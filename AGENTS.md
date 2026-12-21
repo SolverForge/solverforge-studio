@@ -32,7 +32,7 @@ make bump-dry     # csemver --dry-run; make pre-release = check + acceptance + p
 make windows      # cross-build Windows exes (Qt win64_llvm_mingw + llvm-mingw)
 make win-test     # run the service IPC test under Wine
 make msi WIN_STAGE=<windeployqt dir>   # MSI + ZIP + checksums in dist/
-bash ci/linux.sh  # tag-only Linux distribution CI: check, package, install and launch
+bash ci/linux.sh  # the GitHub distribution job's Linux script (expects its Qt 6.9.3)
 bash ci/catalog-keys.sh  # real-desktop keyboard, page, size and render checks (run under xvfb-run)
 ```
 

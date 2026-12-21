@@ -16,7 +16,9 @@ GitHub and Forgejo run `make dev-check` on pull requests, pushes to `master`
 and manual dispatches. A feature-branch push alone starts no build. GitHub
 cancels superseded checks on the same pull request. Forgejo also runs the
 MSVC `studio-project` tests on `master` pushes. Use a manual Windows dispatch
-with `qualify=true` for a native artifact. Distribution runs use `v*` tags.
+with `qualify=true` for a native artifact. A `v*` tag starts GitHub's
+distribution workflow and Forgejo's native Windows build. The release check
+is `make pre-release`, run locally on the exact commit being tagged.
 Development CI does not replace the local checks below.
 
 | Step | Issue | What the user gets |
