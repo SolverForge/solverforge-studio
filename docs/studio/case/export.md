@@ -6,6 +6,11 @@ Choose **Export optimizer** on a saved run. Review the selected files for a regi
 
 Include run data only when the recipient may see the instance and solution. This adds effective settings and saved results in `model.json`, the original solve request, an evaluation request and a malformed regression case. Run `sh replay.sh` in the folder to verify the build and reproduce the saved evaluation. A matching score is not a feasibility check. Run `sh check-plan.sh evaluate.json` separately: exit 0 means feasible, 2 means infeasible, and other failures leave the verdict unknown. Neither command deploys anything.
 
+For a new instance, copy `solve.json` to `new.json` and change the input
+without changing the model identifier. Run `sh solve.sh new.json` from the
+export directory. Supply one solve request, not an evaluation request or a
+stream of events. A completed solve and a checked plan are separate results.
+
 ## Run a solver you already use
 
 `studio-check` exchanges files or pipes with a separate solver process. This example needs Bash, GNU date, jq and GLPK 5.0 on PATH. From this directory, with Studio's `bin` on PATH:

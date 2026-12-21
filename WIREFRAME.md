@@ -118,7 +118,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `workbench/experiments.rs` | Versions (build + profile) × datasets × repeats; check against the mapped formulation or rescore with the parent |
 | `ranking.rs` | Order host-reported results; no plan evaluation here |
 | `insight.rs` | A plan drawn for people; what a replan changed (`view`, `compare`) |
-| `engine/host/src/roads.rs` / `inspect.rs` | Build route `spans`, `access` and `gaps` (leg, endpoints and reason) at the source. Only a continuous road has a `path`. |
+| `engine/host/src/roads.rs` / `inspect.rs` | Reuse a covering solverforge-maps network under a per-mode lock. With downloads disabled, a cache miss returns `roads_unavailable`. Build route `spans`, `access` and `gaps` (leg, endpoints and reason) at the source. Only a continuous road has a `path`. |
 | `engine/host/src/solve.rs` | `progress` and `best` carry search totals; `done` adds phase times, move selector counts and timing in `telemetry`. |
 | `tables.rs` / `patching.rs` / `projection.rs` | The dataset editor's reading of a plan; JSON Patch by record id; execute a complete one-hot assignment against a CLI model |
 | `guards.rs` | Path guards: JSON only, canonicalized, no hidden directories; same rules for every caller |
