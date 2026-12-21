@@ -55,7 +55,15 @@ windeployqt --release --qmldir apps/studio/qml --no-translations dist/studio.exe
 if [[ ${STUDIO_EVENT:-push} == workflow_dispatch ]]; then
     # Keep the optional test driver outside the runtime used to make the MSI.
     mkdir -p target/desktop-tests
-    (cd target/desktop-tests && "$QMAKE" ../../apps/studio/cpp/catalog_keys.pro && PATH="${vc%/}/bin/Hostx64/x64:$PATH" nmake.exe)
+    (
+        cd target/desktop-tests
+        # A drive colon splits a Bash PATH entry and lets Git's Unix link win.
+        tools=$(cygpath -u "${vc%/}/bin/Hostx64/x64")
+        export PATH="$tools:$PATH"
+        test "$(command -v link.exe)" = "$tools/link.exe"
+        "$QMAKE" ../../apps/studio/cpp/catalog_keys.pro
+        nmake.exe
+    )
     mkdir -p dist/driver/generic
     cp target/desktop-tests/generic/studio_keys.dll dist/driver/generic/
     cp "$(dirname "$(command -v qmake.exe)")/Qt6Test.dll" dist/driver/
