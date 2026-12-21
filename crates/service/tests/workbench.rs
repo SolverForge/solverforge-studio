@@ -460,6 +460,10 @@ fn experiment_runs_in_parallel_within_its_budget() {
     let mut f = fixture("matrix-repeats");
     let status = f.call("slots", "workbench.status", json!({}));
     let slots = status["status"]["parallel_solves"].as_u64().unwrap();
+    assert_eq!(
+        slots,
+        std::thread::available_parallelism().unwrap().get() as u64
+    );
     let mut peak = 0;
     let model = "employee-scheduling";
     let first = f.first_demo_dataset(model);
@@ -497,7 +501,10 @@ fn experiment_runs_in_parallel_within_its_budget() {
         assert!(start.elapsed().as_secs() < 120, "{report}");
         std::thread::sleep(Duration::from_millis(200));
     };
-    assert!(peak > 1, "experiment did not overlap any solves");
+    assert!(
+        peak >= slots.min(2),
+        "expected concurrent runs when cores permit"
+    );
     assert_eq!(report["budget"]["spent_cpu_s"], 16);
     assert_eq!(report["ranking"].as_array().unwrap().len(), 2);
     assert_eq!(report["ranking"][0]["finished"], 4);

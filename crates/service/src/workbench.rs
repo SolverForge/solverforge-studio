@@ -84,15 +84,19 @@ impl Queue {
             .store(parallel, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Allow a pair of one-core runs on small multicore hosts. Allocation
-    /// still reserves distinct cores and enforces each run's resource limits.
+    /// Use the same CPU set as the allocator. A run reserving several cores
+    /// leaves fewer cores for the next claim, regardless of the slot limit.
     pub fn slots(&self) -> usize {
         let parallel = self.parallel.load(std::sync::atomic::Ordering::Relaxed);
-        if parallel > 0 {
-            return parallel;
+        let cpus = Allocation::available().map_or(1, |set| set.len());
+        let capacity = std::thread::available_parallelism()
+            .map_or(cpus, usize::from)
+            .min(cpus);
+        if parallel == 0 {
+            capacity
+        } else {
+            parallel.min(capacity)
         }
-        let cpus = std::thread::available_parallelism().map_or(2, usize::from);
-        (cpus / 4).max(cpus.min(2))
     }
 }
 
