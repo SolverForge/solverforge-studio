@@ -56,7 +56,7 @@ then `export QMAKE=/usr/bin/qmake6`.
 - Studio owns its engine (`engine/`).
   Fix engine behavior at the source; never add a layer that repairs its output.
   Never recreate the stock models.
-- Hermes owns every agent permission and approval. Studio adds no grants, prompts or
+- Each harness owns its permissions, isolation and approvals. Studio adds no grants, prompts or
   caller-based refusals; path, revision and resource checks are not permissions.
 
 ## Layout

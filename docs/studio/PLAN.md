@@ -86,7 +86,7 @@ Qt Quick desktop ─ CXX-Qt view models ─ crates/agent ──── any Hermes
 
 **One authority for each fact.**
 
-- The Hermes gateway owns sessions, agent permissions, approvals, isolation and model access.
+- Each harness owns its sessions, permissions, approvals, isolation and model access.
 - The project service owns projects, revisions, runs, experiments and artifacts.
 - SolverForge owns search and its own score.
 - HiGHS owns mathematical results for one formulation.
@@ -132,6 +132,12 @@ Each operation has a typed input, output, stable error codes, progress events an
 - `apply` rechecks revision, parent and digest in one transaction.
 
 Events are stored as `(job, attempt, sequence, monotonic time, kind, payload)`; clients replay after a cursor. Run states: `queued → running → judging → completed`, plus `invalid`, `failed`, `cancelled`, `interrupted`. Job status and the solver's own termination stay separate. "Cancelled with a best plan" is incomplete, not failed. "No plan yet" is not "infeasible".
+
+### Harnesses
+
+Hermes and Pi are peers. Bind each conversation permanently to its original owner. Keep concurrent chats independent, including drafts, pending actions and recovery. Index only Studio-created session metadata. Search by harness, project, model and text. Never transfer memory or automatically switch owners.
+
+Ship Pi as an unmodified standalone executable. Rust uses one persistent JSONL RPC connection over stdio per active Pi conversation. Pi runs locally with the user’s account access; project trust controls startup resources, not tool reach. Studio neither adds policy nor equates Pi with a sandbox. Keep private agent data outside projects. Sign-in belongs to Pi. Keep existing service path, revision, receipt and resource checks for all callers.
 
 ### Hermes integration
 

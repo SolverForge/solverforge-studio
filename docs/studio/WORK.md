@@ -62,7 +62,7 @@ When #6 is merged, stop (section 8).
    software here. The only exception is Windows: Windows checks run on the
    Forgejo Windows runner (#2 part C, #6 part D).
 10. Studio adds no agent permission of its own: no grants, no approval
-    prompts, no refusals based on who calls. Hermes decides what the agent
+    prompts, no refusals based on who calls. Each harness decides what its agent
     may do.
 11. Every issue that changes what the user sees or how the parts connect also
     updates `WIREFRAME.md`, `assets/studio-architecture.svg` and the user
