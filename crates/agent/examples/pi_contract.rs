@@ -71,6 +71,11 @@ fn main() {
         .nth(1)
         .expect("supply the path to the standalone Pi executable");
     let pi = fs::canonicalize(executable).unwrap();
+    let bin = pi.parent().unwrap().parent().unwrap();
+    let tools = studio_agent::modeling::Toolkit::beside(bin);
+    tools.check().expect("Studio modeling prerequisites");
+    let brief = tools.brief("Schedule the crew", bin);
+    assert!(brief.contains("SKILL.md") && brief.contains("Schedule the crew"));
     let dir = std::env::temp_dir().join(format!("studio-pi-{}", rand::random::<u64>()));
     fs::create_dir(&dir).unwrap();
     let fixture = Fixture(dir);
@@ -88,6 +93,14 @@ fn main() {
     fs::write(root.join("pi/models.json"), model.to_string()).unwrap();
     let open = |binding| Session::open(&pi, root, &cwd, binding);
     let mut a = open("studio-a").unwrap();
+    let commands = a.call(json!({"type":"get_commands"})).unwrap();
+    assert!(
+        commands["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["name"] == "skill:solverforge-modeling")
+    );
     assert!(open("studio-a").is_err());
     let mut b = open("studio-b").unwrap();
     for (chat, text) in [(&mut a, "canary"), (&mut b, "independent")] {

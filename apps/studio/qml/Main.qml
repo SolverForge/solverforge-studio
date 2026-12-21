@@ -200,11 +200,11 @@ ApplicationWindow {
         if (space.analysis) { space.analysis.destroy(); space.analysis = null }
         space.destroy()
     }
-    function resumeChat(projectId: string, path: string, binding: string, fresh: bool, show: bool, originalHost = null, usePi = root.preferPi) {
+    function resumeChat(projectId: string, path: string, binding: string, fresh: bool, show: bool, originalHost = null, usePi = root.preferPi, modeling = false) {
         const host = usePi ? "" : (originalHost ?? controller.gatewayHost)
         let chat = fresh ? null : chats.find(c => c.pi === usePi && c.host === host && c.owner === projectId && (!binding || c.bindingId === binding || c.request === binding))
         if (!chat) {
-            chat = chatFactory.createObject(root, {owner: projectId, folderPath: path, request: binding, fresh: fresh, host: host, pi: usePi})
+            chat = chatFactory.createObject(root, {owner: projectId, folderPath: path, request: binding, fresh: fresh, host: host, pi: usePi, modeling: modeling})
             chats = [chat].concat(chats)
         }
         chat.start()
@@ -449,7 +449,7 @@ ApplicationWindow {
                 root.refreshProjects()
                 if (space.modelBrief) {
                     root.navigate("models")
-                    root.resumeChat(space.projectId, space.projectPath, "", true, true)
+                    root.resumeChat(space.projectId, space.projectPath, "", true, true, null, root.preferPi, true)
                     composer.text = space.modelBrief
                     composer.cursorPosition = composer.length
                     space.modelBrief = ""
@@ -611,6 +611,7 @@ ApplicationWindow {
         function begin(p: var, model = false) {
             project = p
             creatingModel = model
+            if (model) controller.checkModeling(root.preferPi)
             brief.clear()
             base = ""
             error = ""
@@ -620,11 +621,11 @@ ApplicationWindow {
         onOpened: { nameField.forceActiveFocus(); nameField.selectAll() }
         function accept() {
             const name = nameField.text.trim()
-            if (!name || (creatingModel && !brief.text.trim())) return
+            if (!name || (creatingModel && (!brief.text.trim() || controller.checkingModel || controller.modelError))) return
             if (project) controller.workbench("rename", "project.rename", JSON.stringify({id:project.id, name:name}))
             else {
                 const space = workspaceFactory.createObject(root) as Workspace
-                if (creatingModel) space.modelBrief = qsTr("Build a SolverForge model in this project for the following problem:\n\n%1\n\nCheck Studio’s compatible CLI and runtime first. Generate the model with the SolverForge CLI, check it, register it in Studio and solve a small example. Explain the result and any assumptions.").arg(brief.text.trim())
+                if (creatingModel) space.modelBrief = controller.modelBriefFor(brief.text.trim())
                 error = space.createFolder(name, base)
                 if (error) { space.destroy(); return }
             }
@@ -645,7 +646,7 @@ ApplicationWindow {
                 }
                 StudioButton {
                     text: naming.creatingModel ? qsTr("Create and review") : naming.project ? qsTr("Rename") : qsTr("Create")
-                    enabled: nameField.text.trim() !== "" && (!naming.creatingModel || !!brief.text.trim())
+                    enabled: nameField.text.trim() !== "" && (!naming.creatingModel || (!!brief.text.trim() && !controller.checkingModel && !controller.modelError))
                     kind: "primary"
                     onClicked: naming.accept()
                 }
@@ -666,7 +667,19 @@ ApplicationWindow {
                 visible: naming.creatingModel
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: qsTr("Opens as a draft for %1.").arg(root.harnessName(root.preferPi))
+                text: controller.checkingModel ? qsTr("Checking modeling tools…") : controller.modelError || qsTr("Opens as a draft for %1.").arg(root.harnessName(root.preferPi))
+            }
+            RowLayout {
+                visible: naming.creatingModel && !!controller.modelError
+                StudioButton {
+                    visible: controller.needsRust
+                    text: qsTr("Install Rust and Cargo…")
+                    onClicked: Qt.openUrlExternally("https://rustup.rs/")
+                }
+                StudioButton {
+                    text: qsTr("Check again")
+                    onClicked: controller.checkModeling(root.preferPi)
+                }
             }
             RowLayout {
                 visible: !naming.project

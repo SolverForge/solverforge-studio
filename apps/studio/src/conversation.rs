@@ -24,6 +24,7 @@ pub mod qobject {
         #[qml_element]
         #[base = QAbstractListModel]
         #[qproperty(bool, pi)]
+        #[qproperty(bool, modeling)]
         #[qproperty(QString, backend_state, cxx_name = "backendState")]
         #[qproperty(QString, backend_detail, cxx_name = "backendDetail")]
         #[qproperty(QString, working_folder, cxx_name = "workingFolder")]
@@ -265,6 +266,7 @@ impl Row {
 #[derive(Default)]
 pub struct ConversationRust {
     pi: bool,
+    modeling: bool,
     rows: Vec<Row>,
     backend_state: QString,
     backend_detail: QString,
@@ -529,6 +531,7 @@ impl qobject::Conversation {
         };
         let pi = self.pi;
         let link = Link {
+            modeling: self.modeling,
             data: PathBuf::from(data_dir.to_string()),
             project: project_id.to_string(),
             cwd: PathBuf::from(session_folder.to_string()),
@@ -892,6 +895,7 @@ impl qobject::Conversation {
 }
 
 struct Link {
+    modeling: bool,
     address: String,
     data: PathBuf,
     project: String,
@@ -939,6 +943,7 @@ impl Link {
 fn stale_revision_is_refused_without_writing() {
     let folder = std::env::current_dir().unwrap();
     let mut link = Link {
+        modeling: false,
         address: String::new(),
         data: PathBuf::new(),
         project: "prj-example".into(),
@@ -1242,6 +1247,11 @@ fn run_attached(
         && link.cwd != std::path::Path::new(cwd)
     {
         return Err(AgentError::FolderMismatch);
+    }
+    if link.modeling && !link.address.is_empty() {
+        studio_agent::modeling::Toolkit::installed()
+            .map_err(|e| AgentError::Protocol(e.into()))?
+            .check_remote(&mut gateway, &sid, &link.cwd)?;
     }
     // Controls, answers and edits name the execution and revision this
     // conversation last saw from the owner, never a fresh read.

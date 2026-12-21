@@ -25,6 +25,23 @@ fn turn_retry_and_resume() {
     let workdir = owner.workdir.clone();
     let created = a.create_session(&unique, Some(&workdir)).expect("create");
     let sid = created["session_id"].as_str().unwrap().to_owned();
+    // A chat alone must not qualify a remote filesystem. Probe a shared
+    // toolkit and then remove its skill to exercise the refusal path.
+    let bin = workdir.join("Studio tools");
+    let skill = bin.join("modeling/solverforge-modeling/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(&skill, "fixture").unwrap();
+    for exe in ["modeling/solverforge", "studio-service"] {
+        std::fs::copy(
+            std::env::current_exe().unwrap(),
+            bin.join(format!("{exe}{}", std::env::consts::EXE_SUFFIX)),
+        )
+        .unwrap();
+    }
+    let tools = studio_agent::modeling::Toolkit::beside(&bin);
+    tools.check_remote(&mut a, &sid, &workdir).unwrap();
+    std::fs::remove_file(skill).unwrap();
+    assert!(tools.check_remote(&mut a, &sid, &workdir).is_err());
     // The same request id names the same session.
     let again = a
         .create_session(&unique, Some(&workdir))

@@ -129,6 +129,9 @@ impl Session {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        if let Some(bin) = binary.parent().and_then(Path::parent) {
+            crate::modeling::Toolkit::beside(bin).configure_pi(&mut cmd)?;
+        }
         #[cfg(windows)]
         cmd.args(["--tools", "read,edit,write,powershell"]);
         let mut saved = None;

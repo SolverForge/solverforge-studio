@@ -85,6 +85,9 @@ pub mod qobject {
         #[qproperty(i32, text_scale, cxx_name = "textScale")]
         #[qproperty(QString, keymap)]
         #[qproperty(QStringList, user_settings, cxx_name = "userSettings")]
+        #[qproperty(bool, checking_model, cxx_name = "checkingModel")]
+        #[qproperty(bool, needs_rust, cxx_name = "needsRust")]
+        #[qproperty(QString, model_error, cxx_name = "modelError")]
         #[qproperty(bool, pi_busy, cxx_name = "piBusy")]
         #[qproperty(QString, pi_detail, cxx_name = "piDetail")]
         #[qproperty(QString, gateway_host, cxx_name = "gatewayHost")]
@@ -122,6 +125,12 @@ pub mod qobject {
         #[cxx_name = "lastWorkspace"]
         fn last_workspace(self: &Self) -> QString;
 
+        #[qinvokable]
+        #[cxx_name = "checkModeling"]
+        fn check_modeling(self: Pin<&mut Self>, pi: bool);
+        #[qinvokable]
+        #[cxx_name = "modelBriefFor"]
+        fn model_brief_for(self: &Self, problem: &QString) -> QString;
         #[qinvokable]
         #[cxx_name = "configurePi"]
         fn configure_pi(self: Pin<&mut Self>, provider: &QString, key: &QString, logout: bool);
@@ -306,6 +315,9 @@ pub struct AppControllerRust {
     text_scale: i32,
     keymap: QString,
     user_settings: QStringList,
+    checking_model: bool,
+    needs_rust: bool,
+    model_error: QString,
     pi_busy: bool,
     pi_detail: QString,
     gateway_host: QString,
@@ -375,6 +387,50 @@ impl qobject::AppController {
         if !project.is_empty() {
             self.remember(&format!("pi:{project}"), enabled.into());
         }
+    }
+    pub fn check_modeling(mut self: Pin<&mut Self>, pi: bool) {
+        use studio_agent::modeling::{RUST, Toolkit};
+        if self.checking_model {
+            return;
+        }
+        self.as_mut().set_checking_model(true);
+        self.as_mut().set_model_error(QString::default());
+        self.as_mut().set_needs_rust(false);
+        let qt = self.qt_thread();
+        let data = PathBuf::from(self.data_dir.to_string());
+        let host = self.gateway_host.to_string();
+        std::thread::spawn(move || {
+            let result = Toolkit::installed().and_then(|tools| tools.check()).and_then(|()| {
+                if pi {
+                    studio_agent::pi::executable()
+                        .map(|_| ())
+                        .map_err(|_| "Pi is missing. Repair the Studio installation.")
+                } else {
+                    crate::gateways::connect(&data, &host)
+                        .map(studio_agent::Gateway::close)
+                        .map_err(|_| "Connect Hermes in Settings → Connections or choose Pi for a new model.")
+                }
+            });
+            let _ = qt.queue(move |mut app| {
+                app.as_mut().set_needs_rust(result == Err(RUST));
+                app.as_mut()
+                    .set_model_error(QString::from(result.err().unwrap_or_default()));
+                app.set_checking_model(false);
+            });
+        });
+    }
+    pub fn model_brief_for(&self, problem: &QString) -> QString {
+        let Ok(tools) = studio_agent::modeling::Toolkit::installed() else {
+            return QString::default();
+        };
+        QString::from(
+            tools
+                .brief(
+                    &problem.to_string(),
+                    &PathBuf::from(self.data_dir.to_string()),
+                )
+                .as_str(),
+        )
     }
     pub fn configure_pi(mut self: Pin<&mut Self>, provider: &QString, key: &QString, logout: bool) {
         if self.pi_busy {

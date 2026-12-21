@@ -35,6 +35,18 @@ you're ready. For example:
 > two people free. Check which SolverForge CLI the host accepts, generate the
 > project in this folder, register it, then show me the first feasible plan.
 
+Studio bundles SolverForge CLI 4.3.1 and its complete `solverforge-modeling`
+skill. You don't need to install either. **New model** checks the toolkit and
+Rust 1.95 or newer with Cargo. If Rust is missing, follow the installer link,
+restart Studio and try again. The first build needs access to crates.io unless
+the dependencies are cached.
+
+Pi loads the bundled skill and CLI privately. The editable model draft tells
+Hermes where to read the skill and which executable to use without changing
+your profile. A remote Hermes session must be able to access the project and
+Studio tools at the same paths. If it cannot, use a local connection or start
+a new model with Pi. Studio never switches agents for an existing conversation.
+
 Studio runs SolverForge 0.32.2, the scaffold target of SolverForge CLI 4.3.1.
 The host accepts both the generated `0.32.2` requirement and an exact `=0.32.2`
 pin. To use the same release outside Studio, run `cargo update -p solverforge
