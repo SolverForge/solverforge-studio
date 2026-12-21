@@ -1,6 +1,11 @@
 name: Native Windows build
 on:
   workflow_dispatch:
+    inputs:
+      qualify:
+        description: Stage a private Windows runtime and Qt test driver for installed testing
+        required: false
+        default: 'false'
   push:
     tags: ['v*']
 permissions:
@@ -16,6 +21,7 @@ jobs:
       - name: Test experiments with the native MSVC toolchain
         env:
           STUDIO_EVENT: ${{ github.event_name }}
+          STUDIO_QUALIFY: ${{ github.event.inputs.qualify }}
         shell: cmd
         run: |
           @echo off
@@ -30,7 +36,7 @@ jobs:
           "%GITBIN%..\bin\bash.exe" ci/native-windows.sh
           exit /b %ERRORLEVEL%
       - uses: https://data.forgejo.org/forgejo/upload-artifact@v4
-        if: github.event_name == 'push'
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.qualify == 'true')
         with:
           name: studio-windows-${{ github.sha }}
           path: dist/

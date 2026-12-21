@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export PATH="/usr/bin:$HOME/.cargo/bin:/c/Program Files/LLVM/bin:$PATH"
-export CARGO_TARGET_DIR="$(cygpath -m "$PWD/target")"
-vc=$(cygpath -m "$VCToolsInstallDir")
+export CARGO_TARGET_DIR HIGHS_LIB_DIR
+CARGO_TARGET_DIR="$(cygpath -m "$PWD/target")"
+vc=$(cygpath -m "${VCToolsInstallDir:?Run vcvars64.bat first}")
 export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="${vc%/}/bin/Hostx64/x64/link.exe"
 export CARGO_BUILD_JOBS=3
 rustc -vV
@@ -24,7 +25,7 @@ if ! command -v jq >/dev/null; then
     printf '%s  target/tools/jq.exe\n' 23cb60a1354eed6bcc8d9b9735e8c7b388cd1fdcb75726b93bc299ef22dd9334 | sha256sum -c -
 fi
 bash ci/highs.sh
-export HIGHS_LIB_DIR="$(cygpath -m "$PWD/target/highs/lib")"
+HIGHS_LIB_DIR="$(cygpath -m "$PWD/target/highs/lib")"
 export PKG_CONFIG_PATH="$HIGHS_LIB_DIR/pkgconfig"
 export PATH="$PWD/target/highs/bin:$PATH"
 cargo build --locked --release -p studio-validation --bin studio-check
@@ -35,7 +36,7 @@ cp target/model-build/release/solverforge-workbench.exe target/highs/bin/*.dll t
 cargo test --locked --release -p studio-service --test workbench -- \
     experiment_ budget_spent plan_reports_cost restart_releases restart_recovers \
     runs_are_pinned a_run_that_exceeds --include-ignored --test-threads=1
-if [[ ${STUDIO_EVENT:-push} == workflow_dispatch ]]; then exit 0; fi
+if [[ ${STUDIO_EVENT:-push} == workflow_dispatch && ${STUDIO_QUALIFY:-false} != true ]]; then exit 0; fi
 
 if ! command -v qmake.exe >/dev/null || [[ $(qmake.exe -query QT_VERSION) != 6.9.3 ]]; then
     python -m venv target/aqt
@@ -51,4 +52,12 @@ cargo build --locked --release -p studio -p studio-service
 mkdir -p dist
 cp target/release/{studio,studio-service,studio-check}.exe target/model-build/release/solverforge-workbench.exe target/highs/bin/*.dll dist/
 windeployqt --release --qmldir apps/studio/qml --no-translations dist/studio.exe
+if [[ ${STUDIO_EVENT:-push} == workflow_dispatch ]]; then
+    # Keep the optional test driver outside the runtime used to make the MSI.
+    mkdir -p target/desktop-tests
+    (cd target/desktop-tests && "$QMAKE" ../../apps/studio/cpp/catalog_keys.pro && PATH="${vc%/}/bin/Hostx64/x64:$PATH" nmake.exe)
+    mkdir -p dist/driver/generic
+    cp target/desktop-tests/generic/studio_keys.dll dist/driver/generic/
+    cp "$(dirname "$(command -v qmake.exe)")/Qt6Test.dll" dist/driver/
+fi
 sha256sum dist/*.exe
