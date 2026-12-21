@@ -15,6 +15,7 @@ use crate::analysis::Analysis;
 use crate::model::Level;
 
 mod assignments;
+pub mod declared;
 
 pub use assignments::assignments;
 
@@ -92,8 +93,10 @@ pub struct Routes {
     pub vehicles: Vec<Route>,
     /// Stops no vehicle serves.
     pub unassigned: Vec<Stop>,
-    /// The same plan as a timeline, one lane per vehicle.
-    pub timeline: Timeline,
+    /// The same plan as a timeline, one lane per vehicle; none when the plan
+    /// has no times.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<Timeline>,
 }
 
 /// One vehicle's route, from its start through its stops to its end.
@@ -183,6 +186,9 @@ pub struct Stop {
     /// Rules this stop breaks, worst first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub broken: Vec<Broken>,
+    /// The model's late constraint names this stop.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub late: bool,
 }
 
 /// A rule a plan item breaks.

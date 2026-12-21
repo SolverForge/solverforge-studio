@@ -113,16 +113,39 @@ pub fn view<M: Model, W: Write>(request: Request, out: &mut Output<W>) -> Result
         roads.as_ref(),
     )?;
     apply_weights::<M>(&mut plan, &request.weights)?;
+    // Draw the plan analysis scores: derived values (arrival times along a
+    // route) are current on both.
+    plan.update_all_shadows();
     let analysis = analyze::<M>(plan.clone(), VIEW_MATCHES);
     let mut view = M::view(&plan, &analysis).ok_or_else(|| {
         EngineError::new("no_view", format!("model {} has no plan view", M::id()))
     })?;
     if let View::Routes(routes) = &mut view {
-        let places: Vec<[f64; 2]> = M::places(&plan).into_iter().map(|p| p.point).collect();
+        let mut places: Vec<[f64; 2]> = M::places(&plan).into_iter().map(|p| p.point).collect();
+        if places.is_empty() {
+            // A model that measures no travel still has places on its map:
+            // draw along the roads between them. Geometry only; nothing
+            // here reaches the plan or its score.
+            places = route_points(routes);
+        }
         along_roads(routes, &places, roads.as_ref());
     }
     out.event("view", json!({ "view": view }));
     Ok(())
+}
+
+/// Every point a map of `routes` shows.
+fn route_points(routes: &Routes) -> Vec<[f64; 2]> {
+    routes
+        .vehicles
+        .iter()
+        .flat_map(|v| {
+            std::iter::once([v.start.lat, v.start.lon])
+                .chain(v.stops.iter().map(|s| [s.lat, s.lon]))
+                .chain(std::iter::once([v.end.lat, v.end.lon]))
+        })
+        .chain(routes.unassigned.iter().map(|s| [s.lat, s.lon]))
+        .collect()
 }
 
 /// Draws every route along the roads, from its start through its stops to its
@@ -206,6 +229,7 @@ fn roads_unavailable_clears_old_paths_and_preserves_endpoint_identity() {
             arrival: None,
             departure: None,
             broken: vec![],
+            late: false,
         }],
         path: "stale".into(),
         spans: vec!["stale".into()],

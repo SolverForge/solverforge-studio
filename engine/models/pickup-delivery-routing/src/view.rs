@@ -130,6 +130,7 @@ pub fn view(plan: &Plan, analysis: &Analysis) -> Option<View> {
                     arrival: None,
                     departure: None,
                     broken: b.clone(),
+                    late: false,
                 });
             }
         }
@@ -191,6 +192,7 @@ pub fn view(plan: &Plan, analysis: &Analysis) -> Option<View> {
                     arrival: Some(format_date_time(planned.arrival)),
                     departure: Some(format_date_time(planned.end)),
                     broken: b.clone(),
+                    late: false,
                 });
             }
         }
@@ -311,6 +313,6 @@ pub fn view(plan: &Plan, analysis: &Analysis) -> Option<View> {
         subtitle,
         vehicles,
         unassigned,
-        timeline,
+        timeline: Some(timeline),
     }))
 }
