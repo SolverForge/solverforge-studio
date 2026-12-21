@@ -80,6 +80,7 @@
   <text x="535" y="670" fill="#8FA79C" font-size="9" text-anchor="middle">engine/ · solverforge-maps road cache</text>
   <text x="535" y="686" fill="#8FA79C" font-size="9" text-anchor="middle">four stock models · registered user models</text>
   <text x="535" y="702" fill="#8FA79C" font-size="9" text-anchor="middle">runs · full search telemetry</text>
+  <text x="535" y="718" fill="#8FA79C" font-size="9" text-anchor="middle">user plans drawn from declared [semantics]</text>
 
   <!-- ============ apps/studio ============ -->
   <rect x="560" y="170" width="700" height="160" rx="6" fill="#0f172a"/>

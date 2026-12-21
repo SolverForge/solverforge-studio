@@ -112,12 +112,13 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | Module | Purpose |
 |---|---|
 | `workbench.rs` (`Queue`, `engine_path`) | Launch the engine, queue solves, evaluate and inspect. Automatic slots use the smaller of OS parallelism and the allowed CPU set. Explicit limits can only reduce capacity. |
-| `custom.rs` | Custom models: register a solverforge-cli project, build it into `custom/<model>/<build>/`, record identity, never replace a build |
+| `custom.rs` / `custom/declared.rs` | Custom models: register a solverforge-cli project, build it into `custom/<model>/<build>/`, record identity, never replace a build. `[semantics]` in `solverforge.app.toml` (places in integer microdegrees, start/end places, times, the late constraint) becomes typed accessors in the generated engine: routes when list elements have places, a timeline when records have times, else the assignment board. A declaration it cannot draw refuses the project with `invalid_semantics` before the build. |
 | `datasets.rs` | Datasets from a demo, an inline plan or a `.lp`; lineage; one source of truth per dataset |
 | `profiles.rs` / `settings.rs` | Settings profiles (read-only Standard per model) and effective run settings with precedence |
 | `workbench/experiments.rs` | Versions (build + profile) × datasets × repeats; check against the mapped formulation or rescore with the parent |
 | `ranking.rs` | Order host-reported results; no plan evaluation here |
-| `insight.rs` | A plan drawn for people; what a replan changed (`view`, `compare`) |
+| `insight.rs` | A plan drawn for people; what a replan changed (`view`, `compare`). The view revision includes the engine, so a rebuilt model redraws the same run. A model that measures no travel draws its routes along cached roads only. |
+| `engine/host/src/view/declared.rs` | Routes and timeline from records the generated adapter read through declared semantics; lateness from the named constraint's matches, never from soft blame |
 | `engine/host/src/roads.rs` / `inspect.rs` | Reuse a covering solverforge-maps network under a per-mode lock. With downloads disabled, a cache miss returns `roads_unavailable`. Build route `spans`, `access` and `gaps` (leg, endpoints and reason) at the source. Only a continuous road has a `path`. |
 | `engine/host/src/solve.rs` | `progress` and `best` carry search totals; `done` adds phase times, move selector counts and timing in `telemetry`. |
 | `tables.rs` / `patching.rs` / `projection.rs` | The dataset editor's reading of a plan; JSON Patch by record id; execute a complete one-hot assignment against a CLI model |

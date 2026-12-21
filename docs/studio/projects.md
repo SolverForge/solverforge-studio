@@ -26,6 +26,29 @@ with different settings. Variants must share a parent and accept the same
 data. Check the paired results on each dataset before using the held-out
 ones. The Markdown report records which builds ran and the budget they used.
 
+### How Studio draws your plan
+
+A registered model is drawn as an assignment board until its project says
+where its records are and when they happen. Ask the agent ("show my
+deliveries on a map, mark the late stops") or run the bundled CLI yourself:
+
+```bash
+solverforge generate semantics visits --place lat,lon --late late_visit
+solverforge generate semantics vans --start-place-via depot_idx:depots
+solverforge generate semantics shifts --start start --end end --time-unit datetime
+```
+
+This writes `[semantics]` into `solverforge.app.toml` and leaves your Rust
+untouched. Coordinates are whole microdegrees (degrees × 1,000,000), because
+SolverForge records cannot hold floats. Register the folder again: records with places draw as routes on
+a map, with a timeline when they also have times; records with times alone
+draw as a timeline. Runs you already have redraw with the new build, with the
+same plan and score. Studio refuses a declaration it cannot draw (a missing
+field, a field of the wrong type, an unknown constraint) before it builds.
+The [delivery rounds](../../crates/service/tests/fixtures/custom/delivery-rounds)
+and [press line](../../crates/service/tests/fixtures/custom/press-line)
+examples show both.
+
 To start from a description, connect the tools below, then choose **Models →
 New model**. Name the project and describe the decisions and rules. **Create
 and review** opens an editable draft in the new project's chat. Send it when
