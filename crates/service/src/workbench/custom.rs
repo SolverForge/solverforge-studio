@@ -1027,20 +1027,35 @@ fn crate_count(
     target: &str,
     env: &[(String, std::ffi::OsString)],
 ) -> Result<usize, CustomError> {
-    let mut command = crate::process::background(cargo);
     let dir = manifest
         .parent()
         .ok_or_else(|| refuse("build_failed", "Missing crate directory"))?;
-    command
-        .current_dir(dir)
-        .args(["metadata", "--format-version", "1", "--manifest-path"])
-        .arg(manifest)
-        .env_clear()
-        .envs(env.iter().map(|(k, v)| (k, v)));
-    command.args(["--filter-platform", target]);
-    let output = command
-        .output()
-        .map_err(|e| refuse("build_failed", e.to_string()))?;
+    let resolve = |offline: bool| {
+        let mut command = crate::process::background(cargo);
+        command
+            .current_dir(dir)
+            .args(["metadata", "--format-version", "1", "--manifest-path"])
+            .arg(manifest)
+            .args(["--filter-platform", target])
+            .env_clear()
+            .envs(env.iter().map(|(k, v)| (k, v)));
+        if offline {
+            command.arg("--offline");
+        }
+        command
+            .output()
+            .map_err(|e| refuse("build_failed", e.to_string()))
+    };
+    // New engine workspaces lack a lockfile. Resolve locally before Cargo
+    // refreshes the index. On a miss, keep Cargo's configured network policy.
+    let mut output = resolve(true)?;
+    if !output.status.success()
+        && !env
+            .iter()
+            .any(|(key, value)| key == "CARGO_NET_OFFLINE" && value == "true")
+    {
+        output = resolve(false)?;
+    }
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(CustomError {
@@ -1111,7 +1126,7 @@ fn build(
     }
     env.push(("CARGO_TARGET_DIR".into(), target_dir.as_os_str().to_owned()));
     progress.report(
-        Some("Fetching dependencies"),
+        Some("Resolving dependencies"),
         None,
         None,
         Some(&format!(
@@ -1131,6 +1146,7 @@ fn build(
         .args([
             "build",
             "--release",
+            "--locked",
             "--message-format=json-render-diagnostics",
             "--manifest-path",
         ])
@@ -1948,6 +1964,29 @@ mod tests {
         let text = std::fs::read_to_string(&lib).unwrap() + "\n";
         std::fs::write(&lib, text).unwrap();
         assert_ne!(tree_hash(&root), before);
+    }
+
+    #[test]
+    fn fresh_engine_resolves_cached_dependencies_without_registry_access() {
+        let root = copy("crew-tasks");
+        let manifest = root.join("Cargo.toml");
+        // A fresh engine has no lock. Use a dependency built by Studio itself
+        // and make any attempt to update the registry fail immediately.
+        std::fs::write(
+            &manifest,
+            "[workspace]\n[package]\nname='cached'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nserde_json='1'\n",
+        ).unwrap();
+        let cargo = cargo().unwrap();
+        let mut env = build_env();
+        env.retain(|(key, _)| key != "CARGO_NET_OFFLINE");
+        env.push(("CARGO_NET_RETRY".into(), "0".into()));
+        env.push(("CARGO_HTTP_PROXY".into(), "http://127.0.0.1:0".into()));
+        let (_, target) = compiler(&cargo, &root, &env).unwrap();
+        assert!(!root.join("Cargo.lock").exists());
+        let count = crate_count(&cargo, &manifest, &target, &env).unwrap();
+        assert!(count > 1);
+        assert!(root.join("Cargo.lock").is_file());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
