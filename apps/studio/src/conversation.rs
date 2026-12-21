@@ -23,6 +23,7 @@ pub mod qobject {
         #[qobject]
         #[qml_element]
         #[base = QAbstractListModel]
+        #[qproperty(bool, pi)]
         #[qproperty(QString, backend_state, cxx_name = "backendState")]
         #[qproperty(QString, backend_detail, cxx_name = "backendDetail")]
         #[qproperty(QString, working_folder, cxx_name = "workingFolder")]
@@ -218,6 +219,9 @@ use std::sync::mpsc;
 use std::time::Duration;
 use studio_agent::{Admission, AgentError, Fences, Gateway, SessionEvent, undelivered_correction};
 
+#[path = "pi_chat.rs"]
+mod pi_chat;
+
 const ROLE_KIND: i32 = 0x0101;
 const ROLE_TEXT: i32 = 0x0102;
 const ROLE_STREAMING: i32 = 0x0103;
@@ -260,6 +264,7 @@ impl Row {
 
 #[derive(Default)]
 pub struct ConversationRust {
+    pi: bool,
     rows: Vec<Row>,
     backend_state: QString,
     backend_detail: QString,
@@ -332,6 +337,12 @@ fn stage_images(
     sid: &str,
     files: &[String],
 ) -> Result<Vec<(String, String)>, AgentError> {
+    map_images(files, |bytes| gateway.stage_image(sid, bytes))
+}
+fn map_images<T>(
+    files: &[String],
+    mut encode: impl FnMut(&[u8]) -> Result<T, AgentError>,
+) -> Result<Vec<T>, AgentError> {
     use std::io::Read;
     if files.len() > 10 {
         return Err(AgentError::Protocol("Attach up to ten images.".into()));
@@ -352,7 +363,7 @@ fn stage_images(
             if bytes.len() as u64 > LIMIT {
                 return Err(AgentError::Protocol("Image exceeds 20 MiB.".into()));
             }
-            gateway.stage_image(sid, &bytes)
+            encode(&bytes)
         })
         .collect()
 }
@@ -516,6 +527,7 @@ impl qobject::Conversation {
             handle: self.qt_thread(),
             generation: self.generation,
         };
+        let pi = self.pi;
         let link = Link {
             data: PathBuf::from(data_dir.to_string()),
             project: project_id.to_string(),
@@ -526,7 +538,11 @@ impl qobject::Conversation {
             fresh,
         };
         std::thread::spawn(move || {
-            let outcome = run(&thread, &rx, link);
+            let outcome = if pi {
+                pi_chat::run(&thread, &rx, link)
+            } else {
+                run(&thread, &rx, link)
+            };
             post(&thread, move |mut conv| {
                 conv.as_mut().rust_mut().commands = None;
                 conv.as_mut().set_busy(false);
@@ -1275,6 +1291,7 @@ fn run_attached(
         .and_then(|reply| reply["value"].as_str().map(busy_mode))
         .unwrap_or("interrupt");
     let queue = queue_of(&snapshot).to_string();
+    remember_model(link, "hermes", &profile, &sid, &model);
     remember_title(link, &profile, &request, &title);
     let detail = if stale {
         format!("{profile} · gateway predates the installed Hermes; restart it")
@@ -1555,6 +1572,7 @@ fn run_attached(
                         Ok(reply) if reply["revision"].is_i64() || reply["status"] == "noop" => {
                             let info = gateway.call("session.info", json!({"session_id":sid}))?;
                             if let Some(model) = info["model"].as_str().map(str::to_owned) {
+                                remember_model(link, "hermes", &profile, &sid, &model);
                                 post(thread, move |conv| {
                                     conv.set_model(QString::from(model.as_str()))
                                 });
@@ -1914,6 +1932,16 @@ fn reload_result(reply: &Value) -> Result<String, AgentError> {
         _ => Err(AgentError::Protocol(
             "Hermes did not confirm the tool reload.".into(),
         )),
+    }
+}
+
+fn remember_model(link: &Link, harness: &str, profile: &str, sid: &str, model: &str) {
+    if !model.is_empty() {
+        let _ = service(
+            link,
+            "conversation.model",
+            json!({"harness":harness,"gateway_profile":profile,"request_id":link.binding,"session_id":sid,"model":model}),
+        );
     }
 }
 
