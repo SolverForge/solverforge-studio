@@ -309,6 +309,56 @@ fn switching_profiles_keeps_identical_gateway_session_ids_separate() {
 }
 
 #[test]
+fn conversation_owners_are_disjoint() {
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!(
+        "studio-owners-{}",
+        studio_project::RequestId::generate()
+    ));
+    let mut service = Service::open(&dir).unwrap();
+    for harness in ["hermes", "pi"] {
+        let owner = json!({"gateway_profile":"local","harness":harness});
+        let reserved = service.dispatch(&cmd(harness, "conversation.reserve", None, owner.clone()));
+        let mut args = owner;
+        args["request_id"] = reserved["conversation"]["request_id"].clone();
+        args["session_id"] = json!("identical");
+        assert_eq!(
+            service.dispatch(&cmd(
+                &format!("bind-{harness}"),
+                "conversation.bind",
+                None,
+                args.clone()
+            ))["ok"],
+            true
+        );
+        args["model"] = json!(harness);
+        assert_eq!(
+            service.dispatch(&cmd(
+                &format!("model-{harness}"),
+                "conversation.model",
+                None,
+                args.clone()
+            ))["ok"],
+            true
+        );
+        args["harness"] = json!(if harness == "pi" { "hermes" } else { "pi" });
+        assert_eq!(
+            service.dispatch(&cmd("lookup", "conversation.current", None, args))["code"],
+            "not_found"
+        );
+    }
+    drop(service);
+    let mut service = Service::open(&dir).unwrap();
+    let list = service.dispatch(&cmd("list", "conversation.list", None, json!({})));
+    assert_eq!(list["sessions"].as_array().unwrap().len(), 2);
+    for row in list["sessions"].as_array().unwrap() {
+        assert_eq!(row["model"], row["harness"]);
+    }
+    drop(service);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn conversations_reserve_bind_and_resume() {
     let dir = std::env::temp_dir().join(format!("studio-check-conv-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();

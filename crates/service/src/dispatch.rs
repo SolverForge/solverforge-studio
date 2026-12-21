@@ -361,6 +361,7 @@ impl Service {
             "conversation.reserve" => self.conversation_reserve(cmd),
             "conversation.bind" => self.conversation_bind(cmd),
             "conversation.title" => self.conversation_title(cmd),
+            "conversation.model" => self.conversation_model(cmd),
             _ => Err(ServiceError::new(
                 "unknown_op",
                 format!("unknown op {}", cmd.op),
@@ -368,7 +369,10 @@ impl Service {
         }
     }
 
-    fn project_and_gateway<'a>(&self, cmd: &'a Command) -> Result<(Option<&'a str>, &'a str)> {
+    fn conversation_owner<'a>(
+        &self,
+        cmd: &'a Command,
+    ) -> Result<(Option<&'a str>, &'a str, &'static str)> {
         let project = cmd.project.as_ref().map(ProjectId::as_str);
         if let Some(id) = project
             && !self.conn.query_row(
@@ -383,13 +387,24 @@ impl Service {
             .as_str()
             .filter(|g| !g.is_empty())
             .ok_or_else(|| ServiceError::new("invalid_argument", "gateway_profile required"))?;
-        Ok((project, gateway))
+        let harness = match cmd.args.get("harness") {
+            None => "hermes",
+            Some(v) if v == "hermes" => "hermes",
+            Some(v) if v == "pi" && gateway == "local" => "pi",
+            _ => {
+                return Err(ServiceError::new(
+                    "invalid_argument",
+                    "Unknown session owner",
+                ));
+            }
+        };
+        Ok((project, gateway, harness))
     }
 
     /// Only Studio-created bindings, never the gateway's other conversations.
     fn conversation_list(&self) -> Result<Value> {
         let mut query = self.conn.prepare(
-            "SELECT c.request_id,c.session_id,c.gateway_profile,c.project_id,p.name,p.data_dir,c.created_at,c.title
+            "SELECT c.request_id,c.session_id,c.gateway_profile,c.project_id,p.name,p.data_dir,c.created_at,c.title,c.harness,c.model
              FROM conversations c LEFT JOIN projects p ON p.id=c.project_id
              WHERE c.session_id IS NOT NULL
              ORDER BY CAST(c.created_at AS INTEGER) DESC,c.rowid DESC",
@@ -410,7 +425,7 @@ impl Service {
             };
             Ok(serde_json::json!({
                 "request_id":r.get::<_,String>(0)?, "session_id":r.get::<_,String>(1)?,
-                "profile":profile, "address":address, "project":r.get::<_,Option<String>>(3)?,
+                "harness":r.get::<_,String>(8)?,"model":r.get::<_,Option<String>>(9)?,"profile":profile, "address":address, "project":r.get::<_,Option<String>>(3)?,
                 "name":r.get::<_,Option<String>>(4)?, "path":r.get::<_,Option<String>>(5)?,
                 "created_at":r.get::<_,String>(6)?, "title":r.get::<_,Option<String>>(7)?
             }))
@@ -419,9 +434,18 @@ impl Service {
         Ok(serde_json::json!({"ok":true,"sessions":sessions}))
     }
 
-    /// Records the title Hermes reports for one of Studio's sessions.
+    fn conversation_model(&mut self, cmd: &Command) -> Result<Value> {
+        let (project, profile, harness) = self.conversation_owner(cmd)?;
+        let Some(model) = cmd.args["model"].as_str().filter(|s| !s.is_empty()) else {
+            return Err(ServiceError::new("invalid_argument", "model required"));
+        };
+        if self.conn.execute("UPDATE conversations SET model=?1 WHERE request_id=?2 AND project_id IS ?3 AND gateway_profile=?4 AND harness=?5 AND session_id=?6", rusqlite::params![model,cmd.args["request_id"].as_str(),project,profile,harness,cmd.args["session_id"].as_str()])?!=1 {return Err(ServiceError::new("not_found","Unknown conversation"));}
+        Ok(serde_json::json!({"ok":true}))
+    }
+
+    /// Records the title reported by the owner.
     fn conversation_title(&mut self, cmd: &Command) -> Result<Value> {
-        let (project, gateway) = self.project_and_gateway(cmd)?;
+        let (project, gateway, harness) = self.conversation_owner(cmd)?;
         let (Some(request_id), Some(title)) =
             (cmd.args["request_id"].as_str(), cmd.args["title"].as_str())
         else {
@@ -432,8 +456,8 @@ impl Service {
         };
         let changed = self.conn.execute(
             "UPDATE conversations SET title=?1, updated_at=?2
-             WHERE request_id=?3 AND project_id IS ?4 AND gateway_profile=?5",
-            rusqlite::params![title, now(), request_id, project, gateway],
+             WHERE request_id=?3 AND project_id IS ?4 AND gateway_profile=?5 AND harness=?6",
+            rusqlite::params![title, now(), request_id, project, gateway, harness],
         )?;
         if changed != 1 {
             return Err(ServiceError::new("not_found", "Unknown conversation"));
@@ -443,13 +467,13 @@ impl Service {
 
     /// The project's latest conversation on one gateway profile, if any.
     fn conversation_current(&self, cmd: &Command) -> Result<Value> {
-        let (project, gateway) = self.project_and_gateway(cmd)?;
+        let (project, gateway, harness) = self.conversation_owner(cmd)?;
         let request = cmd.args["request_id"].as_str();
         let row=self.conn.query_row(
             "SELECT request_id, session_id FROM conversations
-             WHERE project_id IS ?1 AND gateway_profile=?2 AND (?3 IS NULL OR request_id=?3)
+             WHERE project_id IS ?1 AND gateway_profile=?2 AND (?3 IS NULL OR request_id=?3) AND harness=?4
              ORDER BY CAST(created_at AS INTEGER) DESC,rowid DESC LIMIT 1",
-            rusqlite::params![project,gateway,request],
+            rusqlite::params![project,gateway,request,harness],
             |r|Ok(serde_json::json!({"request_id":r.get::<_,String>(0)?,"session_id":r.get::<_,Option<String>>(1)?})),
         ).optional()?;
         if request.is_some() && row.is_none() {
@@ -464,18 +488,21 @@ impl Service {
     /// Reserve the create request id for a new conversation. Idempotent by
     /// the command key: a retried reserve returns the same id.
     fn conversation_reserve(&mut self, cmd: &Command) -> Result<Value> {
-        let (project, gateway) = self.project_and_gateway(cmd)?;
-        if cmd.args.as_object().is_some_and(|args| args.len() != 1) {
+        let (project, gateway, harness) = self.conversation_owner(cmd)?;
+        if cmd.args.as_object().is_some_and(|args| {
+            args.keys()
+                .any(|k| !matches!(k.as_str(), "gateway_profile" | "harness"))
+        }) {
             return Err(ServiceError::new(
                 "invalid_argument",
-                "Only gateway_profile is accepted; the project determines the session folder",
+                "Only a harness and profile are accepted; the project determines the session folder",
             ));
         }
         let request_id = format!("studio-{}", studio_project::RequestId::generate());
         self.conn.execute(
-            "INSERT INTO conversations (request_id, project_id, gateway_profile, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?4)",
-            rusqlite::params![request_id, project, gateway, now()],
+            "INSERT INTO conversations (request_id, project_id, gateway_profile, created_at, updated_at, harness)
+             VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
+            rusqlite::params![request_id, project, gateway, now(),harness],
         )?;
         Ok(
             serde_json::json!({"ok": true, "conversation": {"request_id": request_id, "session_id": null}}),
@@ -484,7 +511,7 @@ impl Service {
 
     /// Record the session the gateway created for a reserved request id.
     fn conversation_bind(&mut self, cmd: &Command) -> Result<Value> {
-        let (project, gateway) = self.project_and_gateway(cmd)?;
+        let (project, gateway, harness) = self.conversation_owner(cmd)?;
         let request_id = cmd.args["request_id"]
             .as_str()
             .ok_or_else(|| ServiceError::new("invalid_argument", "request_id required"))?;
@@ -496,8 +523,8 @@ impl Service {
             .conn
             .query_row(
                 "SELECT session_id FROM conversations
-                 WHERE request_id = ?1 AND project_id IS ?2 AND gateway_profile = ?3",
-                rusqlite::params![request_id, project, gateway],
+                 WHERE request_id = ?1 AND project_id IS ?2 AND gateway_profile = ?3 AND harness = ?4",
+                rusqlite::params![request_id, project, gateway,harness],
                 |r| r.get(0),
             )
             .optional()?;

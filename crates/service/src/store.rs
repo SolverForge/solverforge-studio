@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 43;
+pub const SCHEMA_VERSION: u32 = 44;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -433,6 +433,11 @@ pub fn migrations() -> &'static [&'static str] {
         // v43: results belong to a measured build and its exact parent.
         "ALTER TABLE wb_builds ADD COLUMN correctness TEXT;
          ALTER TABLE wb_experiments ADD COLUMN correctness_warning TEXT;",
+        // v44: original rows belong to Hermes. The Studio request ID also
+        // determines the relative locator for a local Pi session.
+        "ALTER TABLE conversations ADD COLUMN harness TEXT NOT NULL DEFAULT 'hermes' CHECK(harness IN ('hermes','pi'));
+         ALTER TABLE conversations ADD COLUMN model TEXT;
+         CREATE UNIQUE INDEX pi_native_id ON conversations(gateway_profile,session_id) WHERE harness='pi';",
     ]
 }
 
@@ -735,7 +740,16 @@ mod tests {
                 conn.prepare("SELECT * FROM conversations")
                     .unwrap()
                     .column_count(),
-                7
+                9
+            );
+            assert_eq!(
+                conn.query_row(
+                    "SELECT harness FROM conversations WHERE request_id='request'",
+                    [],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+                "hermes"
             );
             assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
             assert!(!conn.table_exists(None, "wb_import_records").unwrap());
