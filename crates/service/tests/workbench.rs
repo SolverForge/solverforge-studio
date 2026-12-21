@@ -1419,16 +1419,20 @@ fn every_stock_model_runs_the_full_matrix() {
         // demo: seeded as a dataset with a stored plan.
         let dataset = f.first_demo_dataset(model);
 
-        // Show the actual network source before downloading.
+        // Show the actual network source before downloading: a stock demo's
+        // roads are SolverForge's pinned copy, never an Overpass query.
         let roads = f.call("rd", "workbench.roads", json!({"dataset": dataset}))["roads"].clone();
         assert_eq!(roads["travels"], card["roads"], "{roads}");
         if card["roads"] == true {
             assert!(roads["blocked"].is_null(), "{roads}");
-            assert_eq!(roads["source"]["kind"], "openstreetmap", "{roads}");
-            assert_eq!(
-                roads["source"]["url"],
-                "https://overpass-api.de/api/interpreter"
+            assert_eq!(roads["source"]["kind"], "solverforge", "{roads}");
+            assert!(
+                roads["source"]["url"].as_str().is_some_and(|url| url.starts_with(
+                    "https://github.com/SolverForge/solverforge-studio/releases/download/demo-roads/"
+                )),
+                "{roads}"
             );
+            assert_eq!(roads["source"]["sha256"].as_str().map(str::len), Some(64));
             copy_networks(&map_cache(), &f.dir.join("roads"));
             assert!(
                 roads["attribution"]

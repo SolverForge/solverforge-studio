@@ -123,10 +123,12 @@ doesn't establish the best possible result.
 
 ## Follow a delivery across Milan
 
-Open **Datasets → Milan, two days**. Roads come from the OpenStreetMap cache
-that `solverforge-maps` keeps on disk, and any cached area that covers the route
-will do, so you download a city once. Cars and bicycles each get their own
-network.
+Open **Datasets → Milan, two days**. The demo's roads come ready-made: Studio
+downloads SolverForge's copy of the Milan network once (16 MB, checked against
+a pinned SHA-256) instead of asking the public Overpass service. Any other area
+is fetched from Overpass and kept in the cache `solverforge-maps` keeps on disk,
+and any cached area that covers the route will do, so you download a city once.
+Cars and bicycles each get their own network.
 
 With downloads off and nothing cached for the area, Studio says
 `roads_unavailable` and leaves the network alone. **Open network settings**

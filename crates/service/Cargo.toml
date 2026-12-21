@@ -15,6 +15,7 @@ similar = "2.7"
 thiserror = { workspace = true }
 rusqlite = { workspace = true }
 ureq = "3"
+flate2 = "1"
 regex = "1"
 semver = "1"
 toml = "1"

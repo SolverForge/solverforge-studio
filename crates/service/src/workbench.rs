@@ -6,6 +6,7 @@
 mod budget;
 mod custom;
 mod datasets;
+mod demo_roads;
 mod experiments;
 pub(crate) mod guards;
 mod handoff;
@@ -933,6 +934,9 @@ struct RunWork {
     plan_digest: Option<String>,
     solving: bool,
     roads: Option<PathBuf>,
+    /// The pinned demo network the run's roads come from, when no cached
+    /// network covered its places at submission.
+    pinned: Option<&'static demo_roads::Pinned>,
 }
 
 impl RunWork {
@@ -980,6 +984,9 @@ impl RunWork {
         });
         settings::apply_solve(&mut request, &config["solve"], solving);
         let roads = config["roads"]["cache_dir"].as_str().map(PathBuf::from);
+        let pinned = config["roads"]["pinned"]
+            .as_str()
+            .and_then(demo_roads::named);
         Ok(Self {
             run_id: run_id.to_string(),
             expected_build: config["expected_build"].as_str().map(str::to_owned),
@@ -992,6 +999,7 @@ impl RunWork {
             plan_digest,
             solving,
             roads,
+            pinned,
         })
     }
 }
@@ -1259,6 +1267,9 @@ fn drive_run(
     if let Some(cache_dir) = &work.roads {
         // A queued cell may outlive the network policy it was admitted under.
         let blocked = road_network_block(store.conn).map_err(|e| ("failed", e))?;
+        if let (None, Some(pinned)) = (blocked, work.pinned) {
+            demo_roads::install(cache_dir, pinned).map_err(|e| ("invalid", e))?;
+        }
         work.request["roads"] = json!({"cache_dir":cache_dir, "offline":blocked.is_some()});
         if roads_due(&work.request["plan"]) {
             let measure = json!({
@@ -1596,7 +1607,17 @@ impl Service {
             (false, Vec::new())
         };
         let overpass = "https://overpass-api.de/api/interpreter";
-        let mut source = json!({"kind":"openstreetmap", "url":overpass, "area":"the roads around the dataset's places"});
+        // A stock demo's area comes from SolverForge's pinned copy, never
+        // from Overpass.
+        let pinned = (travels && !cached)
+            .then(|| demo_roads::covering(&tables::plan_places(&described, &plan)))
+            .flatten();
+        let mut source = match pinned {
+            Some(pinned) => pinned.source(),
+            None => {
+                json!({"kind":"openstreetmap", "url":overpass, "area":"the roads around the dataset's places"})
+            }
+        };
         source["modes"] = if modes.is_empty() {
             Value::Null
         } else {
@@ -1635,6 +1656,8 @@ impl Service {
             if !cached || !missing.is_empty() {
                 return Ok(plan);
             }
+        } else {
+            self.install_pinned(&cache, described, &plan)?;
         }
         let exe = engine_for(&self.conn, &model)?;
         let measure = json!({
@@ -1690,6 +1713,34 @@ impl Service {
     /// Road networks live beside the service database.
     fn roads_cache(&self) -> Option<PathBuf> {
         Some(Path::new(self.conn.path()?).parent()?.join("roads"))
+    }
+
+    /// The pinned network for a stock demo's area, when no cached network
+    /// covers the plan's places yet. Callers check the network settings.
+    fn pinned_roads(
+        cache: &Path,
+        described: &Value,
+        plan: &Value,
+    ) -> Option<&'static demo_roads::Pinned> {
+        let places = tables::plan_places(described, plan);
+        if streets::covering(cache, &places, "car").is_some() {
+            return None;
+        }
+        demo_roads::covering(&places)
+    }
+
+    /// Puts a stock demo's pinned network in the cache before the engine
+    /// would otherwise ask Overpass for that area.
+    pub(super) fn install_pinned(
+        &self,
+        cache: &Path,
+        described: &Value,
+        plan: &Value,
+    ) -> Result<(), ServiceError> {
+        match Self::pinned_roads(cache, described, plan) {
+            Some(pinned) => demo_roads::install(cache, pinned),
+            None => Ok(()),
+        }
     }
 
     /// Runs side by side: briefs, every constraint's score per run and every
@@ -1899,6 +1950,10 @@ impl Service {
                 .roads_cache()
                 .ok_or_else(|| ServiceError::new("storage", "no service database"))?;
             config["roads"] = json!({"cache_dir":cache});
+            let plan = self.dataset_plan(self.wb_dataset(dataset)?.3.as_deref())?;
+            if let Some(pinned) = Self::pinned_roads(&cache, &described, &plan) {
+                config["roads"]["pinned"] = json!(pinned.name);
+            }
         }
         let db_path = self
             .conn

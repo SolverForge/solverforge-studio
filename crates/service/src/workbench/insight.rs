@@ -350,6 +350,9 @@ impl Service {
             if command == "view" || roads_due(&plan) {
                 Self::require_roads(status["blocked"].as_str())?;
             }
+            if status["allowed"] == true {
+                self.install_pinned(&cache, &desc, &plan)?;
+            }
             request["roads"] = json!({"cache_dir":cache, "offline": status["allowed"] != true});
             if run_config.is_none() && roads_due(&plan) {
                 let mut measure = json!({"command":"roads","model":model,"roads":request["roads"]});
