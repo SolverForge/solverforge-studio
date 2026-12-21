@@ -36,27 +36,39 @@ struct Cached {
 }
 static LAST: Mutex<Option<Cached>> = Mutex::new(None);
 
-pub(super) fn layer(cache: &Path, places: &[[f64; 2]], pinned: Option<&str>) -> Option<Value> {
+/// Locate the smallest local network for the requested travel mode. Maps
+/// validates the graph and its routing margin before using it for travel.
+pub(super) fn covering(
+    cache: &Path,
+    places: &[[f64; 2]],
+    mode: &str,
+) -> Option<(PathBuf, [f64; 4])> {
     if places.is_empty() {
         return None;
     }
-    let (path, [s, w, n, e]) = fs::read_dir(cache)
+    fs::read_dir(cache)
         .ok()?
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
-            if !entry.file_type().ok()?.is_file()
-                || !name.ends_with(".json")
-                || match pinned {
-                    Some(pin) => pin != name,
-                    None => super::DEMO_ROADS.iter().any(|d| d.name == name),
-                }
-            {
+            let key = name.strip_suffix(".json")?;
+            let (area, saved_mode) = key.split_once('~').unwrap_or((key, "car"));
+            if saved_mode != mode || !entry.file_type().ok()?.is_file() {
                 return None;
             }
-            let [s, w, n, e]: [f64; 4] = serde_json::from_value(super::bbox(&name)).ok()?;
+            let [s, w, n, e]: [f64; 4] = area
+                .split('_')
+                .map(str::parse)
+                .collect::<Result<Vec<_>, _>>()
+                .ok()?
+                .try_into()
+                .ok()?;
             (s < n
                 && w < e
+                && s >= -90.
+                && n <= 90.
+                && w >= -180.
+                && e <= 180.
                 && places
                     .iter()
                     .all(|[lat, lon]| (s..=n).contains(lat) && (w..=e).contains(lon)))
@@ -65,7 +77,11 @@ pub(super) fn layer(cache: &Path, places: &[[f64; 2]], pinned: Option<&str>) -> 
         .min_by(|(_, a), (_, b)| {
             let area = |v: &[f64; 4]| (v[2] - v[0]) * (v[3] - v[1]);
             area(a).total_cmp(&area(b))
-        })?;
+        })
+}
+
+pub(super) fn layer(cache: &Path, places: &[[f64; 2]]) -> Option<Value> {
+    let (path, [s, w, n, e]) = covering(cache, places, "car")?;
     let meta = path.metadata().ok()?;
     let modified = meta.modified().ok()?;
     if meta.len() > super::MAX_ROADS_BYTES {

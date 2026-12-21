@@ -113,8 +113,9 @@ doesn't establish the best possible result.
 
 ## Follow a delivery across Milan
 
-Open **Datasets → Milan, two days**. If the travel times aren't cached,
-Studio shows the download size and the road data source. If you're offline,
+Open **Datasets → Milan, two days**. Studio reuses OpenStreetMap roads cached by
+`solverforge-maps`, including a larger area covering the route. On a cache
+miss it shows the Overpass source. Each travel mode uses its own network. If you're offline,
 **Open network settings** takes you to the switch. Return to the dataset,
 allow the download and start a solve.
 

@@ -1363,6 +1363,33 @@ fn runs_keep_search_telemetry() {
     assert_eq!(older["run"]["plan_digest"], finished["plan_digest"]);
 }
 
+// Keep the real Maps networks between test profiles. Each fixture still owns
+// its copy: clearing a cache or rejecting a stale graph cannot affect another.
+fn copy_networks(from: &std::path::Path, to: &std::path::Path) {
+    // Both routing tests publish to the same cache from the same process.
+    static COPIES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = COPIES.lock().unwrap();
+    if !from.exists() {
+        return;
+    }
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file()
+            && entry.path().extension().is_some_and(|ext| ext == "json")
+        {
+            let dest = to.join(entry.file_name());
+            let temp = dest.with_extension(format!("part-{}", std::process::id()));
+            std::fs::copy(entry.path(), &temp).unwrap();
+            std::fs::rename(temp, dest).unwrap();
+        }
+    }
+}
+
+fn map_cache() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("solverforge-maps")
+}
+
 #[test]
 fn every_stock_model_runs_the_full_matrix() {
     for model in MODELS {
@@ -1389,14 +1416,12 @@ fn every_stock_model_runs_the_full_matrix() {
         assert_eq!(roads["travels"], card["roads"], "{roads}");
         if card["roads"] == true {
             assert!(roads["blocked"].is_null(), "{roads}");
-            assert_eq!(roads["source"]["kind"], "demo", "{roads}");
-            assert!(
-                roads["source"]["url"]
-                    .as_str()
-                    .is_some_and(|u| u.starts_with("https://"))
+            assert_eq!(roads["source"]["kind"], "openstreetmap", "{roads}");
+            assert_eq!(
+                roads["source"]["url"],
+                "https://overpass-api.de/api/interpreter"
             );
-            assert!(roads["source"]["bytes"].as_u64().is_some_and(|b| b > 0));
-            assert_eq!(roads["source"]["bbox"].as_array().map(Vec::len), Some(4));
+            copy_networks(&map_cache(), &f.dir.join("roads"));
             assert!(
                 roads["attribution"]
                     .as_str()
@@ -1410,12 +1435,13 @@ fn every_stock_model_runs_the_full_matrix() {
             .unwrap()
             .to_string();
         // A model that travels measures the dataset's roads first: the
-        // pinned demo network downloads once, then the engine measures.
+        // Maps loads a covering network or fetches one on a cache miss.
         let finished = f.wait_finished(&run, Duration::from_secs(900));
         assert_eq!(finished["status"], "completed", "{finished}");
         assert!(finished["score"].as_str().is_some());
         assert!(finished["plan_digest"].as_str().is_some(), "{finished}");
         if card["roads"] == true {
+            copy_networks(&f.dir.join("roads"), &map_cache());
             let problem = f.exports().join("problem.json");
             std::fs::create_dir_all(problem.parent().unwrap()).unwrap();
             f.call(
@@ -1478,9 +1504,8 @@ fn every_stock_model_runs_the_full_matrix() {
             let after =
                 f.call("ra2", "workbench.roads", json!({"dataset": child}))["roads"].clone();
             assert_eq!(after["due"], false, "{after}");
-            // The revision keeps its places, so the demo's pinned network
-            // still covers it and nothing new is asked.
-            assert_eq!(after["source"]["kind"], "demo", "{after}");
+            assert_eq!(after["source"]["kind"], "openstreetmap", "{after}");
+            assert_eq!(after["cached"], true, "{after}");
 
             // Bicycle travel reads its own roads from OpenStreetMap: the
             // change is saved unmeasured and discloses that download.
@@ -2535,12 +2560,14 @@ fn roads_follow_the_network_setting() {
             json!({"key":key}),
         );
     }
+    copy_networks(&map_cache(), &f.dir.join("roads"));
     let accepted = f.call("online", "workbench.evaluate", args.clone());
     let finished = f.wait_finished(
         accepted["run"]["id"].as_str().unwrap(),
         Duration::from_secs(900),
     );
     assert_eq!(finished["status"], "completed", "{finished}");
+    copy_networks(&f.dir.join("roads"), &map_cache());
     f.call(
         "offline-again",
         "settings.set",

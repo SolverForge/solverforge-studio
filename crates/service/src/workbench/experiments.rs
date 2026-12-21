@@ -754,7 +754,7 @@ fn evaluate_parent(
         "max_matches":0
     });
     if let Some(cache) = config["roads"]["cache_dir"].as_str() {
-        request["roads"] = json!({"cache_dir":cache});
+        request["roads"] = json!({"cache_dir":cache,"offline":true});
     }
     let exe = judge["engine"]
         .as_str()

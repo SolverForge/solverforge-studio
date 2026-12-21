@@ -803,136 +803,10 @@ impl Job {
     }
 }
 
-/// A stock routing demo's pinned road network, published as a data asset of
-/// this repository. The file name is the engine's cache key: the area's
-/// bounding box, south_west_north_east.
-struct DemoRoads {
-    demo: &'static str,
-    name: &'static str,
-    /// sha256 of the gzip body.
-    pin: &'static str,
-    /// Size of the gzip body.
-    bytes: u64,
-}
-
-const DEMO_ROADS: [DemoRoads; 2] = [
-    DemoRoads {
-        demo: "field-service-routing/TURIN_TWO_DAYS",
-        name: "44.8751_7.1076_45.8869_7.9297.json",
-        pin: "b7e25dbbc7d31363db1b33074be8d6c7d37e4340aea6762119c6993e2673a7c3",
-        bytes: 32_271_935,
-    },
-    DemoRoads {
-        demo: "pickup-delivery-routing/MILAN_TWO_DAYS",
-        name: "45.3345_9.0268_45.6008_9.3499.json",
-        pin: "3ba120152a38e85b9c803d028ff334e6b1be519fc942ae6cd76012a6b4b57d93",
-        bytes: 16_127_518,
-    },
-];
 const MAP_ATTRIBUTION: &str = "Road data © OpenStreetMap contributors, ODbL 1.0";
 
-fn demo_roads(model: &str, demo: Option<&str>) -> Option<&'static DemoRoads> {
-    let key = format!("{model}/{}", demo?);
-    DEMO_ROADS.iter().find(|d| d.demo == key)
-}
-const RELEASE_URL: &str =
-    "https://github.com/SolverForge/solverforge-studio/releases/download/demo-roads";
 const MAX_ROADS_BYTES: u64 = 512 * 1024 * 1024;
 const ROADS_TIMEOUT: Duration = Duration::from_secs(1800);
-
-fn demo_roads_url(roads: &DemoRoads) -> String {
-    format!("{RELEASE_URL}/roads-{}.gz", roads.name)
-}
-
-/// The pinned road network a stock demo runs on, downloaded, verified and
-/// unpacked into Studio's road cache when network settings permit it.
-/// A failed download leaves the run without roads: nothing else is
-/// contacted in its place. A body that does not match its pin is refused.
-fn install_demo_roads(cache_dir: &Path, roads: &DemoRoads) -> Result<(), ServiceError> {
-    cache_demo_roads(cache_dir, roads, download_demo_roads)
-}
-
-fn cache_demo_roads(
-    cache_dir: &Path,
-    roads: &DemoRoads,
-    download: impl FnOnce(&str) -> Result<Vec<u8>, ServiceError>,
-) -> Result<(), ServiceError> {
-    let name = roads.name;
-    let target = cache_dir.join(name);
-    if target.is_file() {
-        return Ok(());
-    }
-    // Parallel experiment runs may need the same network before any run has it.
-    let storage = |e: std::io::Error| ServiceError::new("storage", e.to_string());
-    std::fs::create_dir_all(cache_dir).map_err(storage)?;
-    let lock = std::fs::File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(cache_dir.join(format!("{name}.lock")))
-        .map_err(storage)?;
-    lock.lock().map_err(storage)?;
-    if target.is_file() {
-        return Ok(());
-    }
-    let url = demo_roads_url(roads);
-    let body = download(&url)?;
-    let actual = hex_digest(&body);
-    if actual != roads.pin {
-        return Err(ServiceError::new(
-            "checksum_mismatch",
-            format!("expected sha256 {} for {name}, got {actual}", roads.pin),
-        ));
-    }
-    let partial = cache_dir.join(format!("{name}.part"));
-    let unpack = || -> Result<(), ServiceError> {
-        let mut file = std::io::BufWriter::new(std::fs::File::create(&partial).map_err(storage)?);
-        let mut gzip = flate2::read::GzDecoder::new(&body[..]);
-        std::io::copy(&mut gzip, &mut file)
-            .map_err(|e| ServiceError::new("bad_download", format!("{url}: {e}")))?;
-        std::io::Write::flush(&mut file).map_err(storage)?;
-        drop(file);
-        std::fs::rename(&partial, &target).map_err(storage)
-    };
-    let result = unpack();
-    if result.is_err() {
-        let _ = std::fs::remove_file(partial);
-    }
-    result
-}
-
-fn download_demo_roads(url: &str) -> Result<Vec<u8>, ServiceError> {
-    download_asset(url, MAX_ROADS_BYTES, "roads_unavailable")
-}
-
-fn download_asset(url: &str, limit: u64, code: &str) -> Result<Vec<u8>, ServiceError> {
-    let unavailable = |e: &dyn std::fmt::Display| {
-        ServiceError::new(code, format!("Could not download {url}: {e}"))
-    };
-    // A dropped connection or a flapping resolver is retried twice before
-    // the run reports the roads unavailable.
-    let fetch = || -> Result<Vec<u8>, ureq::Error> {
-        ureq::get(url)
-            .header("User-Agent", "solverforge-studio")
-            .call()?
-            .body_mut()
-            .with_config()
-            .limit(limit)
-            .read_to_vec()
-    };
-    let mut attempt = 0;
-    loop {
-        match fetch() {
-            Ok(body) => return Ok(body),
-            Err(e) if attempt == 2 => return Err(unavailable(&e)),
-            Err(_) => {
-                attempt += 1;
-                std::thread::sleep(Duration::from_secs(2 * attempt));
-            }
-        }
-    }
-}
 
 fn engine_digest(path: &Path) -> Result<String, ServiceError> {
     use sha2::Digest;
@@ -1054,9 +928,7 @@ struct RunWork {
     dataset: String,
     plan_digest: Option<String>,
     solving: bool,
-    /// Set for a model that travels on roads: its cache and the demo whose
-    /// pinned network covers the dataset, if one does.
-    roads: Option<(PathBuf, Option<String>)>,
+    roads: Option<PathBuf>,
 }
 
 impl RunWork {
@@ -1103,14 +975,7 @@ impl RunWork {
             "max_matches": 100,
         });
         settings::apply_solve(&mut request, &config["solve"], solving);
-        // The pinned demo network the run reads, resolved through the
-        // dataset's lineage when it started.
-        let roads = config["roads"]["cache_dir"].as_str().map(|cache| {
-            (
-                PathBuf::from(cache),
-                config["roads"]["demo"].as_str().map(str::to_string),
-            )
-        });
+        let roads = config["roads"]["cache_dir"].as_str().map(PathBuf::from);
         Ok(Self {
             run_id: run_id.to_string(),
             expected_build: config["expected_build"].as_str().map(str::to_owned),
@@ -1387,20 +1252,11 @@ fn drive_run(
     queue: &Queue,
 ) -> Result<(), RunFailure> {
     let run_id = work.run_id.as_str();
-    if let Some((cache_dir, demo)) = &work.roads {
-        work.request["roads"] = json!({"cache_dir": cache_dir});
+    if let Some(cache_dir) = &work.roads {
+        // A queued cell may outlive the network policy it was admitted under.
+        let blocked = road_network_block(store.conn).map_err(|e| ("failed", e))?;
+        work.request["roads"] = json!({"cache_dir":cache_dir, "offline":blocked.is_some()});
         if roads_due(&work.request["plan"]) {
-            let model = work.request["model"].as_str().unwrap_or_default();
-            // A queued run may outlive the network setting it was admitted under.
-            let pinned = demo_roads(model, demo.as_deref());
-            let cached = pinned.is_some_and(|roads| cache_dir.join(roads.name).is_file());
-            if !cached || !unmeasured_modes(&work.request["plan"]).is_empty() {
-                let blocked = road_network_block(store.conn).map_err(|e| ("failed", e))?;
-                Service::require_roads(blocked).map_err(|e| ("failed", e))?;
-            }
-            if let Some(roads) = pinned {
-                install_demo_roads(cache_dir, roads).map_err(|e| ("invalid", e))?;
-            }
             let measure = json!({
                 "command": "roads",
                 "model": work.request["model"],
@@ -1699,14 +1555,14 @@ fn value_in(run: &Value, field: &str, key: &str, wanted: &Value, value: &str) ->
         .map_or(Value::Null, |item| item[value].clone())
 }
 
-/// The south-west and north-east corners a pinned network's name encodes.
-fn bbox(name: &str) -> Value {
-    let corners: Vec<f64> = name
-        .trim_end_matches(".json")
-        .split('_')
-        .filter_map(|n| n.parse().ok())
+fn road_coverage(cache: &Path, described: &Value, plan: &Value) -> (bool, Vec<String>) {
+    let places = tables::plan_places(described, plan);
+    let cached = streets::covering(cache, &places, "car").is_some();
+    let missing = unmeasured_modes(plan)
+        .into_iter()
+        .filter(|mode| streets::covering(cache, &places, mode).is_none())
         .collect();
-    json!(corners)
+    (cached, missing)
 }
 
 impl Service {
@@ -1727,37 +1583,16 @@ impl Service {
         let travels = described["roads"] == true;
         let plan = self.dataset_plan(digest.as_deref())?;
         let due = travels && roads_due(&plan);
-        let pinned = self
-            .pinned_roads(dataset, &described, &plan)?
-            .map(|(roads, _)| roads);
-        let cached = match (pinned, self.roads_cache()) {
-            (Some(roads), Some(cache)) => cache.join(roads.name).is_file(),
-            _ => false,
-        };
-        // Bicycle and foot travel read their own roads from OpenStreetMap,
-        // wherever the car roads come from.
-        let modes = if travels {
-            unmeasured_modes(&plan)
+        let (cached, modes) = if travels {
+            let cache = self
+                .roads_cache()
+                .ok_or_else(|| ServiceError::new("storage", "no road cache"))?;
+            road_coverage(&cache, &described, &plan)
         } else {
-            Vec::new()
+            (false, Vec::new())
         };
         let overpass = "https://overpass-api.de/api/interpreter";
-        let mut source = match pinned {
-            Some(roads) => json!({
-                "kind": "demo",
-                "url": demo_roads_url(roads),
-                "bytes": roads.bytes,
-                "sha256": roads.pin,
-                "bbox": bbox(roads.name),
-            }),
-            // The engine snaps the plan's own places and asks OpenStreetMap's
-            // Overpass service for the roads around them.
-            None => json!({
-                "kind": "openstreetmap",
-                "url": overpass,
-                "area": "the roads around the dataset's places",
-            }),
-        };
+        let mut source = json!({"kind":"openstreetmap", "url":overpass, "area":"the roads around the dataset's places"});
         source["modes"] = if modes.is_empty() {
             Value::Null
         } else {
@@ -1777,67 +1612,9 @@ impl Service {
         }))
     }
 
-    /// The pinned network a dataset's car roads come from: its own demo's,
-    /// or, for a dataset made from a demo (a copy, revision, replan or fill)
-    /// whose every place is one of that demo's, the demo's network, which
-    /// covers it. A dataset with a place of its own is measured from
-    /// OpenStreetMap and disclosed as such. Answers the demo id too.
-    fn pinned_roads(
-        &mut self,
-        dataset: &str,
-        described: &Value,
-        plan: &Value,
-    ) -> Result<Option<(&'static DemoRoads, String)>, ServiceError> {
-        let record = self.dataset_record(dataset)?;
-        if let Some(roads) = demo_roads(&record.model, record.demo.as_deref()) {
-            return Ok(record.demo.map(|demo| (roads, demo)));
-        }
-        self.inherited_roads(record.parent, described, plan)
-    }
-
-    /// The pinned network of the nearest demo among `parent` and its
-    /// ancestors, when it covers every place of `plan`.
-    fn inherited_roads(
-        &mut self,
-        mut parent: Option<String>,
-        described: &Value,
-        plan: &Value,
-    ) -> Result<Option<(&'static DemoRoads, String)>, ServiceError> {
-        let places = tables::plan_places(described, plan);
-        if places.is_empty() {
-            return Ok(None);
-        }
-        let mut seen = 0;
-        while let Some(id) = parent.take()
-            && seen < 256
-        {
-            seen += 1;
-            let ancestor = self.dataset_record(&id)?;
-            let Some(roads) = demo_roads(&ancestor.model, ancestor.demo.as_deref()) else {
-                parent = ancestor.parent;
-                continue;
-            };
-            let theirs = self.dataset_plan(ancestor.plan_digest.as_deref())?;
-            let mut known = tables::plan_places(described, &theirs);
-            for location in theirs["travelMatrix"]["locations"]
-                .as_array()
-                .into_iter()
-                .flatten()
-            {
-                if let (Some(lat), Some(lng)) = (location[0].as_f64(), location[1].as_f64()) {
-                    known.push([lat, lng]);
-                }
-            }
-            let covered = places.iter().all(|p| known.iter().any(|k| k == p));
-            return Ok(covered.then(|| (roads, ancestor.demo.unwrap_or_default())));
-        }
-        Ok(None)
-    }
-
     /// Keep edits usable offline. Defer measurement only when it needs a download.
     pub(super) fn measured_change(
         &mut self,
-        parent: &str,
         described: &Value,
         plan: Value,
     ) -> Result<Value, ServiceError> {
@@ -1848,35 +1625,33 @@ impl Service {
         let cache = self
             .roads_cache()
             .ok_or_else(|| ServiceError::new("storage", "no road cache"))?;
-        let pinned = self.inherited_roads(Some(parent.to_string()), described, &plan)?;
-        let cached = pinned
-            .as_ref()
-            .is_some_and(|(roads, _)| cache.join(roads.name).is_file());
-        if (!cached || !unmeasured_modes(&plan).is_empty())
-            && road_network_block(&self.conn)?.is_some()
-        {
-            return Ok(plan);
-        }
-        if let Some((roads, _)) = pinned
-            && !cached
-        {
-            install_demo_roads(&cache, roads)?;
+        let offline = road_network_block(&self.conn)?.is_some();
+        if offline {
+            let (cached, missing) = road_coverage(&cache, described, &plan);
+            if !cached || !missing.is_empty() {
+                return Ok(plan);
+            }
         }
         let exe = engine_for(&self.conn, &model)?;
         let measure = json!({
             "command": "roads",
             "model": model,
             "plan": plan,
-            "roads": {"cache_dir": cache},
+            "roads": {"cache_dir":cache,"offline":offline},
         });
-        let mut measured = answer(
+        match answer(
             &self.queue.immediate(&Value::Null)?,
             &exe,
             &measure,
             "roads",
             ROADS_TIMEOUT,
-        )?;
-        Ok(measured["plan"].take())
+        ) {
+            Ok(mut measured) => Ok(measured["plan"].take()),
+            // Maps can reject a stale graph or require a wider routing margin.
+            // Keep the edit unmeasured, just as for an empty offline cache.
+            Err(error) if offline && error.code == "roads_unavailable" => Ok(plan),
+            Err(error) => Err(error),
+        }
     }
 
     fn wb_dataset(
@@ -2097,7 +1872,7 @@ impl Service {
         (optimizer, profile): (Option<&str>, &str),
         priority: i64,
     ) -> Result<Value, ServiceError> {
-        let (owner, _demo, own, digest) = self.wb_dataset(dataset)?;
+        let (owner, _demo, own, _) = self.wb_dataset(dataset)?;
         let model = optimizer.map(str::to_owned).unwrap_or(owner);
         // Matrix runs were checked together before any cells were queued.
         if solving && optimizer.is_none() {
@@ -2119,11 +1894,7 @@ impl Service {
             let cache = self
                 .roads_cache()
                 .ok_or_else(|| ServiceError::new("storage", "no service database"))?;
-            let plan = self.dataset_plan(digest.as_deref())?;
-            let demo = self
-                .pinned_roads(dataset, &described, &plan)?
-                .map(|(_, demo)| demo);
-            config["roads"] = json!({"cache_dir": cache, "demo": demo});
+            config["roads"] = json!({"cache_dir":cache});
         }
         let db_path = self
             .conn
@@ -2782,39 +2553,23 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    #[ignore = "downloads the pinned Milan network from the demo-roads asset"]
-    fn parallel_demo_roads_verify_unpack_and_fetch_only_once() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let model = "pickup-delivery-routing";
-        let demo = Some("MILAN_TWO_DAYS");
-        assert!(super::demo_roads("field-service-routing", demo).is_none());
-        assert!(super::demo_roads(model, Some("OTHER")).is_none());
-        let roads = super::demo_roads(model, demo).unwrap();
-        let cache = std::env::temp_dir().join(format!("studio-roads-{}", std::process::id()));
+    fn cached_networks_cover_smaller_areas_only_in_their_own_mode() {
+        let cache = std::env::temp_dir().join(format!("studio-coverage-{}", std::process::id()));
         std::fs::create_dir(&cache).unwrap();
-        let target = cache.join(roads.name);
-        let bad = super::cache_demo_roads(&cache, roads, |_| Ok(vec![0])).unwrap_err();
-        assert_eq!(bad.code, "checksum_mismatch");
-        assert!(!target.exists());
-        let requests = AtomicUsize::new(0);
-        let install = || {
-            super::cache_demo_roads(&cache, roads, |url| {
-                assert!(url.ends_with("/roads-45.3345_9.0268_45.6008_9.3499.json.gz"));
-                assert_eq!(requests.fetch_add(1, Ordering::SeqCst), 0);
-                super::download_demo_roads(url)
-            })
-            .unwrap();
-        };
-        std::thread::scope(|scope| {
-            scope.spawn(install);
-            scope.spawn(install);
-        });
-        install();
-        assert_eq!(requests.load(Ordering::SeqCst), 1);
-        assert_eq!(
-            super::hex_digest(&std::fs::read(target).unwrap()),
-            "51e4233f2b7121c6a3834c2aa125f0d5f306ae53df11b8c48d4371ed6dc7a7ce"
-        );
+        let places = [[45.4, 9.1], [45.5, 9.2]];
+        for name in [
+            "44_8_46_10.json",
+            "45_9_46_10.json",
+            "45_9_46_10~foot.json",
+            "45_9_46_10.json.part",
+        ] {
+            std::fs::File::create(cache.join(name)).unwrap();
+        }
+        let covering = |mode| super::streets::covering(&cache, &places, mode).map(|p| p.0);
+        assert_eq!(covering("car"), Some(cache.join("45_9_46_10.json")));
+        assert_eq!(covering("foot"), Some(cache.join("45_9_46_10~foot.json")));
+        assert_eq!(covering("bicycle"), None);
+        assert!(super::streets::covering(&cache, &[[43., 9.]], "car").is_none());
         std::fs::remove_dir_all(cache).unwrap();
     }
 

@@ -350,13 +350,7 @@ impl Service {
             if command == "view" || roads_due(&plan) {
                 Self::require_roads(status["blocked"].as_str())?;
             }
-            if let Some((network, _)) = self.pinned_roads(&dataset.id, &desc, &plan)?
-                && status["cached"] != true
-                && status["allowed"] == true
-            {
-                install_demo_roads(&cache, network)?;
-            }
-            request["roads"] = json!({"cache_dir":cache});
+            request["roads"] = json!({"cache_dir":cache, "offline": status["allowed"] != true});
             if run_config.is_none() && roads_due(&plan) {
                 let mut measure = json!({"command":"roads","model":model,"roads":request["roads"]});
                 measure["plan"] = plan;
@@ -424,13 +418,7 @@ impl Service {
             let places = tables::plan_places(&desc, &request["plan"]);
             let cache = self.roads_cache();
             if let Some(cache) = cache {
-                answer["view"]["streets"] = streets::layer(
-                    &cache,
-                    &places,
-                    self.pinned_roads(&dataset.id, &desc, &request["plan"])?
-                        .map(|(r, _)| r.name),
-                )
-                .unwrap_or(Value::Null);
+                answer["view"]["streets"] = streets::layer(&cache, &places).unwrap_or(Value::Null);
             }
         }
         if command == "view"

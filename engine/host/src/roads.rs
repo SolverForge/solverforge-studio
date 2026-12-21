@@ -30,6 +30,8 @@ use crate::traffic::{Traffic, TravelPeriod, map_slowdowns};
 #[derive(Debug, Clone, Deserialize)]
 pub struct RoadsConfig {
     pub cache_dir: PathBuf,
+    #[serde(default)]
+    pub offline: bool,
 }
 
 /// A place a plan travels to or from: `[lat, lng]` and what to call it in an issue.
@@ -149,17 +151,45 @@ impl Roads {
         // Only the roads every other road can be driven to and from: a place by a
         // private lane or a cut-off fragment snaps to the city's network instead,
         // and is reported by how far that is.
-        let settings = NetworkConfig::default()
+        // Maps coalesces loads within a process. Studio runs each cell in a
+        // separate process; serialize disk loads per mode so a smaller area cannot
+        // read a covering file while another worker is still writing it.
+        let lock = std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(config.cache_dir.join(format!("roads-{mode:?}.lock")))
+            .and_then(|file| {
+                file.lock()?;
+                Ok(file)
+            })
+            .map_err(|error| EngineError::new("roads_failed", error.to_string()))?;
+        let mut settings = NetworkConfig::default()
             .cache_dir(&config.cache_dir)
             .connectivity_policy(ConnectivityPolicy::LargestStronglyConnectedComponent);
+        if config.offline {
+            // Maps falls back to overpass_url when the endpoint list is empty.
+            // Remove both so a stale or corrupt cache cannot trigger a request.
+            settings.overpass_endpoints.clear();
+            settings.overpass_url.clear();
+            settings.overpass_max_retries = 0;
+        }
         let network = runtime
             .block_on(RoadNetwork::load_or_fetch_for(&bbox, &settings, mode, None))
             .map_err(|error| {
+                if config.offline && matches!(error, RoutingError::Network(_)) {
+                    return EngineError::new(
+                        "roads_unavailable",
+                        "No usable road network covers this area. Road downloads are off in Settings → Network.",
+                    );
+                }
                 EngineError::new(
                     "roads_failed",
                     format!("the road network could not be loaded: {error}"),
                 )
             })?;
+        drop(lock);
         Ok(Self {
             runtime,
             network: Network::Loaded(network),

@@ -686,7 +686,7 @@ impl Service {
                 .map_err(|e| ServiceError::new("invalid_patch", e.0))?
         };
         let described = described(self, &parent.model)?;
-        let plan = self.measured_change(&parent.id, &described, plan)?;
+        let plan = self.measured_change(&described, plan)?;
         if !operations.is_empty() {
             // Hand-written operations are checked by the engine before
             // anything is saved.

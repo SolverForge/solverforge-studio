@@ -1275,18 +1275,14 @@ Item {
                                     color: view.roads?.blocked ? Theme.amber : Theme.text
                                     text: view.roads?.blocked ? (view.roads?.due ? qsTr("Road downloads are off in Settings → Network")
                                         : qsTr("Solving uses the stored matrix. Drawing routes needs downloads in Settings → Network."))
-                                        : view.roads?.due ? qsTr("Measuring travel downloads roads.") : qsTr("Drawing routes may download roads. Solving uses the stored matrix.")
+                                        : view.roads?.due ? qsTr("Travel times need local road data. Missing roads download automatically.") : qsTr("Drawing routes may download roads. Solving uses the stored matrix.")
                                 }
                                 Meta {
                                     Layout.fillWidth: true
                                     wrapMode: Text.WrapAnywhere
                                     elide: Text.ElideNone
                                     text: [view.roads?.cached ? ""
-                                           : view.roads?.source?.kind === "demo"
-                                           ? qsTr("Download %1 MB from %2\nArea %3\nsha256 %4")
-                                             .arg(((view.roads.source.bytes ?? 0) / 1e6).toFixed(1)).arg(view.roads.source.url)
-                                             .arg((view.roads.source.bbox ?? []).join(", ")).arg(view.roads.source.sha256)
-                                           : qsTr("Fetch %1 from %2").arg(view.roads?.source?.area ?? "").arg(view.roads?.source?.url ?? ""),
+                                           : qsTr("OpenStreetMap · %1").arg(view.roads?.source?.url ?? ""),
                                            view.roads?.source?.modes
                                            ? qsTr("Fetch %1 roads around the dataset's places from %2")
                                              .arg(view.roads.source.modes.travel.join(", ")).arg(view.roads.source.modes.url)
