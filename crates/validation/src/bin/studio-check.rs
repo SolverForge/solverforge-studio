@@ -17,7 +17,11 @@ fn main() -> Result<()> {
             assignments: Value,
             variable: String,
         }
-        let request: Experiment = serde_json::from_reader(std::io::stdin().lock())?;
+        // Studio keeps the control pipe open until the worker exits. The
+        // newline ends the request; waiting for EOF would deadlock both sides.
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        let request: Experiment = serde_json::from_str(&line)?;
         let result = studio_validation::check::experiment(
             &request.snapshot,
             &serde_json::to_vec(&request.mapping)?,
