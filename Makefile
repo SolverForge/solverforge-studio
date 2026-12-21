@@ -67,7 +67,7 @@ help: banner
 	item test-one 'One test  TEST=name'
 	item qmltest 'QML component tests'
 	item case 'Capacity probe against the expected result'
-	item acceptance 'Live Hermes, IPC, models and import'
+	item acceptance 'Sandboxed Hermes, IPC, models and import'
 	printf '\n'
 	section 'Quality'
 	item fmt 'Format Rust code'
@@ -238,8 +238,8 @@ case: banner $(HIGHS_LIB)/pkgconfig/highs.pc
 
 acceptance: case workbench
 	bash ci/scenario-a.sh
-	@$(call step,Exercise live Hermes / IPC / models and import)
-	cargo test --locked -p studio-agent --test live_gateway -- --ignored --test-threads 1
+	@$(call step,Exercise sandboxed Hermes / IPC / models and import)
+	cargo test --locked -p studio-agent --test live_gateway --test manual_approval -- --ignored --test-threads 1
 	cargo test --locked -p studio-service --test ipc
 	cargo test --locked -p studio-service --test workbench
 	# Custom models: generated engines built with cargo, one at a time.

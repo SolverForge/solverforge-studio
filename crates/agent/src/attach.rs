@@ -77,10 +77,15 @@ pub fn attach(hermes: &Path) -> Result<Attach, AgentError> {
     discover(Command::new(hermes), true)
 }
 
+/// Request a ticket from an existing owner without starting another gateway.
+pub fn attach_running(hermes: Command) -> Result<Attach, AgentError> {
+    discover(hermes, false)
+}
+
 /// Compare an address-authenticated connection with the already running local
 /// owner. Never start, recover or dial a different gateway for this check.
 pub fn matches_running_owner(hermes: Command, endpoint: &Endpoint) -> bool {
-    discover(hermes, false).is_ok_and(|local| {
+    attach_running(hermes).is_ok_and(|local| {
         !endpoint.instance_id.is_empty()
             && local.endpoint.instance_id == endpoint.instance_id
             && local.endpoint.profile_id == endpoint.profile_id

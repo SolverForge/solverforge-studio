@@ -24,7 +24,7 @@ make fmt          # format; make fmt-check only checks
 make lint         # fmt-check + clippy + qmllint
 make test-one TEST=name
 make case         # HiGHS probe vs samples/van-loading/observed.txt (exact diff)
-make acceptance   # case + live gateway tests + service IPC tests
+make acceptance   # case + sandboxed gateway tests + service IPC tests
 make qmllint      # lint QML against the build-generated qmldir/qmltypes
 make install      # stage + install for this user; make rollback switches back
 make package      # dist/solverforge-studio-$V-linux-$(uname -m).tar.gz + sha256

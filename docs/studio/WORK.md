@@ -180,8 +180,13 @@ and merge the complete issue once. Close it only after its last part passes.
   systemd user manager on Linux. They exist on this machine. If such a test
   is marked `#[ignore]`, run it with
   `cargo test --locked -p studio-service --test workbench -- --ignored --test-threads 1`.
-- Live Hermes tests: `make acceptance`. They spend a few model tokens. Run
-  them only where an issue asks.
+- `make acceptance` starts a disposable Hermes gateway with a private home and
+  scripted loopback inference. It checks session visibility, retry and resume
+  without using your profile or model credits. Set `HERMES_CLI` to the absolute
+  path of the installed runtime executable if it is not discovered.
+  Both `make acceptance` and `make pre-release` check approval denial with
+  manual approvals enabled only in the temporary profile. The denied command
+  must leave the fixture untouched.
 - Screens: use Lumen to drive and capture the desktop on Linux (see the
   `lumen` skill). Save captures under `evidence/<short-sha>/<issue>/`.
   `evidence/` is not committed.
