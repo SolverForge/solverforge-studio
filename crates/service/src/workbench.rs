@@ -84,15 +84,15 @@ impl Queue {
             .store(parallel, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Resolved slots: the setting, or upstream's automatic policy of a
-    /// quarter of the logical CPUs, at least one.
+    /// Allow a pair of one-core runs on small multicore hosts. Allocation
+    /// still reserves distinct cores and enforces each run's resource limits.
     pub fn slots(&self) -> usize {
         let parallel = self.parallel.load(std::sync::atomic::Ordering::Relaxed);
         if parallel > 0 {
             return parallel;
         }
         let cpus = std::thread::available_parallelism().map_or(2, usize::from);
-        (cpus / 4).max(1)
+        (cpus / 4).max(cpus.min(2))
     }
 }
 

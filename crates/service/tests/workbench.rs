@@ -458,7 +458,8 @@ fn held_out_datasets_run_only_in_the_final_run() {
 #[test]
 fn experiment_runs_in_parallel_within_its_budget() {
     let mut f = fixture("matrix-repeats");
-    f.service.set_parallel_solves(4);
+    let status = f.call("slots", "workbench.status", json!({}));
+    let slots = status["status"]["parallel_solves"].as_u64().unwrap();
     let mut peak = 0;
     let model = "employee-scheduling";
     let first = f.first_demo_dataset(model);
@@ -484,7 +485,7 @@ fn experiment_runs_in_parallel_within_its_budget() {
         assert_eq!(e["judge_errors"], json!([]));
         let active = e["statuses"]["solving"].as_u64().unwrap_or(0);
         peak = peak.max(active);
-        assert!(active <= 4);
+        assert!(active <= slots);
         assert!(
             e["budget"]["spent_cpu_s"].as_u64().unwrap()
                 + e["budget"]["reserved_cpu_s"].as_u64().unwrap()
