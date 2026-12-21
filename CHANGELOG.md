@@ -1,0 +1,406 @@
+# Changelog
+
+All notable changes to this project will be documented in this file. See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
+
+## 0.1.0 (2026-12-21)
+
+
+### Features
+
+* HiGHS worker, independent judge, decision mapping, scenario A seed (S02) bc26728
+* **agent:** Hermes gateway client over the public attach contract cae9678
+* **agent:** authenticate address-based Hermes connections with native credentials 60b42bf
+* **agent:** change approval mode on the connected Hermes profile d30b0c8
+* **agent:** keep verified gateway tokens in memory unless explicitly remembered 17ca5a4
+* **agent:** stage images on the session owner and exercise fenced history mutations 3793b19
+* **agent:** verify the running gateway owner on reconnect 4a3b6c8, references #5
+* app ↔ service IPC handshake, verified in Lumen (S01) d7bda3a
+* **check:** replay the saved overload against both sample builds 48bd42c
+* **engine:** adopt the engine as Studio source and remove every predecessor trace 2371a39, references #1
+* **engine:** decide road gaps where the route is drawn 2570bfb, references #1
+* **engine:** measure first feasible search result and improving moves 08a57dd, references #2
+* **experiments:** accept pinned versions from the budget preview d7824de, references #2
+* **experiments:** bind findings to the reviewed runs and conditions 2b1227a, references #2
+* **experiments:** compare registered variants on parent datasets e9bf3c7, references #2
+* **experiments:** compare retained builds under one pinned judge 75fe76b, references #2
+* **experiments:** export the reviewed comparison as Markdown 593023a, references #2
+* **experiments:** expose held-out labels and usage before the final run 8818c89, references #2
+* **experiments:** inspect a run or replay a saved search point 769982a, references #2
+* **experiments:** judge mapped plans against the saved formulation c1de77c, references #2
+* **experiments:** mark first feasibility on the search timeline 509eb50, references #2
+* **experiments:** persist model, build and profile for each column aa7e7c8, references #2
+* **experiments:** review and export reports from the results screen 0f4a6be, references #2
+* **experiments:** show paired differences and spread per dataset d7877bd, references #2
+* **experiments:** show search measurements for each repeat 2ca3bfc, references #2
+* **export:** include versioned schemas, model mapping and plan checks bf8f8e2
+* **investigation:** recheck imported plans and retain mapped results 7e01beb
+* **keyboard:** match Hermes Desktop shortcuts for chat and navigation 7cad37d
+* **linux:** install routing workers with their matching Studio build c928ab6
+* **map:** preserve street context in Mono and Synthwave 184e9f4, references #1
+* **mcp:** expose revision-bound investigation controls 5ff112d
+* native app shell running under Lumen (S01 partial) bc273bf
+* **packaging:** install Studio in the Linux application menu a1f17d6
+* **project:** compare paired costs without dropping censored trials 70143f5
+* **project:** preserve unknown durations in paired comparisons 8f5b2b0
+* reproduce capacity case and generate Workbench parity ledger (S00) 0ca72bc
+* **routing:** verify route recombination and scope HiGHS bounds 6e6a479
+* **runs:** show phase timings and selector outcomes in a search table e04843c, references #1
+* **sample:** replay saved crate assignments in the exported optimizer 25dee2c
+* service layer — dispatch with idempotency, journal, artifact store (S01) 1999d7a
+* **service:** Workbench runs report like Workbench runs d70be12
+* **service:** Workbench runs through the vendored engine (S04) e37688f
+* **service:** bind changed LP decisions and row activities to transfer previews 0b4c3df
+* **service:** bind one-hot decisions to verified formulation snapshots 63cef30
+* **service:** bind practitioner export declarations to formulation snapshots 0f082f9
+* **service:** bind stdio tools to revocable dataset grants 37a8bf3
+* **service:** check SolverForge runs against the original formulation bcf426f
+* **service:** check oriented placements against rack bounds and each other 2afe1c5
+* **service:** compare saved mathematical assignments across source versions b2c3ffe
+* **service:** cross-platform IPC — Windows named pipe with peer checks d6f8a63
+* **service:** dataset tables and settings by source for the editors f54dc1f
+* **service:** datasets, profiles and custom models, ported ea656f3
+* **service:** disclose road downloads before any network access c570e74
+* **service:** evaluate mapped mathematical assignments in registered SolverForge models 7047ecb
+* **service:** evaluates answer in their command; the catalog carries cards cd5d8ba
+* **service:** explain and compare answer from the runs' analysis 8ecac34
+* **service:** export a standalone dispatch optimizer and checker 12a12ad
+* **service:** export frozen studies and their execution journals 9dbdf02, references #2
+* **service:** import previous work from the Workbench plugin 20faec5
+* **service:** index experiments and artifacts across projects f61544c
+* **service:** inspect plans, track reassignments and apply ranked placements ebd309d
+* **service:** keep each Studio session's title for the list f7f6f27
+* **service:** keep the user's solving and network settings f588ee2
+* **service:** layer and check Workbench settings like upstream cca80d2
+* **service:** link SolverForge entities to selected source columns c136793
+* **service:** list Studio sessions independently of project selection 3f02d07
+* **service:** list projects and custom models newest first 6286ef5
+* **service:** list recent SolverForge solves with mapped datasets 7fa968d
+* **service:** page through verified LP and MPS snapshot text a01e007
+* **service:** preserve and replay verified formulation regressions 7528d1f
+* **service:** preserve and reproduce SolverForge feasibility disagreements ec2a759
+* **service:** prioritized Workbench solve queue d3d3698
+* **service:** project conversations bound to gateway sessions 53848ea
+* **service:** queue experiment matrices and compare plans under frozen profiles 78c5589
+* **service:** recount reviewed resource loads independently of formulation rows cd55c1c
+* **service:** rename a project without moving its folder 96564a1
+* **service:** replace the Studio MCP server with one-shot terminal commands aaebb7a, references #10
+* **service:** reproduce load failures with only the implicated records 8cb1eb7
+* **service:** resolve plugin run links to the imported run 969d1fa
+* **service:** retire comparison journals after verified export 0a05385, references #2
+* **service:** run frozen study matrices with recoverable Linux workers 546c522
+* **service:** scope agent transfers to a reviewed load revision 297475f
+* **service:** share the Workbench catalog with agents behind confirmations a305b29
+* **service:** snapshot project folders with journal replay and a build identity b3d1df8
+* **solvers:** generated dispatch model and pinned HiGHS bindings (S02) 2014a20
+* **storage:** guard service replacement and persist project provenance bc5f304
+* **studio:** Serio falls under a graphite veil, the rail as frosted glass 540b9c0
+* **studio:** Workbench models, runs and road disclosure in the desktop d04ff57
+* **studio:** a command palette over everything (Ctrl+K) fcc9021
+* **studio:** a queue panel for the input a Stop held 660d075
+* **studio:** add the record-and-instrument foundations ca66ce5
+* **studio:** advertise the custom host target before model creation f0a6782
+* **studio:** an activity chip and every run in one searchable list 9bfc05e
+* **studio:** answer questions, run skills, stop turns and rename sessions 0c87fa5
+* **studio:** archive past comparisons on database upgrade 8b3c6d0, references #2
+* **studio:** attach to explicitly selected Hermes hosts over verified OpenSSH 79ed384
+* **studio:** attachments, multi-select answers and automatic reconnection 4a3fb44
+* **studio:** bundled type stack, SolverForge brand and theme components 5955b14
+* **studio:** carry the shared instruments through catalog, analysis and conversation 34f3bf5
+* **studio:** center formulation analysis on an interactive coefficient matrix 45f5bb8
+* **studio:** center the compact chat HUD and animate active session edges 05a5ab1
+* **studio:** check SolverForge runs and inspect constraint scores in the formulation workspace 0370e87
+* **studio:** check forbidden pairs independently of load and physical fit 3e8503f
+* **studio:** check mapped decisions and expose reviewed repairs through project tools 2316f7c, references #5 #8
+* **studio:** choose what agents see and answer their requests 9e4a620
+* **studio:** compare experiments in an interactive version and dataset grid dc95bc8, references #2
+* **studio:** compose the formulation workspace around the assignment 9719e6a
+* **studio:** compose the screens as records and instruments 0c8f4ac
+* **studio:** conversation pane on the Hermes gateway aa52789
+* **studio:** create and inspect experiments from global history a462754
+* **studio:** datasets, profiles, registration and import in the Models view a543a1e
+* **studio:** dispatch investigation — inspect, preview, apply, discard (S03) e4f76a9
+* **studio:** draw every stock control in Studio's own style 5c3d166
+* **studio:** draw runs Hermes names in a reply as run cards 73d6340
+* **studio:** edit, regenerate, rewind and branch conversations with isolated drafts 54ce683
+* **studio:** explain and compare runs in the Models view d7a163b
+* **studio:** expose diagnostic budgets and distinguish limited incumbents 1e892bc
+* **studio:** filter a board's items with the desktop search a34a439
+* **studio:** float chat over the workspace and switch sessions from one sidebar bd3a2d9
+* **studio:** follow live SolverForge plans in the inspector c367e30
+* **studio:** fuzzy search as Workbench searches f491f62
+* **studio:** grant dataset access and register local Hermes separately aabf4bc
+* **studio:** identify score levels consistently across views 53f88a3
+* **studio:** inspect and revise plans alongside project conversations 36165e5
+* **studio:** inspect changed rows before and after applying a transfer 931a79e
+* **studio:** inspect counted loads in a shared 3D schematic b899c06
+* **studio:** inspect export provenance and surface input drift a259a53
+* **studio:** inspect loads and replay capacity failures 2662278
+* **studio:** inspect mapped decisions and complete business choices eaa5f3b
+* **studio:** inspect mapped physical boxes and replay placement conflicts 63b1c81
+* **studio:** inspect plans with route, timeline, fill, replan and changes views 6988880
+* **studio:** inspect project formulations and test fixed decisions 1e3a59b
+* **studio:** inspect reduced load conflicts alongside the original matrix 66c6b8c
+* **studio:** inspect saved plans on a multilevel convergence plot 40100c3
+* **studio:** inspect stops on four georeferenced route maps dd4f261
+* **studio:** inspect verified artifacts from history 0d27e87
+* **studio:** integrate evidence and editing into the main workspace 59c8685
+* **studio:** interface and text size sliders in Settings fde5c12
+* **studio:** keep Studio conversations in the lower sidebar 30dc8cb
+* **studio:** keep several projects open and list sessions newest first 5ddeae1
+* **studio:** keep the selected visit when switching between map and timeline 653b021
+* **studio:** link decisions and matrix selections to original source lines 89a2216
+* **studio:** link load tables and spatial picks to mapped decisions e333aad
+* **studio:** list projects and resume opted-in Hermes sessions 7ffe3ac
+* **studio:** navigate all six catalogs from the keyboard 4f1e47f
+* **studio:** navigate from numerical diagnostics to source rows and variables b37138d
+* **studio:** one Settings destination with every preference and rebindable keys a25a61e
+* **studio:** one rail, collapsible to its icons a9bfe3f
+* **studio:** open a run beside the chat, under Studio's own names 5325ebf
+* **studio:** pick the session model from the composer bar ab4cba6
+* **studio:** rank experiments with the palette matcher c82f1c7
+* **studio:** read the formulation, load and chat as instruments 610b7f2
+* **studio:** refine the screens around keys, records and readings e82689a
+* **studio:** render the cached road network and serve visible map tiles 89e8aed
+* **studio:** replace SSH sessions with address-based Hermes sign-in 1e71a01
+* **studio:** replace project management screens with direct fuzzy actions 1c144e5
+* **studio:** retain run-bound snapshots for trajectory inspection 76425e6
+* **studio:** review agent transfers from project chat 4926a1d
+* **studio:** route text typed during a turn like the Hermes desktop composer 743716b
+* **studio:** save and reopen formulation regressions c391322
+* **studio:** save disagreements and replay them with SolverForge 204a855
+* **studio:** search the model, dataset and run lists and answer the page keys d737002
+* **studio:** select Hermes approvals from the status bar and Connections 5616426
+* **studio:** select pinned optimizer versions in Experiments 6c15491, references #2
+* **studio:** show bicycle and foot road downloads in the disclosure 86e4ecc
+* **studio:** show the impact of source changes on saved checks 001f55a
+* **studio:** show tool calls and reasoning in the conversation 475c8af
+* **studio:** slide changed items between drawings, or swap them with reduced motion f4a686e
+* **studio:** start a model from a planning brief in Models 246a180
+* **studio:** test a selected constraint or pin on a diagnostic copy f097133
+* **studio:** the Models catalog is a table with breadcrumbs ac7cd7e
+* **studio:** trace assignment discrepancies to source rows c0685d4
+* **studio:** trace individual constraint matches to the source assignment 3b5af4c
+* **studio:** trace mapped assignments into live capacity gauges 98047c5
+* **studio:** trace model KPI trends back to finished solves 0dd6697
+* **studio:** tuck session search and filters behind Lucide icons 1648ec7
+* **studio:** unify workspace headers and preserve inspection context 70e6390
+* **study:** account for preparation before admitting solver work 1119a81
+* **study:** build reviewed comparisons from native controls and installed workers 5a03727
+* **study:** charge independent checks against the trial CPU budget 008d82d
+* **study:** compare hybrid variants and replay checked route evidence e0faab1
+* **study:** compare open trial costs in Studio and MCP 73e917f
+* **study:** evaluate the frozen candidate on reserved cases e900dc7
+* **study:** export a frozen same-host holdout request 58dff2a
+* **study:** freeze a candidate against sealed cases before evaluation 2fb201f
+* **study:** review returned routing evidence without trusting the sender 6781630
+* **study:** run frozen routing requests outside the project service bc83d17
+* **study:** show the remaining holdout budget after open trials 626164c
+* **validation:** check a supplied assignment without optimizing it 61bf4f5
+* **validation:** check external traces and imported dispatch plans a61d9c6
+* **validation:** check fixed experiment decisions against the formulation 6ff4895, references #2
+* **validation:** distinguish native solve limits and rejected formulations 401f321
+* **validation:** identify conflicting bounds and check directional gaps beeb774
+* **validation:** inspect and check revision-bound LP, MPS and quadratic models 1cc30ac
+* **validation:** isolate infeasibility by releasing one pin or row 26ef1c6
+* **validation:** record numerical scales and peak assignment residuals fa50232
+* **validation:** reduce and replay the first failed assignment check 3e5f896
+* **variants:** check search scores without replacing the measured build 1145110
+* **variants:** compare fixed plans and save reduced regressions 928d096
+* **variants:** identify the source, compiler and executable of each build ad5e546
+* **variants:** persist proposals and record who accepted them 91e6751, references #3
+* **variants:** resume drafts and build the accepted source 8aece6e, references #3
+* **variants:** review source changes before creating a copy eb99bb1, references #3
+* **workbench:** budget parallel comparisons and reserve held-out datasets for final runs 109f647, references #2
+* **workbench:** retain custom engine identities across rebuilds 9f3c6ef, references #2
+* **workbench:** share model and run operations across desktop and Hermes f1ea492
+* **workbench:** vendor the pinned Workbench engine c94b655
+
+
+### Bug Fixes
+
+* **agent:** bind Stop and prompt answers to the execution on screen fac6a75
+* **agent:** keep Studio sessions out of Hermes default history 59199f3
+* **agent:** name the running turn from its submit receipt d151802
+* **agent:** require a matching resolution for each prompt response 52b8611
+* **agent:** stop the running turn by its execution generation 420c2bc
+* **agent:** verify resumed sessions and limit SSH retries to transport failures fb73b5f
+* **build:** build studio-dispatch apart from the app binaries 6e6b12e
+* **build:** resolve embedded optimizer sources in the compiling checkout e5c88f2
+* **build:** use the current engine for builds and custom models d22a858, references #7 #1
+* **case:** find HiGHS in target/highs, not on one development host 35c2dbb
+* **chat:** stop requiring a global Studio server in Hermes c2c9142, references #10
+* **check:** label project chat when no decision is selected ec64b97
+* **check:** show the violated limits when a plan is rejected fc5f026
+* **ci:** compile the QML with Qt 6.9.3 on macOS too 3407429
+* **ci:** initialize MSVC in cmd on native Forgejo runners 64fe57e
+* **ci:** keep isolated Linux workers beside the pinned HiGHS build 5dc1579
+* **ci:** keep the launch fixture outside hidden scratch paths bc2d130, references #2
+* **ci:** run native Windows project tests on master pushes 7f0bd97
+* **ci:** use Qt 6.9.3 for Linux and GitHub Windows QML compilation 6425e59
+* **ci:** use Qt 6.9.3 for native Windows builds 31dd809
+* **engine:** keep route gaps accurate when roads are unavailable c6c1bf4, references #1
+* **experiments:** align dataset columns and separate repeat selection from navigation 2b3d16c
+* **experiments:** allow parallel comparisons on small multicore hosts 47d580d
+* **experiments:** derive concurrency from available CPUs and affinity 0a19104
+* **experiments:** keep the selected run and plots in the report e24cd42
+* **experiments:** make removal an explicit matrix action 29a04c5
+* **experiments:** plot judged quality and display the selected repeat 1e6c70d
+* **experiments:** rank matched repeats and preserve ties 4ef9826, references #2
+* **export:** allow a pinned variant to ship its experiment input 75263a6
+* **export:** validate a single solve request before starting the worker 2d421bd
+* **highs:** avoid empty IIS status vectors on feasible relaxations abf580b
+* **limits:** find the scope helper from Cargo's build-dir test binaries 01c10e6
+* **linux:** bound worker helper lookup to known layouts 6854bda
+* **linux:** ship desktop Qt plugins and verify files before activation d827703
+* **make:** lint QML through absolute paths 9c02d44
+* **map:** restore the selected project style without replaying stale reads 8696141, references #1
+* **mcp:** keep parent components visible to the path guards on Windows ffd9b05
+* **msi:** install the complete private runtime across SDK changes e97a39d
+* **msi:** preserve versioned binaries across upgrades c0c0e3c
+* **network:** use global settings for road downloads 7458991
+* **package:** reject missing licenses for local dependencies 02dde3d, references #7
+* **packaging:** keep the selected Qt runtime visible during staged launch 13d2a9c
+* **packaging:** ship the pinned workspace for practitioner model builds 5ae0714
+* **palette:** omit missing command details 5cb745a
+* **routing:** reuse solverforge-maps networks before fetching roads 64a85a8
+* **service:** a connection that died before accept never ends the service f846bb8
+* **service:** a solve orphaned by a dead service fails as interrupted bbe9de0
+* **service:** adopt a demo dataset an earlier Workbench made fc8b90b
+* **service:** avoid contending with workers when polling runs b3ca756
+* **service:** keep the socket within sun_path for deep data directories 9e281fa
+* **service:** launch desktop workers without console windows f92e6d0
+* **service:** let the service find the user's tools and files 7336a5c
+* **service:** link roster conflicts to contributing shifts 38b4748
+* **service:** list an imported custom model before it is built again c840544
+* **service:** measure changed routing plans on covered roads and disclose mode downloads 5ddafcd
+* **service:** name a fault-seeded worker when refusing it 08e58a5
+* **service:** reach dataset_table past the dataset prefix c36f931
+* **service:** report schema 8 now that imports are stored ae04022
+* **service:** reset solver weight overrides absent from the comparison profile 4abe2cd
+* **service:** retain the original transport in conversation history 3af6824
+* **service:** retire the import index without losing saved projects 6b2d694, references #1
+* **service:** serialize startup across desktop and MCP clients 6bcf446
+* **service:** slow commands get the time their work takes df8c49a
+* **service:** surface evaluation refusals without losing history 71a576b
+* **service:** the previous run follows creation order e19bb08
+* **store:** upgrade databases already at schema 23 7049538, references #7 #1
+* **studio:** a refused Stop undoes the stopped state it wrote 6db0cf8
+* **studio:** align score symbols and traces with the web palette a11234c
+* **studio:** align the matrix and tool panes with the project header 561512b
+* **studio:** align the workspace header with the sidebar logo 9078ee5
+* **studio:** bind approval and clarification replies to the displayed request 2ad811b
+* **studio:** bind replanning choices to the inspected plan dc534c5
+* **studio:** bind staged dataset edits to the displayed plan 0982612
+* **studio:** break route geometry at failed road legs 189bdd7, references #1
+* **studio:** collapse the sidebar with Ctrl+S c79a91d
+* **studio:** direct blocked route downloads to network settings 9f0e445
+* **studio:** distinguish score levels from penalties 1732903
+* **studio:** distinguish terminal submissions from desktop actions a7f978e
+* **studio:** drop stale editor replies and object placeholders 76e32c2
+* **studio:** expand the chat HUD upward above the status bar 3dca4de
+* **studio:** follow externally queued jobs in Runs 3f7405d
+* **studio:** keep schedule spans out of the Qt 6.9.3 AOT marking stall 79ef76c
+* **studio:** keep the formulation inspector usable at minimum window size bbf0905
+* **studio:** keep the last drawing on screen while the next loads 1ff0746
+* **studio:** keep the page surface while a catalog page loads 7f4a4a3
+* **studio:** leave untouched nested fields out of dataset patches ce27203
+* **studio:** load the gateway model catalog instead of usage data c1d913d
+* **studio:** no window icon in a Wayland client-side title bar e725170
+* **studio:** open the palette with Ctrl+P, as Hermes does cb4353f
+* **studio:** open the requested catalog from every sidebar entry 8d67d33
+* **studio:** reconcile lost prompt replies against resumed admissions 8253847
+* **studio:** reopen saved chats on their original gateway 69c407f
+* **studio:** replace workflow narration with controls and readings d4ea615
+* **studio:** reserve space for matrix rows before sizing the console 0ab88b0
+* **studio:** retain route selection across timeline and plan refresh e617468
+* **studio:** retain unconfirmed sends across reconnect and restart without replay a4313bf
+* **studio:** return to history on repeat sidebar activation f66ba40
+* **studio:** scope solve limits and priority to the next run b0c97d8
+* **studio:** scroll overflowing pages and follow keyboard focus 81d6532
+* **studio:** separate road paths from visits and filter shifts by day b1982ff
+* **studio:** show run times as dates, not Unix seconds f0c046a
+* **studio:** switch models through the canonical session mutation a3623c7
+* **studio:** track assignment changes within each planning variable 9d60e7f
+* **studio:** use native file paths across model and data dialogs 3ab548e
+* **studio:** use the shared corner radius for minimized chat and switches b6f7f8b
+* **studio:** wait for both plans before showing delay changes 5613475
+* **study:** close unaffordable batches and retain partial results 08abb4e
+* **study:** disqualify holdouts already available in Studio 347af0d
+* **study:** keep each solver and judge within one address space 9feef2b
+* **study:** keep worker threads on the reserved CPU 2901ba7
+* **study:** preview full reservations at the watchdog limit 6e1b52a
+* **study:** reserve disk for SQLite receipts and rollback 09a9b8f
+* **study:** share the payload limit across staged files and results 85aba76
+* **validation:** drop the hand-rolled candidate scorer; keep only the independent judge 32fdaa8
+* **variants:** reject changed sources before queuing solves or comparisons 073923a, references #3
+* **volume:** render the complete crate stack in bounded batches 0200af8
+* **windows:** include dependency and Qt notices and verify installed files 4d7cf0a
+* **windows:** resolve the MSVC linker before Git Bash utilities d321636
+* **windows:** use Qt raster rendering on display-only adapters 9820491
+* **workbench:** advertise the CLI compatible with the pinned host 7e638bf
+* **workbench:** write untyped dataset cells in words f5e1f23
+
+
+### Performance Improvements
+
+* **studio:** render Fill rankings only near the viewport 0f0ea7a
+* **studio:** reuse checked geometry on unchanged plan refresh 0d3a187
+* **volume:** composite only the projected load on software renderers acb25cc
+
+
+### Code Refactoring
+
+* move fuzzy search into studio-project 43f7ddd
+* **sample:** keep the export kit with the van-loading project a61b325, references #8
+* **service:** retire the routing-only comparison runner and tools ca94f8c, references #2
+* **studio:** let Hermes control agent access to the project tools 6a7eed1
+* **studio:** make Experiments the sole comparison workflow bd1f1ec, references #2
+* **studio:** text and rule components shared across views 2aead8f
+* **study:** leave agent budgets and isolation to Hermes 6b5ae87
+* **validation:** remove the route benchmark and optional workers d1b3058, references #2
+
+
+### Documentation
+
+* README with hero art and screenshots, WIREFRAME API map, AGENTS 1238bb2
+* **agents:** record the verbatim-path escape pitfall 56b390b
+* architecture diagram, citation dropped ca459b8
+* **chat:** use the existing Hermes workspace tools 7bb50ba
+* drop the condescending framing f09f50e
+* **install:** distinguish source builds from tagged distributions ff5c671
+* **investigation:** show how to replay external solver decisions 98644bc
+* lead with Studio and keep two Windows screens 1c0a8e7
+* make the case instead of gesturing at it 6cbbf98
+* **parity:** S04 evidence for the twelve Workbench run operations e98ea72
+* **parity:** S05 evidence for the datasets, profiles and custom models af430a9
+* **parity:** S06 evidence for changes, edits, fill and fill_apply 5bba54f
+* **parity:** S06 evidence for plan views, desktop behavior and freezing f573b5f
+* **parity:** bind experiment evidence to the native and agent tests 60b1bc1
+* **parity:** close the S06 roads re-measure item on the solve row bbffe3f
+* **parity:** link Workbench operations to acceptance evidence 88588a9
+* **parity:** link queue behavior to native recovery evidence e66bd6d
+* **parity:** point agent routes at the tested Hermes project connection c975945
+* **parity:** record native and agent trends evidence 4cf0184
+* **parity:** record the agent route for every ported Workbench operation c7a37db
+* **parity:** record the eight exercised Studio MCP routes bfd09c2
+* **plan:** one Settings destination with every preference and configurable keys 9d74f44
+* **readme:** lead with what people do in Studio 3595e8d
+* show how to check, compare and export a plan in the installed app 1b4ef6a
+* **studio:** bring the public API map and the architecture diagram up to date 1fcec28, references #7
+* **studio:** define acceptance through practitioner workflows b7e1bbc
+* **studio:** describe road cache ownership and standalone solve requests 4dab28a
+* **studio:** document exact operation names and engine contracts 915c8e0, references #7 #1
+* **studio:** explain how to check a SolverForge plan against an existing formulation e36af23
+* **studio:** explain how to check a SolverForge plan against an existing formulation 61a1c58
+* **studio:** follow one comparison from version choice to report 1c1e5bc, references #2
+* **studio:** keep non-release work moving while CI runs 599e4ef
+* **studio:** name the four map styles and put them in #1 c7136c6
+* **studio:** note the displayless qmltest workaround and settle formatting bbf713e, references #7
+* **studio:** record the record-and-instrument direction 73148b3
+* **studio:** require the visual direction throughout every workflow 58e8820
+* **studio:** reset the plan around the practitioner's own loop 98febde, references #7 #1 #5 #8 #2 #3 #6
+* **studio:** restore the mascot and CI badge under the title 73a6077
+* **studio:** scope project tools to Studio chats before qualification 6fcace1, references #10
+* **studio:** show how to check and export a specialized optimizer 57ea893
+* **studio:** show how to revisit a saved roster during search 2b71093
+* **studio:** walk through live rosters, delivery routes and custom models ceafa16
