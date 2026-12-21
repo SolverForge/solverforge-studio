@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file. See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
-## 0.1.1 (2026-12-21)
+## 0.2.0 (2026-12-21)
 
 
 ### Features
@@ -13,8 +13,10 @@ All notable changes to this project will be documented in this file. See [Conven
 * **agent:** change approval mode on the connected Hermes profile d30b0c8
 * **agent:** keep verified gateway tokens in memory unless explicitly remembered 17ca5a4
 * **agent:** stage images on the session owner and exercise fenced history mutations 3793b19
+* **agent:** supervise persistent Pi RPC sessions and Pi-owned key login 970ff65
 * **agent:** verify the running gateway owner on reconnect 4a3b6c8, references #5
 * app ↔ service IPC handshake, verified in Lumen (S01) d7bda3a
+* **chat:** run independent Pi conversations alongside Hermes 8b8ead2
 * **check:** replay the saved overload against both sample builds 48bd42c
 * **engine:** adopt the engine as Studio source and remove every predecessor trace 2371a39, references #1
 * **engine:** decide road gaps where the route is drawn 2570bfb, references #1
@@ -89,6 +91,7 @@ All notable changes to this project will be documented in this file. See [Conven
 * **service:** retire comparison journals after verified export 0a05385, references #2
 * **service:** run frozen study matrices with recoverable Linux workers 546c522
 * **service:** scope agent transfers to a reviewed load revision 297475f
+* **service:** scope session bindings and model metadata to a harness 2b4e005
 * **service:** share the Workbench catalog with agents behind confirmations a305b29
 * **service:** snapshot project folders with journal replay and a build identity b3d1df8
 * **solvers:** generated dispatch model and pinned HiGHS bindings (S02) 2014a20
@@ -156,7 +159,9 @@ All notable changes to this project will be documented in this file. See [Conven
 * **studio:** one Settings destination with every preference and rebindable keys a25a61e
 * **studio:** one rail, collapsible to its icons a9bfe3f
 * **studio:** open a run beside the chat, under Studio's own names 5325ebf
+* **studio:** pick and find sessions by harness icon adb9141
 * **studio:** pick the session model from the composer bar ab4cba6
+* **studio:** prepare Pi and Hermes for modeling without changing user profiles 86eb70d
 * **studio:** rank experiments with the palette matcher c82f1c7
 * **studio:** read the formulation, load and chat as instruments 610b7f2
 * **studio:** refine the screens around keys, records and readings e82689a
@@ -218,6 +223,8 @@ All notable changes to this project will be documented in this file. See [Conven
 
 ### Bug Fixes
 
+* **acceptance:** avoid repeating service suites during pre-release 85b86b9
+* **acceptance:** exercise Hermes approval denial in a private gateway d247598
 * **agent:** bind Stop and prompt answers to the execution on screen fac6a75
 * **agent:** keep Studio sessions out of Hermes default history 59199f3
 * **agent:** name the running turn from its submit receipt d151802
@@ -255,6 +262,7 @@ All notable changes to this project will be documented in this file. See [Conven
 * **make:** lint QML through absolute paths 9c02d44
 * **map:** restore the selected project style without replaying stale reads 8696141, references #1
 * **mcp:** keep parent components visible to the path guards on Windows ffd9b05
+* **models:** resolve cached dependencies before contacting the registry 6ac530b
 * **msi:** install the complete private runtime across SDK changes e97a39d
 * **msi:** preserve versioned binaries across upgrades c0c0e3c
 * **network:** use global settings for road downloads 7458991
@@ -333,12 +341,14 @@ All notable changes to this project will be documented in this file. See [Conven
 * **study:** reserve disk for SQLite receipts and rollback 09a9b8f
 * **study:** share the payload limit across staged files and results 85aba76
 * **validation:** drop the hand-rolled candidate scorer; keep only the independent judge 32fdaa8
+* **validation:** judge the request without waiting for the control pipe to close 96b8ac1
 * **variants:** reject changed sources before queuing solves or comparisons 073923a, references #3
 * **volume:** render the complete crate stack in bounded batches 0200af8
 * **windows:** include dependency and Qt notices and verify installed files 4d7cf0a
 * **windows:** resolve the MSVC linker before Git Bash utilities d321636
 * **windows:** use Qt raster rendering on display-only adapters 9820491
 * **workbench:** advertise the CLI compatible with the pinned host 7e638bf
+* **workbench:** drain solve output while the database writer is busy 9743a40
 * **workbench:** write untyped dataset cells in words f5e1f23
 
 
@@ -364,6 +374,7 @@ All notable changes to this project will be documented in this file. See [Conven
 ### Documentation
 
 * README with hero art and screenshots, WIREFRAME API map, AGENTS 1238bb2
+* **agent:** bind permissions and history to the owning harness d3dd920
 * **agents:** record the verbatim-path escape pitfall 56b390b
 * architecture diagram, citation dropped ca459b8
 * **chat:** use the existing Hermes workspace tools 7bb50ba
@@ -391,6 +402,7 @@ All notable changes to this project will be documented in this file. See [Conven
 * **studio:** define acceptance through practitioner workflows b7e1bbc
 * **studio:** describe road cache ownership and standalone solve requests 4dab28a
 * **studio:** document exact operation names and engine contracts 915c8e0, references #7 #1
+* **studio:** explain Pi setup and concurrent sessions 9df7ccd
 * **studio:** explain how to check a SolverForge plan against an existing formulation e36af23
 * **studio:** explain how to check a SolverForge plan against an existing formulation 61a1c58
 * **studio:** follow one comparison from version choice to report 1c1e5bc, references #2
