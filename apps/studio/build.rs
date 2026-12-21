@@ -52,6 +52,7 @@ fn main() {
                 "qml/ApprovalPicker.qml",
                 "qml/SettingsView.qml",
                 "qml/SettingRow.qml",
+                "qml/PercentSlider.qml",
                 "qml/Toggle.qml",
                 "qml/Caption.qml",
                 "qml/Meta.qml",

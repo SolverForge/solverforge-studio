@@ -1,5 +1,6 @@
 // Test-only Qt bridge loaded by ci/catalog-keys.sh into the real desktop process.
 #include <QGuiApplication>
+#include <QFont>
 #include <QQuickWindow>
 #include <QQuickItem>
 #include <QJSValue>
@@ -250,9 +251,77 @@ void exercisePages(QQuickWindow *window) {
     QCoreApplication::quit();
 }
 
+QQuickItem *sizeSetting(QQuickItem *item, const QString &name) {
+    if (!item || !item->isVisible()) return nullptr;
+    if (item->property("live").isValid() && item->property("name").toString() == name) return item;
+    for (auto *child : item->childItems()) {
+        if (auto *found = sizeSetting(child, name)) return found;
+    }
+    return nullptr;
+}
+
+QQuickItem *fader(QQuickItem *setting) {
+    for (auto *child : setting->childItems())
+        if (child->inherits("QQuickSlider")) return child;
+    return nullptr;
+}
+
+QQuickItem *button(QQuickItem *item, const QString &text) {
+    if (!item || !item->isVisible()) return nullptr;
+    if (item->inherits("QQuickAbstractButton") && item->property("text").toString() == text) return item;
+    for (auto *child : item->childItems()) {
+        if (auto *found = button(child, text)) return found;
+    }
+    return nullptr;
+}
+
+// The size sliders on the real Settings page, driven by the keyboard. Text
+// size changes every font at once; interface size waits for a relaunch, and
+// a relaunched desktop (STUDIO_TEST_SCALE) must start at the stored scale.
+void exerciseSizes(QQuickWindow *window) {
+    const auto expected = qEnvironmentVariableIntValue("STUDIO_TEST_SCALE");
+    if (expected) {
+        const qreal ratio = window->effectiveDevicePixelRatio();
+        if (!qFuzzyCompare(ratio, expected / 100.0)) qFatal("Started at %.2f, expected %.2f", ratio, expected / 100.0);
+        qInfo().noquote() << "Relaunched at" << expected << "percent";
+        return QCoreApplication::quit();
+    }
+    QMetaObject::invokeMethod(window, "openSettings", Q_ARG(QString, QStringLiteral("appearance")));
+    QQuickItem *text = nullptr, *ui = nullptr;
+    if (!QTest::qWaitFor([&] {
+            text = sizeSetting(window->contentItem(), "Text size");
+            ui = sizeSetting(window->contentItem(), "Interface size");
+            return text && ui;
+        }, 10000))
+        qFatal("Settings has no size sliders");
+    auto *readout = text->childItems().last();
+    const int before = readout->property("font").value<QFont>().pixelSize();
+    fader(text)->forceActiveFocus();
+    for (int i = 0; i < 6; ++i) QTest::keyClick(window, Qt::Key_Right);
+    if (!QTest::qWaitFor([&] { return text->property("value").toInt() == 130; }, 3000))
+        qFatal("Text size did not store 130%%, holds %d", text->property("value").toInt());
+    const int after = readout->property("font").value<QFont>().pixelSize();
+    if (after != qRound(before * 1.3)) qFatal("Fonts did not follow the text size: %d -> %d", before, after);
+    fader(ui)->forceActiveFocus();
+    for (int i = 0; i < 10; ++i) QTest::keyClick(window, Qt::Key_Right);
+    if (!QTest::qWaitFor([&] { return ui->property("value").toInt() == 150; }, 3000))
+        qFatal("Interface size did not store 150%%, holds %d", ui->property("value").toInt());
+    if (!qFuzzyCompare(window->effectiveDevicePixelRatio(), 1.0)) qFatal("Interface size changed before a restart");
+    qInfo().noquote() << "Text" << before << "->" << after << "px; interface 150% waits for a restart";
+    QTest::qWait(300);
+    if (const auto shot = qEnvironmentVariable("STUDIO_TEST_SHOT"); !shot.isEmpty()) window->grabWindow().save(shot);
+    // The relaunched desktop inherits this environment and checks its own scale.
+    auto *restart = button(window->contentItem(), "Restart to apply");
+    if (!restart) qFatal("No restart button for a pending interface size");
+    qputenv("STUDIO_TEST_SCALE", "150");
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, [] { qInfo().noquote() << "Restart quit the old desktop"; });
+    QMetaObject::invokeMethod(restart, "click");
+}
+
 void exercise() {
     auto *window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());
     if (!window) qFatal("Desktop has no active window");
+    if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Sizes") return exerciseSizes(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Pages") return exercisePages(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Experiments") return exerciseExperimentCells(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Schedule") return exerciseSchedule(window);

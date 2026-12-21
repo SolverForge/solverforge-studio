@@ -48,6 +48,8 @@ Item {
         let all = [
             row("font_family", "appearance", qsTr("Interface font"), qsTr("typeface family text")),
             row("density", "appearance", qsTr("Density"), qsTr("compact comfortable spacing")),
+            row("interface_scale", "appearance", qsTr("Interface size"), qsTr("zoom scale percent layout bigger smaller")),
+            row("text_scale", "appearance", qsTr("Text size"), qsTr("font zoom scale percent bigger smaller")),
             row("reduce_motion", "appearance", qsTr("Reduce motion"), qsTr("animation transitions")),
             row("rail_collapsed", "appearance", qsTr("Collapsed sidebar"), qsTr("rail icons")),
             row("inspector_collapsed", "appearance", qsTr("Collapsed inspector"), qsTr("right pane details")),
@@ -315,6 +317,53 @@ Item {
                             currentIndex: settings.app.density === "compact" ? 1 : 0
                             model: [qsTr("Comfortable"), qsTr("Compact")]
                             onActivated: index => settings.app.chooseDensity(index === 1 ? "compact" : "comfortable")
+                        }
+                    }
+
+                    SettingRow {
+                        detail: settings.app.launchScale === 0
+                                ? qsTr("QT_SCALE_FACTOR is set in the environment and takes precedence.")
+                                : settings.app.interfaceScale !== settings.app.launchScale
+                                  ? qsTr("Studio is at %1%. Restart to apply %2%.").arg(settings.app.launchScale).arg(settings.app.interfaceScale)
+                                  : qsTr("Scales the whole window: layout, icons and text.")
+                        source: Array.from(settings.app.userSettings).includes("interface_scale") ? "user" : "default"
+                        title: qsTr("Interface size")
+                        visible: settings.sectionShown("appearance") && settings.shows("interface_scale")
+                        onReset: settings.app.resetSetting("interface_scale")
+
+                        RowLayout {
+                            spacing: Theme.space(2)
+                            StudioButton {
+                                visible: settings.app.launchScale > 0 && settings.app.interfaceScale !== settings.app.launchScale
+                                kind: "primary"
+                                text: qsTr("Restart to apply")
+                                onClicked: if (settings.app.relaunch()) Qt.quit()
+                            }
+                            PercentSlider {
+                                name: qsTr("Interface size")
+                                from: 75
+                                to: 200
+                                value: settings.app.interfaceScale
+                                // Stored on release: each value means a restart.
+                                onPicked: percent => settings.app.chooseInterfaceScale(percent)
+                            }
+                        }
+                    }
+
+                    SettingRow {
+                        detail: qsTr("Changes every font at once. Controls grow with larger text.")
+                        source: Array.from(settings.app.userSettings).includes("text_scale") ? "user" : "default"
+                        title: qsTr("Text size")
+                        visible: settings.sectionShown("appearance") && settings.shows("text_scale")
+                        onReset: settings.app.resetSetting("text_scale")
+
+                        PercentSlider {
+                            name: qsTr("Text size")
+                            from: 80
+                            to: 160
+                            live: true
+                            value: settings.app.textScale
+                            onPicked: percent => settings.app.chooseTextScale(percent)
                         }
                     }
 

@@ -798,6 +798,11 @@ ApplicationWindow {
         property: "density"
         value: controller.density === "compact" ? 0.75 : 1
     }
+    Binding {
+        target: Theme
+        property: "textScale"
+        value: (controller.textScale || 100) / 100
+    }
 
     Shortcut {
         sequences: root.keys("palette.open")

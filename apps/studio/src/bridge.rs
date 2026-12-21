@@ -80,6 +80,9 @@ pub mod qobject {
         #[qproperty(bool, rail_collapsed, cxx_name = "railCollapsed")]
         #[qproperty(bool, reduce_motion, cxx_name = "reduceMotion")]
         #[qproperty(QString, density)]
+        #[qproperty(i32, interface_scale, cxx_name = "interfaceScale")]
+        #[qproperty(i32, launch_scale, cxx_name = "launchScale")]
+        #[qproperty(i32, text_scale, cxx_name = "textScale")]
         #[qproperty(QString, keymap)]
         #[qproperty(QStringList, user_settings, cxx_name = "userSettings")]
         #[qproperty(QString, gateway_host, cxx_name = "gatewayHost")]
@@ -180,6 +183,21 @@ pub mod qobject {
         #[cxx_name = "chooseDensity"]
         fn choose_density(self: Pin<&mut Self>, density: &QString);
 
+        /// Whole-window size in percent; Qt applies it when Studio next starts.
+        #[qinvokable]
+        #[cxx_name = "chooseInterfaceScale"]
+        fn choose_interface_scale(self: Pin<&mut Self>, percent: i32);
+
+        /// Text size in percent, applied at once; remembered per user.
+        #[qinvokable]
+        #[cxx_name = "chooseTextScale"]
+        fn choose_text_scale(self: Pin<&mut Self>, percent: i32);
+
+        /// Starts a new desktop with the same arguments; the caller then quits.
+        /// The project service keeps running, so no job is interrupted.
+        #[qinvokable]
+        fn relaunch(self: &Self) -> bool;
+
         /// Forgets one desktop preference, or all appearance preferences when empty.
         #[qinvokable]
         #[cxx_name = "resetSetting"]
@@ -272,6 +290,9 @@ pub struct AppControllerRust {
     rail_collapsed: bool,
     reduce_motion: bool,
     density: QString,
+    interface_scale: i32,
+    launch_scale: i32,
+    text_scale: i32,
     keymap: QString,
     user_settings: QStringList,
     gateway_host: QString,
@@ -552,6 +573,16 @@ impl qobject::AppController {
         self.as_mut().set_density(QString::from(
             settings["density"].as_str().unwrap_or("comfortable"),
         ));
+        self.as_mut().set_interface_scale(crate::settings::scale(
+            &settings,
+            crate::settings::INTERFACE_SCALE,
+        ));
+        self.as_mut()
+            .set_launch_scale(crate::settings::launch_scale());
+        self.as_mut().set_text_scale(crate::settings::scale(
+            &settings,
+            crate::settings::TEXT_SCALE,
+        ));
         self.as_mut().set_user_settings(set);
         self.set_keymap(QString::from(
             crate::keys::keymap(&data).to_string().as_str(),
@@ -564,6 +595,9 @@ impl qobject::AppController {
         let default = match key {
             "inspector_width" => serde_json::json!(420),
             "density" => serde_json::json!("comfortable"),
+            crate::settings::INTERFACE_SCALE | crate::settings::TEXT_SCALE => {
+                serde_json::json!(100)
+            }
             _ => serde_json::json!(false),
         };
         let saved = self.data_path.as_deref().map(|data| {
@@ -610,6 +644,26 @@ impl qobject::AppController {
         }
     }
 
+    pub fn choose_interface_scale(self: Pin<&mut Self>, percent: i32) {
+        let key = crate::settings::INTERFACE_SCALE;
+        self.remember(key, crate::settings::held(key, percent.into()).into());
+    }
+
+    pub fn choose_text_scale(self: Pin<&mut Self>, percent: i32) {
+        let key = crate::settings::TEXT_SCALE;
+        self.remember(key, crate::settings::held(key, percent.into()).into());
+    }
+
+    pub fn relaunch(&self) -> bool {
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        std::process::Command::new(exe)
+            .args(std::env::args_os().skip(1))
+            .spawn()
+            .is_ok()
+    }
+
     pub fn reset_setting(mut self: Pin<&mut Self>, key: &QString) {
         let Some(data) = self.data_path.as_deref().map(std::path::Path::to_path_buf) else {
             return;
@@ -636,6 +690,8 @@ impl qobject::AppController {
             "" => &[
                 "font_family",
                 "density",
+                "interface_scale",
+                "text_scale",
                 "reduce_motion",
                 "rail_collapsed",
                 "inspector_width",
@@ -643,6 +699,8 @@ impl qobject::AppController {
             ],
             "font_family"
             | "density"
+            | "interface_scale"
+            | "text_scale"
             | "reduce_motion"
             | "rail_collapsed"
             | "inspector_width"

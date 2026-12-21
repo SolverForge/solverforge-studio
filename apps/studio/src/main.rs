@@ -13,10 +13,12 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQmlEngine, QUrl};
 use std::pin::Pin;
 
 fn main() {
+    // Qt reads its scale factor once, when the application is created.
+    let (data_dir, _) = bridge::launcher_options();
+    settings::apply_interface_scale(&data_dir);
     let mut app = QGuiApplication::new();
     native::ffi::configure_renderer();
     // Faces are registered and applied before any QML window exists.
-    let (data_dir, _) = bridge::launcher_options();
     fonts::install(&data_dir);
     native::ffi::set_application_icon();
     // Studio draws its own controls; Qt's platform styles never show.

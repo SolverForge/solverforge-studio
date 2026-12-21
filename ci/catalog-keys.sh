@@ -97,3 +97,11 @@ for width in 1280 1440 1920; do
         grep -q 'Schedule arrows and board Fill passed' "$sandbox/result"
     done
 done
+# Size sliders last: they leave the sandbox at 130% text and 150% interface.
+# The restart button relaunches the desktop, which must start at 150%.
+timeout 60 env \
+    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Sizes "${driver[@]}" \
+    "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
+grep -q 'interface 150% waits for a restart' "$sandbox/result"
+grep -q 'Restart quit the old desktop' "$sandbox/result"
+grep -q 'Relaunched at 150 percent' "$sandbox/result"

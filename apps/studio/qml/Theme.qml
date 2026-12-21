@@ -53,13 +53,15 @@ QtObject {
     readonly property real glass: 0.78
     readonly property int radius: 5
     readonly property int headerHeight: 56
-    readonly property int sizeMeta: 12
-    readonly property int sizeUi: 14
-    readonly property int sizeBody: 15
-    readonly property int sizeTitle: 18
-    readonly property int sizeHero: 24
+    /// Settings → Appearance → Text size; every font size follows it.
+    property real textScale: 1
+    readonly property int sizeMeta: Math.round(12 * textScale)
+    readonly property int sizeUi: Math.round(14 * textScale)
+    readonly property int sizeBody: Math.round(15 * textScale)
+    readonly property int sizeTitle: Math.round(18 * textScale)
+    readonly property int sizeHero: Math.round(24 * textScale)
     /// Display equations, in STIX Two Math; inline ones use sizeTitle.
-    readonly property int sizeMath: 32
+    readonly property int sizeMath: Math.round(32 * textScale)
 
     /// The one in-place motion: a change of state eases over this many
     /// milliseconds on OutCubic; Settings → Reduce motion makes it instant.
@@ -69,7 +71,8 @@ QtObject {
     property real density: 1
 
     /// Height of every single-line control: buttons, fields, combo boxes.
-    readonly property int control: density < 1 ? 28 : 32
+    /// Larger text gets taller controls, so a label never touches its edge.
+    readonly property int control: Math.round((density < 1 ? 28 : 32) * Math.max(1, textScale))
 
     function space(n) {
         return Math.round(4 * n * density)
