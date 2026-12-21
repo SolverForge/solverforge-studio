@@ -119,7 +119,7 @@ ColumnLayout {
     function clock(minute: int): string {
         return String(Math.floor(minute / 60)).padStart(2, "0") + ":" + String(minute % 60).padStart(2, "0")
     }
-    readonly property bool mapShown: planData.kind === "routes" && mapMode
+    readonly property bool mapShown: planData.kind === "routes" && (mapMode || !planData.timeline)
     readonly property bool board: planData.kind === "assignments"
     property int boardIndex: 0
     readonly property var group: planData.boards?.[boardIndex] ?? {}
@@ -235,7 +235,7 @@ ColumnLayout {
             onActivated: index => drawing.boardIndex = index
         }
         StudioButton {
-            visible: drawing.planData.kind === "routes"
+            visible: drawing.planData.kind === "routes" && !!drawing.planData.timeline
             text: drawing.mapMode ? qsTr("Timeline") : qsTr("Map")
             onClicked: {
                 if (drawing.mapShown) {

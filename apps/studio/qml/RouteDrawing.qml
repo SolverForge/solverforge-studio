@@ -435,6 +435,14 @@ ColumnLayout {
                     marker(v.start, loop ? "S/E" : "S", tone(i), dense)
                     if (!loop) marker(v.end, "E", tone(i), dense)
                     v.stops.forEach((p, n) => marker(p, String(n + 1), tone(i), dense))
+                    // A late stop keeps its route colour inside an amber ring.
+                    for (const p of v.stops) {
+                        if (!p.late) continue
+                        const x = map.px(p.lon), y = map.py(p.lat)
+                        if (x < 0 || y < 0 || x > width || y > height) continue
+                        ctx.beginPath(); ctx.arc(x, y, dense ? 6 : 13, 0, Math.PI * 2)
+                        ctx.strokeStyle = Theme.amber; ctx.lineWidth = 2; ctx.stroke()
+                    }
                 }
                 if (!map.selected) map.unplanned.forEach(p => marker(p, "!", Theme.coral, false))
                 for (const issue of map.gaps) {
@@ -515,7 +523,10 @@ ColumnLayout {
                 text: road ? qsTr("%1 m to road").arg(Math.round(road.meters)) : ""
                 color: Theme.amber
             }
-            Meta { text: row.modelData.arrival ?? "" }
+            Meta {
+                text: row.modelData.late ? qsTr("Late · %1").arg(row.modelData.arrival ?? "") : (row.modelData.arrival ?? "")
+                color: row.modelData.late ? Theme.amber : Theme.faint
+            }
             StudioButton { visible: !map.selected && map.canRank; text: qsTr("Find a place"); onClicked: map.rank(String(row.modelData.id)) }
         }
     }

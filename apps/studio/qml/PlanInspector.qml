@@ -51,6 +51,15 @@ WorkPage {
             show("view", "")
     }
     onLatestChanged: Qt.callLater(followLatest)
+    // A rebuilt model draws the plan on screen again, at the same point.
+    readonly property string build: card?.build ?? ""
+    onBuildChanged: Qt.callLater(redraw)
+    function redraw() {
+        if (!visible || mode !== "view" || !drawing) return
+        if (pending) { Qt.callLater(redraw); return }
+        if (run && snapshotMs >= 0) request("view", {run: run, snapshot_ms: snapshotMs})
+        else request("view", source)
+    }
     onPendingChanged: if (!pending) Qt.callLater(followLatest)
     onFollowingChanged: if (following) Qt.callLater(followLatest)
     signal created(string dataset, string freezeBefore)
