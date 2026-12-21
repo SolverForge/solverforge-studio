@@ -85,10 +85,10 @@ builds a plan and rescores only what each move touches.
 - **You have a SolverForge project.** [Register its folder](docs/studio/projects.md)
   (the one with `solverforge.app.toml` and `Cargo.toml`). Every queued run keeps
   the build it started with.
-- **You have a description.** Connect [Hermes](docs/studio/projects.md#connect-hermes)
+- **You have a description.** Connect [Pi](docs/studio/projects.md#connect-pi) or [Hermes](docs/studio/projects.md#connect-hermes)
   in **Settings → Connections**, then choose **Models → New model**. The agent
   generates a SolverForge project, and you read the code before anything gets
-  built. Hermes decides what the agent may touch.
+  built. Each harness controls its own tools. Pi ships with Studio and runs as your account.
 
 To check the heuristic against the formulation, map each business decision to a
 variable in the original file. Studio points out anything unmapped. HiGHS can
@@ -168,7 +168,7 @@ make install  # installs it for you, with a menu entry (make rollback undoes it)
 | [Schedules and routes](docs/studio/plans.md) | Compare snapshots, explain a score, find a rule with Ctrl+P. |
 | [Formulations](docs/studio/formulations.md) | Tell feasible, bounded and proven-optimal apart. |
 | [Packing](docs/studio/case/packing.md) | Trace a broken rule back to the items that break it. |
-| [Projects and Hermes](docs/studio/projects.md) | Register a model, connect an agent, share a reproducible run. |
+| [Projects and agents](docs/studio/projects.md) | Register a model, connect an agent, share a reproducible run. |
 | [Optimizer handoff](docs/studio/case/export.md) | Build outside Studio, replay the result, check a new plan. |
 | [Architecture](docs/studio/installation.md#how-it-fits-together) | Follow a click from the Qt desktop to the Rust service and its workers. |
 

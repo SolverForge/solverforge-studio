@@ -112,6 +112,17 @@ includes jobs started in chat.
 Under **Artifacts**, paste part of a SHA-256 digest and click
 **Inspect**. Studio verifies the whole file before showing the first 32 KiB.
 
+## Connect Pi
+
+Studio includes the standalone [Pi](https://github.com/earendil-works/pi) runtime.
+In **Settings → Connections**, enter your provider ID (for example `openai`)
+and API key under **Pi · this computer**. Save the key and select the mint π
+for new sessions. Pi stores the key in its own agent directory under Studio’s
+data folder. Saving a key does not test the provider. Send a message to check it.
+
+Pi tools run locally as your user. The project is the starting folder; tools
+can change files outside it. Hermes approvals do not apply to Pi.
+
 ## Connect Hermes
 
 Chat and local tools have separate connections. A working chat session alone
@@ -163,7 +174,14 @@ Projects lists the folders you've added. Open as many as you like; each keeps
 its formulation, revision history and conversations while you work in another.
 Switch projects at the top of the sidebar. The three most recent Studio chats
 stay within reach. Use `Ctrl+N` for a new chat, `Ctrl+B` for the sidebar and `Ctrl+J` for the chat pane. Open **Sessions** (`Ctrl+Shift+F`) to search all your Studio
-conversations, pin a favorite or filter by project. Other [Hermes](https://hermes-agent.nousresearch.com)
+conversations, pin a favorite or filter by project, harness and model. The gold
+winged helmet identifies Hermes; the mint π identifies Pi. Hover for names.
+Search matches session metadata, including the title and harness, without
+loading transcripts. Choose the icon next to **New session** to set the owner
+of future chats, including `Ctrl+N`. Open a result to return to its original
+harness. Both can work at once, even in one folder. They share changes to
+files but keep their own history and memory. Avoid simultaneous edits to the
+same file. Other [Hermes](https://hermes-agent.nousresearch.com)
 conversations stay out of the list.
 
 Choose **HUD** to keep chatting while you work. Drag the title to move the chat
@@ -175,5 +193,5 @@ selected, it starts a conversation without a project. Turn on automatic resume i
 **Settings → Connections** for each project where you want it. When Hermes asks
 for approval or asks you a question, answer in the conversation. Type `/` to run
 one of your Hermes skills or read-only commands such as `/help`. **Stop** ends
-the running turn, and **Rename** changes the conversation's title in Hermes and
+the running turn, and **Rename** changes the conversation's title in its harness and
 in the list. Closing a conversation leaves the project and its runs intact.
