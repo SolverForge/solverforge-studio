@@ -116,7 +116,7 @@ impl Toolkit {
     }
     pub fn brief(&self, problem: &str, data: &Path) -> String {
         format!(
-            "Build a SolverForge model for this project. Read the official solverforge-modeling skill at {skill:?} and its references first. Use the bundled executable {cli:?} for every solverforge command, not a global installation. Use {service:?} --data-dir {data:?} catalog and call for Studio operations. Check host compatibility. Generate a CLI project in a subfolder with solverforge new <name> --shell cli --skip-git and solverforge generate. Run solverforge check, register it in Studio and solve a small example. Explain the result and assumptions.\n\nPlanning problem:\n{problem}",
+            "Build a SolverForge model for this project. Read the official solverforge-modeling skill at {skill:?} and its references first. Use the bundled executable {cli:?} for every solverforge command, not a global installation. Use {service:?} --data-dir {data:?} catalog and call for Studio operations. Check host compatibility. Generate a CLI project in a subfolder with solverforge new <name> --shell cli --skip-git and solverforge generate. When records have places or times, declare them with solverforge generate semantics (references/semantics.md) so Studio draws the plan as a route map or a timeline; it draws a board otherwise, and a later request to change the drawing is a semantics change too. Run solverforge check, register it in Studio (again after every change) and solve a small example. Explain the result and assumptions.\n\nPlanning problem:\n{problem}",
             skill = self.skill(),
             cli = self.cli(),
             service = self.service()
