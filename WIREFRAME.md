@@ -126,7 +126,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `optimizer.rs` | Source handoff for the van-loading sample, using `samples/van-loading/export/` (`export_dispatch`) |
 | `streets.rs` / `tiles.rs` | Cached cartography; one visible OpenStreetMap tile per request |
 | `trends.rs` / `watch.rs` / `preferences.rs` | Score history; per-desktop cursors; network preferences and local cache management |
-| `limits/` | Bound parallel runs with Linux cgroups or Windows Job Objects; refuse launch when enforcement fails |
+| `limits/` | Bound parallel runs with Linux cgroups, Windows Job Objects or macOS CPU limits and a resident-memory and wall-time monitor; fail closed if enforcement fails |
 | `dispatch/investigation.rs` | Proposals bound to revision + plan digest and mapping-based capacity checks |
 | `commands.rs` / `commands.json` | One-shot `studio-service catalog` and `studio-service call NAME` commands, project selected per call |
 | `process.rs` | `background(program)`: launch a long-lived child with a cleared environment |

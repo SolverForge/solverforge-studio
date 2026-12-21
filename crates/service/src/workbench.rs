@@ -221,11 +221,14 @@ fn run_sync(
     request: Option<&Value>,
     timeout: Duration,
 ) -> Result<EngineRun, ServiceError> {
-    collect_engine(spawn_engine(exe, args)?, request, timeout)
+    let child = spawn_engine(exe, args)?;
+    #[cfg(target_os = "macos")]
+    let child = crate::limits::Worker::from(child);
+    collect_engine(child, request, timeout)
 }
 
 fn collect_engine(
-    mut child: Child,
+    mut child: crate::limits::Worker,
     request: Option<&Value>,
     timeout: Duration,
 ) -> Result<EngineRun, ServiceError> {
@@ -264,7 +267,11 @@ fn collect_engine(
             let _ = child.wait();
         }
         let events = result?;
-        let code = wait_for(&mut child, timeout.saturating_sub(start.elapsed()))?;
+        let code = poll_exit(|| child.try_wait(), timeout.saturating_sub(start.elapsed()))
+            .inspect_err(|_| {
+                let _ = child.kill();
+                let _ = child.wait();
+            })?;
         Ok::<_, ServiceError>((events, code))
     })?;
     let run = EngineRun { events };
@@ -328,14 +335,22 @@ fn engine_answer(exe: &Path, request: &Value, timeout: Duration) -> Result<Value
 }
 
 pub(crate) fn wait_for(child: &mut Child, timeout: Duration) -> Result<i32, ServiceError> {
+    poll_exit(|| child.try_wait(), timeout).inspect_err(|_| {
+        let _ = child.kill();
+        let _ = child.wait();
+    })
+}
+
+fn poll_exit(
+    mut poll: impl FnMut() -> std::io::Result<Option<std::process::ExitStatus>>,
+    timeout: Duration,
+) -> Result<i32, ServiceError> {
     let start = Instant::now();
     loop {
-        match child.try_wait() {
+        match poll() {
             Ok(Some(code)) => return Ok(code.code().unwrap_or(1)),
             Ok(None) => {
                 if start.elapsed() > timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
                     return Err(ServiceError::new(
                         "engine_timeout",
                         "The engine did not answer in time",

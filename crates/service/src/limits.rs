@@ -10,7 +10,13 @@ use crate::dispatch::ServiceError;
 pub use linux::enter;
 #[cfg(target_os = "linux")]
 use std::{io, process::Command};
-use std::{path::Path, process::Child, time::Duration};
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::Worker;
+#[cfg(not(target_os = "macos"))]
+pub(crate) use std::process::Child as Worker;
+use std::{path::Path, time::Duration};
 
 // The desktop intentionally starts the service with a cleared environment.
 // Only the manager client needs the local user runtime directory.
@@ -83,7 +89,7 @@ impl Allocation {
         self.deadline
             .is_some_and(|end| std::time::Instant::now() >= end)
     }
-    pub fn spawn(&self, exe: &Path, timeout: Duration) -> Result<Child, ServiceError> {
+    pub fn spawn(&self, exe: &Path, timeout: Duration) -> Result<Worker, ServiceError> {
         let timeout = self.deadline.map_or(timeout, |end| {
             timeout.min(end.saturating_duration_since(std::time::Instant::now()))
         });
@@ -107,7 +113,11 @@ impl Allocation {
         {
             windows::spawn(exe, &self.cores, self.memory_mb, timeout).map_err(unavailable)
         }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(target_os = "macos")]
+        {
+            macos::spawn(exe, self.cores.len(), self.memory_mb, timeout).map_err(unavailable)
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             Err(unavailable(format!(
                 "Cannot enforce {} MiB for {timeout:?} on this system",

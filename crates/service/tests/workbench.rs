@@ -2032,7 +2032,7 @@ fn cancel_keeps_the_best_plan_as_incomplete() {
     assert_eq!(next["previous"]["id"], *run, "{next}");
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[test]
 #[cfg_attr(target_os = "linux", ignore = "requires a user systemd manager")]
 fn a_run_that_exceeds_its_memory_is_stopped_and_marked_failed() {
@@ -2345,10 +2345,11 @@ fn runs_survive_a_service_reopen_and_exports_are_guarded() {
         json!({"run": run, "path": "plan"}),
     ));
     assert_eq!(code(&exported), "invalid_path");
+    let sep = std::path::MAIN_SEPARATOR;
     let escaped = f.service.dispatch(&cmd(
         "x2",
         "workbench.export",
-        json!({"dataset": dataset, "path": f.dir.join("../escape.json").to_str().unwrap()}),
+        json!({"dataset": dataset, "path": format!("{}{sep}..{sep}escape.json", f.dir.to_str().unwrap())}),
     ));
     assert_eq!(code(&escaped), "protected_path");
     f.call(
