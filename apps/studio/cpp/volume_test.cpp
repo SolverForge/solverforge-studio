@@ -20,7 +20,7 @@ void exerciseVolume(QQuickWindow *desktop) {
     QVariantMap bin{{"items", items}, {"id", "Truck"}, {"capacity", 1000}, {"load", 1000}};
     QQuickWindow window;
     const int width = qEnvironmentVariableIntValue("STUDIO_TEST_WIDTH");
-    window.resize(width, width == 1920 ? 1080 : width == 1280 ? 800 : 900);
+    sizeTestWindow(window, width);
     auto *scene = qobject_cast<QQuickItem *>(component.createWithInitialProperties({{"bins", QVariantList{bin}}, {"unit", "crates"}}));
     if (!scene) qFatal("%s", qPrintable(component.errorString()));
     scene->setParent(&window);

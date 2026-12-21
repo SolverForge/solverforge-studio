@@ -33,6 +33,12 @@ else
 fi
 mkdir -p "$sandbox/data/ipc"
 socket="$sandbox/data/ipc/service.sock"
+if [[ $OSTYPE == msys* ]]; then
+    # Match the desktop's native data path joined with ipc/service.sock.
+    # A different spelling hashes to another pipe and the auto-started
+    # service keeps the first test's stdout open after the window exits.
+    socket="$(cygpath -w "$sandbox/data")\\ipc/service.sock"
+fi
 "$(dirname "$app")/studio-service" --data-dir "$sandbox/data" --socket "$socket" &
 pid=$!
 if [[ $OSTYPE == msys* ]]; then

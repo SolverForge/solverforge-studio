@@ -4,6 +4,14 @@
 #include <QQuickWindow>
 #include <QTimer>
 
+// Windows clamps the initial client area to the monitor work area. Keep
+// the requested logical viewport even when the scaled frame extends past it.
+inline void sizeTestWindow(QQuickWindow &window, int width) {
+    const QSize size(width, width == 1920 ? 1080 : width == 1280 ? 800 : 900);
+    window.setMinimumSize(size);
+    window.resize(size);
+}
+
 // A threaded renderer can swap between testing a spy and entering wait().
 // Queue the notification on the GUI thread before sending the input.
 class TestFrame {

@@ -128,7 +128,7 @@ void exerciseSchedule(QQuickWindow *desktop) {
     const QVariantMap data{{"kind", "timeline"}, {"title", "Schedule"}, {"model", QVariantMap{{"lanes", lanes}}}};
     QQuickWindow window;
     const int width = qEnvironmentVariableIntValue("STUDIO_TEST_WIDTH");
-    window.resize(width, width == 1920 ? 1080 : width == 1280 ? 800 : 900);
+    sizeTestWindow(window, width);
     auto *drawing = qobject_cast<QQuickItem *>(component.createWithInitialProperties({{"planData", desktopData(engine, data)}, {"searchKeys", QStringList{}}}));
     if (!drawing) qFatal("%s", qPrintable(component.errorString()));
     drawing->setParent(&window);
