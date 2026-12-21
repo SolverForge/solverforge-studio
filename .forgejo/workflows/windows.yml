@@ -7,6 +7,7 @@ on:
         required: false
         default: 'false'
   push:
+    branches: [master]
     tags: ['v*']
 permissions:
   contents: read
@@ -18,9 +19,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test experiments with the native MSVC toolchain
+      - name: Check Studio with the native MSVC toolchain
         env:
           STUDIO_EVENT: ${{ github.event_name }}
+          STUDIO_REF: ${{ github.ref }}
           STUDIO_QUALIFY: ${{ github.event.inputs.qualify }}
         shell: cmd
         run: |
@@ -33,7 +35,11 @@ jobs:
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
           if not defined VSROOT (echo MSVC x64 build tools are required & exit /b 1)
           call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          if "%STUDIO_REF%"=="refs/heads/master" if "%STUDIO_EVENT%"=="push" goto development
           "%GITBIN%..\bin\bash.exe" ci/native-windows.sh
+          exit /b %ERRORLEVEL%
+          :development
+          cargo test --locked -p studio-project
           exit /b %ERRORLEVEL%
       - uses: https://data.forgejo.org/forgejo/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.qualify == 'true')
