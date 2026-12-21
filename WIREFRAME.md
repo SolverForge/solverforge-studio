@@ -268,6 +268,8 @@ Projects → **Open the sample project** calls `client::open_sample` to install 
 `Theme.qml` provides the shared typography, spacing, colours (with the derived
 `heldOut` and categorical `series`), `sizeMath` and the one `motion` duration;
 `Main.qml` sets the application palette from it so stock controls stay graphite.
+A catalog page in `WorkbenchView.qml` counts as `vacant`, and lets the wallpaper
+through, only after the service has answered for that page (`indexed`).
 
 Shared visual components (`docs/studio/direction/DIRECTION.md` §6):
 

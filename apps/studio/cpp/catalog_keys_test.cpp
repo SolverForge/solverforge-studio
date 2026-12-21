@@ -193,9 +193,67 @@ QQuickItem *catalog(QQuickItem *item) {
     return nullptr;
 }
 
+// The visible page that can show the wallpaper when it has nothing to list.
+QQuickItem *page(QQuickItem *item) {
+    if (!item || !item->isVisible()) return nullptr;
+    if (item->property("vacant").isValid() && (item->property("place").isValid() || item->property("artifacts").isValid()))
+        return item;
+    for (auto *child : item->childItems()) {
+        if (auto *found = page(child)) return found;
+    }
+    return nullptr;
+}
+
+// A page may become empty, but it must never claim to be empty and then show
+// content without the user moving: that hides its surface for the length of a
+// service reply and the wallpaper flashes through.
+void exercisePages(QQuickWindow *window) {
+    // Opening a stock model records its demo datasets, as it does for a user.
+    QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, QStringLiteral("models")));
+    auto *models = catalog(window->contentItem());
+    if (!models || !QTest::qWaitFor([&] { return models->property("shownModels").value<QJSValue>().property("length").toInt() == 4; }, 15000))
+        qFatal("Stock models did not load");
+    const auto first = models->property("shownModels").value<QJSValue>().property(0).property("id").toString();
+    QMetaObject::invokeMethod(models, "openModel", Q_ARG(QString, first));
+    if (!QTest::qWaitFor([&] { return models->property("card").value<QJSValue>().property("datasets").property("length").toInt() > 0; }, 15000))
+        qFatal("%s has no datasets", qPrintable(first));
+    const QStringList places{"datasets", "profiles", "runs", "experiments", "artifacts", "models", "datasets"};
+    int listed = 0;
+    for (const auto &place : places) {
+        if (!QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, place)))
+            qFatal("Studio has no navigate(place)");
+        auto *view = page(window->contentItem());
+        if (!view) qFatal("No page for %s", qPrintable(place));
+        bool vacant = view->property("vacant").toBool();
+        QStringList flips;
+        // Sample what each rendered frame shows, as the user sees it.
+        auto watch = QObject::connect(window, &QQuickWindow::afterAnimating, view, [&] {
+            const bool now = view->property("vacant").toBool();
+            if (vacant && !now) flips << place;
+            vacant = now;
+        });
+        const bool loaded = QTest::qWaitFor([&] {
+            return view->property("indexed").isValid() ? view->property("indexed").toBool()
+                                                       : view->property("pending").toString().isEmpty();
+        }, 15000);
+        QTest::qWait(250);
+        const bool now = view->property("vacant").toBool();
+        if (vacant && !now) flips << place;
+        QObject::disconnect(watch);
+        if (!loaded) qFatal("%s never loaded", qPrintable(place));
+        if (!flips.isEmpty()) qFatal("%s showed its empty state before its content", qPrintable(place));
+        if (place == "datasets" && !view->property("shownRecords").value<QJSValue>().property("length").toInt())
+            qFatal("Datasets listed nothing, so the check proved nothing");
+        listed++;
+    }
+    qInfo().noquote() << "Pages steady across" << listed << "visits";
+    QCoreApplication::quit();
+}
+
 void exercise() {
     auto *window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());
     if (!window) qFatal("Desktop has no active window");
+    if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Pages") return exercisePages(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Experiments") return exerciseExperimentCells(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Schedule") return exerciseSchedule(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Volume") return exerciseVolume(window);

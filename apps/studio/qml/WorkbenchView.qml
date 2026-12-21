@@ -13,7 +13,12 @@ Item {
     required property AppController app
     property var models: []
     readonly property bool narrowCatalog: width < 960
-    readonly property bool vacant: modelId === "" && !!status && (listing ? !shownRecords.length
+    /// The place whose index the service has answered since the last arrival.
+    /// Until then an empty list is unloaded, not empty: the page keeps its
+    /// surface instead of flashing the wallpaper and an empty state.
+    property string answered: ""
+    readonly property bool indexed: answered === place && !!status
+    readonly property bool vacant: modelId === "" && indexed && (listing ? !shownRecords.length
                                          : everyRun ? !allRuns.length : !models.length)
     property string modelId: ""
     property var card: null
@@ -184,6 +189,7 @@ Item {
     // A destination always opens its index, including a second click from a detail.
     function arrive() {
         tools.leave()
+        answered = ""
         if (modelId) resetLimits()
         modelId = ""
         card = null
@@ -344,6 +350,7 @@ Item {
                     view.records = reply.records
                     if (!view.datasetTags.includes(view.selectedTag)) view.selectedTag = ""
                 }
+                if (!view.everyRun && (!view.listing || reply.list === view.place)) view.answered = view.place
                 break
             case "trends": if (reply.model_id === view.modelId) view.trends = reply; break
             case "status": view.status = reply.status; break
@@ -355,7 +362,10 @@ Item {
                     view.openDataset(reply.model.datasets[0].id)
                 break
             case "roads": if (reply.roads.dataset === view.datasetId) view.roads = reply.roads; break
-            case "allRuns": view.allRuns = reply.runs; break
+            case "allRuns":
+                view.allRuns = reply.runs
+                if (view.everyRun) view.answered = view.place
+                break
             case "runs":
                 if (view.pane === "trends" && reply.runs.some(r => (r.status === "completed" || r.status === "incomplete") && !view.runs.some(old => old.id === r.id && old.status === r.status)))
                     view.call("trends", "workbench.trends", {model: view.modelId})
@@ -948,7 +958,7 @@ Item {
             Vacancy {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: view.listing && !view.shownRecords.length && !!view.status
+                visible: view.listing && !view.shownRecords.length && view.indexed
                 title: view.records.length ? qsTr("No matches") : view.profiles ? qsTr("Profiles") : qsTr("Datasets")
                 actions: [{ text: view.records.length ? qsTr("Clear filters") : qsTr("Browse models"), kind: "primary" }]
                 onTriggered: {
@@ -1025,7 +1035,7 @@ Item {
             Vacancy {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: view.everyRun && view.allRuns.length === 0
+                visible: view.everyRun && view.allRuns.length === 0 && view.indexed
                 title: qsTr("Runs")
                 actions: [{ text: qsTr("Browse models"), kind: "primary" }]
                 onTriggered: view.browseModels()
@@ -1150,7 +1160,7 @@ Item {
                 }
             }
             Vacancy {
-                visible: view.place === "models" && !view.models.length && !!view.status
+                visible: view.place === "models" && !view.models.length && view.indexed
                 Layout.fillHeight: true
                 Layout.fillWidth: true
                 title: qsTr("Models")

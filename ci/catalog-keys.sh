@@ -50,6 +50,10 @@ else
     test -S "$socket"
 fi
 timeout 40 env \
+    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Pages "${driver[@]}" \
+    "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
+grep -q 'Pages steady across 7 visits' "$sandbox/result"
+timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Experiments "${driver[@]}" \
     "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
 grep -q 'Experiment cells ok' "$sandbox/result"
