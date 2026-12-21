@@ -198,7 +198,7 @@ pub(super) fn host_solverforge(sources: &Path) -> Result<String, CustomError> {
 pub(super) fn compatibility() -> Value {
     match sources().and_then(|root| host_solverforge(&root)) {
         Ok(version) => {
-            let cli = (version == "0.32.2").then_some("4.3.1");
+            let cli = (version == "0.32.2").then_some("4.4.0");
             json!({"solverforge":version,"cli":cli})
         }
         Err(error) => json!({"code":error.code,"error":error.message}),

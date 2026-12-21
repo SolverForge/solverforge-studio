@@ -4,7 +4,7 @@ A SolverForge constraint optimization project (scaffold: `neutral CLI scaffold`)
 
 ## Versioning
 
-- CLI version used to scaffold this project: `4.3.1`
+- CLI version used to scaffold this project: `4.4.0`
 - SolverForge runtime target for this scaffold: `solverforge 0.32.2`
 - Runtime dependency currently wired into `Cargo.toml`: `crates.io: solverforge 0.32.2`
 - Scaffold shell: `cli`

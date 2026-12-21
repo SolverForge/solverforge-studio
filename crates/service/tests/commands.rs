@@ -209,7 +209,7 @@ fn hermes_project_binding_needs_no_studio_grant() {
     let cli = bench.cli();
     let status = cli.call("status", json!({}));
     assert_eq!(status["status"]["custom_models"]["solverforge"], "0.32.2");
-    assert_eq!(status["status"]["custom_models"]["cli"], "4.3.1");
+    assert_eq!(status["status"]["custom_models"]["cli"], "4.4.0");
     let list = cli.catalog();
     let tools = list["tools"].as_array().unwrap();
     for suffix in ["solve", "check_inspect", "dataset_delete"] {

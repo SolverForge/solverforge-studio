@@ -2,12 +2,12 @@
 # Build the CLI and stage the entire skill from the same upstream revision.
 set -euo pipefail
 dest=${1:?Studio executable directory}/modeling
-rev=7d6acd5b00feb29a5b5b8ca2cb6283abe373db06 # solverforge-cli v4.3.1
+rev=8f0542d0b4c875a2dbb013d8d3baec7734f1ea25 # solverforge-cli v4.4.0
 cache=target/toolkit
 archive=$cache/cli.tar.gz
 mkdir -p "$cache" "$dest"
 verify() {
-    if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | grep -q '^bfe81034adb05d7b14a0e10f597fbb26b763dd71b2a00c7686c49c16bd906359 '
+    if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | grep -q '^1238e9ea9d677a16a61acf1de66f1911dc3dc653b711f35a56d648812254b231 '
 }
 work=$(mktemp -d "$cache/stage.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT

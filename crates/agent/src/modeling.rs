@@ -69,7 +69,7 @@ impl Toolkit {
     }
     pub fn check(&self) -> Result<(), &'static str> {
         let info = version(&self.cli()).ok_or(REPAIR)?;
-        if !info.lines().any(|l| l == "CLI version: 4.3.1")
+        if !info.lines().any(|l| l == "CLI version: 4.4.0")
             || !info
                 .lines()
                 .any(|l| l == "Scaffold runtime target: SolverForge crate target 0.32.2")
@@ -90,6 +90,7 @@ impl Toolkit {
             "references/output-shells.md",
             "references/problem-modeling.md",
             "references/routing-and-maps.md",
+            "references/semantics.md",
             "references/verification.md",
         ] {
             if !std::fs::read(dir.join(file)).is_ok_and(|bytes| !bytes.is_empty()) {
