@@ -135,3 +135,16 @@ This example records an actual Linux HiGHS export. Compute both hashes over the 
 The declaration is a regular UTF-8 JSON file up to 1 MiB. `units` and `assumptions` (an array of strings) are optional. Use a short description of the runtime, never an environment dump. Exclude credentials and sensitive arguments: Studio retains the declaration in the revision. Arguments are separate strings and exclude the executable.
 
 Studio checks the source digest before displaying the declaration. It compares each named input with the same name in the captured revision. A file outside the snapshot is marked **Not captured**, even if present on disk. A changed input is flagged separately from the result of replaying an assignment against the exported model. Studio never follows input paths or runs the declared command. Matching bytes do not establish that the declared command produced the model.
+
+## Optimizer handoff checklist
+
+An export contains:
+
+- the selected source and lockfiles;
+- the model card, assumptions and mapping;
+- versioned input and output schemas;
+- the chosen profile and termination;
+- the checker and regression cases;
+- build instructions, licenses and a manifest with a hash per file.
+
+Targets are a native CLI, a library or a service. Credentials, private data and chat are left out by default. The export builds and runs from its own README, reproduces a known result, rejects invalid input and plans, and its results can be imported back into Studio and checked. Exported, built, checked and deployed are different states; deployment is a separate operation.

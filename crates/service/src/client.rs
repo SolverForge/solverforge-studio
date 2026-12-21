@@ -1,5 +1,5 @@
 //! Thin client over the local socket. The desktop app and the agent
-//! adapter are both clients of the same operations (PLAN §3/§4).
+//! adapter are both clients of the same operations.
 
 use crate::server;
 use serde_json::Value;

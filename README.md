@@ -174,7 +174,7 @@ make install  # installs it for you, with a menu entry (make rollback undoes it)
 
 Contributing, or pointing a coding agent at the repo? Start with
 [AGENTS.md](AGENTS.md), the [crate API map](WIREFRAME.md) and the
-[product plan](docs/studio/PLAN.md). `make check` runs formatting, lint, tests
+[visual direction](docs/studio/direction/DIRECTION.md). `make check` runs formatting, lint, tests
 and the capacity example.
 
 ## License

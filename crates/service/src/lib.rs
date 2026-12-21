@@ -1,5 +1,5 @@
 //! studio-service: SQLite persistence, artifact store, command dispatch,
-//! event journal, local IPC. No solver scoring, no model credentials (PLAN §3).
+//! event journal, local IPC. No solver scoring, no model credentials.
 
 pub mod artifact;
 pub mod client;

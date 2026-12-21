@@ -1,6 +1,6 @@
 //! Event journal: durable `(job_id, attempt, sequence, monotonic, kind, payload)`
 //! rows with cursor-based replay. Duplicates are ignored on insert, so
-//! replays never double-count (PLAN §4).
+//! replays never double-count.
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};

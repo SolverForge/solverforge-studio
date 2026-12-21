@@ -1,10 +1,10 @@
-//! Workbench settings profiles (PLAN §5, S05): a read-only Standard per
+//! Workbench settings profiles: a read-only Standard per
 //! model, saved profiles with typed weights, parameters and solve limits,
 //! one default per model, revision-checked saves, and a JSON round trip.
 
 use super::*;
 
-/// Most profiles a model keeps (PLAN §5 limits).
+/// Most profiles a model keeps.
 const MAX_PROFILES: i64 = 50;
 const EXPORT_FORMAT: &str = "solverforge-workbench-profile";
 

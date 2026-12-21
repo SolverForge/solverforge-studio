@@ -52,6 +52,12 @@ The host accepts both the generated `0.32.2` requirement and an exact `=0.32.2`
 pin. To use the same release outside Studio, run `cargo update -p solverforge
 --precise 0.32.2` in your project and keep its `Cargo.lock`.
 
+## Verify a model before comparing it
+
+1. Generate an isolated CLI project, implement every placeholder, build, register, and expose it in the same catalog as the stock models. Score weights and search settings stay separate from business truth. The build identity is recorded, and Studio shows that the binary running contains the intended change.
+2. **Check before measuring speed.** First score fixed plans without search and compare every rule with the judge, or with the parent model for a variant. Then run with SolverForge's `full_assert` mode, which compares incremental and fresh scores after every move. Only then search.
+3. Practitioner-directed moves, replanning, decomposition and custom algorithms are reviewed source. External implementations run through a versioned file and process contract, and every output they produce is checked.
+
 ## Edit a variant
 
 ![Registered model with its build identity, source review and parent information](../../assets/screens/build.webp)

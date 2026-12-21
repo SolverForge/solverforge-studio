@@ -2,8 +2,91 @@
 
 The before/after captures below record how the design changed. Current screenshots live in the [README](../../../README.md) and the [guides](../plans.md).
 
-Companion to PLAN §8. PLAN stays the authority; its §8 now carries the
-materials, the type and colour rules, "records, not headlines" and the sigil.
+## Interaction and visual rules
+
+**Quiet conversation, precise instruments.** Reading comfort comes from classic Hermes; the identity is Studio's own. The most striking object on screen is the data.
+
+- **Scope:** This direction applies to every
+  destination, dialog, inspector and detached window. A record keeps its identity,
+  units, status and actions when it moves between views. Empty destinations name
+  the work and offer the action that starts it; distinguish an empty collection
+  from a filter with no matches, a pending request and a failed request.
+- **Rail:** Sessions, Projects, Check, Formulation, Models, Datasets, Profiles, Runs, Experiments, Artifacts, Settings, always reachable.
+  - Lists are newest first; project, model and text are filters, never prerequisites.
+  - Several projects stay open at once.
+  - One collapsible sidebar has the project switcher on top and up to three recent Studio sessions below.
+  - Workflows open in the workspace with breadcrumbs and Back.
+  - Context lives in a resizable, collapsible right inspector.
+  - Sessions lists only Studio-created conversations, with or without a project.
+  - There is one Experiments destination and no dashboard landing page.
+  - Bottom bar: gateway, active jobs, budget.
+- **Chat:** full chat, a draggable non-modal panel and a minimized status pill share one conversation and draft. Prose is selectable, with real tables, code diffs, typeset math and collapsible tool activity. Drafts and scroll position are kept per session.
+- **Analysis:** resizable, detachable, closable; closing never cancels a job. Geometry is saved and restored safely across monitor changes.
+- **Colour:** canvas `#141619`, rail `#101215`, surface `#1B1E22`, separators `#30353B`, text `#E9EDF1`, muted `#A6B0BB`, mint `#71DFBE`, amber `#FFBC64`, coral `#FF817D`, blue `#8FB7FF`. Status is always paired with words or shape.
+  - Accents draw edges, marks and readouts; fills come from the materials, never an accent wash.
+  - A new colour exists only for a function and is derived on the accents' own OKLCH wheel (hues 23, 72, 172, 262): held out is `#D79FE9` (318); categorical series are eight hues at L .80 C .12.
+- **Materials:** veil (canvas over Serio), glass (rail), plate (surface). Data sits only on plates; the wallpaper shows between them.
+- **Records, not headlines:** a screen names the thing and its reading ("Van 3 capacity 101 > 100"). No slogans, no narration of the process, no helper paragraphs; a condition list is one line per condition.
+- **Digests** show as a sigil (a mirrored 5×5 mark from the digest) beside an 8-character prefix.
+- **Shape:** square panels, 5 px rounding on controls only, one-pixel separators, a 4 px spacing scale; no pills, ornamental headings or nested cards.
+- **Type:** Mona Sans bundled and registered natively for the interface; a user-selected installed family replaces it. JetBrains Mono for code and aligned numbers; STIX Two Math for equations. Verify the fonts that actually resolve.
+  - Sizes only from the scale: 12 meta, 14 interface, 15 body, 18 heading, 24 title, 32 display equation. Weights 400, 500, 600. No letter-spaced capitals.
+  - Mona Sans is variable with a weight-200 default: any code that sets `font.variableAxes` must carry `wght`.
+- **Motion:** one in-place change, 140 ms OutCubic (`Theme.motion`); nothing flies in, no modals; reduced motion is instant.
+- **Settings:** one destination, searchable.
+  - Appearance;
+  - Keyboard: every binding configurable, conflicts shown before saving;
+  - Network: offline, OpenStreetMap;
+  - Data: locations, sizes, import, cache clearing;
+  - Connections: gateway address and sign-in, Hermes approval mode as Hermes reports it, auto-resume per project;
+  - About.
+
+  Values apply immediately, show their source and reset per item.
+- **Run controls** belong to the next run: profile, limits, priority. Reusable defaults live in the model's profiles.
+- **Keyboard defaults** match Hermes Desktop: Ctrl+N new session, Ctrl+Shift+F session search, Ctrl+B sidebar, Ctrl+J chat pane, Ctrl+K or Ctrl+P palette. Ctrl+F searches the page. Studio keeps `/` page search and `g` navigation chords.
+
+### Interaction
+
+- **One selection, many views.** A selection is `(project, revision, run, entity kind, IDs, time, constraint)` with history. Select C-101, ask in chat, then ask for its inequality: every view follows. Agent focus requests use typed IDs checked against the current revision, never free text.
+- **Scrub a solution, not a movie.** Dragging across the score plot shows the saved plan at that time; schedule, map, score and violations change together. Pin two instants to see only what changed.
+- **Counterfactual edits.** Drag to propose a move, see the fresh check, apply or discard. A late result from an older drag never overwrites a newer one. Keyboard and table actions do the same.
+
+| Surface | What must hold |
+|---|---|
+| Load | Shell, crates, selection, orbit, section, isolate; labelled **schematic** when only capacity is known |
+| Map | Pan, zoom, isolate vehicle, numbered stops, linked timeline, unplanned visits; only real road geometry, with gaps where no road exists |
+| Schedule | Virtualized lanes, open tasks, time off, precedence, overlaps, linked roster |
+| Formulation and source | Indexed equations expanded to rows, sparse matrix, residuals, mapped source side by side |
+| Experiments | Trajectories, time to target, distributions, paired differences, per-seed drill-down; clicking a point opens its plan |
+
+**Map styles.** The route map always shows real geographic context (street tiles, real road geometry), in one of four styles chosen on the map itself and remembered per project:
+
+1. **Original** — the street map as mapped;
+2. **Schematic** — no basemap, stop points and route lines only (what Studio shows before any area is measured);
+3. **Monochrome hacker** — dark monochrome basemap, bright outlines, terminal-green accents;
+4. **Synthwave grid** — dark basemap over a neon perspective grid, coral and blue accents.
+
+All four styles use the same stops, routes, gaps, selection and source links; only the background changes. A style is drawing only: it never changes what is solved, measured or checked.
+
+Drawing uses the Qt scene graph with native RHI buffers, with picking on the same transform and an accessible table beside it. If accelerated rendering fails, interaction still works with a visible diagnosis. A static image is never a fallback.
+
+**Speed:** at 1440×900 with 1,000 crates or 10,000 scheduled items, p95 frame time ≤ 33 ms while manipulating and p95 selection feedback ≤ 100 ms, with no solving or blocking disk work on the UI thread. Also tested at 1280×800 and 1920×1080 at 100, 150 and 200% scale, keyboard-only, with reduced motion and long labels.
+
+### Linux review loop for every screen change
+
+```sh
+lumen-cli ensure studio-dev "$app --data-dir $TMPDIR/studio-review --project $project" --owner studio
+lumen-cli accessibility studio-dev
+lumen-cli tree studio-dev --all
+lumen-cli frame studio-dev "$TMPDIR/before.png"
+lumen-cli click studio-dev "$x" "$y"        # x, y from the live tree, never from a concept image
+lumen-cli frame studio-dev "$TMPDIR/after.png"
+lumen-cli feedback studio-dev
+```
+
+Never drive the user's own project. Check names, clipping, focus, fonts and the actual result. Windows needs its own native check.
+
+## Design review history
 
 Reference frames, rendered natively (`qml6`) in Lumen with the bundled fonts
 and the Serio wallpaper: `plate-check.webp`, `plate-experiment.webp`; sources in
@@ -36,7 +119,7 @@ Measured on the live build in Lumen (`now/`), and in source.
 | D5 | **Flat hierarchy.** One 18 px heading everywhere; `Theme.sizeHero` (24) is defined and never used, while two views hard-code 19 px; page titles repeat the breadcrumb. | all pages |
 | D6 | **The composer is pre-filled with machine IDs**: revision, plan hash and project ID written into the draft as prose. | `now/chat` |
 | D7 | **Scores are raw strings**: `0hard/0medium/-353495soft`. | Runs, Compare |
-| D8 | **No typeset mathematics.** PLAN names STIX Two Math; it is not bundled. Equations show only as LP text. | Formulation, Check |
+| D8 | **No typeset mathematics.** STIX Two Math was not yet bundled. Equations show only as LP text. | Formulation, Check |
 | D9 | **Data sits straight on the veil.** Dense lists read over the waterfall's texture. | Models, Datasets, Runs |
 | D10 | **Route colours are an unrelated rainbow.** | Map |
 | D11 | **Verdicts as trailing words** ("Original formulation · fail"), with no shape and no position of their own. | Check inspector |
@@ -88,7 +171,7 @@ Measured on the live build in Lumen (`now/`), and in source.
 | canvas / rail / surface / raised / hover / separator | materials |
 
 - Accents never become tinted fills (no alpha washes). Fills come from material tokens, accents draw edges, marks and readouts.
-- **A new colour only when a function needs one**, derived by complementarity at the palette's own lightness and chroma. The first case is **held out** (PLAN §7): OKLCH 318°, which fills the widest hue gap (blue 262 → coral 23), gives `#D79FE9`.
+- **A new colour only when a function needs one**, derived by complementarity at the palette's own lightness and chroma. The first case is **held out**: OKLCH 318°, which fills the widest hue gap (blue 262 → coral 23), gives `#D79FE9`.
 - **Categorical series** (routes, vehicles, versions) use eight hues at L 0.80, C 0.12, taken from the same wheel: 23, 72, 122, 172, 217, 262, 318, 352. That gives `#FF9E99 #EDB161 #B1CA70 #5ED7B5 #4ED0F0 #93BEFF #DEA5F0 #F99DC6`. After eight, repeat with a dash pattern, never a new hue.
 
 ## 6. Components
@@ -149,7 +232,7 @@ Each one is a QML file in `apps/studio/qml/`. They replace stock controls and ad
 8. **Shell**
    - The project row in the rail gets its sigil and revision.
    - Page titles stop repeating the crumb.
-   - The status strip shows gateway, jobs and a budget meter, as PLAN §8 asks.
+   - The status strip shows gateway, jobs and a budget meter.
 
 **Copy pass, every screen.** Strings longer than one line are removed or turned into values. Current offenders are listed in §2 D4 (StudyEditor, SettingsView, WorkbenchView, RegisterPopup, ImportPopup, DispatchView).
 
@@ -165,7 +248,6 @@ Each one is a QML file in `apps/studio/qml/`. They replace stock controls and ad
 
 The same direction applies to all screens. The shared plate, inspector,
 workflow, breadcrumb and palette cover nested views and detached analysis.
-Use the [issue sequence](../WORK.md) for the remaining feature-specific work.
 
 | Area | Done here | Follow-up |
 |---|---|---|
@@ -174,10 +256,10 @@ Use the [issue sequence](../WORK.md) for the remaining feature-specific work.
 | Check | Record title with mono reading and state shape; three witnesses; combs under the volume; instruments and source on plates; typeset inequality; provenance as spec rows with sigils | Repairs as rows with load deltas and the arrival shift; the substitution line (`99 + 1 + 1 = 101 > 100`) with each term linked |
 | 3D load | Graphite anonymous load, mint identified, amber contributors, coral overflow as an outline; floor grid on schematic bins; the capacity rim drawn in text | Shading on the RHI path when accelerated rendering is present; contributor labels in the volume |
 | Formulation | Coefficient nonzeros on the material ramp by magnitude; typeset constraints with bounds and signs | Link terms to source; read and inferred equations as solid and dashed edges |
-| Experiments | Vacancy, selection product and solve-limit meter | The composing matrix of `plate-experiment` (versions × datasets × repeats), held‑out column, meters on the budget; results in the same matrix. Lands with PLAN issue #2 |
+| Experiments | Vacancy, selection product and solve-limit meter | The composing matrix of `plate-experiment` (versions × datasets × repeats), held‑out column, meters on the budget; results in the same matrix. |
 | Lists | Models as specimens (constraint mix, score readout) on plates; artifacts with sigils, binary sizes and the row as the action; run cards with score readouts | Datasets with lineage sigils; runs with a score sparkline; artifact kind and origin (the service does not report them yet) |
 | Chat | Selection tags replace IDs injected into the draft | Tool activity as one line per tool with a state shape |
-| Shell | Project row carries the revision's sigil | Status strip budget meter (PLAN §8 bottom bar) |
+| Shell | Project row carries the revision's sigil | Status strip budget meter |
 | Colour | Routes on the categorical series; plan overlays and tasks on material fills with accent edges; running border on Theme hues; floating chat on surface | — |
 | Copy | 43 strings cut to a fact or turned into rule lists; no guidance paragraph left | Keep the grep: no `qsTr` over 90 characters except errors, confirmations, disclosures and accessible names |
 | Motion | `Theme.motion` (140 ms OutCubic, 0 with reduced motion) on buttons, rail items, toggles and allocation bars | Readouts easing between values while scrubbing |
@@ -188,4 +270,4 @@ Use the [issue sequence](../WORK.md) for the remaining feature-specific work.
 - No new typefaces beyond STIX Two Math; Mona's width axis stays unused.
 - No gradients, glows, glass on plates, pills, nested cards or illustrations.
 - No onboarding tour or coach marks.
-- No dashboard or landing page (PLAN §8).
+- No dashboard or landing page.

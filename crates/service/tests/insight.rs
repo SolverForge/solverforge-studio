@@ -1,5 +1,5 @@
-//! S06 acceptance for the plan view, the changes of a replan and Fill
-//! (PLAN §5.6): upstream's own cases on the toy roster — a plan drawn as
+//! S06 acceptance for the plan view, the changes of a replan and Fill:
+//! upstream's own cases on the toy roster — a plan drawn as
 //! boards, a model without a view saying so, fill ranking each open shift
 //! and applying one as a child dataset, fill reading a run's plan, freezes
 //! refused by a model without time — plus the changes of a replan.

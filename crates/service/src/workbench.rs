@@ -1,7 +1,7 @@
 //! The model engine (`engine/`): one JSON request on stdin, JSON Lines events on stdout, exit
 //! code 0 on success. This module drives that process and keeps the run
 //! state the S04 operations answer from. Engine semantics are upstream's;
-//! nothing here reformulates a model or re-scores a plan (PLAN §3).
+//! nothing here reformulates a model or re-scores a plan.
 
 mod budget;
 mod custom;
@@ -1425,7 +1425,7 @@ fn drive_run(
         ));
     }
     // A cancelled solve keeps the best plan it found: upstream status
-    // "cancelled" is run status "incomplete" (PLAN §4).
+    // "cancelled" is run status "incomplete".
     let status = match outcome["status"].as_str() {
         Some("cancelled") => "incomplete",
         _ => "completed",
@@ -1809,8 +1809,8 @@ impl Service {
     }
 
     /// Runs side by side: briefs, every constraint's score per run and every
-    /// KPI per run. Weighted scores from different weights do not compare
-    /// (PLAN §5), so runs that were not scored under the same weights are
+    /// KPI per run. Weighted scores from different weights do not compare,
+    /// so runs that were not scored under the same weights are
     /// judged again under the first run's weights, and the answer says so.
     fn compare(&mut self, mut runs: Vec<Value>) -> Result<Value, ServiceError> {
         let model = runs[0]["model"].as_str().unwrap_or_default().to_string();

@@ -2,7 +2,7 @@ pragma Singleton
 
 import QtQuick
 
-// Studio tokens (PLAN §8). Graphite surfaces, one accent, 4px spacing scale,
+// Studio tokens. Graphite surfaces, one accent, 4px spacing scale,
 // square structural panels, 5px radius on controls only.
 QtObject {
     property var desktop: null
@@ -25,7 +25,7 @@ QtObject {
     // The accents sit at OKLCH hues 23 (coral), 72 (amber), 172 (mint) and
     // 262 (blue): two near-complementary pairs at one lightness band. A new
     // colour exists only for a function and is taken from the same wheel.
-    // Held out (PLAN §7) fills the widest gap, blue → coral: oklch(.78 .12 318).
+    // Held out fills the widest gap, blue → coral: oklch(.78 .12 318).
     readonly property color heldOut: "#D79FE9"
     /// Categorical series (vehicles, routes, versions): eight hues at
     /// L .80 C .12 on the same wheel. Past eight, repeat with a dash pattern.

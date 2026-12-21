@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-// Settings (PLAN §8): every preference in one place, searchable with the
+// Settings: every preference in one place, searchable with the
 // palette's matcher. Each value says where it came from and resets on its
 // own, by section or all at once; changes apply at once. The desktop keeps
 // its own (appearance, keys); the service keeps network preferences.

@@ -1,4 +1,4 @@
-//! Workbench datasets (PLAN §5, S05): created from a demo, an inline plan or
+//! Workbench datasets: created from a demo, an inline plan or
 //! a file; checked without storing anything; listed and searched; renamed
 //! and retagged; patched into children by id-addressed operations, the
 //! model's own edits or a run's plan; deleted with their runs. A dataset
@@ -6,7 +6,7 @@
 
 use super::*;
 
-/// Largest dataset file read (PLAN §5 limits).
+/// Largest dataset file read.
 pub(super) const MAX_DATASET_BYTES: u64 = 200 * 1024 * 1024;
 
 /// One stored dataset row, JSON columns parsed.

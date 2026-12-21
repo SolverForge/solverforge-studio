@@ -5,7 +5,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-// Register a solverforge-cli project as a model (PLAN §5, S05). Studio
+// Register a solverforge-cli project as a model. Studio
 // reads the project, generates its engine and builds it with cargo; the
 // build's phase, crate count and last lines show while it runs.
 WorkPage {

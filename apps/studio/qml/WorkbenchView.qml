@@ -5,7 +5,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-// Workbench models (PLAN §5): the engine's stock models, their
+// Workbench models: the engine's stock models, their
 // demo datasets, background solves with live score history, cancel, rename,
 // explain and export. Every state change comes from a service reply.
 Item {

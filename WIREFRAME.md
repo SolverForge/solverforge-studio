@@ -311,3 +311,87 @@ tags show above the composer, and the text is sent ahead of the next message.
   rejects output whose `seeded` flag is true or whose echoed source differs.
 - **CLI (dispatch crate)**: `dispatch evaluate --c100 <van> --c101 <van>`,
   `dispatch solve [--pin-c101]`, `dispatch demo-data [--size standard]`.
+
+## Service contracts
+
+**One authority for each fact.**
+
+- Each harness owns its sessions, permissions, approvals, isolation and model access.
+- The project service owns projects, revisions, runs, experiments and artifacts.
+- SolverForge owns search and its own score.
+- HiGHS owns mathematical results for one formulation.
+- The judge decides whether an assignment satisfies the business rules, from the practitioner's mapping, without calling any optimizer's score.
+- The UI shows these records. Agent text never writes a score or approves a change.
+
+| Path | Owns | Must never own |
+|---|---|---|
+| `apps/studio/` | The executable, CXX-Qt objects and list models, QML, accessibility, window state, native dialogs | SQL, solver logic, credentials in QML |
+| `crates/project/` | Typed IDs, revisions, candidates, check reports, comparison rules | Qt, network, process launch |
+| `crates/service/` | SQLite, artifacts, command dispatch, event journal, run queue, resource limits, experiments, project operations | Scoring code, agent permissions |
+| `crates/agent/` | Hermes discovery and sign-in, Pi RPC, session ownership and recovery | A second agent loop, provider setup, permission rules |
+| `crates/validation/` | The judge: mapping recount, formulation checks, reduction of failing cases, the `studio-check` worker | Calling an optimizer's score function |
+| `workers/highs/` | Safe wrapper over pinned HiGHS: reading, solving, bounds, completion, restricted repair | UI callbacks, shared handles across jobs |
+| `engine/` | Studio's model host (`host/`), app (`app/`), the four stock models (`models/`), test model (`testkit/`), runtime pins (`runtime/`) | Reformulating a user's rules |
+| `samples/van-loading/` | The sample project: `load.lp`, its mapping, data, the SolverForge model with the seeded fault | Code Studio depends on |
+
+**Studio owns its engine.** `engine/` is Studio source: change it like any other Studio code. Its models remain SolverForge models: search runs through `SolverManager`, scoring is incremental, and models are generated with `solverforge new`/`generate`. User models are registered SolverForge CLI projects; Studio generates a small engine crate for each one over `engine/host`.
+
+**Process model.** A per-user service starts on demand behind an owner-only Unix socket or Windows named pipe with peer checks. There is one writer per project. A solve keeps running after the desktop closes. A crash marks unrecoverable work interrupted, keeps the last saved best plan, and never charges a duplicate request twice.
+
+### Durable records
+
+- **Project:** stable ID, name, folder, revision graph. Portable sources and inputs stay in the project; connection state, the job database, credentials and builds stay outside it. SQLite with transactions, foreign keys and schema versions. Blobs are stored by SHA-256 through a temporary file, checksum and atomic rename before any reference commits.
+- **Revision:** immutable digest of formulation, mapping, data, source, checker and assumptions, with parents and typed changes. It hashes actual bytes, including uncommitted ones. Changing a rule marks later results stale without rewriting earlier verdicts.
+- **Candidate:** instance digest, stable assignments, ordered lists, explicit unassigned set, pins and units. Row numbers are never identities. Each field links to its source row and rule where a mapping exists; missing mappings are visible.
+- **Run:** revision, build identity, effective settings with their origins, seed, budget, trajectory, termination, best plan, search telemetry and check report. Queue wait, build, search, checking and end-to-end time are kept separate.
+- **Experiment:** optimizer versions (model build + profile), datasets, repeats, judge, budget, which datasets are held out, and the results.
+- **Finding:** a claim, its conditions, its evidence runs and what superseded it. Findings never depend on agent memory.
+
+### Commands
+
+Each operation has a typed input, output, stable error codes, progress events and one native control. The desktop and Hermes call the same operation and produce the same records.
+
+- Writes carry an idempotency key per project and caller: the same key and body return the original receipt, and a changed body conflicts.
+- Reads return current state.
+- A stale write is refused with the current revision.
+- `preview` returns an immutable proposed change with the original digest, check report and expiry.
+- `apply` rechecks revision, parent and digest in one transaction.
+
+Events are stored as `(job, attempt, sequence, monotonic time, kind, payload)`; clients replay after a cursor. Run states: `queued → running → judging → completed`, plus `invalid`, `failed`, `cancelled`, `interrupted`. Job status and the solver's own termination stay separate. "Cancelled with a best plan" is incomplete, not failed. "No plan yet" is not "infeasible".
+
+### Harnesses
+
+Hermes and Pi are peers. Bind each conversation permanently to its original owner. Keep concurrent chats independent, including drafts, pending actions and recovery. Index only Studio-created session metadata. Search by harness, project, model and text. Never transfer memory or automatically switch owners.
+
+Ship Pi as an unmodified standalone executable. Rust uses one persistent JSONL RPC connection over stdio per active Pi conversation. Pi runs locally with the user’s account access; project trust controls startup resources, not tool reach. Studio neither adds policy nor equates Pi with a sandbox. Keep private agent data outside projects. Sign-in belongs to Pi. Keep existing service path, revision, receipt and resource checks for all callers.
+
+### Hermes integration
+
+1. **Connect to any gateway.** Either local discovery through `hermes gateway attach`, or an address the user enters (`ws`, `wss`, `http`, `https`, any host). Sign-in is the gateway's own: session token or username and password; OAuth is refused clearly until supported. Remote tokens stay in memory by default. Only **Remember me** saves a verified token in OS credential storage for that gateway and profile. Never save a password. There is no SSH. The status bar shows gateway, profile, where solves run (always this computer) and connection state. Without a connection, everything local keeps working.
+2. **Sessions.** Test real `session.create`, `prompt.submit`, streaming, tool progress, approval, clarification, cancellation and `session.resume`. Request, input, admission and session IDs stay distinct. An unanswered submission is resolved before anything is resent. A dropped connection never authorizes resending a write.
+3. **Tools.** Like Hermes Desktop, Studio uses the tools the unmodified gateway already provides in the session workspace. No Hermes extension, Studio MCP server or profile edits. Hermes controls tool availability, isolation and approvals. Project operations stay in the Rust service. The ordinary terminal can use them where it can reach the project and service. A remote gateway does not imply access to local files. Switching tabs never redirects a pending operation.
+4. **Persistence.** Sessions, drafts, attachments, search, rename and resumable work survive restarts. Switching profiles never mixes sessions. Deleting a session never deletes a project. Auto-resume is opt-in per project.
+5. **Agent workflow.** Inspect the sources and findings, state the change and the hypothesis, propose a diff in a separate folder, build, run and check, and attach the evidence to a finding. The user reviews, accepts, revises or discards in the same screen. The trusted side (formulation, mapping, judge, parent model) is never edited to make a check pass.
+6. **Integrity.** The same path checks apply to every caller, including symlinks. Imported projects, build scripts and tool output are treated as untrusted. Studio shows the real host, path, command and any data leaving the machine, and strips inherited secrets from child processes.
+
+### Operation boundaries
+
+| Operations | Where in the desktop, and what must hold | Boundary tests |
+|---|---|---|
+| `status`, `models`, `model` | Engine status, catalog, descriptors, score levels, typed parameters | Wrong executable refused |
+| `model_register`, `model_build`, `model_remove`, `variant_*` | Add a project, build with progress, show the build identity, refuse stale builds, branch and review variants | Failed build and version mismatch visible; removal keeps source files |
+| `dataset_*`, `edits`, `changes` | Create, check without saving, edit, patch by ID, lineage, held-out mark | Exactly one source; stale or ambiguous writes refused |
+| `profile_*` | Typed weights and settings, the default profile, JSON round trip | Unknown rules, wrong units and edits to Standard refused |
+| `solve`, `evaluate`, `run`, `runs`, `cancel` | Background solves with priority, progress, search telemetry, stop keeping the best plan | A dead worker never stays "solving" |
+| `explain`, `compare` | Constraint and entity matches, deltas, plans side by side | Scores under different weights are re-judged or refused |
+| `fill`, `fill_apply` | Rank placements for an open item, apply one to a child | No implicit first choice; pins respected |
+| `experiment_*`, `trends` | Optimizer versions × datasets × repeats, shared budget, live cells, search measurements, held-out final run, trends | Incompatible data refused; over-budget work never admitted |
+| `check_*` | Formulation and mapping check, move preview, apply, discard, capture a regression | Unmapped decisions shown; a judge error is "unknown" |
+| `export`, `export_optimizer` | One dataset or run; a complete optimizer folder | Missing plan, protected path, conflicting sources refused |
+
+Cross-cutting rules:
+
+- **Settings precedence:** model defaults, parent dataset, profile, one-off overrides, dataset settings; later wins, and the winning source is shown per field.
+- **Limits:** 200 MiB per dataset file, 200 runs per experiment, 50 profiles per model, weights 0–1,000,000. Tested at the boundary and one past it.
+- **Models:** employee scheduling, task scheduling, pickup and delivery routing, field service routing and registered CLI projects. Every descriptor field is supported, not just the demo fields.
+- **Roads:** the engine measures roads for new areas, keeps user travel matrices, and draws only real road geometry. A leg with no road is a visible gap with a reason, never a straight line. Downloads follow the global Network settings (offline, OpenStreetMap); there are no per-dataset grants.

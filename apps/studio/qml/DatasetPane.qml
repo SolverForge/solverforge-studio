@@ -5,7 +5,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-// One dataset (PLAN §5, S05): its name and tags, where it came from, its
+// One dataset: its name and tags, where it came from, its
 // lineage, the changes that made it, and its data. Rename, duplicate,
 // export and delete act through the service; every state is its reply.
 ColumnLayout {

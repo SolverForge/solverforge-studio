@@ -1,6 +1,6 @@
 //! Workbench run settings: constraint weights, model parameters and solve
 //! limits, layered model defaults < parent dataset < profile < one-off
-//! overrides < the dataset's own settings (PLAN §5.3), and checked against
+//! overrides < the dataset's own settings, and checked against
 //! the model's description before an engine sees them.
 
 use crate::dispatch::ServiceError;

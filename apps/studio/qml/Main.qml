@@ -7,7 +7,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-// PLAN §8: quiet conversation, precise instruments. Graphite surfaces, one
+// Quiet conversation, precise instruments. Graphite surfaces, one
 // accent, square structural panels, one-pixel separators, 4px spacing.
 ApplicationWindow {
     id: root
@@ -2535,7 +2535,7 @@ ApplicationWindow {
             }
         }
 
-        // Status bar: backend, execution host, jobs (PLAN §8).
+        // Status bar: backend, execution host, jobs.
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 28

@@ -1,5 +1,5 @@
 //! studio-agent: discovery of and transport to a Hermes gateway. Studio is a
-//! client of the gateway's sessions; it runs no LLM loop of its own (PLAN §3).
+//! client of the gateway's sessions; it runs no LLM loop of its own.
 
 pub mod attach;
 pub mod auth;

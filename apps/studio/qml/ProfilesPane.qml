@@ -5,7 +5,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-// A model's profiles (PLAN §5.3): Standard keeps the model's own settings
+// A model's profiles: Standard keeps the model's own settings
 // and cannot change; the others weight constraints, set parameters and
 // limit solve time. A save checks the revision it started from. Below the
 // editor, the settings a solve of the open dataset would use, each with

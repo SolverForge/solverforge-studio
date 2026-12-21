@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import ai.solverforge.studio
 
-// Status is a word plus a shape, never colour alone (PLAN §8).
+// Status is a word plus a shape, never colour alone.
 Row {
     id: item
 

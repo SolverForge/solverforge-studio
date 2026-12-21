@@ -4,7 +4,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-// One value with the editor its kind calls for (PLAN §5.5): a tick, a
+// One value with the editor its kind calls for: a tick, a
 // choice, a number, a date, an object's fields, a list's items, or JSON
 // for anything without a shape. Objects and lists nest editors of their
 // own; a change reports the whole new value through `edited`.

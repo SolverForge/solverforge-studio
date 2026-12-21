@@ -90,7 +90,7 @@ help: banner
 	item bump-dry 'Preview the next csemver release'
 	item pre-release 'check, acceptance, package and bump-dry'
 	item clean 'Remove build output and dist/'
-	printf '\n%sReleases are tagged with csemver on request only; see docs/studio/PLAN.md.%s\n' "$$gray" "$$reset"
+	printf '\n%sReleases are tagged with csemver on request only; see AGENTS.md.%s\n' "$$gray" "$$reset"
 
 .PHONY: dev-check ci-local check fmt fmt-check lint clippy test test-quick test-unit test-one qmllint case acceptance \
         windows win-test stage install rollback package build-release version bump-dry pre-release clean
@@ -260,7 +260,7 @@ acceptance-extra: case workbench pi-runtime
 	cargo test --locked -p studio-service --test custom -- --ignored --test-threads 1 --nocapture
 	STUDIO_CUSTOM_TARGET="$(CURDIR)/target/custom-models" cargo test --locked -p studio-service --test commands -- --ignored --test-threads 1 --nocapture
 
-# Windows build from Linux (PLAN §9 S01b, exercised under Wine). Needs:
+# Windows build from Linux (exercised under Wine). Needs:
 #   rustup target add x86_64-pc-windows-gnullvm
 #   Qt 6.9.1 win64_llvm_mingw under ~/tools/qt-windows (aqtinstall)
 #   llvm-mingw under ~/tools/llvm-mingw (must be on PATH)

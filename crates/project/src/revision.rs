@@ -6,7 +6,7 @@ use sha2::{Digest as ShaDigest, Sha256};
 use std::fmt;
 
 /// A change from a parent revision to this one, typed for display and
-/// staleness propagation (PLAN §4: editing an upstream rule makes descendants
+/// staleness propagation (editing an upstream rule makes descendants
 /// stale for the new version without rewriting historical verdicts).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]

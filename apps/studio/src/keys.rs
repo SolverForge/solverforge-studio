@@ -1,4 +1,4 @@
-//! Keyboard bindings (PLAN §8 Settings): every action Studio answers to,
+//! Keyboard bindings: every action Studio answers to,
 //! its default sequences and the user's own, kept in the desktop settings.
 //! A sequence is Qt's portable text ("Ctrl+P", "G, O"); Qt reads Ctrl as
 //! Command on macOS. Defaults follow Unix, Hermes and coding-harness

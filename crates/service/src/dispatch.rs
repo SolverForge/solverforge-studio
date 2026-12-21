@@ -1,5 +1,5 @@
 //! Command dispatch: one authority for every operation. The same handler
-//! serves a button and an agent; effects persist identically (PLAN §4).
+//! serves a button and an agent; effects persist identically.
 
 mod investigation;
 use crate::{artifact::ArtifactStore, store};

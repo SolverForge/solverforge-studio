@@ -1,5 +1,5 @@
 //! studio-project: durable records owned by the project layer.
-//! No Qt, no network, no process launch (PLAN §3).
+//! No Qt, no network, no process launch.
 
 pub mod candidate;
 pub mod id;

@@ -1,4 +1,4 @@
-//! Custom models (PLAN §5, S05): a solverforge-cli project hosted with
+//! Custom models: a solverforge-cli project hosted with
 //! everything a stock model has.
 //!
 //! A project made with `solverforge new` and `solverforge generate` is a

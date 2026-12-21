@@ -1,5 +1,5 @@
 //! Candidates: stable assignments with explicit identity, pins and units.
-//! Row indexes are never identities (PLAN §4).
+//! Row indexes are never identities.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,7 +34,7 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    /// Semantic signature for deduplication (PLAN §7 hybrid pools).
+    /// Semantic signature for deduplication.
     pub fn signature(&self) -> String {
         use sha2::{Digest, Sha256};
         // BTree maps and sets have deterministic order. JSON framing preserves IDs
@@ -46,7 +46,7 @@ impl Candidate {
 
 /// Where a business concept lives in the trusted source and in the model.
 /// Missing mappings stay visible: `None` fields are rendered as "unmapped",
-/// never silently dropped (PLAN §6).
+/// never silently dropped.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct MappingEntry {
     pub business_id: String,
@@ -68,7 +68,7 @@ pub struct SourceSpan {
 }
 
 /// Independent-validation verdict layers. A validator error maps to
-/// `Unknown`, never to a pass (PLAN §6).
+/// `Unknown`, never to a pass.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {

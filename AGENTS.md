@@ -2,9 +2,8 @@
 
 Native Linux/Windows/macOS desktop app (Rust + CXX-Qt 0.10, Qt 6.9.1) that pairs a
 generated SolverForge model with a native HiGHS worker and an independent judge.
-`docs/studio/PLAN.md` is the product authority — read it before changing behavior;
-`docs/agents/drift-guard.nisaba` holds settled decisions. Development
-follows `docs/studio/WORK.md`.
+Read the relevant [guide](README.md#guides) and [service contracts](WIREFRAME.md#service-contracts) before changing behavior.
+`docs/agents/drift-guard.nisaba` holds settled decisions.
 
 ## Session discipline
 
@@ -12,7 +11,20 @@ follows `docs/studio/WORK.md`.
 nisaba --quiet docs/agents/drift-guard.nisaba scan drift-guard/
 ```
 
-Treat the returned records as binding. Studio’s own product plan governs development and acceptance.
+Treat the returned records as binding. Record changed decisions with `--supersedes`, then checkpoint and verify the archive.
+
+- Work on one branch at a time from up-to-date `master`. Pending CI need not
+  block the next non-release task.
+- If an issue tracks the work, record the results there. Close it only after its
+  acceptance criteria, `make check` and CI pass on the landed commit.
+- Never weaken tests or remove features to pass a check. Keep secrets out of logs and Git.
+- For UI changes, follow `docs/studio/direction/DIRECTION.md`. Check keyboard access,
+  narrow layouts, reduced motion and long data. Save Lumen captures under
+  `evidence/<short-sha>/<task>/`. Update affected guides, `WIREFRAME.md` and
+  `assets/studio-architecture.svg` with the change.
+- Release only on explicit request. Preview with `csemver --dry-run`, rehearse in
+  an independent disposable clone, then run `make pre-release` locally on the
+  exact commit to tag. Development CI alone does not qualify a release.
 
 ## Build & test
 
@@ -35,6 +47,10 @@ make msi WIN_STAGE=<windeployqt dir>   # MSI + ZIP + checksums in dist/
 bash ci/linux.sh  # the GitHub distribution job's Linux script (expects its Qt 6.9.3)
 bash ci/catalog-keys.sh  # real-desktop keyboard, page, size and render checks (run under xvfb-run)
 ```
+
+Linux solve tests need a systemd user manager. Acceptance runs Hermes in a
+private home with scripted loopback inference and tests approval denial there.
+Set `HERMES_CLI` to the installed executable if discovery fails.
 
 Environment (Makefile exports these; set them for bare `cargo` commands):
 `LD_LIBRARY_PATH=$PWD/target/highs/lib`, `PKG_CONFIG_PATH=$PWD/target/highs/lib/pkgconfig`.
@@ -110,3 +126,24 @@ then `export QMAKE=/usr/bin/qmake6`.
   gate while a Forgejo job is running.
 - Never bare-push to the local Forgejo remote (browser OAuth prompt); use the operate-local-forgejo
   skill's `push-branch.sh`.
+
+## Release verification
+
+On one commit:
+
+- `make check` passes, Linux CI is green, and the Forgejo Windows build is green.
+- Linux: an installable bundle. Windows: MSI and portable ZIP, signed through a free signing path, with verification documented. Each contains the Qt plugins, renderer assets, fonts, HiGHS, the engine, workers, notices and checksums.
+- Update and rollback are tested on a copied database. A failed migration leaves the user's files untouched.
+
+Every item is proven by building and running the installed software on this computer, and on the Forgejo Windows runner for Windows. Nothing needs outside people, separate accounts or another host.
+
+- A fresh profile opens the sample project. The seeded fault is found even though the benchmark optimum agrees. The fault is corrected, and the source and judge hashes of the trusted side are unchanged.
+- A practitioner project in its own toolchain is inspected, run, tested with another assignment and corrected without the user reading Rust. Both a complete mapping and an honest partial mapping are shown.
+- An optimizer is built from a user project, changed as reviewed source, checked against its parent and compared in an experiment under a budget, with search measurements.
+- Equivalent desktop, Hermes and Pi operations produce the same records, checks and history.
+- Check model inspection and execution from chat. Keep Studio sessions out of unrelated Hermes history and leave the profile unchanged.
+- Studio connects to a gateway by address. Killing the client, switching profiles, dropping the connection, declining a tool and reopening lose no work, duplicate no write and never switch gateways.
+- Every scientific surface supports selection, keyboard access, direct edits where meaningful and a link to its source, within the speed limits, on Linux and Windows.
+- The exported optimizer builds and runs from its own README without Studio, the conversation or a model-provider account. It rejects an invalid plan, reproduces a known result, and its new results are checked back in Studio.
+
+Every claim of done names the commit, the command and its output. A screenshot cannot certify an objective; a solver status cannot certify a business rule.

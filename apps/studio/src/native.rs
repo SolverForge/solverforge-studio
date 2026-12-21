@@ -1,4 +1,4 @@
-//! Qt application APIs without a cxx-qt-lib wrapper (PLAN §3: C++ only where
+//! Qt application APIs without a cxx-qt-lib wrapper (C++ only where
 //! the bridge has no binding).
 
 #[cxx_qt::bridge]

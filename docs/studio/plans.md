@@ -121,6 +121,15 @@ measured run on that dataset was faster with an equal or better score, or
 scored better in the same time. This describes the runs you tried. It
 doesn't establish the best possible result.
 
+### How to read the comparison
+
+- **Budget.** One budget per experiment: wall deadline, total CPU, memory per run and disk. The matrix and its cost are shown before starting. Runs execute in parallel on distinct cores, and each run's resources are reserved before launch and charged once. When the budget is spent, no run starts and partial results are kept. Limits are enforced by the operating system: cgroups through `systemd-run` on Linux, Job Objects on Windows. When enforcement is unavailable, the run is refused.
+- **Checking.** Every plan is checked. With a formulation and mapping, the judge decides. Without one, the parent model re-scores the plan, labelled "scored by the original model".
+- **Comparison rules.** Feasibility and unassigned work come first, then objective at matched budgets, then time to the same target. Per-dataset paired differences, sample counts and spread are shown; raw objectives are never averaged across unrelated scales. Failed attempts stay in the denominator. A best-known cost is not proof of optimality.
+- **Search measurements** for every run: time to first feasible, feasibility over time, improvements per second, moves per second, rejections by move type, and time per phase. Missing values show "not measured", never zero.
+- **Held-out datasets.** A dataset can be marked held out. It is left out of ordinary experiments and runs only in an explicit final run, which records when and how often it ran. Nothing is hidden from the user; the mark records intent and use.
+- **Report.** "What did you learn?" opens a report with the change, matched results, exceptions, failed attempts, the diff, budget spent and commands to reproduce. A finding is saved only with its conditions and evidence.
+
 ## Follow a delivery across Milan
 
 Open **Datasets → Milan, two days**. The demo's roads come ready-made: Studio

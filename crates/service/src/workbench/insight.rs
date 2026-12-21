@@ -1,4 +1,4 @@
-//! A plan drawn for people, and what a replan changed (PLAN §5, S06).
+//! A plan drawn for people, and what a replan changed.
 //!
 //! The engine draws the view because the model knows its domain: a
 //! timeline, routes on a map (with road geometry when the travel was

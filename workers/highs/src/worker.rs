@@ -1,5 +1,5 @@
 //! Owned, job-scoped HiGHS handle: one handle per job, destroyed exactly
-//! once, no shared mutable handles (PLAN §6). API return codes are checked
+//! once, no shared mutable handles. API return codes are checked
 //! separately from model status.
 
 use highs_sys as ffi;
@@ -25,7 +25,7 @@ pub enum HighsError {
 type Result<T> = std::result::Result<T, HighsError>;
 
 /// Typed model outcome. Limits carry whether an incumbent exists; nothing is
-/// silently relaxed (PLAN §6).
+/// silently relaxed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
     Optimal {
@@ -237,7 +237,7 @@ impl HighsJob {
     }
 
     /// Pin a variable to `value` (1/0 for binaries) — used for completion
-    /// checks and restricted repairs (PLAN §6).
+    /// checks and restricted repairs.
     pub fn pin_col(&self, index: usize, value: f64) -> Result<()> {
         self.change_col_bounds(index, value, value)
     }

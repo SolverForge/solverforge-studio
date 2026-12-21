@@ -149,8 +149,9 @@ next to the worker and checks the decisions without calling either solver's scor
   and move counts, and supplies road paths and gaps for the map. The source
   workspace under `share/solverforge-studio/workbench` supports local builds.
   Reinstall the bundle if its executable is missing.
-- `crates/agent`: the Hermes client, with sessions, approvals and recovery.
+- `crates/agent`: the Hermes gateway client and local Pi sessions, including recovery.
 
 Contributors and coding agents start with [AGENTS.md](../../AGENTS.md) for the
 engineering rules and [WIREFRAME.md](../../WIREFRAME.md) for the public API of each
-crate. [`docs/studio/PLAN.md`](PLAN.md) describes the whole product.
+crate. See [service contracts](../../WIREFRAME.md#service-contracts) for ownership,
+write receipts and recovery.

@@ -1,5 +1,5 @@
 //! View models exposed to QML. QML owns no SQL, no solver logic, no provider
-//! secrets (PLAN §3). The controller only surfaces service state.
+//! secrets. The controller only surfaces service state.
 
 // Keep pasted JSON out of JavaScript's number conversion, including integer IDs.
 fn workbench_args(op: &str, text: &str) -> Result<serde_json::Value, String> {
@@ -1150,7 +1150,7 @@ impl qobject::AppController {
     }
 }
 
-/// Launcher options (PLAN §9 S01): --data-dir and --project are real options.
+/// Launcher options: --data-dir and --project are real options.
 pub fn launcher_options() -> (PathBuf, Option<PathBuf>) {
     let mut data_dir = default_data_dir();
     let mut project = None;

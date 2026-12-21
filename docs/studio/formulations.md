@@ -112,3 +112,66 @@ Try all four assignments and the disagreement shows up in the last row:
 | Van 3 | Van 3 | Infeasible | 0 min |
 
 Run `make case` to reproduce the [four results](../../samples/van-loading/observed.txt).
+
+## What a check establishes
+
+### Keep and inspect the original
+
+Studio starts from a folder, a formulation, a known solution, a hand-written heuristic, a paper or a Studio dataset. It keeps original bytes and records where they came from. It shows the formulation, variable domains, coefficient ranges, bounds, objective and assumptions, and separates equations read from a file from equations an agent inferred.
+
+The mapping links each business ID to source variables, the optimizer's decision and the judge's rule, with source locations. Unmapped decisions, auxiliary variables, rounding and missing units are shown. A name match is not a mapping. A project without a mapping can still be inspected and solved; Studio shows exactly what cannot be checked.
+
+### HiGHS checks, bounds and repairs
+
+One pinned native library with matching Rust bindings, behind a small owned module: one handle per job, destroyed exactly once, return codes checked separately from model status. LP and MIP first; convex QP only with a known analytic case. Integers are never relaxed silently.
+
+| Operation | Procedure | What it may conclude |
+|---|---|---|
+| Target | Solve the original with recorded settings and limits; check the result | Optimal within stated tolerances when status and proof support it; otherwise best plan and bound separately |
+| Check a plan | Rebuild the original variables, check domains and rows, pin decisions on a fresh copy | Whether a completion exists for these pins |
+| Diagnose | Residuals, scale, conflicting pins; IIS only when supported | A demonstrated conflict, not a single blamed row |
+| Relax | Clone, relax integrality explicitly, compare | A bound, never a feasible integer plan |
+| Repair | Lock committed decisions, restrict the free part, solve within the remaining budget, re-check the whole plan | Optimal within the restriction at most; never a global bound |
+
+Statuses stay distinct: optimal, infeasible, unbounded, infeasible or unbounded, time, node or iteration limit, interrupted, numeric failure, bad input, unknown. Bounds and gaps are shown in original units, and no percentage is shown when its denominator is near zero.
+
+### The judge
+
+The judge never calls an optimizer's score function. It prefers the practitioner's own checker or original model. A checker the agent wrote is labelled provisional until reviewed against examples. Studio keeps apart: agreement with the implementation, feasibility in the original mathematics, feasibility in the business rules, and quality. A judge error means **unknown**, never pass.
+
+- **Arithmetic:** exact integers for counts and money; continuous residuals with absolute, relative and integrality tolerances.
+- **Rejected input:** NaN, infinity, duplicates, unknown IDs and missing decisions.
+- **Edge tests:** each side of every threshold, forbidden pairs, zero capacity, ties, objective sign, time zones and rounding.
+
+For a mismatch, Studio saves the input, assignment, mapping, versions and the first differing term. It shrinks the case while the same disagreement holds, labels it "reduced", and saves it as a regression with one action.
+
+### The extra crate
+
+Studio ships one sample project, opened through the same screens as any user project. It shows the whole loop in a minute. It is data, not code.
+
+![Check: conversation and live analysis](visuals/studio-load.webp)
+
+Van 2 starts with 98 crates and Van 3 with 99. Each holds 100. Two more crates must be assigned: C-100 (`a`) and C-101 (`b`). Sending them with Van 2 costs 9 and 6 extra minutes respectively.
+
+- Binary decisions `a2 + a3 = 1`, `b2 + b3 = 1`. Minimize `9 a2 + 6 b2` minutes.
+- Remaining capacity: `a2 + b2 ≤ 2`, `a3 + b3 ≤ 1`. The faulty optimizer in the sample allows two more on Van 3.
+- **The trap:** with C-101 fixed to Van 2, both return the same optimum, so a benchmark-only check passes. Releasing the pin and checking every assignment exposes the fault.
+
+| C-100 | C-101 | Loads V2 / V3 | Trusted model | Faulty optimizer |
+|---|---|---|---|---|
+| 2 | 2 | 100 / 99 | 15 min | 15 min |
+| 2 | 3 | 99 / 100 | 9 min | 9 min |
+| 3 | 2 | 99 / 100 | 6 min | 6 min |
+| 3 | 3 | 98 / 101 | Infeasible | 0 min |
+
+![Selection follows the row into formulation and code](visuals/studio-model.webp)
+
+Clicking `101 > 100` shows `99 + 1 + 1`, highlights both contributors and jumps to the mapped row. Studio never invents a single guilty crate. With C-100 locked, C-101 is the only movable one; without the lock, both repairs show with their costs.
+
+**Repairing a plan and correcting a model are different actions.** A repair creates a child plan. A correction produces a reviewed source change and reruns the affected cases.
+
+![Preview the move before applying](visuals/transfer-preview.webp)
+
+The move preview shows an outline at the destination with the original still visible: "Van 3: 101 → 100 · Van 2: 98 → 99 · 6 additional minutes." Discard leaves the original digest unchanged. Apply creates a child with the pin, cause and check report.
+
+The native HiGHS probe for the sample runs with `make case` and must match `observed.txt` exactly.

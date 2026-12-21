@@ -4,7 +4,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import ai.solverforge.studio
 
-// A dataset's records, table by table (PLAN §5.5). The service reads the
+// A dataset's records, table by table. The service reads the
 // tables, addresses each row and words each cell; this shows them, opens
 // a row for editing and stages changes as JSON Patch against the plan as
 // stored. Saving makes a child dataset, or changes this one in place while
