@@ -31,6 +31,22 @@ Inside the extracted directory, `sha256sum --strict --quiet -c SHA256SUMS`
 checks the individual files. The installer checks the copied files before
 switching builds. A missing or damaged file leaves the active build in place.
 
+## Windows
+
+Extract the `windows` artifact. In Git Bash, from the folder containing the
+MSI, ZIP and `.sha256` file, run `sha256sum --strict -c *.sha256`. Both
+files must report `OK`. To inspect a portable copy, extract the ZIP into
+an empty folder and run `sha256sum --strict --quiet -c SHA256SUMS` there.
+The same manifest is in `C:\Program Files\SolverForge Studio` after MSI
+installation. Checksums detect damaged files; they do not prove who signed them.
+
+For a machine-wide install, open the MSI and launch **SolverForge Studio**
+from Start. Before upgrading, finish all jobs, close Studio, stop its project
+service and back up `%LOCALAPPDATA%\SolverForge\Studio` and your project
+folders. Run the newer MSI. To return to an earlier version, uninstall the
+newer version first, install the older MSI and restore a compatible backup.
+Keep the newer data separately. Never replace a live database.
+
 ## Back up and roll back on Linux
 
 Before an upgrade, back up the entire Studio data folder. On Linux the

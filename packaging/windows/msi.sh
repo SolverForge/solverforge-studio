@@ -14,17 +14,30 @@ bash packaging/sample.sh "$stage/payload/samples"
 mkdir -p "$stage/payload/licenses"
 cp -R apps/studio/fonts/licenses "$stage/payload/licenses/fonts"
 cp LICENSE NOTICE "$stage/payload/licenses/"
+bash ci/licenses.sh "$stage/payload/licenses/dependencies.tsv"
+mkdir -p "$stage/payload/licenses/qt"
+cp packaging/qt-licenses/*.txt "$stage/payload/licenses/qt/"
+command -v wrestool >/dev/null
+wrestool -x -R -t16 "$stage/payload/Qt6Core.dll" > "$stage/core.bin"
+read -r signature _ major_minor build_revision < <(od -An -j40 -N16 -tu4 --endian=little "$stage/core.bin")
+[[ $signature == $((0xfeef04bd)) && $((major_minor >> 16)) == 6 ]]
+qt="6.$((major_minor & 65535)).$((build_revision >> 16))"
+printf '%s\n' "Qt $qt shared libraries and plugins" \
+    'Copyright The Qt Company Ltd and other contributors. LGPL-3.0-only.' \
+    'These libraries may be replaced with compatible builds.' \
+    "Source: https://download.qt.io/archive/qt/${qt%.*}/$qt/submodules/" \
+    > "$stage/payload/licenses/qt/NOTICE"
 cp packaging/windows/Studio.wxs "$stage/"
 cd "$stage"
 find payload -depth -type d -empty -delete
 for file in studio.exe studio-service.exe studio-check.exe solverforge-workbench.exe Qt6Core.dll platforms/qwindows.dll qml/QtQuick/qmldir; do
     test -s "payload/$file" || { echo "Missing $file" >&2; exit 1; }
 done
+(cd payload && find . -type f ! -path ./SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
 find payload -type f ! -path payload/studio.exe | LC_ALL=C sort | wixl-heat --win64 --prefix payload/ --var var.Source --directory-ref INSTALLDIR --component-group Runtime > runtime.wxs
 wixl -a x64 -D Version="$version" -D Source=payload -D Win64=yes -o "$name.msi" Studio.wxs runtime.wxs
 # wixl leaves File.Version empty. During costing, Windows then skips the
 # incoming versioned components before the old package removes their files.
-command -v wrestool >/dev/null
 find payload -type f \( -iname '*.exe' -o -iname '*.dll' \) -print0 |
     while IFS= read -r -d '' file; do
         wrestool -x -R -t16 "$file" > version.bin
@@ -47,6 +60,7 @@ msiinfo export "$name.msi" File | awk -F '\t' '$1=="StudioExe" && $5!="" {found=
 msiextract -C extracted "$name.msi" >/dev/null
 installed=$(dirname "$(find extracted -name studio.exe -print -quit)")
 diff -qr payload "$installed"
+(cd "$installed" && sha256sum --strict --quiet -c SHA256SUMS)
 msiinfo export "$name.msi" Shortcut | grep -F 'StudioShortcut'
 (cd payload && zip -qr "../$name.zip" .)
 sha256sum "$name.msi" "$name.zip" > "$name.sha256"

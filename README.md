@@ -138,7 +138,7 @@ For a tagged version, sign in to GitHub and choose the matching
 | Platform | Artifact | Launch |
 |:--|:--|:--|
 | Linux | `linux` | [Verify the archive](docs/studio/installation.md#install), extract it and run `bin/studio` or `./install.sh`. Requires Qt 6.9 or newer with Qt Quick. |
-| Windows | `windows` | Run the MSI or extract the portable ZIP and open `studio.exe`. |
+| Windows | `windows` | [Verify both downloads](docs/studio/installation.md#windows), then run the MSI or extract the portable ZIP and open `studio.exe`. |
 
 For a first run without an agent or a Studio account, open **Datasets → A month of shifts**, set a time limit and press **Solve**. Open **Inspect plan** and
 choose **Hold view**. You can examine a shift while the search continues.
