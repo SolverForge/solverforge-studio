@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file. See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
-## 0.1.0 (2026-12-21)
+## 0.1.1 (2026-12-21)
 
 
 ### Features
@@ -262,6 +262,7 @@ All notable changes to this project will be documented in this file. See [Conven
 * **packaging:** keep the selected Qt runtime visible during staged launch 13d2a9c
 * **packaging:** ship the pinned workspace for practitioner model builds 5ae0714
 * **palette:** omit missing command details 5cb745a
+* **roads:** serve the stock demos' roads from SolverForge, never Overpass 320073b
 * **routing:** reuse solverforge-maps networks before fetching roads 64a85a8
 * **service:** a connection that died before accept never ends the service f846bb8
 * **service:** a solve orphaned by a dead service fails as interrupted bbe9de0
