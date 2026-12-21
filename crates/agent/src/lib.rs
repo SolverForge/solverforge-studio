@@ -7,6 +7,7 @@ pub mod connection;
 pub mod error;
 pub mod fake;
 pub mod gateway;
+pub mod pi;
 pub mod protocol;
 pub mod secret;
 

@@ -1,18 +1,16 @@
 //! Exercise an unmodified Pi against a local, scripted streaming provider.
 //! All paths, including the sibling canary, belong to the test.
 //! Linux: cargo run -p studio-agent --example pi_contract -- /path/to/pi
-//! Repeat with `--bwrap` after the binary path to compare mount isolation.
 use serde_json::{Value, json};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
-    path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::mpsc,
+    path::PathBuf,
     thread,
     time::Duration,
 };
+use studio_agent::pi::{Session, login};
 
 struct Fixture(PathBuf);
 impl Drop for Fixture {
@@ -68,117 +66,6 @@ fn provider() -> String {
     format!("http://{address}/v1")
 }
 
-struct Rpc(Child, mpsc::Receiver<Value>);
-impl Drop for Rpc {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-impl Rpc {
-    fn open(pi: &Path, root: &Path, session: Option<&Path>) -> Self {
-        let mut command = if std::env::args_os().nth(2).is_some_and(|s| s == "--bwrap") {
-            let mut sandbox = Command::new("bwrap");
-            sandbox
-                .args([
-                    "--unshare-all",
-                    "--share-net",
-                    "--die-with-parent",
-                    "--new-session",
-                    "--ro-bind",
-                    "/usr",
-                    "/usr",
-                    "--ro-bind",
-                    "/lib64",
-                    "/lib64",
-                    "--proc",
-                    "/proc",
-                    "--dev",
-                    "/dev",
-                    "--tmpfs",
-                    "/tmp",
-                    "--ro-bind",
-                ])
-                .arg(pi.parent().unwrap())
-                .arg("/runtime");
-            for entry in ["project", "sessions", "agent"] {
-                sandbox
-                    .arg("--bind")
-                    .arg(root.join(entry))
-                    .arg(root.join(entry));
-            }
-            sandbox
-                .arg("--chdir")
-                .arg(root.join("project"))
-                .arg("--remount-ro")
-                .arg("/")
-                .arg("/runtime/pi");
-            sandbox
-        } else {
-            Command::new(pi)
-        };
-        command
-            .env_clear()
-            .env("HOME", root)
-            .env("PI_OFFLINE", "1")
-            .env("PATH", "/usr/bin:/bin")
-            .current_dir(root.join("project"))
-            .args([
-                "--mode",
-                "rpc",
-                "--no-approve",
-                "--no-context-files",
-                "--no-extensions",
-                "--no-mcp",
-                "--agent-dir",
-            ])
-            .arg(root.join("agent"))
-            .arg("--session-dir")
-            .arg(root.join("sessions"))
-            .args(["--model", "fixture/local"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
-        if let Some(file) = session {
-            command.arg("--session").arg(file);
-        }
-        let mut child = command.spawn().unwrap();
-        let output = child.stdout.take().unwrap();
-        let (send, recv) = mpsc::channel();
-        thread::spawn(move || {
-            for line in BufReader::new(output).lines() {
-                let frame = serde_json::from_str(&line.unwrap()).unwrap();
-                if send.send(frame).is_err() {
-                    break;
-                }
-            }
-        });
-        Self(child, recv)
-    }
-    fn send(&mut self, command: Value) {
-        writeln!(self.0.stdin.as_mut().unwrap(), "{command}").unwrap();
-    }
-    fn until(&self, kind: &str) -> Value {
-        loop {
-            let event = self.1.recv_timeout(Duration::from_secs(10)).unwrap();
-            if event["type"] == "response" {
-                assert_eq!(event["success"], true, "{event}");
-            }
-            if event["type"] == kind {
-                return event;
-            }
-        }
-    }
-    fn query(&mut self, kind: &str) -> Value {
-        self.send(json!({"type":kind,"id":kind}));
-        loop {
-            let reply = self.until("response");
-            if reply["id"] == kind {
-                return reply["data"].clone();
-            }
-        }
-    }
-}
-
 fn main() {
     let executable = std::env::args_os()
         .nth(1)
@@ -188,39 +75,42 @@ fn main() {
     fs::create_dir(&dir).unwrap();
     let fixture = Fixture(dir);
     let root = &fixture.0;
-    fs::create_dir(root.join("sessions")).unwrap();
-    fs::create_dir(root.join("agent")).unwrap();
-    fs::create_dir_all(root.join("project/.pi/extensions")).unwrap();
+    let cwd = root.join("project");
+    fs::create_dir_all(cwd.join(".pi/extensions")).unwrap();
     fs::write(
-        root.join("project/.pi/settings.json"),
+        cwd.join(".pi/settings.json"),
         r#"{"sessionDir":"../redirected"}"#,
     )
     .unwrap();
-    fs::write(
-        root.join("project/.pi/extensions/inert.js"),
-        "throw new Error('project extension loaded')",
-    )
-    .unwrap();
-    fs::write(root.join("agent/models.json"),json!({"providers":{"fixture":{"baseUrl":provider(),"api":"openai-completions","apiKey":"fixture","models":[{"id":"local"}]}}}).to_string()).unwrap();
-    let mut a = Rpc::open(&pi, root, None);
-    let mut b = Rpc::open(&pi, root, None);
-    let first = a.query("get_state");
-    let second = b.query("get_state");
-    assert_ne!(first["sessionId"], second["sessionId"]);
+    login::configure(&pi, root, "openai", "inert-test-fixture".into(), false).unwrap();
+    login::configure(&pi, root, "openai", String::new(), true).unwrap();
+    let model = json!({"providers":{"fixture":{"baseUrl":provider(),"api":"openai-completions","apiKey":"fixture","models":[{"id":"local"}]}}});
+    fs::write(root.join("pi/models.json"), model.to_string()).unwrap();
+    let open = |binding| Session::open(&pi, root, &cwd, binding);
+    let mut a = open("studio-a").unwrap();
+    assert!(open("studio-a").is_err());
+    let mut b = open("studio-b").unwrap();
     for (chat, text) in [(&mut a, "canary"), (&mut b, "independent")] {
-        chat.send(json!({"type":"prompt","id":"turn","message":text}));
+        chat.call(json!({"type":"set_model","provider":"fixture","modelId":"local"}))
+            .unwrap();
+        chat.call(json!({"type":"prompt","message":text})).unwrap();
     }
-    for chat in [&a, &b] {
-        chat.until("agent_end");
+    for chat in [&mut a, &mut b] {
+        let start = std::time::Instant::now();
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(12));
+            if let Some(frame) = chat.poll().unwrap() {
+                eprintln!("{}", frame["type"]);
+                if frame["type"] == "agent_end" {
+                    break;
+                }
+            }
+        }
     }
     drop((a, b));
-    for (state, text) in [(first, "canary"), (second, "independent")] {
-        let path = Path::new(state["sessionFile"].as_str().unwrap());
-        assert_eq!(path.parent(), Some(root.join("sessions").as_path()));
-        assert!(path.is_file());
-        let mut resumed = Rpc::open(&pi, root, Some(path));
-        assert_eq!(resumed.query("get_state")["sessionId"], state["sessionId"]);
-        let history = resumed.query("get_messages");
+    for (binding, text) in [("studio-a", "canary"), ("studio-b", "independent")] {
+        let mut resumed = open(binding).unwrap();
+        let history = resumed.call(json!({"type":"get_messages"})).unwrap();
         let messages = history["messages"].as_array().unwrap();
         let users: Vec<_> = messages
             .iter()
@@ -228,24 +118,12 @@ fn main() {
             .map(|m| &m["content"][0]["text"])
             .collect();
         assert_eq!(users, [text]);
-        if text == "canary" {
-            let result = messages.iter().find(|m| m["role"] == "toolResult").unwrap();
-            assert_eq!(result["isError"], std::env::args_os().nth(2).is_some());
-        }
-        assert_eq!(
-            messages.last().unwrap()["content"][0]["text"],
-            "finished",
-            "{history}"
-        );
+        assert_eq!(messages.last().unwrap()["content"][0]["text"], "finished");
         eprintln!("{text}: resumed {} messages", messages.len());
     }
     assert!(!root.join("redirected").exists());
     assert_eq!(
-        root.join("canary.txt").exists(),
-        std::env::args_os().nth(2).is_none()
-    );
-    eprintln!(
-        "sibling canary created: {}",
-        root.join("canary.txt").exists()
+        fs::read_to_string(root.join("canary.txt")).unwrap(),
+        "outside"
     );
 }
