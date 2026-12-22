@@ -28,7 +28,7 @@ runs() {
     for ((page=1; page<=(count+49)/50; ++page)); do
         fj "actions/runs?limit=50&page=$page" | jq -c --arg sha "$driver" '
             .workflow_runs[] | select(.commit_sha==$sha and .prettyref=="master") |
-            {id,event,workflow_id,status, candidate:(try (.event_payload|fromjson|.inputs.candidate) catch null),title}'
+            {id,event:(.trigger_event // .event),workflow_id,status, candidate:(try (.event_payload|fromjson|.inputs.candidate) catch null)}'
     done
 }
 if [[ $1 == development ]]; then
@@ -50,16 +50,17 @@ if [[ ! -s $receipt ]]; then
     "$scripts/dispatch-workflow.sh" --owner SolverForge --repo solverforge-studio \
         --workflow distribution.yml --ref master --input "candidate=$sha"
     for _ in {1..12}; do
-        id=$(runs | jq -sr --arg sha "$sha" '[.[] | select(.event=="workflow_dispatch" and .workflow_id=="distribution.yml" and (.candidate==$sha or .title==("Qualify "+$sha)))] | max_by(.id).id // empty')
+        id=$(runs | jq -sr --arg sha "$sha" '[.[] | select(.event=="workflow_dispatch" and .workflow_id=="distribution.yml" and .candidate==$sha)] | max_by(.id).id // empty')
         if [[ $id =~ ^[0-9]+$ ]]; then echo "$id" > "$receipt"; break; fi
         sleep 5
     done
 fi
+[[ -s $receipt ]] || { echo "No matching Forgejo distribution run for $sha" >&2; exit 1; }
 id=$(<"$receipt")
 for _ in {1..360}; do
     status=$(fj "actions/runs/$id" | jq -er --arg driver "$driver" --arg sha "$sha" '
-        select(.commit_sha==$driver and .prettyref=="master" and .event=="workflow_dispatch" and .workflow_id=="distribution.yml") |
-        select((try (.event_payload|fromjson|.inputs.candidate) catch null)==$sha or .title==("Qualify "+$sha)) | .status')
+        select(.commit_sha==$driver and .prettyref=="master" and (.trigger_event // .event)=="workflow_dispatch" and .workflow_id=="distribution.yml") |
+        select((try (.event_payload|fromjson|.inputs.candidate) catch null)==$sha) | .status')
     echo "Forgejo qualification $id: $status"
     case $status in
         success) exit 0 ;;

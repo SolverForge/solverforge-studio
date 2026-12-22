@@ -28,11 +28,7 @@ jobs:
         shell: bash
         env:
           CANDIDATE: ${{ github.event.inputs.candidate }}
-        run: |
-          [[ $CANDIDATE =~ ^[0-9a-f]{40}$ ]]
-          git merge-base --is-ancestor "$CANDIDATE" HEAD
-          git checkout --detach "$CANDIDATE"
-          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+        run: bash ci/release/checkout.sh
       - name: Build, install and launch the Linux package
         run: |
           set -eu
@@ -61,15 +57,14 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Require an immutable candidate in the workflow history
-        shell: powershell
+        shell: cmd
         env:
           CANDIDATE: ${{ github.event.inputs.candidate }}
         run: |
-          if ($env:CANDIDATE -cnotmatch '^[0-9a-f]{40}$') { throw 'Expected a full SHA' }
-          git merge-base --is-ancestor $env:CANDIDATE HEAD
-          if ($LASTEXITCODE) { throw 'Unknown candidate' }
-          git checkout --detach $env:CANDIDATE
-          if ((git rev-parse HEAD) -cne $env:CANDIDATE) { throw 'Wrong checkout' }
+          @echo off
+          for %%i in (git.exe) do set "GITBIN=%%~dp$PATH:i"
+          "%GITBIN%..\bin\bash.exe" ci/release/checkout.sh
+          exit /b %ERRORLEVEL%
       - name: Check Studio with the native MSVC toolchain
         env:
           STUDIO_EVENT: ${{ github.event_name }}
