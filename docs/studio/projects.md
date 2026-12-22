@@ -1,14 +1,23 @@
 # Build and share an optimizer
 
-A **project is a folder on disk**. Open it to inspect LP/MPS files, work on
-model source, start sessions in that folder and choose files for export. The
-sidebar path opens the folder in your file manager. Click the project name to
-switch, refresh or close it. Closing leaves files and saved sessions intact.
-Studio stores revisions and session associations in its data directory; the
-agent owns chat history. Registered models, datasets, profiles and runs share
-one catalog across folders. A run can still name its source project.
+## Problems and directories
 
-**New project folder** creates an empty folder. By default **New model** creates a folder
+**Problems → New problem** needs a name. Add a definition when you know what
+must be decided, which constraints matter and what to optimize. Each save
+preserves the previous definition. No working directory is required.
+
+Choose a resource type and **Add existing…**. Two Problems can use the same
+stock or registered model, and one Problem can compare several implementations.
+Datasets still have to fit the selected model. **Remove** detaches the reference;
+deleting the Problem leaves the models, files and results available.
+
+Open a linked model or dataset to work under the Problem breadcrumb. Runs and
+experiments started there retain the submitted definition revision. Attaching
+an older result leaves its original provenance intact. The sidebar always opens
+the global catalog. In **Sessions**, **Directory** is the agent’s working path;
+the separate Problem control links the conversation to the work.
+
+**New directory** creates an empty folder. By default **New model** creates a folder
 under `projects/managed/<name>` in Studio’s data directory and prepares an
 agent brief. Use **Choose location** to pick another parent. Registering a model builds existing source. For LP and MPS files,
 start with the [formulation guide](formulations.md).
@@ -152,9 +161,9 @@ the last verified import beside the active plan without replacing it.
 For worked examples, see the
 [packing check](case/packing.md) and [model export notes](case/export.md).
 
-## Find project records
+## Find records
 
-The sidebar works with or without a project open. **Datasets** and **Profiles**
+The sidebar works with or without a Problem. **Datasets** and **Profiles**
 list records from all models. Search for a model name to narrow the list.
 Click the same sidebar icon again to return from a detail view. **Runs**
 includes jobs started in chat.
@@ -170,7 +179,7 @@ and API key under **Pi · this computer**. Save the key and select the mint π
 for new sessions. Pi stores the key in its own agent directory under Studio’s
 data folder. Saving a key does not test the provider. Send a message to check it.
 
-Pi tools run locally as your user. The project is the starting folder; tools
+Pi tools run locally as your user. The selected directory is the starting folder; tools
 can change files outside it. Hermes approvals do not apply to Pi.
 
 ## Connect Hermes
@@ -202,8 +211,9 @@ JSON object on standard input. For example, in a shell:
 printf '%s\n' '{}' | studio-service call project_list
 ```
 
-Use the returned `project` ID in subsequent calls. Relative paths resolve
-against that project. Keep the same `request_id` when retrying a write.
+Use the returned `project` directory ID for Check and relative paths.
+Catalog calls accept absolute paths without it. `problem_list` returns separate
+IDs; pass `problem` and `problem_revision` together to scope a submission. Keep the same `request_id` when retrying a write.
 Each command exits after printing its result; ongoing solves stay in Studio.
 
 **Upgrading:** If you previously connected Studio as an MCP server, open
@@ -220,11 +230,9 @@ one.
 
 ## Manage conversations
 
-Projects lists the folders you've added. Open as many as you like; each keeps
-its formulation, revision history and conversations while you work in another.
-Switch projects at the top of the sidebar. The three most recent Studio chats
+The three most recent Studio chats
 stay within reach. Use `Ctrl+N` for a new chat, `Ctrl+B` for the sidebar and `Ctrl+J` for the chat pane. Open **Sessions** (`Ctrl+Shift+F`) to search all your Studio
-conversations, pin a favorite or filter by project, harness and model. The gold
+conversations, pin a favorite or filter by directory, harness and model. The gold
 winged helmet identifies Hermes; the mint π identifies Pi. Hover for names.
 Search matches session metadata, including the title and harness, without
 loading transcripts. Choose the icon next to **New session** to set the owner
@@ -238,10 +246,10 @@ Choose **HUD** to keep chatting while you work. Drag the title to move the chat
 or the bottom-right corner to resize it. **Minimize** leaves a status pill you
 can click to restore the chat. **Full chat** expands the same conversation.
 
-**New session** uses the filtered project. With **All projects** or **No project**
-selected, it starts a conversation without a project. Turn on automatic resume in
-**Settings → Connections** for each project where you want it. When Hermes asks
+**New session** uses the filtered directory. With **All directories** or **No directory**
+selected, it starts a conversation without a directory. Turn on automatic resume in
+**Settings → Connections** for each directory where you want it. When Hermes asks
 for approval or asks you a question, answer in the conversation. Type `/` to run
 one of your Hermes skills or read-only commands such as `/help`. **Stop** ends
 the running turn, and **Rename** changes the conversation's title in its harness and
-in the list. Closing a conversation leaves the project and its runs intact.
+in the list. Closing a conversation leaves the Problem and its runs intact.

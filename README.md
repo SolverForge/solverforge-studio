@@ -31,7 +31,7 @@ https://github.com/user-attachments/assets/26278dad-c02e-447c-80f8-f3bfc18df4e9
 
 ## The zero-minute plan
 
-Open **Projects → Open the sample project**. Studio copies the
+Choose **Van loading sample** from Search. Studio copies the
 [sample](samples/van-loading/) once and reopens your copy from then on.
 
 Van 3 has room for one more crate. A deliberately broken heuristic squeezes two
@@ -80,8 +80,8 @@ plan it got wrong.
 
 ## Bring your own model
 
-Got an LP or MPS file? Open its folder as a project and choose
-**Formulation → Solve original**. Already solving it elsewhere?
+Got an LP or MPS file? Choose **Formulations → Open file…**, then
+**Solve original**. Already solving it elsewhere?
 [Check that solver's answer](docs/studio/case/export.md#check-a-saved-solution) instead.
 
 The formulation and the heuristic are different models on purpose. An LP row
@@ -175,7 +175,7 @@ make install  # installs it for you, with a menu entry (make rollback undoes it)
 | [Schedules and routes](docs/studio/plans.md) | Compare snapshots, explain a score, find a rule with Ctrl+P. |
 | [Formulations](docs/studio/formulations.md) | Tell feasible, bounded and proven-optimal apart. |
 | [Packing](docs/studio/case/packing.md) | Trace a broken rule back to the items that break it. |
-| [Projects and agents](docs/studio/projects.md) | Register a model, connect an agent, share a reproducible run. |
+| [Problems and agents](docs/studio/projects.md) | Register a model, connect an agent, share a reproducible run. |
 | [Optimizer handoff](docs/studio/case/export.md) | Build outside Studio, replay the result, check a new plan. |
 | [Architecture](docs/studio/installation.md#how-it-fits-together) | Follow a click from the Qt desktop to the Rust service and its workers. |
 

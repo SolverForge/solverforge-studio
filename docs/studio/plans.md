@@ -158,7 +158,7 @@ Use the map menu or press **M** with the map focused to change the view.
 **Original** shows streets, **Schematic** hides the background, **Mono**
 highlights routes in green, and **Synthwave** adds a perspective grid. The
 grid is decorative; read the scale below the map for distance. Studio remembers
-the style per project. Switching styles keeps the same plan and selection.
+the style for the shared catalog. Switching styles keeps the same plan and selection.
 
 If a leg has no road path, the line stops. Select the warning to locate the
 leg. An unreachable leg has no path between its road points. A leg with

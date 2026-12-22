@@ -11,13 +11,13 @@ The before/after captures below record how the design changed. Current screensho
   units, status and actions when it moves between views. Empty destinations name
   the work and offer the action that starts it; distinguish an empty collection
   from a filter with no matches, a pending request and a failed request.
-- **Rail:** Sessions, Projects, Check, Formulation, Models, Datasets, Profiles, Runs, Experiments, Artifacts, Settings, always reachable.
-  - Lists are newest first; project, model and text are filters, never prerequisites.
-  - Several projects stay open at once.
-  - One collapsible sidebar has the project switcher on top and up to three recent Studio sessions below.
+- **Rail:** Sessions, Problems, Check, Formulations, Models, Datasets, Profiles, Runs, Experiments, Artifacts, Settings, always reachable.
+  - Lists are newest first; directory, model and text are filters, never prerequisites.
+  - Several directories stay open at once. A Problem has its own identity and versioned definition. Stock and custom models are shared references.
+  - Problems is a destination, never a global selector. Show scope in the relevant breadcrumb. Keep up to three recent conversations in the sidebar.
   - Workflows open in the workspace with breadcrumbs and Back.
   - Context lives in a resizable, collapsible right inspector.
-  - Sessions lists only Studio-created conversations, with or without a project.
+  - Sessions lists only Studio-created conversations, with independent, optional Directory and Problem controls.
   - There is one Experiments destination and no dashboard landing page.
   - Bottom bar: gateway, active jobs, budget.
 - **Chat:** full chat, a draggable non-modal panel and a minimized status pill share one conversation and draft. Prose is selectable, with real tables, code diffs, typeset math and collapsible tool activity. Drafts and scroll position are kept per session.
@@ -38,7 +38,7 @@ The before/after captures below record how the design changed. Current screensho
   - Keyboard: every binding configurable, conflicts shown before saving;
   - Network: offline, OpenStreetMap;
   - Data: locations, sizes, import, cache clearing;
-  - Connections: gateway address and sign-in, Hermes approval mode as Hermes reports it, auto-resume per project;
+  - Connections: gateway address and sign-in, Hermes approval mode as Hermes reports it, auto-resume per directory;
   - About.
 
   Values apply immediately, show their source and reset per item.
@@ -59,7 +59,7 @@ The before/after captures below record how the design changed. Current screensho
 | Formulation and source | Indexed equations expanded to rows, sparse matrix, residuals, mapped source side by side |
 | Experiments | Trajectories, time to target, distributions, paired differences, per-seed drill-down; clicking a point opens its plan |
 
-**Map styles.** The route map always shows real geographic context (street tiles, real road geometry), in one of four styles chosen on the map itself and remembered per project:
+**Map styles.** The route map always shows real geographic context (street tiles, real road geometry), in one of four styles chosen on the map itself and remembered for the catalog or directory:
 
 1. **Original** — the street map as mapped;
 2. **Schematic** — no basemap, stop points and route lines only (what Studio shows before any area is measured);
@@ -230,7 +230,7 @@ Each one is a QML file in `apps/studio/qml/`. They replace stock controls and ad
    - Each row is a name plus its control, with the value's source in meta ("default", "you") and a per-row reset.
    - Guidance strings are cut to nothing or to one short fact.
 8. **Shell**
-   - The project row in the rail gets its sigil and revision.
+   - Show the revision in the analysis header.
    - Page titles stop repeating the crumb.
    - The status strip shows gateway, jobs and a budget meter.
 
@@ -259,7 +259,7 @@ workflow, breadcrumb and palette cover nested views and detached analysis.
 | Experiments | Vacancy, selection product and solve-limit meter | The composing matrix of `plate-experiment` (versions × datasets × repeats), held‑out column, meters on the budget; results in the same matrix. |
 | Lists | Models as specimens (constraint mix, score readout) on plates; artifacts with sigils, binary sizes and the row as the action; run cards with score readouts | Datasets with lineage sigils; runs with a score sparkline; artifact kind and origin (the service does not report them yet) |
 | Chat | Selection tags replace IDs injected into the draft | Tool activity as one line per tool with a state shape |
-| Shell | Project row carries the revision's sigil | Status strip budget meter |
+| Shell | Analysis header carries the revision | Status strip budget meter |
 | Colour | Routes on the categorical series; plan overlays and tasks on material fills with accent edges; running border on Theme hues; floating chat on surface | — |
 | Copy | 43 strings cut to a fact or turned into rule lists; no guidance paragraph left | Keep the grep: no `qsTr` over 90 characters except errors, confirmations, disclosures and accessible names |
 | Motion | `Theme.motion` (140 ms OutCubic, 0 with reduced motion) on buttons, rail items, toggles and allocation bars | Readouts easing between values while scrubbing |

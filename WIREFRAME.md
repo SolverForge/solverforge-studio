@@ -62,7 +62,11 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `service.handshake` | no | Identity: `BUILD` digest from `build.rs` source hashing |
 | `service.shutdown` | — | Exclusive-lock, ack, exit; used by the desktop's upgrade path |
 | `project.create` / `project.open` / `project.open_folder` | yes | Register a data dir / ingest files / snapshot a folder into a root revision |
-| `project.list` | no | Known projects |
+| `project.list` / `directory.select` | no / yes | Known directories / validate and remember a working path without ingesting files |
+| `problem.list` / `problem.get` / `problem.targets` | no | Names, versioned definition, resource membership and counts |
+| `problem.create` / `problem.update` / `problem.delete` | yes | Named identity, append definition against `problem_revision`, archive without deleting evidence |
+| `problem.link` / `problem.unlink` | yes | Many-to-many references by kind and target, independent of immutable origins |
+| `formulation.list` / `formulation.link` | no / yes | Index snapshot files by directory ID and filename / attach the exact file identity |
 | `revision.commit` / `artifact.put` | yes / yes | Durable revision chain over content-addressed parts |
 | `artifact.list` / `artifact.get` | no | Filter by digest, page newest first, verify the bytes before returning them. `preview: true` requests a text excerpt with byte count and truncation flag. |
 | `workbench.status` / `workbench.models` / `workbench.model` | no | Engine capacity and CLI target, catalog and details. `list: "datasets"` or `list: "profiles"` includes a chronological cross-model index without loading each plan. |
@@ -72,7 +76,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `workbench.runs` / `workbench.run` / `workbench.view` | no | Run history, score trajectory and plan drawing. A `snapshot_ms` lookup identifies a saved plan within that run. |
 | `workbench.fill` / `workbench.fill_apply` | no / yes | Rank possible placements, then apply one to a child dataset |
 | `workbench.experiments` / `workbench.experiment` | no | Experiment catalog, individual results and progress |
-| `project.context` / `project.rename` | no / yes | Current project snapshot; change the display name |
+| `project.context` / `project.rename` | no / yes | Current directory snapshot; change the display name |
 | `conversation.current` / `conversation.list` | no | Active association and saved sessions |
 | `conversation.reserve` / `conversation.bind` / `conversation.title` | yes | Reserve before session creation, bind the gateway ID, update the title |
 | `events.replay` | no | Journal replay from `(attempt, cursor)` |
@@ -105,7 +109,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `workbench.trends` | no | Score history by model |
 | `settings.get` | no | Network keys `network.offline`, `network.openstreetmap`, solve slots and cache usage |
 | `settings.set` / `settings.reset` / `settings.roads_clear` | yes | Edit or reset settings, or clear cached roads |
-| `settings.map_style` / `settings.set_map_style` | no / yes | Read or store the project's map appearance |
+| `settings.map_style` / `settings.set_map_style` | no / yes | Read or store the catalog or directory map appearance |
 
 ### workbench modules — the model engine surface
 
@@ -129,7 +133,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `trends.rs` / `watch.rs` / `preferences.rs` | Score history; per-desktop cursors; network preferences and local cache management |
 | `limits/` | Bound parallel runs with Linux cgroups, Windows Job Objects or macOS CPU limits and a resident-memory and wall-time monitor; fail closed if enforcement fails |
 | `dispatch/investigation.rs` | Proposals bound to revision + plan digest and mapping-based capacity checks |
-| `commands.rs` / `commands.json` | One-shot `studio-service catalog` and `studio-service call NAME` commands, project selected per call |
+| `commands.rs` / `commands.json` | One-shot `studio-service catalog` and `studio-service call NAME` commands, optional directory per call, required for Check |
 | `process.rs` | `background(program)`: launch a long-lived child with a cleared environment |
 
 ### Service module entry points
@@ -354,7 +358,8 @@ tags show above the composer, and the text is sent ahead of the next message.
 
 ### Durable records
 
-- **Project:** stable ID, name, folder, revision graph. Portable sources and inputs stay in the project; connection state, the job database, credentials and builds stay outside it. SQLite with transactions, foreign keys and schema versions. Blobs are stored by SHA-256 through a temporary file, checksum and atomic rename before any reference commits.
+- **Problem:** a stable ID and versioned definition. Resources remain global. A scoped submission carries `problem` and `problem_revision`; each run and experiment retains that pair through edits, unlink and archive. No directory or session implies a Problem.
+- **Directory** (`project` on the legacy wire): stable ID, name, folder, revision graph. Portable sources and inputs stay in the project; connection state, the job database, credentials and builds stay outside it. SQLite with transactions, foreign keys and schema versions. Blobs are stored by SHA-256 through a temporary file, checksum and atomic rename before any reference commits.
 - **Revision:** immutable digest of formulation, mapping, data, source, checker and assumptions, with parents and typed changes. It hashes actual bytes, including uncommitted ones. Changing a rule marks later results stale without rewriting earlier verdicts.
 - **Candidate:** instance digest, stable assignments, ordered lists, explicit unassigned set, pins and units. Row numbers are never identities. Each field links to its source row and rule where a mapping exists; missing mappings are visible.
 - **Run:** revision, build identity, effective settings with their origins, seed, budget, trajectory, termination, best plan, search telemetry and check report. Queue wait, build, search, checking and end-to-end time are kept separate.

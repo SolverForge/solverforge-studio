@@ -4,8 +4,8 @@
 whole problem takes too long. For a worked example with your own solver's
 output, follow [Check an exported model](case/export.md).
 
-Studio refreshes the folder after each agent turn. For external changes use
-**Refresh project files**. Put `model.lp.sol` beside `model.lp` to [check a
+Choose **Formulations → Open file…** and select an LP or MPS. Studio records
+its directory snapshot with companion files. Use **Refresh** after changes. Put `model.lp.sol` beside `model.lp` to [check a
 saved assignment](case/export.md#check-a-saved-solution). Set **Seconds** for
 an original or warm-start solve: blank uses one second, `0.250` gives 250 ms,
 `60` gives one minute and `3600` is the maximum. A limit is a budget, not proof
@@ -89,7 +89,7 @@ solver that happened to pick a feasible plan. [Replay the counterexample](case/e
 
 Use **Assignments and restricted repairs** to compare moving C-100 for nine minutes with moving
 C-101 for six. To ask an agent about the overload, include both crates and the
-capacity row in the [project conversation](projects.md#manage-conversations).
+capacity row in the [conversation](projects.md#manage-conversations).
 Neither crate alone caused the overload.
 
 Keep C-100 on Van 3 and preview moving C-101 to Van 2. Van 2 goes from 98

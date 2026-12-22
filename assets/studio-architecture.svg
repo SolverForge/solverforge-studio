@@ -100,7 +100,7 @@
   <!-- ============ crates/service ============ -->
   <rect x="700" y="430" width="430" height="170" rx="6" fill="#0f172a"/>
   <rect x="700" y="430" width="430" height="170" rx="6" fill="rgba(61,187,138,0.10)" stroke="#3DBB8A" stroke-width="1.5"/>
-  <text x="915" y="456" fill="#EFEAE0" font-size="12" font-weight="bold" text-anchor="middle">crates/service · project truth</text>
+  <text x="915" y="456" fill="#EFEAE0" font-size="12" font-weight="bold" text-anchor="middle">crates/service · Problems</text>
   <text x="915" y="480" fill="#8FA79C" font-size="9" text-anchor="middle">SQLite history · content-addressed artifacts · event journal</text>
   <text x="915" y="496" fill="#8FA79C" font-size="9" text-anchor="middle">idempotent writes · revision graph · proposals with expiry</text>
   <text x="915" y="512" fill="#8FA79C" font-size="9" text-anchor="middle">owner-only IPC: Unix socket / Windows named pipe</text>
@@ -149,7 +149,7 @@
   <rect x="450" y="952" width="18" height="12" fill="rgba(239,234,224,0.10)" stroke="#EFEAE0" stroke-width="1.2"/>
   <text x="474" y="962" fill="#8FA79C" font-size="10">presentation</text>
   <rect x="590" y="952" width="18" height="12" fill="rgba(61,187,138,0.12)" stroke="#3DBB8A" stroke-width="1.2"/>
-  <text x="614" y="962" fill="#8FA79C" font-size="10">project truth</text>
+  <text x="614" y="962" fill="#8FA79C" font-size="10">definitions + links</text>
   <rect x="726" y="952" width="18" height="12" fill="rgba(74,155,209,0.10)" stroke="#4A9BD1" stroke-width="1.2"/>
   <text x="750" y="962" fill="#8FA79C" font-size="10">independent verification</text>
   <rect x="930" y="952" width="18" height="12" fill="rgba(23,98,75,0.30)" stroke="#17624B" stroke-width="1.2"/>
