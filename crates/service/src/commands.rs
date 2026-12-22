@@ -9,7 +9,17 @@ use studio_project::RequestId;
 /// Tool definitions advertised by the Studio service.
 fn catalog() -> &'static [Value] {
     static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
-    TOOLS.get_or_init(|| serde_json::from_str(include_str!("commands.json")).unwrap_or_default())
+    TOOLS.get_or_init(|| {
+        let mut tools:Vec<Value>=serde_json::from_str(include_str!("commands.json")).expect("command schemas");
+        for tool in &mut tools {
+            if matches!(tool["name"].as_str(),Some("solve"|"evaluate"|"experiment_create"|"model_register"|"dataset_patch"|"dataset_create")){
+                let props=&mut tool["inputSchema"]["properties"];
+                props["problem"]=json!({"type":"string","description":"Optional Problem ID. Supply problem_revision with it."});
+                props["problem_revision"]=json!({"type":"integer","minimum":1});
+            }
+        }
+        tools
+    })
 }
 
 /// Top-level shape only; the service checks every value itself.

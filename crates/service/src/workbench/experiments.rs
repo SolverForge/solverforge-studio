@@ -403,6 +403,7 @@ impl Service {
         let disk = preview["plan"]["disk_mb"].as_u64().unwrap();
 
         self.conn.execute("INSERT INTO wb_experiments (id,model,name,datasets,versions,judge,repeats,overrides,created_at,budget_wall_s,budget_cpu_s,memory_mb_per_run,disk_mb,deadline_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,CAST(unixepoch('subsec')*1000 AS INTEGER)+?10*1000)",params![id,model,name,json!(datasets).to_string(),json!(versions).to_string(),judge.id,repeats,overrides.to_string(),now(),wall,cpu,memory,disk])?;
+        self.pin_problem(cmd, "experiment", &id)?;
         self.conn.execute(
             "UPDATE wb_experiments SET correctness_warning=?1 WHERE id=?2",
             params![preview["plan"]["correctness_warning"].as_str(), id],
@@ -597,6 +598,9 @@ impl Service {
             let profiles: Vec<_> = versions.as_array().into_iter().flatten().map(|v| &v["profile"]).collect();
             Ok(json!({"id":id,"name":r.get::<_,String>(0)?,"model_id":r.get::<_,String>(1)?,"final_run_at":r.get::<_,Option<String>>(10)?,"correctness_warning":r.get::<_,Option<String>>(11)?,"datasets":parse(2)?,"held_out_datasets":parse(9)?,"versions":versions,"profiles":profiles,"judge":r.get::<_,Option<String>>(4)?,"repeats":r.get::<_,i64>(5)?,"overrides":parse(6)?,"created_at":r.get::<_,String>(7)?,"judge_name":r.get::<_,Option<String>>(8)?}))
         }).optional()?.ok_or_else(||ServiceError::new("unknown_experiment","Experiment not found"))?;
+        if let Some((problem,revision,name))=self.conn.query_row("SELECT problem,revision,name FROM experiment_origin JOIN problem_revisions USING(problem,revision) WHERE experiment=?",[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).optional()?{
+            report["problem"]=json!(problem); report["problem_revision"]=json!(revision);report["problem_name"]=json!(name);
+        }
         let ids = self
             .conn
             .prepare("SELECT id FROM wb_runs WHERE experiment=?1 ORDER BY rowid DESC")?

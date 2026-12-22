@@ -302,6 +302,7 @@ impl Service {
         }
 
         let response = self.run(cmd, stage)?;
+        self.associate_output(cmd, &response)?;
         if matches!(stage, Review::Pending { .. }) {
             // No effect yet: never persist an admission as a completed review.
             return Ok(response);
@@ -436,7 +437,7 @@ impl Service {
     /// Only Studio-created bindings, never the gateway's other conversations.
     fn conversation_list(&self) -> Result<Value> {
         let mut query = self.conn.prepare(
-            "SELECT c.request_id,c.session_id,c.gateway_profile,c.project_id,p.name,p.data_dir,c.created_at,c.title,c.harness,c.model
+            "SELECT c.request_id,c.session_id,c.gateway_profile,c.project_id,p.name,p.data_dir,c.created_at,c.title,c.harness,c.model, (SELECT json_group_array(problem) FROM problem_session WHERE target=c.request_id)
              FROM conversations c LEFT JOIN projects p ON p.id=c.project_id
              WHERE c.session_id IS NOT NULL
              ORDER BY CAST(c.created_at AS INTEGER) DESC,c.rowid DESC",
@@ -456,6 +457,7 @@ impl Service {
                 Some(_) => None,
             };
             Ok(serde_json::json!({
+                "problems":serde_json::from_str::<Value>(&r.get::<_,String>(10)?).unwrap_or_default(),
                 "request_id":r.get::<_,String>(0)?, "session_id":r.get::<_,String>(1)?,
                 "harness":r.get::<_,String>(8)?,"model":r.get::<_,Option<String>>(9)?,"profile":profile, "address":address, "project":r.get::<_,Option<String>>(3)?,
                 "name":r.get::<_,Option<String>>(4)?, "path":r.get::<_,Option<String>>(5)?,

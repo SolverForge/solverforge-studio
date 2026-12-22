@@ -2822,3 +2822,41 @@ fn problems_share_stock_models_without_owning_them() {
         1
     );
 }
+#[test]
+fn a_run_keeps_its_submitted_definition_after_detach_and_archive() {
+    let mut f = fixture("problem-origin");
+    let dataset = f.first_demo_dataset(MODELS[0]);
+    let p = f.call("p", "problem.create", json!({"name":"Night"}))["problem"]["id"].clone();
+    let args = json!({"dataset":dataset,"problem":p,"problem_revision":1});
+    let run = f.call("e", "workbench.evaluate", args.clone())["run"]["id"].clone();
+    f.call(
+        "edit",
+        "problem.update",
+        json!({"problem":p,"problem_revision":1,"name":"Winter","definition":"Cover every shift"}),
+    );
+    assert_eq!(
+        f.service.dispatch(&cmd("late", "workbench.evaluate", args))["code"],
+        "conflict"
+    );
+    f.call(
+        "remove",
+        "problem.unlink",
+        json!({"problem":p,"kind":"run","target":run}),
+    );
+    f.call(
+        "archive",
+        "problem.delete",
+        json!({"problem":p,"problem_revision":2}),
+    );
+    let r = f.call("get", "workbench.run", json!({"run":run}));
+    assert_eq!(r["run"]["problem_name"], "Night");
+    assert_eq!(r["run"]["problem_revision"], 1);
+    assert_eq!(
+        f.call(
+            "old",
+            "problem.get",
+            json!({"problem":p,"problem_revision":1})
+        )["problem"]["name"],
+        "Night"
+    );
+}

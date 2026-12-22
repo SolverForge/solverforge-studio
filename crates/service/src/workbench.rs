@@ -577,8 +577,8 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
                     r.started_at, r.finished_at, d.name, p.name, r.experiment, r.judged_score, r.judged_feasible, r.judge_error,
                     r.submitted_project, r.submitted_by, workspace.name, r.termination,
                     r.judge_config IS NOT NULL AND r.score IS NOT NULL AND r.status IN ('completed','incomplete') AND r.judged_score IS NULL AND r.judge_error IS NULL,
-                    json_extract(r.judge_config,'$.formulation.file')
-             FROM wb_runs r LEFT JOIN wb_datasets d ON d.id = r.dataset
+                    json_extract(r.judge_config,'$.formulation.file'),o.problem,o.revision,pr.name
+             FROM wb_runs r LEFT JOIN run_origin o ON o.run=r.id LEFT JOIN problem_revisions pr ON pr.problem=o.problem AND pr.revision=o.revision LEFT JOIN wb_datasets d ON d.id = r.dataset
                             LEFT JOIN wb_profiles p ON p.id = r.profile
                             LEFT JOIN projects workspace ON workspace.id = r.submitted_project
              WHERE r.id = ?1",
@@ -620,6 +620,7 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
                     "termination": r.get::<_, Option<String>>(31)?,
                     "check_pending": r.get::<_, bool>(32)?,
                     "formulation_file": r.get::<_, Option<String>>(33)?,
+                    "problem":r.get::<_,Option<String>>(34)?,"problem_revision":r.get::<_,Option<i64>>(35)?,"problem_name":r.get::<_,Option<String>>(36)?,
                 }))
             },
         )
@@ -655,6 +656,9 @@ fn run_brief(record: &Value) -> Value {
         "submitted_project",
         "submitted_by",
         "project_name",
+        "problem",
+        "problem_name",
+        "problem_revision",
         "label",
         "initial_score",
         "experiment_id",
@@ -2065,6 +2069,7 @@ impl Service {
                 cmd.actor
             ],
         )?;
+        self.pin_problem(cmd, "run", &run_id)?;
         if !solving {
             // An evaluate answers within its command, as upstream's does:
             // the run comes back scored, or with the reason it was not.

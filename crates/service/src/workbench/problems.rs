@@ -200,3 +200,55 @@ impl Service {
         Ok(json!({"ok":true,"items":items}))
     }
 }
+
+impl Service {
+    // Called inside the same transaction as the write and its retry receipt.
+    pub(crate) fn associate_output(&self, cmd: &Command, out: &Value) -> Result<(), ServiceError> {
+        if !matches!(
+            cmd.op.as_str(),
+            "workbench.model_register" | "workbench.dataset_create" | "workbench.dataset_patch"
+        ) || (cmd.args.get("problem").is_none() && cmd.args.get("problem_revision").is_none())
+        {
+            return Ok(());
+        }
+        let (id, _) = self.checked_problem(&cmd.args)?;
+        let (table, key) = if cmd.op != "workbench.model_register" {
+            ("dataset", &out["dataset"]["id"])
+        } else if out["build"].is_object() {
+            ("builds", &out["build"]["id"])
+        } else {
+            ("model", &out["model"]["model"])
+        };
+        self.conn.execute(
+            &format!("INSERT OR IGNORE INTO problem_{table} VALUES (?,?)"),
+            [
+                id,
+                key.as_str()
+                    .ok_or_else(|| invalid_argument("output identity"))?,
+            ],
+        )?;
+        Ok(())
+    }
+    pub(super) fn pin_problem(
+        &self,
+        cmd: &Command,
+        k: &str,
+        target: &str,
+    ) -> Result<(), ServiceError> {
+        if cmd.op == "workbench.experiment_final" {
+            self.conn.execute("INSERT INTO run_origin SELECT ?,problem,revision FROM experiment_origin WHERE experiment=?",[target,text(&cmd.args,"experiment")?])?;
+            self.conn.execute("INSERT INTO problem_run SELECT problem,run FROM run_origin JOIN problems ON problems.id=problem WHERE run=? AND archived=0",[target])?;
+        } else if cmd.args.get("problem").is_some() || cmd.args.get("problem_revision").is_some() {
+            let (id, n) = self.checked_problem(&cmd.args)?;
+            self.conn.execute(
+                &format!("INSERT INTO {k}_origin VALUES (?,?,?)"),
+                params![target, id, n],
+            )?;
+            self.conn.execute(
+                &format!("INSERT INTO problem_{k} VALUES (?,?)"),
+                [id, target],
+            )?;
+        }
+        Ok(())
+    }
+}
