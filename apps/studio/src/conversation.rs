@@ -991,15 +991,15 @@ fn stale_revision_is_refused_without_writing() {
     assert_eq!(stale.code(), "stale_revision");
     link.advance("unrelated", "rev-next".into());
     assert_eq!(link.revision.as_deref(), Some("rev-original"));
-    link.advance("rev-original", "rev-next".into());
-    link.check_snapshot(&json!({"folder":folder,"revision":"rev-next"}))
-        .unwrap();
     let moved = link
         .check_snapshot(&json!({"folder":folder.join("other"),"revision":"rev-original"}))
         .unwrap_err();
     assert_eq!(moved.code(), "folder_mismatch");
     assert_eq!(link.revision.as_deref(), Some("rev-original"));
     assert!(link.binding.is_empty());
+    link.advance("rev-original", "rev-next".into());
+    link.check_snapshot(&json!({"folder":folder,"revision":"rev-next"}))
+        .unwrap();
 }
 struct Thread {
     handle: cxx_qt::CxxQtThread<qobject::Conversation>,

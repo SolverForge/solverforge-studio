@@ -10,15 +10,27 @@ Column {
     required property string roleName
     required property bool streaming
     spacing: Theme.space(2)
-    // Use indices rather than replacing a list model on every token. Earlier
-    // delegates retain selection and horizontal position as the tail grows.
+    // Changing a numeric Repeater model recreates even unchanged delegates.
+    // Patch the model in place to keep selection and horizontal scroll offsets.
+    ListModel { id: parts }
+    function syncParts() {
+        if (!blocks) return
+        if (parts.count > blocks.length) parts.remove(blocks.length, parts.count - blocks.length)
+        for (let i = 0; i < blocks.length; ++i) {
+            const next = blocks[i]
+            if (i === parts.count) parts.append(next)
+            else if (parts.get(i).kind !== next.kind || parts.get(i).text !== next.text) parts.set(i, next)
+        }
+    }
+    onBlocksChanged: if (parts) syncParts()
+    Component.onCompleted: syncParts()
     Repeater {
-        model: message.blocks.length
+        model: parts
         delegate: Rectangle {
             id: block
             required property int index
-            readonly property var dataBlock: message.blocks[index] ?? ({kind: "plain", text: ""})
-            readonly property string kind: dataBlock.kind
+            required property string kind
+            required property string text
             readonly property bool wide: kind === "code" || kind === "table"
             readonly property int inset: wide || kind === "quote" ? Theme.space(3) : 0
             width: message.width
@@ -63,7 +75,7 @@ Column {
                     font.family: block.kind === "code" ? message.mono : Qt.application.font.family
                     wrapMode: block.wide ? TextEdit.NoWrap : TextEdit.Wrap
                     textFormat: block.kind === "code" || block.kind === "plain" ? TextEdit.PlainText : TextEdit.RichText
-                    text: (textFormat === TextEdit.RichText ? "<style>a {color:" + Theme.blue + "} code {font-family:'" + message.mono + "'; background-color:" + Theme.raised + "} th {background-color:" + Theme.raised + "} td,th {border:1px solid " + Theme.edge + "} p,h1,h2,h3,h4 {margin:0}</style>" : "") + block.dataBlock.text
+                    text: (textFormat === TextEdit.RichText ? "<style>a {color:" + Theme.blue + "} code {font-family:'" + message.mono + "'; background-color:" + Theme.raised + "} th {background-color:" + Theme.raised + "} td,th {border:1px solid " + Theme.edge + "} p,h1,h2,h3,h4 {margin:0}</style>" : "") + block.text
                     onLinkActivated: link => { if (/^https?:\/\//.test(link)) Qt.openUrlExternally(link) }
                 }
                 Rectangle {
