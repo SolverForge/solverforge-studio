@@ -577,7 +577,8 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
                     r.started_at, r.finished_at, d.name, p.name, r.experiment, r.judged_score, r.judged_feasible, r.judge_error,
                     r.submitted_project, r.submitted_by, workspace.name, r.termination,
                     r.judge_config IS NOT NULL AND r.score IS NOT NULL AND r.status IN ('completed','incomplete') AND r.judged_score IS NULL AND r.judge_error IS NULL,
-                    json_extract(r.judge_config,'$.formulation.file'),o.problem,o.revision,coalesce((SELECT name FROM problem_revisions pr WHERE pr.problem=o.problem AND pr.revision=o.revision),(SELECT name FROM problem_revisions pr WHERE pr.problem=o.problem ORDER BY pr.revision DESC LIMIT 1))
+                    json_extract(r.judge_config,'$.formulation.file'),o.problem,o.revision,coalesce((SELECT name FROM problem_revisions pr WHERE pr.problem=o.problem AND pr.revision=o.revision),(SELECT name FROM problem_revisions pr WHERE pr.problem=o.problem ORDER BY pr.revision DESC LIMIT 1)),
+                    json_extract(r.judge_config,'$.formulation.source'),(SELECT name FROM wb_experiments WHERE id=r.experiment)
              FROM wb_runs r LEFT JOIN run_owner o ON o.run=r.id LEFT JOIN wb_datasets d ON d.id = r.dataset
                             LEFT JOIN wb_profiles p ON p.id = r.profile
                             LEFT JOIN projects workspace ON workspace.id = r.submitted_project
@@ -621,6 +622,7 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
                     "check_pending": r.get::<_, bool>(32)?,
                     "formulation_file": r.get::<_, Option<String>>(33)?,
                     "problem":r.get::<_,Option<String>>(34)?,"problem_revision":r.get::<_,Option<i64>>(35)?,"problem_name":r.get::<_,Option<String>>(36)?,
+                    "formulation_digest":r.get::<_,Option<String>>(37)?,"experiment_name":r.get::<_,Option<String>>(38)?,
                 }))
             },
         )
@@ -662,7 +664,9 @@ fn run_brief(record: &Value) -> Value {
         "label",
         "initial_score",
         "experiment_id",
+        "experiment_name",
         "formulation_file",
+        "formulation_digest",
         "check_pending",
         "judged_score",
         "judged_feasible",

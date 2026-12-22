@@ -45,8 +45,8 @@ impl Service {
         let a = &cmd.args;
         match cmd.op.as_str() {
             "problem.list" => {
-                let mut stmt=self.conn.prepare("SELECT id,name,revision FROM problems p JOIN problem_revisions r ON r.problem=p.id WHERE archived=0 AND revision=(SELECT max(revision) FROM problem_revisions WHERE problem=p.id) ORDER BY CAST(updated AS INTEGER) DESC,p.rowid DESC")?;
-                let items=stmt.query_map([],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"revision":r.get::<_,i64>(2)?})))?.collect::<Result<Vec<_>,_>>()?;
+                let mut stmt=self.conn.prepare("SELECT id,name,revision,definition,updated FROM problems p JOIN problem_revisions r ON r.problem=p.id WHERE archived=0 AND revision=(SELECT max(revision) FROM problem_revisions WHERE problem=p.id) ORDER BY CAST(updated AS INTEGER) DESC,p.rowid DESC")?;
+                let items=stmt.query_map([],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"revision":r.get::<_,i64>(2)?,"definition":r.get::<_,String>(3)?,"updated":r.get::<_,String>(4)?})))?.collect::<Result<Vec<_>,_>>()?;
                 Ok(json!({"ok":true,"items":items}))
             }
             "problem.get" => {
@@ -240,14 +240,18 @@ impl Service {
     /// What happened in this Problem, newest first. An experiment's runs
     /// appear inside it, not beside it; a formulation appears at its latest
     /// version.
-    fn activity(&self, id: &str) -> Result<Value, ServiceError> {
+    fn activity(&mut self, id: &str) -> Result<Value, ServiceError> {
+        let names = self.model_names()?;
         let mut stmt = self.conn.prepare(&format!(
             "SELECT 'run',r.id,coalesce(nullif(r.label,''),nullif(d.name,''),r.model),r.model,r.status,r.created_at,r.rowid,NULL
                FROM wb_runs r JOIN run_owner o ON o.run=r.id LEFT JOIN wb_datasets d ON d.id=r.dataset
               WHERE o.problem=?1 AND r.experiment IS NULL
              UNION ALL
              SELECT 'experiment',e.id,e.name,e.model,
-                    CASE WHEN EXISTS(SELECT 1 FROM wb_runs WHERE experiment=e.id AND status IN ('queued','solving')) THEN 'solving' ELSE 'completed' END,
+                    (SELECT CASE WHEN sum(status IN ('queued','solving'))>0 THEN 'solving'
+                        WHEN sum(status NOT IN ('completed','incomplete'))=count(*) THEN 'failed'
+                        WHEN sum(status NOT IN ('completed','incomplete'))>0 THEN sum(status NOT IN ('completed','incomplete'))||' failed'
+                        ELSE 'completed' END FROM wb_runs WHERE experiment=e.id),
                     e.created_at,e.rowid,NULL
                FROM wb_experiments e JOIN experiment_owner o ON o.experiment=e.id WHERE o.problem=?1
              UNION ALL
@@ -260,10 +264,16 @@ impl Service {
         let items = stmt
             .query_map([id], |r| {
                 Ok(json!({"kind":r.get::<_,String>(0)?,"id":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,
-                    "detail":r.get::<_,String>(3)?,"status":r.get::<_,String>(4)?,"at":r.get::<_,String>(5)?,"path":r.get::<_,Option<String>>(7)?}))
+                    "detail":r.get::<_,String>(3)?,"model_name":names.get(&r.get::<_,String>(3)?),"status":r.get::<_,Option<String>>(4)?,"at":r.get::<_,String>(5)?,"path":r.get::<_,Option<String>>(7)?}))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(json!({"ok":true,"items":items,"counts":self.counts(id)?}))
+    }
+    fn model_names(&mut self) -> Result<std::collections::HashMap<String, String>, ServiceError> {
+        Ok(catalog(self)?
+            .iter()
+            .filter_map(|m| Some((m["model"].as_str()?.into(), m["name"].as_str()?.into())))
+            .collect())
     }
     fn counts(&self, id: &str) -> Result<Value, ServiceError> {
         let mut counts = Map::new();
@@ -371,6 +381,10 @@ impl Service {
                 .query_map([id], |r| r.get::<_, String>(0))?
                 .collect::<Result<std::collections::HashSet<_>, _>>()?
         };
+        let names = match k {
+            "run" | "experiment" | "dataset" => self.model_names()?,
+            _ => Default::default(),
+        };
         let items: Vec<Value> = if k == "model" {
             let preferred = self
                 .conn
@@ -393,6 +407,7 @@ impl Service {
             stmt.query_map(bound,|r|{
                 let key:String=r.get(0)?;let name:String=r.get(1)?;
                 let mut item=json!({"id":key,"name":if name.is_empty(){&key}else{&name},"detail":r.get::<_,Option<String>>(2)?,"linked":owned||linked.contains(&key)});
+                if let Some(name)=item["detail"].as_str().and_then(|m|names.get(m)){item["model_name"]=json!(name);}
                 if k=="run"{item["created_at"]=json!(r.get::<_,String>(3)?);item["operation"]=json!(r.get::<_,String>(4)?);}
                 if k=="formulation"{item["directory"]=json!(r.get::<_,String>(3)?);item["revision"]=json!(r.get::<_,String>(4)?);item["digest"]=json!(r.get::<_,String>(5)?);item["version"]=json!(r.get::<_,i64>(6)?);item["problem"]=json!(r.get::<_,Option<String>>(7)?);item["problem_name"]=json!(r.get::<_,Option<String>>(8)?);}
                 Ok(item)
@@ -483,6 +498,18 @@ impl Service {
                 &format!("INSERT INTO {k}_owner VALUES (?,?,?)"),
                 params![target, id, n],
             )?;
+            self.conn.execute(
+                "UPDATE problems SET updated=? WHERE id=?",
+                params![now(), id],
+            )?;
+            // Work done here uses its model and dataset here.
+            if k == "run" {
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO problem_model SELECT ?1,model FROM wb_runs WHERE id=?2",
+                    [id, target],
+                )?;
+                self.conn.execute("INSERT OR IGNORE INTO problem_dataset SELECT ?1,dataset FROM wb_runs WHERE id=?2", [id, target])?;
+            }
         }
         Ok(())
     }

@@ -2931,6 +2931,9 @@ fn unfiled_work_is_filed_once_and_scoped_lists_show_only_their_own() {
     let activity = f.call("act", "problem.activity", json!({"problem":a}));
     assert_eq!(activity["items"][0]["id"], owned, "{activity}");
     assert_eq!(activity["items"][0]["kind"], "run");
+    assert_eq!(activity["counts"]["model"], 1, "its model is used here");
+    assert_eq!(activity["counts"]["dataset"], 1);
+    assert!(activity["items"][0]["model_name"].is_string(), "{activity}");
     let filed = f.call("get", "workbench.run", json!({"run":loose}));
     assert_eq!(filed["run"]["problem_name"], "Pharmacy");
     assert!(filed["run"]["problem_revision"].is_null(), "{filed}");
