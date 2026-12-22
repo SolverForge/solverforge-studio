@@ -203,8 +203,12 @@ impl Service {
             "service.handshake" | "project.list" | "artifact.get" | "conversation.current" => {
                 return self.run(cmd, stage);
             }
-            "problem.list" | "problem.get" | "problem.targets" | "problem.activity"
-            | "formulation.list" => {
+            "problem.list"
+            | "problem.get"
+            | "problem.targets"
+            | "problem.activity"
+            | "formulation.list"
+            | "formulation.versions" => {
                 return self.problem_op(cmd);
             }
             "conversation.list" => return self.conversation_list(),

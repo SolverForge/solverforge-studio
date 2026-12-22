@@ -1026,6 +1026,7 @@ impl qobject::AppController {
             op.as_str(),
             "project.list"
                 | "formulation.list"
+                | "formulation.versions"
                 | "formulation.link"
                 | "directory.select"
                 | "project.rename"

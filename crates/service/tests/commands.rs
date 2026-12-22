@@ -76,7 +76,7 @@ impl Cli {
     fn call(&self, tool: &str, mut arguments: Value) -> Value {
         if !matches!(
             tool,
-            "project_list" | "project_open_folder" | "formulation_list"
+            "project_list" | "project_open_folder" | "formulation_list" | "formulation_versions"
         ) && !tool.starts_with("problem_")
             && !self.project.is_empty()
         {
@@ -714,13 +714,16 @@ fn every_catalog_tool_answers_through_the_adapter() {
         "problem_unlink",
         json!({"problem":problem,"kind":"model","target":"employee-scheduling","request_id":"unlink-p"}),
     );
-    call("formulation_list", json!({}));
     assert_eq!(projects["projects"][0]["id"], bench.id);
     let opened = call(
         "project_open_folder",
         json!({"path":bench.folder,"request_id":"open-existing"}),
     );
     assert_eq!(opened["project"]["id"], bench.id);
+    let files = call("formulation_list", json!({}));
+    let file = &files["items"][0];
+    let versions = call("formulation_versions", json!({"formulation":file["id"]}));
+    assert_eq!(versions["versions"][0]["digest"], file["digest"]);
     let model = "employee-scheduling";
     assert_eq!(
         call("status", json!({}))["status"]["engine"]["installed"],

@@ -7,6 +7,10 @@ use studio_project::id::{FormulationId, ProblemId};
 // Only these constants may be interpolated as SQL identifiers.
 const SHARED: &[&str] = &["model", "dataset", "session"];
 const OWNED: &[&str] = &["formulation", "run", "experiment"];
+/// The version of `v.digest`: contents are numbered in the order they were
+/// first seen, so a file restored to its first content is v1 again.
+const VERSION: &str = "(SELECT count(*) FROM (SELECT min(rowid) first FROM formulation_versions WHERE formulation=f.id GROUP BY digest)
+    WHERE first<=(SELECT min(rowid) FROM formulation_versions WHERE formulation=f.id AND digest=v.digest))";
 fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str, ServiceError> {
     args[key]
         .as_str()
@@ -96,6 +100,7 @@ impl Service {
                 Ok(json!({"ok":true}))
             }
             "formulation.list" => self.targets("formulation", ""),
+            "formulation.versions" => self.versions(text(a, "formulation")?),
             "formulation.link" => {
                 let problem = text(a, "problem")?;
                 self.current_problem(problem)?;
@@ -129,6 +134,7 @@ impl Service {
             "problem.activity" => {
                 let id = text(a, "problem")?;
                 self.current_problem(id)?;
+                self.index_formulations()?;
                 self.activity(id)
             }
             "problem.targets" => {
@@ -233,28 +239,65 @@ impl Service {
     /// appear inside it, not beside it; a formulation appears at its latest
     /// version.
     fn activity(&self, id: &str) -> Result<Value, ServiceError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT 'run',r.id,coalesce(nullif(r.label,''),nullif(d.name,''),r.model),r.model,r.status,r.created_at,r.rowid
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT 'run',r.id,coalesce(nullif(r.label,''),nullif(d.name,''),r.model),r.model,r.status,r.created_at,r.rowid,NULL
                FROM wb_runs r JOIN run_owner o ON o.run=r.id LEFT JOIN wb_datasets d ON d.id=r.dataset
               WHERE o.problem=?1 AND r.experiment IS NULL
              UNION ALL
              SELECT 'experiment',e.id,e.name,e.model,
                     CASE WHEN EXISTS(SELECT 1 FROM wb_runs WHERE experiment=e.id AND status IN ('queued','solving')) THEN 'solving' ELSE 'completed' END,
-                    e.created_at,e.rowid
+                    e.created_at,e.rowid,NULL
                FROM wb_experiments e JOIN experiment_owner o ON o.experiment=e.id WHERE o.problem=?1
              UNION ALL
-             SELECT 'formulation',f.id,f.file,'v'||(SELECT count(DISTINCT digest) FROM formulation_versions WHERE formulation=f.id),'',
-                    (SELECT max(rv.created_at) FROM formulation_versions v JOIN revisions rv ON rv.id=v.revision WHERE v.formulation=f.id),f.rowid
-               FROM formulations f JOIN formulation_owner o ON o.formulation=f.id WHERE o.problem=?1
+             SELECT 'formulation',f.id,f.file,'v'||{VERSION},'',rv.created_at,f.rowid,p.data_dir
+               FROM formulations f JOIN projects p ON p.id=f.directory JOIN formulation_owner o ON o.formulation=f.id
+               JOIN formulation_versions v ON v.formulation=f.id JOIN revisions rv ON rv.id=v.revision
+              WHERE o.problem=?1 AND v.rowid=(SELECT max(rowid) FROM formulation_versions WHERE formulation=f.id)
              ORDER BY 6 DESC,7 DESC LIMIT 200",
-        )?;
+        ))?;
         let items = stmt
             .query_map([id], |r| {
                 Ok(json!({"kind":r.get::<_,String>(0)?,"id":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,
-                    "detail":r.get::<_,String>(3)?,"status":r.get::<_,String>(4)?,"at":r.get::<_,String>(5)?}))
+                    "detail":r.get::<_,String>(3)?,"status":r.get::<_,String>(4)?,"at":r.get::<_,String>(5)?,"path":r.get::<_,Option<String>>(7)?}))
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(json!({"ok":true,"items":items}))
+        Ok(json!({"ok":true,"items":items,"counts":self.counts(id)?}))
+    }
+    fn counts(&self, id: &str) -> Result<Value, ServiceError> {
+        let mut counts = Map::new();
+        for k in SHARED.iter().chain(OWNED) {
+            let table = match OWNED.contains(k) {
+                true => format!("{k}_owner"),
+                false => format!("problem_{k}"),
+            };
+            let count: i64 = self.conn.query_row(
+                &format!("SELECT count(*) FROM {table} WHERE problem=?"),
+                [id],
+                |r| r.get(0),
+            )?;
+            counts.insert((*k).into(), json!(count));
+        }
+        Ok(Value::Object(counts))
+    }
+    /// Every distinct content of a formulation, newest first, each readable
+    /// from the artifact store whatever happened to the file since.
+    fn versions(&self, id: &str) -> Result<Value, ServiceError> {
+        let mut items = self
+            .conn
+            .prepare("SELECT v.digest,min(rv.created_at) FROM formulation_versions v JOIN revisions rv ON rv.id=v.revision WHERE v.formulation=? GROUP BY v.digest ORDER BY min(v.rowid)")?
+            .query_map([id], |r| Ok(json!({"digest":r.get::<_,String>(0)?,"created_at":r.get::<_,String>(1)?})))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if items.is_empty() {
+            return Err(ServiceError::new(
+                "unknown_formulation",
+                "Formulation not found",
+            ));
+        }
+        for (n, item) in items.iter_mut().enumerate() {
+            item["version"] = json!(n + 1);
+        }
+        items.reverse();
+        Ok(json!({"ok":true,"versions":items}))
     }
     fn problem_record(&self, id: &str, revision: i64) -> Result<Value, ServiceError> {
         self.conn.query_row("SELECT name,definition,created FROM problem_revisions WHERE problem=? AND revision=?",params![id,revision],|r|Ok(json!({"ok":true,"problem":{"id":id,"revision":revision,"name":r.get::<_,String>(0)?,"definition":r.get::<_,String>(1)?,"created":r.get::<_,String>(2)?}}))).optional()?.ok_or_else(||ServiceError::new("unknown_problem","Unknown Problem revision"))
@@ -306,15 +349,13 @@ impl Service {
             "session" => {
                 "SELECT request_id,coalesce(title,session_id,request_id),harness FROM conversations WHERE session_id IS NOT NULL ORDER BY updated_at DESC"
             }
-            // Version n is the n-th distinct content seen for the file.
             "formulation" => {
                 self.index_formulations()?;
-                "SELECT f.id,f.file,p.data_dir,f.directory,v.revision,v.digest,
-                        (SELECT count(DISTINCT digest) FROM formulation_versions WHERE formulation=f.id),o.problem,
+                &format!("SELECT f.id,f.file,p.data_dir,f.directory,v.revision,v.digest,{VERSION},o.problem,
                         (SELECT name FROM problem_revisions WHERE problem=o.problem ORDER BY revision DESC LIMIT 1)
                    FROM formulations f JOIN projects p ON p.id=f.directory JOIN formulation_versions v ON v.formulation=f.id
                    LEFT JOIN formulation_owner o ON o.formulation=f.id
-                  WHERE v.rowid=(SELECT max(rowid) FROM formulation_versions WHERE formulation=f.id) AND (?1='' OR o.problem=?1)"
+                  WHERE v.rowid=(SELECT max(rowid) FROM formulation_versions WHERE formulation=f.id) AND (?1='' OR o.problem=?1)")
             }
             "model" => "",
             _ => return Err(invalid_argument("kind")),
@@ -355,21 +396,11 @@ impl Service {
                 Ok(item)
             })?.collect::<Result<_,_>>()?
         };
-        let mut counts = Map::new();
-        if !id.is_empty() {
-            for k in SHARED.iter().chain(OWNED) {
-                let table = match *k {
-                    "run" | "experiment" | "formulation" => &format!("{k}_owner"),
-                    k => &format!("problem_{k}"),
-                };
-                let count: i64 = self.conn.query_row(
-                    &format!("SELECT count(*) FROM {table} WHERE problem=?"),
-                    [id],
-                    |r| r.get(0),
-                )?;
-                counts.insert((*k).into(), json!(count));
-            }
-        }
+        let counts = if id.is_empty() {
+            json!({})
+        } else {
+            self.counts(id)?
+        };
         Ok(json!({"ok":true,"items":items,"counts":counts}))
     }
 }

@@ -45,6 +45,11 @@
   "inputSchema":{"type":"object","properties":{"problem":{"type":"string","minLength":1},"kind":{"type":"string","enum":["model","dataset","session"]},"target":{"type":"string","minLength":1},"request_id":{"type":"string","minLength":1}},"required":["problem","kind","target","request_id"],"additionalProperties":false}
  },
  {
+  "name":"formulation_versions","op":"formulation.versions",
+  "description":"List the distinct contents recorded for a formulation file, newest first, by stored digest.",
+  "inputSchema":{"type":"object","properties":{"formulation":{"type":"string","minLength":1}},"required":["formulation"],"additionalProperties":false}
+ },
+ {
   "name":"problem_prefer","op":"problem.prefer",
   "description":"Choose the profile this Problem uses for a model when a run names none; omit profile to fall back to the model's default.",
   "inputSchema":{"type":"object","properties":{"problem":{"type":"string","minLength":1},"model":{"type":"string","minLength":1},"profile":{"type":"string"},"request_id":{"type":"string","minLength":1}},"required":["problem","model","request_id"],"additionalProperties":false}

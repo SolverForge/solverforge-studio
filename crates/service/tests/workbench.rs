@@ -2913,8 +2913,8 @@ fn unfiled_work_is_filed_once_and_scoped_lists_show_only_their_own() {
             .map(|r| r["id"].clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(runs(&mut f, &a), [owned.clone()]);
-    assert_eq!(runs(&mut f, &b), [loose.clone()]);
+    assert_eq!(runs(&mut f, &a), std::slice::from_ref(&owned));
+    assert_eq!(runs(&mut f, &b), std::slice::from_ref(&loose));
     let listed = |f: &mut Fixture, args: Value| {
         f.call("runs", "workbench.runs", args)["runs"]
             .as_array()
@@ -2923,7 +2923,10 @@ fn unfiled_work_is_filed_once_and_scoped_lists_show_only_their_own() {
             .map(|r| r["id"].clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(listed(&mut f, json!({"problem":b})), [loose.clone()]);
+    assert_eq!(
+        listed(&mut f, json!({"problem":b})),
+        std::slice::from_ref(&loose)
+    );
     assert_eq!(listed(&mut f, json!({"unfiled":true})), Vec::<Value>::new());
     let activity = f.call("act", "problem.activity", json!({"problem":a}));
     assert_eq!(activity["items"][0]["id"], owned, "{activity}");
@@ -3049,6 +3052,27 @@ fn a_directory_is_not_a_problem_and_two_sources_have_distinct_histories() {
     let activity = f.call("act", "problem.activity", json!({"problem":p}));
     assert_eq!(activity["items"][0]["name"], "one.lp", "{activity}");
     assert_eq!(activity["items"][0]["detail"], "v2");
+    assert_eq!(activity["counts"]["formulation"], 1);
+    // Restoring the first content is version 1 again, and both stay readable.
+    snapshot(&mut f, "third", "A");
+    let now = list(&mut f);
+    let now = now.iter().find(|r| r["id"] == old["id"]).unwrap();
+    assert_eq!(now["version"], 1);
+    assert_eq!(now["digest"], old["digest"]);
+    let history = f.call(
+        "v",
+        "formulation.versions",
+        json!({"formulation":old["id"]}),
+    );
+    let history = history["versions"].as_array().unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0]["version"], 2);
+    let first = f.call(
+        "bytes",
+        "artifact.get",
+        json!({"sha256":history[1]["digest"],"preview":true}),
+    );
+    assert_eq!(first["preview"], "A");
     std::fs::remove_file(path.join("one.lp")).unwrap();
     std::fs::remove_dir(path).unwrap();
 }
