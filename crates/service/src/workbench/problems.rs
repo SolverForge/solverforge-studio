@@ -187,7 +187,9 @@ impl Service {
     fn targets(&mut self, k: &str, id: &str) -> Result<Value, ServiceError> {
         let rows = match k {
             "dataset" => "SELECT id,name,model FROM wb_datasets",
-            "run" => "SELECT id,label,model FROM wb_runs ORDER BY rowid DESC",
+            "run" => {
+                "SELECT r.id,coalesce(nullif(r.label,''),nullif(d.name,''),r.model),r.model,r.created_at,r.kind FROM wb_runs r LEFT JOIN wb_datasets d ON d.id=r.dataset ORDER BY r.rowid DESC"
+            }
             "experiment" => "SELECT id,name,model FROM wb_experiments ORDER BY rowid DESC",
             "directory" => "SELECT id,name,data_dir FROM projects",
             "session" => {
@@ -212,6 +214,7 @@ impl Service {
             self.conn.prepare(rows)?.query_map([],|r|{
                 let key:String=r.get(0)?;let name:String=r.get(1)?;
                 let mut item=json!({"id":key,"name":if name.is_empty(){&key}else{&name},"detail":r.get::<_,Option<String>>(2)?,"linked":linked.contains(&key)});
+                if k=="run"{item["created_at"]=json!(r.get::<_,String>(3)?);item["operation"]=json!(r.get::<_,String>(4)?);}
                 if k=="formulation"{item["directory"]=json!(r.get::<_,String>(3)?);item["revision"]=json!(r.get::<_,String>(4)?);item["digest"]=json!(r.get::<_,String>(5)?);}
                 Ok(item)
             })?.collect::<Result<_,_>>()?

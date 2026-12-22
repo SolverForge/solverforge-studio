@@ -91,7 +91,16 @@ ColumnLayout {
             onClicked: view.browse(null)
         }
         Meta { visible: !view.files && !!view.record; text: "›" }
-        Crumb { visible: !view.files && !!view.record; Layout.minimumWidth: 0; elide: Text.ElideRight; text: view.record?.name ?? "" }
+        Crumb {
+            visible: !view.files && !!view.record
+            Layout.minimumWidth: 0
+            Layout.maximumWidth: Math.max(60, view.width - 500)
+            elide: Text.ElideRight
+            text: view.record?.name ?? ""
+            HoverHandler { id: nameHover }
+            ToolTip.visible: truncated && nameHover.hovered
+            ToolTip.text: text
+        }
         Meta { visible: !view.files && !!view.record; text: "r" + (view.record?.revision ?? "") }
         Item { Layout.fillWidth: true }
         StudioButton {
@@ -200,6 +209,7 @@ ColumnLayout {
             SearchField {
                 id: search
                 Layout.fillWidth: true
+                Layout.minimumWidth: 80
                 placeholderText: qsTr("Search…")
                 Accessible.name: placeholderText
                 sequences: JSON.parse(view.app.keymap || "{}")["page.search"] ?? []
@@ -239,7 +249,9 @@ ColumnLayout {
                     Layout.fillHeight: true
                     hoverEnabled: true
                     enabled: !view.pending
-                    text: row.modelData.name || row.modelData.id
+                    text: row.modelData.operation ? [row.modelData.name, row.modelData.operation, Theme.when(row.modelData.created_at)].join("  ·  ") : row.modelData.name || row.modelData.id
+                    ToolTip.visible: hovered || visualFocus
+                    ToolTip.text: [text, row.modelData.id].join("\n")
                     Accessible.name: text
                     onClicked: view.openRow(row.modelData)
                     background: Rectangle { color: entry.hovered || entry.visualFocus || (list.activeFocus && list.currentIndex === row.index) ? Theme.hover : "transparent" }
