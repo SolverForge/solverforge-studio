@@ -1,18 +1,12 @@
-//! A Problem owns definitions and references, never the resources themselves.
+//! A Problem owns its definition, formulations, runs and experiments. It
+//! shares models, datasets and sessions by reference; archiving it never
+//! deletes any of them.
 use super::*;
 use studio_project::id::{FormulationId, ProblemId};
 
 // Only these constants may be interpolated as SQL identifiers.
-const KINDS: &[&str] = &[
-    "model",
-    "dataset",
-    "run",
-    "experiment",
-    "directory",
-    "session",
-    "artifact",
-    "formulation",
-];
+const SHARED: &[&str] = &["model", "dataset", "session"];
+const OWNED: &[&str] = &["formulation", "run", "experiment"];
 fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str, ServiceError> {
     args[key]
         .as_str()
@@ -21,8 +15,9 @@ fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str, ServiceError> {
         .ok_or_else(|| invalid_argument(key))
 }
 fn kind(args: &Value) -> Result<&'static str, ServiceError> {
-    KINDS
+    SHARED
         .iter()
+        .chain(OWNED)
         .copied()
         .find(|k| args["kind"] == *k)
         .ok_or_else(|| invalid_argument("kind"))
@@ -90,7 +85,7 @@ impl Service {
             }
             "problem.delete" => {
                 let (id, _) = self.checked_problem(a)?;
-                for k in KINDS {
+                for k in SHARED {
                     self.conn
                         .execute(&format!("DELETE FROM problem_{k} WHERE problem=?"), [id])?;
                 }
@@ -115,10 +110,26 @@ impl Service {
                     .optional()?
                     .ok_or_else(|| invalid_argument("file"))?;
                 self.conn.execute(
-                    "INSERT OR IGNORE INTO problem_formulation VALUES (?,?)",
-                    [problem, &id],
+                    "INSERT OR IGNORE INTO formulation_owner VALUES (?,?)",
+                    [&id, problem],
                 )?;
+                let owner: (String, String) = self.conn.query_row(
+                    "SELECT o.problem,(SELECT name FROM problem_revisions WHERE problem=o.problem ORDER BY revision DESC LIMIT 1) FROM formulation_owner o WHERE o.formulation=?",
+                    [&id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                if owner.0 != problem {
+                    return Err(ServiceError::new(
+                        "owned",
+                        format!("This file belongs to {}", owner.1),
+                    ));
+                }
                 Ok(json!({"ok":true,"formulation":id}))
+            }
+            "problem.activity" => {
+                let id = text(a, "problem")?;
+                self.current_problem(id)?;
+                self.activity(id)
             }
             "problem.targets" => {
                 let id = text(a, "problem")?;
@@ -130,6 +141,12 @@ impl Service {
                 self.current_problem(id)?;
                 let k = kind(a)?;
                 let target = text(a, "target")?;
+                if OWNED.contains(&k) {
+                    return Err(ServiceError::new(
+                        "owned",
+                        format!("A {k} belongs to the Problem it was submitted in"),
+                    ));
+                }
                 if cmd.op == "problem.link" {
                     if k == "model" && !catalog(self)?.iter().any(|m| m["model"] == target) {
                         return Err(invalid_argument("model"));
@@ -143,8 +160,80 @@ impl Service {
                 }
                 Ok(json!({"ok":true}))
             }
+            "problem.file" => {
+                let id = text(a, "problem")?;
+                self.current_problem(id)?;
+                let target = text(a, "target")?;
+                match kind(a)? {
+                    "run" => {
+                        let experiment: Option<String> = self
+                            .conn
+                            .query_row("SELECT experiment FROM wb_runs WHERE id=?", [target], |r| {
+                                r.get(0)
+                            })
+                            .optional()?
+                            .ok_or_else(|| ServiceError::new("unknown_run", "Run not found"))?;
+                        if experiment.is_some() {
+                            return Err(ServiceError::new(
+                                "owned",
+                                "File the experiment this run belongs to",
+                            ));
+                        }
+                        self.file_once("INSERT INTO run_owner SELECT ?2,?1,NULL WHERE NOT EXISTS(SELECT 1 FROM run_owner WHERE run=?2)", id, target)?;
+                    }
+                    "experiment" => {
+                        if !self.conn.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM wb_experiments WHERE id=?)",
+                            [target],
+                            |r| r.get::<_, bool>(0),
+                        )? {
+                            return Err(ServiceError::new(
+                                "unknown_experiment",
+                                "Experiment not found",
+                            ));
+                        }
+                        self.file_once("INSERT INTO experiment_owner SELECT ?2,?1,NULL WHERE NOT EXISTS(SELECT 1 FROM experiment_owner WHERE experiment=?2)", id, target)?;
+                        self.conn.execute("INSERT OR IGNORE INTO run_owner SELECT id,?1,NULL FROM wb_runs WHERE experiment=?2", [id, target])?;
+                    }
+                    _ => return Err(invalid_argument("kind")),
+                }
+                Ok(json!({"ok":true}))
+            }
             _ => Err(invalid_argument("operation")),
         }
+    }
+    fn file_once(&self, sql: &str, problem: &str, target: &str) -> Result<(), ServiceError> {
+        if self.conn.execute(sql, [problem, target])? == 0 {
+            return Err(ServiceError::new("owned", "Already belongs to a Problem"));
+        }
+        Ok(())
+    }
+    /// What happened in this Problem, newest first. An experiment's runs
+    /// appear inside it, not beside it; a formulation appears at its latest
+    /// version.
+    fn activity(&self, id: &str) -> Result<Value, ServiceError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT 'run',r.id,coalesce(nullif(r.label,''),nullif(d.name,''),r.model),r.model,r.status,r.created_at,r.rowid
+               FROM wb_runs r JOIN run_owner o ON o.run=r.id LEFT JOIN wb_datasets d ON d.id=r.dataset
+              WHERE o.problem=?1 AND r.experiment IS NULL
+             UNION ALL
+             SELECT 'experiment',e.id,e.name,e.model,
+                    CASE WHEN EXISTS(SELECT 1 FROM wb_runs WHERE experiment=e.id AND status IN ('queued','solving')) THEN 'solving' ELSE 'completed' END,
+                    e.created_at,e.rowid
+               FROM wb_experiments e JOIN experiment_owner o ON o.experiment=e.id WHERE o.problem=?1
+             UNION ALL
+             SELECT 'formulation',f.id,f.file,'v'||(SELECT count(DISTINCT digest) FROM formulation_versions WHERE formulation=f.id),'',
+                    (SELECT max(rv.created_at) FROM formulation_versions v JOIN revisions rv ON rv.id=v.revision WHERE v.formulation=f.id),f.rowid
+               FROM formulations f JOIN formulation_owner o ON o.formulation=f.id WHERE o.problem=?1
+             ORDER BY 6 DESC,7 DESC LIMIT 200",
+        )?;
+        let items = stmt
+            .query_map([id], |r| {
+                Ok(json!({"kind":r.get::<_,String>(0)?,"id":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,
+                    "detail":r.get::<_,String>(3)?,"status":r.get::<_,String>(4)?,"at":r.get::<_,String>(5)?}))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(json!({"ok":true,"items":items}))
     }
     fn problem_record(&self, id: &str, revision: i64) -> Result<Value, ServiceError> {
         self.conn.query_row("SELECT name,definition,created FROM problem_revisions WHERE problem=? AND revision=?",params![id,revision],|r|Ok(json!({"ok":true,"problem":{"id":id,"revision":revision,"name":r.get::<_,String>(0)?,"definition":r.get::<_,String>(1)?,"created":r.get::<_,String>(2)?}}))).optional()?.ok_or_else(||ServiceError::new("unknown_problem","Unknown Problem revision"))
@@ -188,42 +277,59 @@ impl Service {
         let rows = match k {
             "dataset" => "SELECT id,name,model FROM wb_datasets",
             "run" => {
-                "SELECT r.id,coalesce(nullif(r.label,''),nullif(d.name,''),r.model),r.model,r.created_at,r.kind FROM wb_runs r LEFT JOIN wb_datasets d ON d.id=r.dataset ORDER BY r.rowid DESC"
+                "SELECT r.id,coalesce(nullif(r.label,''),nullif(d.name,''),r.model),r.model,r.created_at,r.kind FROM wb_runs r JOIN run_owner o ON o.run=r.id LEFT JOIN wb_datasets d ON d.id=r.dataset WHERE o.problem=?1 ORDER BY r.rowid DESC"
             }
-            "experiment" => "SELECT id,name,model FROM wb_experiments ORDER BY rowid DESC",
-            "directory" => "SELECT id,name,data_dir FROM projects",
+            "experiment" => {
+                "SELECT e.id,e.name,e.model FROM wb_experiments e JOIN experiment_owner o ON o.experiment=e.id WHERE o.problem=?1 ORDER BY e.rowid DESC"
+            }
             "session" => {
                 "SELECT request_id,coalesce(title,session_id,request_id),harness FROM conversations WHERE session_id IS NOT NULL ORDER BY updated_at DESC"
             }
-            "artifact" => "SELECT sha256,sha256,size||' B' FROM artifacts",
+            // Version n is the n-th distinct content seen for the file.
             "formulation" => {
                 self.index_formulations()?;
-                "SELECT f.id,f.file,p.data_dir,f.directory,v.revision,v.digest FROM formulations f JOIN projects p ON p.id=f.directory JOIN formulation_versions v ON v.formulation=f.id WHERE v.rowid=(SELECT max(rowid) FROM formulation_versions WHERE formulation=f.id)"
+                "SELECT f.id,f.file,p.data_dir,f.directory,v.revision,v.digest,
+                        (SELECT count(DISTINCT digest) FROM formulation_versions WHERE formulation=f.id),o.problem,
+                        (SELECT name FROM problem_revisions WHERE problem=o.problem ORDER BY revision DESC LIMIT 1)
+                   FROM formulations f JOIN projects p ON p.id=f.directory JOIN formulation_versions v ON v.formulation=f.id
+                   LEFT JOIN formulation_owner o ON o.formulation=f.id
+                  WHERE v.rowid=(SELECT max(rowid) FROM formulation_versions WHERE formulation=f.id) AND (?1='' OR o.problem=?1)"
             }
             "model" => "",
             _ => return Err(invalid_argument("kind")),
         };
-        let linked = self
-            .conn
-            .prepare(&format!("SELECT target FROM problem_{k} WHERE problem=?"))?
-            .query_map([id], |r| r.get::<_, String>(0))?
-            .collect::<Result<std::collections::HashSet<_>, _>>()?;
+        let owned = OWNED.contains(&k);
+        let linked = if owned {
+            Default::default()
+        } else {
+            self.conn
+                .prepare(&format!("SELECT target FROM problem_{k} WHERE problem=?"))?
+                .query_map([id], |r| r.get::<_, String>(0))?
+                .collect::<Result<std::collections::HashSet<_>, _>>()?
+        };
         let items: Vec<Value> = if k == "model" {
             catalog(self)?.iter().map(|m|json!({"id":m["model"],"name":m["name"],"detail":m["model"],"linked":linked.contains(m["model"].as_str().unwrap_or_default())})).collect()
         } else {
-            self.conn.prepare(rows)?.query_map([],|r|{
+            let mut stmt = self.conn.prepare(rows)?;
+            let bound: &[&dyn rusqlite::ToSql] = if owned { &[&id] } else { &[] };
+            let owned = owned && !id.is_empty();
+            stmt.query_map(bound,|r|{
                 let key:String=r.get(0)?;let name:String=r.get(1)?;
-                let mut item=json!({"id":key,"name":if name.is_empty(){&key}else{&name},"detail":r.get::<_,Option<String>>(2)?,"linked":linked.contains(&key)});
+                let mut item=json!({"id":key,"name":if name.is_empty(){&key}else{&name},"detail":r.get::<_,Option<String>>(2)?,"linked":owned||linked.contains(&key)});
                 if k=="run"{item["created_at"]=json!(r.get::<_,String>(3)?);item["operation"]=json!(r.get::<_,String>(4)?);}
-                if k=="formulation"{item["directory"]=json!(r.get::<_,String>(3)?);item["revision"]=json!(r.get::<_,String>(4)?);item["digest"]=json!(r.get::<_,String>(5)?);}
+                if k=="formulation"{item["directory"]=json!(r.get::<_,String>(3)?);item["revision"]=json!(r.get::<_,String>(4)?);item["digest"]=json!(r.get::<_,String>(5)?);item["version"]=json!(r.get::<_,i64>(6)?);item["problem"]=json!(r.get::<_,Option<String>>(7)?);item["problem_name"]=json!(r.get::<_,Option<String>>(8)?);}
                 Ok(item)
             })?.collect::<Result<_,_>>()?
         };
         let mut counts = Map::new();
         if !id.is_empty() {
-            for k in KINDS {
+            for k in SHARED.iter().chain(OWNED) {
+                let table = match *k {
+                    "run" | "experiment" | "formulation" => &format!("{k}_owner"),
+                    k => &format!("problem_{k}"),
+                };
                 let count: i64 = self.conn.query_row(
-                    &format!("SELECT count(*) FROM problem_{k} WHERE problem=?"),
+                    &format!("SELECT count(*) FROM {table} WHERE problem=?"),
                     [id],
                     |r| r.get(0),
                 )?;
@@ -268,18 +374,14 @@ impl Service {
         k: &str,
         target: &str,
     ) -> Result<(), ServiceError> {
+        // An experiment's runs belong where the experiment does.
         if cmd.op == "workbench.experiment_final" {
-            self.conn.execute("INSERT INTO run_origin SELECT ?,problem,revision FROM experiment_origin WHERE experiment=?",[target,text(&cmd.args,"experiment")?])?;
-            self.conn.execute("INSERT INTO problem_run SELECT problem,run FROM run_origin JOIN problems ON problems.id=problem WHERE run=? AND archived=0",[target])?;
+            self.conn.execute("INSERT INTO run_owner SELECT ?,problem,revision FROM experiment_owner WHERE experiment=?",[target,text(&cmd.args,"experiment")?])?;
         } else if cmd.args.get("problem").is_some() || cmd.args.get("problem_revision").is_some() {
             let (id, n) = self.checked_problem(&cmd.args)?;
             self.conn.execute(
-                &format!("INSERT INTO {k}_origin VALUES (?,?,?)"),
+                &format!("INSERT INTO {k}_owner VALUES (?,?,?)"),
                 params![target, id, n],
-            )?;
-            self.conn.execute(
-                &format!("INSERT INTO problem_{k} VALUES (?,?)"),
-                [id, target],
             )?;
         }
         Ok(())

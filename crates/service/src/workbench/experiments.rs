@@ -598,7 +598,7 @@ impl Service {
             let profiles: Vec<_> = versions.as_array().into_iter().flatten().map(|v| &v["profile"]).collect();
             Ok(json!({"id":id,"name":r.get::<_,String>(0)?,"model_id":r.get::<_,String>(1)?,"final_run_at":r.get::<_,Option<String>>(10)?,"correctness_warning":r.get::<_,Option<String>>(11)?,"datasets":parse(2)?,"held_out_datasets":parse(9)?,"versions":versions,"profiles":profiles,"judge":r.get::<_,Option<String>>(4)?,"repeats":r.get::<_,i64>(5)?,"overrides":parse(6)?,"created_at":r.get::<_,String>(7)?,"judge_name":r.get::<_,Option<String>>(8)?}))
         }).optional()?.ok_or_else(||ServiceError::new("unknown_experiment","Experiment not found"))?;
-        if let Some((problem,revision,name))=self.conn.query_row("SELECT problem,revision,name FROM experiment_origin JOIN problem_revisions USING(problem,revision) WHERE experiment=?",[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).optional()?{
+        if let Some((problem,revision,name))=self.conn.query_row("SELECT o.problem,o.revision,coalesce((SELECT name FROM problem_revisions pr WHERE pr.problem=o.problem AND pr.revision=o.revision),(SELECT name FROM problem_revisions pr WHERE pr.problem=o.problem ORDER BY pr.revision DESC LIMIT 1)) FROM experiment_owner o WHERE o.experiment=?",[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,String>(2)?))).optional()?{
             report["problem"]=json!(problem); report["problem_revision"]=json!(revision);report["problem_name"]=json!(name);
         }
         let ids = self

@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 45;
+pub const SCHEMA_VERSION: u32 = 47;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -482,6 +482,39 @@ pub fn migrations() -> &'static [&'static str] {
             FOREIGN KEY(problem,revision) REFERENCES problem_revisions(problem,revision));
          CREATE TABLE experiment_origin(experiment TEXT PRIMARY KEY REFERENCES wb_experiments(id) ON DELETE CASCADE,problem TEXT NOT NULL, revision INTEGER NOT NULL,
             FOREIGN KEY(problem,revision) REFERENCES problem_revisions(problem,revision));",
+        // v46: a run or experiment belongs to one Problem. A NULL revision
+        // means it was filed after the fact and was never submitted under a
+        // definition. A sole legacy membership becomes its owner; a run linked
+        // to several Problems has no single owner and stays unfiled.
+        "CREATE TABLE run_owner(run TEXT PRIMARY KEY REFERENCES wb_runs(id) ON DELETE CASCADE,
+            problem TEXT NOT NULL REFERENCES problems(id), revision INTEGER,
+            FOREIGN KEY(problem,revision) REFERENCES problem_revisions(problem,revision));
+         CREATE INDEX run_owner_problem ON run_owner(problem);
+         CREATE TABLE experiment_owner(experiment TEXT PRIMARY KEY REFERENCES wb_experiments(id) ON DELETE CASCADE,
+            problem TEXT NOT NULL REFERENCES problems(id), revision INTEGER,
+            FOREIGN KEY(problem,revision) REFERENCES problem_revisions(problem,revision));
+         CREATE INDEX experiment_owner_problem ON experiment_owner(problem);
+         INSERT INTO experiment_owner SELECT experiment,problem,revision FROM experiment_origin;
+         INSERT INTO experiment_owner SELECT target,min(problem),NULL FROM problem_experiment
+            WHERE target NOT IN (SELECT experiment FROM experiment_owner) GROUP BY target HAVING count(*)=1;
+         INSERT INTO run_owner SELECT run,problem,revision FROM run_origin;
+         INSERT INTO run_owner SELECT r.id,o.problem,o.revision FROM wb_runs r JOIN experiment_owner o ON o.experiment=r.experiment
+            WHERE r.id NOT IN (SELECT run FROM run_owner);
+         INSERT INTO run_owner SELECT m.target,min(m.problem),NULL FROM problem_run m JOIN wb_runs r ON r.id=m.target
+            WHERE r.experiment IS NULL AND m.target NOT IN (SELECT run FROM run_owner) GROUP BY m.target HAVING count(*)=1;
+         DROP TABLE run_origin;
+         DROP TABLE experiment_origin;
+         DROP TABLE problem_run;
+         DROP TABLE problem_experiment;
+         DROP TABLE problem_directory;
+         DROP TABLE problem_artifact;",
+        // v47: a formulation file belongs to one Problem. A file used by
+        // several Problems before has no single owner and stays unfiled.
+        "CREATE TABLE formulation_owner(formulation TEXT PRIMARY KEY REFERENCES formulations(id),
+            problem TEXT NOT NULL REFERENCES problems(id));
+         CREATE INDEX formulation_owner_problem ON formulation_owner(problem);
+         INSERT INTO formulation_owner SELECT target,min(problem) FROM problem_formulation GROUP BY target HAVING count(*)=1;
+         DROP TABLE problem_formulation;",
     ]
 }
 
@@ -689,6 +722,62 @@ mod tests {
             .unwrap();
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn upgrade_gives_each_run_one_owner_without_guessing() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys=ON;
+             CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO meta VALUES ('schema_version','45');",
+        )
+        .unwrap();
+        for sql in &migrations()[..45] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO problems(id,updated) VALUES ('a','1'),('b','1');
+             INSERT INTO problem_revisions VALUES ('a',1,'A','','t'),('a',2,'A2','','t'),('b',1,'B','','t');
+             INSERT INTO wb_datasets(id,model,created_at) VALUES ('d','m','t');
+             INSERT INTO wb_experiments(id,model,name,datasets,versions,repeats,created_at) VALUES ('e','m','E','[]','[]',1,'t');
+             INSERT INTO wb_runs(id,dataset,model,status,created_at) VALUES
+               ('submitted','d','m','completed','t'),('sole','d','m','completed','t'),
+               ('shared','d','m','completed','t'),('loose','d','m','completed','t');
+             INSERT INTO wb_runs(id,dataset,model,status,created_at,experiment) VALUES ('child','d','m','completed','t','e');
+             INSERT INTO run_origin VALUES ('submitted','a',1);
+             INSERT INTO experiment_origin VALUES ('e','b',1);
+             INSERT INTO problem_run VALUES ('b','submitted'),('a','sole'),('a','shared'),('b','shared'),('a','child');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let owners: Vec<(String, String, Option<i64>)> = conn
+            .prepare("SELECT run,problem,revision FROM run_owner ORDER BY run")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let o = |run: &str, problem: &str, revision: Option<i64>| {
+            (run.to_owned(), problem.to_owned(), revision)
+        };
+        assert_eq!(
+            owners,
+            [
+                o("child", "b", Some(1)),
+                o("sole", "a", None),
+                o("submitted", "a", Some(1))
+            ]
+        );
+        assert!(!conn.table_exists(None, "problem_run").unwrap());
+        assert!(!conn.table_exists(None, "problem_formulation").unwrap());
+        assert!(
+            !conn
+                .prepare("PRAGMA foreign_key_check")
+                .unwrap()
+                .exists([])
+                .unwrap()
+        );
     }
 
     #[test]

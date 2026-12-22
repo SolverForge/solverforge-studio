@@ -203,7 +203,8 @@ impl Service {
             "service.handshake" | "project.list" | "artifact.get" | "conversation.current" => {
                 return self.run(cmd, stage);
             }
-            "problem.list" | "problem.get" | "problem.targets" | "formulation.list" => {
+            "problem.list" | "problem.get" | "problem.targets" | "problem.activity"
+            | "formulation.list" => {
                 return self.problem_op(cmd);
             }
             "conversation.list" => return self.conversation_list(),
@@ -333,7 +334,7 @@ impl Service {
                 "build": crate::server::BUILD,
             })),
             "problem.create" | "problem.update" | "problem.delete" | "problem.link"
-            | "problem.unlink" | "formulation.link" => self.problem_op(cmd),
+            | "problem.unlink" | "problem.file" | "formulation.link" => self.problem_op(cmd),
             "project.create" => self.project_create(cmd),
             "directory.select" | "project.open_folder" => self.open_folder(cmd),
             "project.open" => self.record_snapshot(&cmd.args),
@@ -882,11 +883,13 @@ impl Service {
                     count(CASE WHEN r.status='completed' THEN 1 END),
                     count(CASE WHEN r.status NOT IN ('queued','solving') THEN 1 END),
                     count(CASE WHEN r.status IN ('completed','incomplete') AND r.score IS NOT NULL AND r.judge_error IS NULL AND (r.judged_score IS NULL OR r.judged_feasible IS NULL) THEN 1 END)
-             FROM wb_experiments e LEFT JOIN wb_runs r ON r.experiment=e.id
-             WHERE ?1 IS NULL OR e.model=?1 GROUP BY e.rowid
+                    ,o.problem,(SELECT name FROM problem_revisions WHERE problem=o.problem ORDER BY revision DESC LIMIT 1)
+             FROM wb_experiments e LEFT JOIN wb_runs r ON r.experiment=e.id LEFT JOIN experiment_owner o ON o.experiment=e.id
+             WHERE (?1 IS NULL OR e.model=?1) AND (?2 IS NULL OR o.problem=?2) AND (NOT ?3 OR o.problem IS NULL) GROUP BY e.rowid
              ORDER BY CAST(e.created_at AS INTEGER) DESC,e.rowid DESC",
         )?;
-        let rows=query.query_map([cmd.args["model"].as_str()],|r|Ok(serde_json::json!({
+        let rows=query.query_map(rusqlite::params![cmd.args["model"].as_str(),cmd.args["problem"].as_str(),cmd.args["unfiled"].as_bool().unwrap_or(false)],|r|Ok(serde_json::json!({
+            "problem":r.get::<_,Option<String>>(9)?, "problem_name":r.get::<_,Option<String>>(10)?,
             "id":r.get::<_,String>(0)?, "name":r.get::<_,String>(1)?, "model":r.get::<_,String>(2)?,
             "created_at":r.get::<_,String>(3)?, "repeats":r.get::<_,i64>(4)?,
             "runs":r.get::<_,i64>(5)?, "completed":r.get::<_,i64>(6)?,"model_id":r.get::<_,String>(2)?,

@@ -707,6 +707,24 @@ fn restart_releases_unstarted_reservations() {
     let dataset = f.first_demo_dataset("employee-scheduling");
     let created=f.call("create","workbench.experiment_create",json!({"datasets":[dataset],"profiles":["Standard"],"repeats":2,"overrides":{"solve":{"seconds":2}},"budget_cpu_s":2,"budget_wall_s":120}));
     let args = json!({"experiment":created["experiment"]["id"]});
+    let p = f.call("p", "problem.create", json!({"name":"Rota"}))["problem"]["id"].clone();
+    f.call(
+        "file",
+        "problem.file",
+        json!({"problem":p,"kind":"experiment","target":args["experiment"]}),
+    );
+    let children = f.call("kids", "workbench.runs", json!({"problem":p}))["runs"].clone();
+    assert_eq!(children.as_array().unwrap().len(), 2, "{children}");
+    let child = f.service.dispatch(&cmd(
+        "child",
+        "problem.file",
+        json!({"problem":p,"kind":"run","target":children[0]["id"]}),
+    ));
+    assert_eq!(child["code"], "owned", "{child}");
+    assert_eq!(
+        f.call("e", "workbench.experiment", args.clone())["experiment"]["problem_name"],
+        "Rota"
+    );
     let begin = Instant::now();
     loop {
         let e = f.call("read", "workbench.experiment", args.clone());
@@ -2838,19 +2856,22 @@ fn a_run_keeps_its_submitted_definition_after_detach_and_archive() {
         f.service.dispatch(&cmd("late", "workbench.evaluate", args))["code"],
         "conflict"
     );
-    f.call(
-        "remove",
-        "problem.unlink",
-        json!({"problem":p,"kind":"run","target":run}),
-    );
+    let r = f.call("get", "workbench.run", json!({"run":run}));
+    assert_eq!(r["run"]["problem_name"], "Night");
+    assert_eq!(r["run"]["problem_revision"], 1);
+    for op in ["problem.unlink", "problem.link"] {
+        let moved =
+            f.service
+                .dispatch(&cmd(op, op, json!({"problem":p,"kind":"run","target":run})));
+        assert_eq!(moved["code"], "owned", "{moved}");
+    }
     f.call(
         "archive",
         "problem.delete",
         json!({"problem":p,"problem_revision":2}),
     );
-    let r = f.call("get", "workbench.run", json!({"run":run}));
+    let r = f.call("again", "workbench.run", json!({"run":run}));
     assert_eq!(r["run"]["problem_name"], "Night");
-    assert_eq!(r["run"]["problem_revision"], 1);
     assert_eq!(
         f.call(
             "old",
@@ -2859,6 +2880,57 @@ fn a_run_keeps_its_submitted_definition_after_detach_and_archive() {
         )["problem"]["name"],
         "Night"
     );
+}
+#[test]
+fn unfiled_work_is_filed_once_and_scoped_lists_show_only_their_own() {
+    let mut f = fixture("problem-file");
+    let dataset = f.first_demo_dataset(MODELS[0]);
+    let a = f.call("a", "problem.create", json!({"name":"Bakery"}))["problem"]["id"].clone();
+    let b = f.call("b", "problem.create", json!({"name":"Pharmacy"}))["problem"]["id"].clone();
+    let owned = f.call(
+        "owned",
+        "workbench.evaluate",
+        json!({"dataset":dataset,"problem":a,"problem_revision":1}),
+    )["run"]["id"]
+        .clone();
+    let loose =
+        f.call("loose", "workbench.evaluate", json!({"dataset":dataset}))["run"]["id"].clone();
+    let file = |f: &mut Fixture, key: &str, p: &Value, run: &Value| {
+        f.service.dispatch(&cmd(
+            key,
+            "problem.file",
+            json!({"problem":p,"kind":"run","target":run}),
+        ))
+    };
+    assert_eq!(file(&mut f, "steal", &b, &owned)["code"], "owned");
+    assert_eq!(file(&mut f, "file", &b, &loose)["ok"], true);
+    assert_eq!(file(&mut f, "again", &a, &loose)["code"], "owned");
+    let runs = |f: &mut Fixture, p: &Value| {
+        f.call("list", "problem.targets", json!({"problem":p,"kind":"run"}))["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(runs(&mut f, &a), [owned.clone()]);
+    assert_eq!(runs(&mut f, &b), [loose.clone()]);
+    let listed = |f: &mut Fixture, args: Value| {
+        f.call("runs", "workbench.runs", args)["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(listed(&mut f, json!({"problem":b})), [loose.clone()]);
+    assert_eq!(listed(&mut f, json!({"unfiled":true})), Vec::<Value>::new());
+    let activity = f.call("act", "problem.activity", json!({"problem":a}));
+    assert_eq!(activity["items"][0]["id"], owned, "{activity}");
+    assert_eq!(activity["items"][0]["kind"], "run");
+    let filed = f.call("get", "workbench.run", json!({"run":loose}));
+    assert_eq!(filed["run"]["problem_name"], "Pharmacy");
+    assert!(filed["run"]["problem_revision"].is_null(), "{filed}");
 }
 #[test]
 fn a_directory_is_not_a_problem_and_two_sources_have_distinct_histories() {
@@ -2916,6 +2988,17 @@ fn a_directory_is_not_a_problem_and_two_sources_have_distinct_histories() {
     assert_eq!(linked.len(), 1);
     assert_eq!(linked[0]["id"], old["id"]);
     assert_ne!(linked[0]["digest"], old["digest"]);
+    assert_eq!(linked[0]["version"], 2);
+    let other = f.call("q", "problem.create", json!({"name":"Other"}))["problem"]["id"].clone();
+    let taken = f.service.dispatch(&cmd(
+        "take",
+        "formulation.link",
+        json!({"directory":dir["id"],"file":"one.lp","problem":other}),
+    ));
+    assert_eq!(taken["code"], "owned", "{taken}");
+    let activity = f.call("act", "problem.activity", json!({"problem":p}));
+    assert_eq!(activity["items"][0]["name"], "one.lp", "{activity}");
+    assert_eq!(activity["items"][0]["detail"], "v2");
     std::fs::remove_file(path.join("one.lp")).unwrap();
     std::fs::remove_dir(path).unwrap();
 }

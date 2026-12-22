@@ -686,24 +686,29 @@ fn every_catalog_tool_answers_through_the_adapter() {
         call("problem_get", json!({"problem":problem}))["problem"]["revision"],
         2
     );
+    let uses = |reply: Value| {
+        reply["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["linked"] == true)
+            .map(|i| i["id"].clone())
+            .collect::<Vec<_>>()
+    };
     call(
         "problem_link",
-        json!({"problem":problem,"kind":"directory","target":bench.id,"request_id":"link-p"}),
+        json!({"problem":problem,"kind":"model","target":"employee-scheduling","request_id":"link-p"}),
     );
     assert_eq!(
-        call(
+        uses(call(
             "problem_targets",
-            json!({"problem":problem,"kind":"directory"})
-        )["items"][0]["linked"],
-        true
+            json!({"problem":problem,"kind":"model"})
+        )),
+        [json!("employee-scheduling")]
     );
     call(
         "problem_unlink",
-        json!({"problem":problem,"kind":"directory","target":bench.id,"request_id":"unlink-p"}),
-    );
-    call(
-        "problem_delete",
-        json!({"problem":problem,"problem_revision":2,"request_id":"delete-p"}),
+        json!({"problem":problem,"kind":"model","target":"employee-scheduling","request_id":"unlink-p"}),
     );
     call("formulation_list", json!({}));
     assert_eq!(projects["projects"][0]["id"], bench.id);
@@ -765,6 +770,25 @@ fn every_catalog_tool_answers_through_the_adapter() {
         json!({"path":"profile.json","name":"Imported","request_id":"pimp"}),
     );
     let eval = call("evaluate", json!({"dataset":dataset,"request_id":"eval"}));
+    call(
+        "problem_file",
+        json!({"problem":problem,"kind":"run","target":eval["run"]["id"],"request_id":"file-p"}),
+    );
+    assert_eq!(
+        uses(call(
+            "problem_targets",
+            json!({"problem":problem,"kind":"run"})
+        )),
+        [eval["run"]["id"].clone()]
+    );
+    assert_eq!(
+        call("problem_activity", json!({"problem":problem}))["items"][0]["id"],
+        eval["run"]["id"]
+    );
+    call(
+        "problem_delete",
+        json!({"problem":problem,"problem_revision":2,"request_id":"delete-p"}),
+    );
     let before = call("trends", json!({"model":model}));
     assert_eq!(before["solves"], json!([]));
     assert!(before["feasible_share"].is_null());

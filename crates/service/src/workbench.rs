@@ -577,8 +577,8 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
                     r.started_at, r.finished_at, d.name, p.name, r.experiment, r.judged_score, r.judged_feasible, r.judge_error,
                     r.submitted_project, r.submitted_by, workspace.name, r.termination,
                     r.judge_config IS NOT NULL AND r.score IS NOT NULL AND r.status IN ('completed','incomplete') AND r.judged_score IS NULL AND r.judge_error IS NULL,
-                    json_extract(r.judge_config,'$.formulation.file'),o.problem,o.revision,pr.name
-             FROM wb_runs r LEFT JOIN run_origin o ON o.run=r.id LEFT JOIN problem_revisions pr ON pr.problem=o.problem AND pr.revision=o.revision LEFT JOIN wb_datasets d ON d.id = r.dataset
+                    json_extract(r.judge_config,'$.formulation.file'),o.problem,o.revision,coalesce((SELECT name FROM problem_revisions pr WHERE pr.problem=o.problem AND pr.revision=o.revision),(SELECT name FROM problem_revisions pr WHERE pr.problem=o.problem ORDER BY pr.revision DESC LIMIT 1))
+             FROM wb_runs r LEFT JOIN run_owner o ON o.run=r.id LEFT JOIN wb_datasets d ON d.id = r.dataset
                             LEFT JOIN wb_profiles p ON p.id = r.profile
                             LEFT JOIN projects workspace ON workspace.id = r.submitted_project
              WHERE r.id = ?1",
@@ -2331,15 +2331,18 @@ impl Service {
             "workbench.runs" => {
                 let mut runs = Vec::new();
                 let mut stmt = self.conn.prepare(
-                    "SELECT id FROM wb_runs
-                     WHERE (?1 = '' OR dataset = ?1) AND (?2 = '' OR model = ?2) AND (?3 = '' OR status = ?3)
-                     ORDER BY rowid DESC",
+                    "SELECT r.id FROM wb_runs r LEFT JOIN run_owner o ON o.run=r.id
+                     WHERE (?1 = '' OR r.dataset = ?1) AND (?2 = '' OR r.model = ?2) AND (?3 = '' OR r.status = ?3)
+                       AND (?4 = '' OR o.problem = ?4) AND (NOT ?5 OR o.problem IS NULL)
+                     ORDER BY r.rowid DESC",
                 )?;
                 let rows = stmt.query_map(
                     params![
                         args["dataset"].as_str().unwrap_or_default(),
                         args["model"].as_str().unwrap_or_default(),
                         args["status"].as_str().unwrap_or_default(),
+                        args["problem"].as_str().unwrap_or_default(),
+                        args["unfiled"].as_bool().unwrap_or(false),
                     ],
                     |r| r.get::<_, String>(0),
                 )?;
