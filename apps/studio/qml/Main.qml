@@ -133,23 +133,78 @@ ApplicationWindow {
                 if (session) openSession(session)
                 else problemPage.failure = qsTr("Session unavailable")
             }
-        } else if (kind === "directory") {
-            go({kind:"reveal", project:{data_dir:row.detail}})
         } else if (kind === "formulation") {
             if (row) openSource(row.detail, row.name, null)
             else { sourceDialog.problem = problem; sourceDialog.open() }
-        } else if (kind === "artifact" || kind === "experiment") {
-            navigate(kind + "s")
-            records.problem = problem
-            if (kind === "artifact") records.inspectArtifact(row.id)
-            else records.openExperiment(row?.id ?? "")
+        } else if (kind === "version") {
+            openVersion(row.digest, row.file + "  ·  v" + row.version, problem)
+        } else if (kind === "experiment") {
+            openExperiment(row?.id ?? "", "", problem)
         } else {
-            if (row) go({kind:kind, model:kind === "model" ? row.id : row.detail, run:row.id, dataset:row.id})
-            else navigate("models")
+            leave()
+            show(kind + "s")
             const page = workbench.item as WorkbenchView
             page.problem = problem
-            if (!row) page.registerModel()
+            if (!row) { page.registerModel(); return }
+            page.openModel(kind === "model" ? row.id : row.detail)
+            if (kind === "run") page.openRun(row.id)
+            else if (kind === "dataset") page.showDataset(row.id)
         }
+    }
+    function openVersion(digest: string, name: string, problem: var) {
+        leave()
+        show("artifacts")
+        records.problem = problem
+        records.inspectArtifact(digest, name)
+    }
+    function openExperiment(id: string, run: string, problem: var) {
+        leave()
+        show("experiments")
+        records.problem = problem
+        records.openExperiment(id, run)
+    }
+    function openProblem(id: string, tab: string) {
+        leave()
+        if (!id) { show("files"); return }
+        const here = problemPage.record?.id === id
+        if (here && tab) problemPage.show(tab)
+        show("problems")
+        if (!here) problemPage.request("problem.get", {problem: id})
+    }
+
+    /// Where the reader has been. Back restores the page as it was left:
+    /// its record, filters, selection and scroll position.
+    property var trail: []
+    function leave() {
+        if (["home", "settings", "dispatch", "formulation"].includes(section)) trail = trail.concat({section})
+        else if (["problems", "files"].includes(section)) trail = trail.concat({section, page: (section === "files" ? filePage : problemPage).snapshot()})
+        else if (records.selected) trail = trail.concat({section, page: records.snapshot()})
+        else if (workbench.inCatalog && workbench.item) trail = trail.concat({section, page: (workbench.item as WorkbenchView).snapshot()})
+        trail = trail.slice(-40)
+    }
+    readonly property bool readingSource: section === "artifacts" && !!records.title
+    readonly property bool canStep: section === "dispatch" && !!currentSpace?.analysis?.trail.length
+    /// The innermost page open over the section, such as a plan.
+    readonly property var openPage: {
+        let page = globalPages.current ?? (settingsView.visible ? (settingsView.item as SettingsView)?.openPage
+                                           : workbench.visible ? (workbench.item as WorkbenchView)?.openPage : null) ?? null
+        while (page?.nested?.current) page = page.nested.current
+        return page
+    }
+    readonly property bool canGoBack: openPage ? !openPage.guarded : canStep || trail.length > 0
+    function back() {
+        if (!canGoBack) return
+        if (openPage) { openPage.close(); return }
+        if (canStep) { currentSpace.analysis.back(); return }
+        if (!trail.length) return
+        const was = trail[trail.length - 1]
+        trail = trail.slice(0, -1)
+        show(was.section)
+        if (section !== was.section || !was.page) return
+        if (section === "problems") problemPage.restore(was.page)
+        else if (section === "files") filePage.restore(was.page)
+        else if (records.selected) records.restore(was.page)
+        else (workbench.item as WorkbenchView).restore(was.page)
     }
     function openSource(path: string, file: string, problem: var) {
         const space = workspaceFactory.createObject(root, {requestedFile:file, linkProblem:problem}) as AppController
@@ -177,6 +232,10 @@ ApplicationWindow {
         }
     }
     function navigate(place: string) {
+        if (place !== section) leave()
+        show(place)
+    }
+    function show(place: string) {
         if (place === "problems") refreshSessions()
         records.problem = null
         if (workbench.item) (workbench.item as WorkbenchView).problem = null
@@ -638,6 +697,7 @@ ApplicationWindow {
                 else root.listError = result.error
                 return
             }
+            if (tag.startsWith("problem-new:")) { root.refreshProblems(); return }
             if (tag.startsWith("file-link:") || tag.startsWith("chat-link:")) {
                 const result = JSON.parse(text)
                 if (!result.ok) { root.listError = result.error; root.navigate("home") }
@@ -942,7 +1002,7 @@ ApplicationWindow {
         case "section": if (action.section === "sessions") root.showSessions(); else if (action.section === "projects") root.findProjects(); else root.navigate(action.section); break
         case "source": root.openSource(action.file.detail, action.file.name, null); break
         case "problem": root.navigate("problems"); problemPage.request("problem.get", {problem:action.id}); break
-        case "newProblem": root.navigate("problems"); problemPage.record = null; problemPage.editDefinition(); break
+        case "newProblem": root.navigate("problems"); problemPage.browse(null); problemPage.editDefinition(); break
         case "new": naming.begin(null); break
         case "newModel": naming.begin(null, true); break
         case "rename": naming.begin(action.project); break
@@ -1008,6 +1068,11 @@ ApplicationWindow {
         value: (controller.textScale || 100) / 100
     }
 
+    Shortcut {
+        sequences: root.keys("nav.back")
+        enabled: root.canGoBack
+        onActivated: root.back()
+    }
     Shortcut {
         sequences: root.keys("palette.open")
         onActivated: commandPalette.open()
@@ -1246,7 +1311,7 @@ ApplicationWindow {
             if (root.focused.dispatchCase) {
                 entries.push(place("dispatch", qsTr("Check"), "box"))
                 if (root.currentSpace?.analysis?.trail.length)
-                    entries.push(command("loadBack", qsTr("Back to previous load selection"), "box", root.keys("analysis.back")[0]))
+                    entries.push(command("loadBack", qsTr("Back to previous load selection"), "box", root.keys("nav.back")[0]))
             }
             for (const file of root.sourceFiles) entries.push({title:file.name, group:qsTr("Formulations"), detail:file.detail, icon:"sliders-horizontal", action:{kind:"source", file:file}})
             entries = entries.concat([place("models", qsTr("Models"), "shapes"),
@@ -1265,7 +1330,7 @@ ApplicationWindow {
                               icon: "folder", action: {kind: "project", project: project}})
             return entries.concat([
                 command("open", qsTr("Open folder…"), "folder", root.keys("project.open")[0]),
-                command("newProblem", qsTr("New problem"), "folder"),
+                command("newProblem", qsTr("New Problem"), "folder"),
                 command("new", qsTr("New directory"), "folder"),
                 command("newModel", qsTr("New model with %1").arg(root.harnessName(root.preferPi)), "shapes"),
                 command("engineStatus", qsTr("Model engine status"), "activity"),
@@ -1467,7 +1532,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             collapsed: rail.collapsed
                             iconName: "sliders-horizontal"
-                            selected: !globalPages.current && root.chatMode !== "full" && ["files", "formulation"].includes(root.section)
+                            selected: !globalPages.current && root.chatMode !== "full" && (["files", "formulation"].includes(root.section) || root.readingSource)
                             text: qsTr("Formulations")
                             onClicked: root.navigate("files")
                         }
@@ -1494,7 +1559,7 @@ ApplicationWindow {
                                     enabled: (workbench.visible || records.visible) && !(root.activeFocusItem instanceof TextInput) && !(root.activeFocusItem instanceof TextEdit)
                                     onActivated: destination.click()
                                 }
-                                selected: !globalPages.current && root.chatMode !== "full" && root.section === modelData.key
+                                selected: !globalPages.current && root.chatMode !== "full" && root.section === modelData.key && !root.readingSource
                                 text: modelData.label
                                 onClicked: root.navigate(modelData.key)
                             }
@@ -1620,15 +1685,6 @@ ApplicationWindow {
                         StudioButton { text: qsTr("Refresh"); kind: "quiet"; onClicked: root.focused.refreshFolder() }
                         StudioButton { text: qsTr("Open file…"); onClicked: { sourceDialog.problem = null; sourceDialog.open() } }
                         StudioButton {
-                            visible: root.section === "dispatch" && root.detachedAnalysis !== root.currentAnalysis
-                            enabled: !!root.currentSpace?.analysis?.trail.length
-                            text: qsTr("Back")
-                            kind: "quiet"
-                            ToolTip.text: root.keyLabel("analysis.back")
-                            ToolTip.visible: hovered && !!ToolTip.text
-                            onClicked: root.currentSpace.analysis.back()
-                        }
-                        StudioButton {
                             visible: !!root.currentAnalysis
                             text: root.detachedAnalysis === root.currentAnalysis ? qsTr("Dock analysis") : qsTr("Detach analysis")
                             onClicked: {
@@ -1689,11 +1745,16 @@ ApplicationWindow {
                             files: false
                             visible: root.section === "problems"
                             onChanged: { root.refreshProblems(); root.refreshSessions() }
+                            onLeaving: root.leave()
                             onInspect: (kind, row, problem) => root.inspectResource(kind, row, problem)
                         }
                         ProblemsView {
+                            id: filePage
                             anchors.fill: parent
                             app: controller
+                            problems: root.problems
+                            onOpenProblem: id => root.openProblem(id, "")
+                            onLeaving: root.leave()
                             files: true
                             visible: root.section === "files"
                             onOpenFile: { sourceDialog.problem = null; sourceDialog.open() }
@@ -1701,16 +1762,22 @@ ApplicationWindow {
                         }
                         RecordHistory {
                             id: records
-                            onBackToProblem: root.navigate("problems")
+                            problems: root.problems
+                            onOpenProblem: (id, tab) => root.openProblem(id, tab)
+                            onLeaving: root.leave()
                             property int generation: 0
                             anchors.fill: parent
                             app: controller
                             selected: ["artifacts", "experiments"].includes(root.section)
                             artifacts: root.section === "artifacts"
                             onInspect: (modelId, runId, point) => {
-                                root.navigate("runs")
+                                const problem = records.problem
+                                root.leave()
+                                root.show("runs")
                                 const target = workbench.item as WorkbenchView
-                                if (target) target.inspectExperiment(modelId, runId, point)
+                                if (!target) return
+                                target.problem = problem
+                                target.inspectExperiment(modelId, runId, point)
                             }
                             onRequest: (operation, args) => {
                                 pending = "history:" + (++generation)
@@ -1764,7 +1831,7 @@ ApplicationWindow {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Repeater {
-                                    model: [{title: qsTr("New problem"), action:{kind:"newProblem"}}, {title: qsTr("Formulations"), action:{kind:"section",section:"files"}}, {title: qsTr("Van loading sample"), action:{kind:"dispatch"}}, {title: qsTr("New session"), action:{kind:"newChat"}}]
+                                    model: [{title: qsTr("New Problem"), action:{kind:"newProblem"}}, {title: qsTr("Formulations"), action:{kind:"section",section:"files"}}, {title: qsTr("Van loading sample"), action:{kind:"dispatch"}}, {title: qsTr("New session"), action:{kind:"newChat"}}]
                                     delegate: StudioButton {
                                         required property var modelData
                                         text: modelData.title
@@ -1820,7 +1887,7 @@ ApplicationWindow {
                             CheckView {
                                 id: loadPanel
                                 onBookmarkChanged: root.saveAnalysis(loadPanel)
-                                backKeys: root.keys("analysis.back")
+                                backKeys: root.detachedAnalysis === loadPanel ? root.keys("nav.back") : []
                                 parent: root.detachedAnalysis === loadPanel ? analysisWindow.contentItem : contentArea
                                 anchors.fill: parent
                                 visible: root.detachedAnalysis === loadPanel || root.currentAnalysis === loadPanel
@@ -1836,7 +1903,11 @@ ApplicationWindow {
                             visible: inCatalog
                             sourceComponent: WorkbenchView {
                                 app: controller
-                                onBackToProblem: root.navigate("problems")
+                                problems: root.problems
+                                onOpenProblem: (id, tab) => root.openProblem(id, tab)
+                                onOpenExperiment: (id, run) => root.openExperiment(id, run, problem)
+                                onOpenSource: (digest, name) => root.openVersion(digest, name, owner)
+                                onLeaving: root.leave()
                                 place: workbench.destination
                                 onCreateModel: naming.begin(null, true)
                                 onBrowseModels: root.navigate("models")

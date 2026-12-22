@@ -8,11 +8,35 @@ import ai.solverforge.studio
 Item {
     id: view
     property var problem: null
-    signal backToProblem()
-    readonly property var origin: problem ? {problem:problem.id, problem_revision:problem.revision} : ({})
+    /// The Problem chosen for a new experiment on the global page.
+    property var chosen: null
+    property var problems: []
+    readonly property var origin: {
+        const p = problem ?? chosen
+        return p ? {problem: p.id, problem_revision: p.revision} : ({})
+    }
+    readonly property var owner: problem ?? (experiment.visible && experiment.report?.problem ? {id: experiment.report.problem, name: experiment.report.problem_name} : null)
+    /// What the open artifact is, when it was reached as something named.
+    property string title: ""
+    signal openProblem(string id, string tab)
+    signal leaving()
+    function snapshot(): var {
+        return {problem, chosen, detail, title, digest, experiment: experiment.report?.id ?? "", run: experiment.searchRun, query: filter.text, owner: ownerFilter.value, y: history.contentY}
+    }
+    function restore(was: var) {
+        problem = was.problem
+        filter.text = was.query
+        ownerFilter.value = was.owner
+        resting = was.y
+        if (was.detail) {
+            openExperiment(was.experiment, was.run)
+            chosen = was.chosen
+        } else if (was.digest) inspectArtifact(was.digest, was.title)
+    }
+    property real resting: 0
     required property AppController app
     readonly property bool vacant: !experiment.visible && !digest && history.count === 0
-                                   && !error && !pending && !filter.text
+                                   && !error && !pending && !filter.text && !ownerFilter.value
     required property bool artifacts
     property var records: []
     property bool more: false
@@ -23,7 +47,8 @@ Item {
     signal inspect(string modelId, string runId, var point)
     property string digest: ""
     property var preview: null
-    function inspectArtifact(sha: string) {
+    function inspectArtifact(sha: string, name = "") {
+        title = name
         digest = sha
         preview = null
         error = ""
@@ -36,9 +61,11 @@ Item {
         return (bytes / 1048576).toFixed(1) + " MiB"
     }
     property bool detail: false
-    function openExperiment(id: string) {
+    function openExperiment(id: string, run = "") {
+        chosen = null
         detail = true
         experiment.begin(id)
+        experiment.searchRun = run
     }
     readonly property var searchKeys: JSON.parse(view.app.keymap || "{}")["page.search"] ?? []
     Shortcut {
@@ -48,6 +75,7 @@ Item {
     }
 
     function load(start: int) {
+        title = ""
         digest = ""
         preview = null
         offset = start
@@ -65,7 +93,9 @@ Item {
         }
         records = reply.artifacts ?? reply.experiments ?? []
         more = !!reply.more
-        history.positionViewAtBeginning()
+        history.forceLayout()
+        history.contentY = Math.max(0, Math.min(resting, history.contentHeight - history.height))
+        resting = 0
     }
     function arrive() {
         detail = false
@@ -95,34 +125,45 @@ Item {
         spacing: Theme.space(3)
         PageHeader {
             Crumb {
-                visible: !!view.problem
+                visible: !!view.owner
                 current: false
                 Layout.maximumWidth: view.width * 0.22
                 elide: Text.ElideRight
-                text: view.problem?.name ?? ""
-                onClicked: view.backToProblem()
+                text: view.owner?.name ?? ""
+                onClicked: view.openProblem(view.owner.id, "")
             }
-            Meta { visible: !!view.problem; text: "›" }
+            Meta { visible: !!view.owner; text: "›" }
             Layout.leftMargin: -Theme.space(6)
             Layout.rightMargin: -Theme.space(6)
             Crumb {
                 id: rootTitle
-                text: view.artifacts ? qsTr("Artifacts") : qsTr("Experiments")
+                text: view.title ? qsTr("Formulations") : view.artifacts ? qsTr("Artifacts") : qsTr("Experiments")
                 enabled: !experiment.pending || !experiment.visible
                 current: !experiment.visible && !view.digest
-                onClicked: view.arrive()
+                onClicked: if (view.title || view.problem) view.openProblem(view.problem?.id ?? "", view.artifacts ? "formulation" : "experiment"); else view.arrive()
             }
             Meta { visible: !rootTitle.current; text: "›" }
             Crumb {
                 visible: !rootTitle.current
                 Layout.maximumWidth: view.width * 0.5
                 elide: Text.ElideMiddle
-                text: view.digest || experiment.report?.name || qsTr("New experiment")
+                text: view.title || view.digest || experiment.report?.name || qsTr("New experiment")
             }
             Item { Layout.fillWidth: true }
+            // A new experiment's owner, or a finished unfiled one's.
+            ProblemPicker {
+                visible: experiment.visible && !view.owner && (!experiment.report || !experiment.active)
+                Layout.fillWidth: false
+                Layout.preferredWidth: 220
+                app: view.app
+                problems: view.problems
+                value: experiment.report ? null : view.chosen
+                filing: experiment.report ? {op: "problem.file", args: {kind: "experiment", target: experiment.report.id}} : null
+                onChosen: problem => { if (experiment.report) experiment.request("experiment", {experiment: experiment.report.id}); else view.chosen = problem }
+            }
             RowLayout {
                 visible: !experiment.visible && !view.digest
-                StudioButton { visible: !view.artifacts; kind: "primary"; text: qsTr("New experiment"); onClicked: view.openExperiment("") }
+                StudioButton { visible: !view.artifacts; kind: "primary"; text: qsTr("New experiment"); onClicked: { view.leaving(); view.openExperiment("") } }
                 StudioButton {
                     kind: "secondary"
                     text: qsTr("Refresh")
@@ -151,6 +192,7 @@ Item {
                 Accessible.name: view.artifacts ? qsTr("Filter by SHA-256") : qsTr("Filter by name, model or ID")
                 onTextEdited: if (view.artifacts && view.visible) view.load(0)
             }
+            ProblemFilter { id: ownerFilter; visible: !view.artifacts; problems: view.problems }
         }
         // Keep loading and filter feedback distinct from an empty collection.
         Caption {
@@ -167,7 +209,7 @@ Item {
         }
         RowLayout {
             visible: !!view.digest
-            StudioButton { text: qsTr("Back to artifacts"); onClicked: view.load(view.offset) }
+            StudioButton { visible: !view.title; text: qsTr("Back to artifacts"); onClicked: view.load(view.offset) }
             Digest { digest: view.digest; color: Theme.text }
             Item { Layout.fillWidth: true }
             Caption {
@@ -200,8 +242,9 @@ Item {
             clip: true
             spacing: Theme.space(2)
             model: {
-                if (view.artifacts || !filter.text.trim()) return view.records
-                const items = view.records.map(r => ({title:r.name, group:r.model, detail:r.id, record:r}))
+                const records = view.artifacts ? view.records : view.records.filter(r => ownerFilter.accepts(r))
+                if (view.artifacts || !filter.text.trim()) return records
+                const items = records.map(r => ({title:r.name, group:r.model, detail:r.id, record:r}))
                 return JSON.parse(view.app.search(filter.text, JSON.stringify(items))).map(hit => hit.item.record)
             }
             ScrollBar.vertical: ScrollBar {}
@@ -214,7 +257,7 @@ Item {
                 hoverEnabled: true
                 Accessible.name: view.artifacts ? qsTr("Inspect %1, %2").arg(modelData.sha256).arg(view.size(modelData.size))
                                                 : qsTr("Open %1").arg(modelData.name)
-                onClicked: if (view.artifacts) view.inspectArtifact(row.modelData.sha256); else view.openExperiment(row.modelData.id)
+                onClicked: if (view.artifacts) view.inspectArtifact(row.modelData.sha256); else { view.leaving(); view.openExperiment(row.modelData.id) }
                 Keys.onReturnPressed: click()
                 background: Rectangle {
                     color: row.hovered ? Theme.hover : Theme.surface
@@ -249,6 +292,12 @@ Item {
                             width: parent.width
                             text: [row.modelData.model, Theme.when(row.modelData.created_at)].filter(Boolean).join("  ·  ")
                         }
+                    }
+                    StudioButton {
+                        visible: !!row.modelData.problem
+                        kind: "quiet"
+                        text: row.modelData.problem_name ?? ""
+                        onClicked: view.openProblem(row.modelData.problem, "")
                     }
                     Item { visible: view.artifacts; Layout.fillWidth: true }
                     Meta { visible: view.artifacts; text: Theme.when(row.modelData.created_at) }

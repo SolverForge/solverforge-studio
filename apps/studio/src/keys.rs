@@ -14,12 +14,18 @@ pub struct Action {
     pub defaults: &'static [&'static str],
 }
 
-pub const ACTIONS: [Action; 21] = [
+pub const ACTIONS: [Action; 22] = [
     Action {
         id: "projects.switch",
         title: "Directories",
         group: "Everywhere",
         defaults: &["Ctrl+E"],
+    },
+    Action {
+        id: "nav.back",
+        title: "Back",
+        group: "Everywhere",
+        defaults: &["Alt+Left"],
     },
     Action {
         id: "sessions.open",
@@ -94,6 +100,12 @@ pub const ACTIONS: [Action; 21] = [
         defaults: &["R"],
     },
     Action {
+        id: "page.trace",
+        title: "Trace the run",
+        group: "Models, datasets and runs",
+        defaults: &["T"],
+    },
+    Action {
         id: "go.dataset",
         title: "Go to the open dataset",
         group: "Models, datasets and runs",
@@ -128,12 +140,6 @@ pub const ACTIONS: [Action; 21] = [
         title: "Go to experiments",
         group: "Models, datasets and runs",
         defaults: &["G, E"],
-    },
-    Action {
-        id: "analysis.back",
-        title: "Back to previous load selection",
-        group: "Load analysis",
-        defaults: &["Alt+Left"],
     },
     Action {
         id: "go.artifacts",

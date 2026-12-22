@@ -56,7 +56,6 @@ FocusScope {
             Crumb { text: page.origin; Layout.maximumWidth: page.width * 0.4; elide: Text.ElideMiddle; current: page.guarded; onClicked: page.close() }
             Meta { text: "›" }
             Crumb { text: page.destinationName; Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideMiddle }
-            StudioButton { text: qsTr("Back"); kind: "quiet"; enabled: !page.guarded; onClicked: page.close() }
             InspectorToggle { visible: page.showInspectorToggle }
         }
         InspectorSplit {

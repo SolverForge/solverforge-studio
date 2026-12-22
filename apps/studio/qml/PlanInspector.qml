@@ -258,7 +258,6 @@ WorkPage {
                 }
             }
             Meta { text: inspector.revision ? inspector.revision.slice(0, 10) + (inspector.redrawing ? qsTr("  ·  redrawing…") : "") : "" }
-            StudioButton { text: qsTr("Back"); enabled: !inspector.guarded; onClicked: inspector.close() }
             InspectorToggle { visible: drawingArea.visible; subject: qsTr("plan inspector") }
         }
         RowLayout {

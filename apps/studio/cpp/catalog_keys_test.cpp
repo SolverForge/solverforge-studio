@@ -318,10 +318,45 @@ void exerciseSizes(QQuickWindow *window) {
     QMetaObject::invokeMethod(restart, "click");
 }
 
+// T reaches the run's recorded inputs, Return opens one, and Alt+Left returns
+// to the same run; from another section it returns to the page left behind.
+void exerciseBack(QQuickWindow *window) {
+    QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, QStringLiteral("models")));
+    QQuickItem *view = nullptr;
+    if (!QTest::qWaitFor([&] {
+            view = catalog(window->contentItem());
+            return view && view->property("shownModels").value<QJSValue>().property("length").toInt() == 4;
+        }, 15000)) qFatal("Stock models did not load");
+    const auto first = view->property("shownModels").value<QJSValue>().property(0).property("id").toString();
+    QMetaObject::invokeMethod(view, "openModel", Q_ARG(QString, first));
+    if (!QTest::qWaitFor([&] { return view->property("canMeasure").toBool(); }, 15000)) qFatal("No dataset to evaluate");
+    QMetaObject::invokeMethod(view, "start", Q_ARG(bool, false));
+    auto run = [&] { return view->property("runId").toString(); };
+    if (!QTest::qWaitFor([&] { return !run().isEmpty() && view->property("run").value<QJSValue>().isObject(); }, 20000))
+        qFatal("The evaluation did not open");
+    const auto id = run();
+    QTest::qWait(300);
+    window->contentItem()->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_T);
+    auto *input = window->activeFocusItem();
+    if (!input || input->property("opens").toBool() != true) qFatal("T did not reach the run's trace");
+    QTest::keyClick(window, Qt::Key_Return);
+    if (!run().isEmpty()) qFatal("Return did not open the traced dataset");
+    QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
+    if (!QTest::qWaitFor([&] { return run() == id; }, 5000)) qFatal("Back did not return to the run");
+    QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, QStringLiteral("problems")));
+    if (window->property("section").toString() != "problems") qFatal("Problems did not open");
+    QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
+    if (window->property("section").toString() != "models" || run() != id) qFatal("Back did not restore the page");
+    qInfo() << "Trace and Back ok";
+    QCoreApplication::quit();
+}
+
 void exercise() {
     auto *window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());
     if (!window) qFatal("Desktop has no active window");
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Sizes") return exerciseSizes(window);
+    if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Back") return exerciseBack(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Pages") return exercisePages(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Experiments") return exerciseExperimentCells(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Schedule") return exerciseSchedule(window);

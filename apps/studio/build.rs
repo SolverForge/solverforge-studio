@@ -42,6 +42,8 @@ fn main() {
                 "qml/CapacityVolume.qml",
                 "qml/LoadTable.qml",
                 "qml/ProblemsView.qml",
+                "qml/ProblemPicker.qml",
+                "qml/ProblemFilter.qml",
                 "qml/WorkbenchView.qml",
                 "qml/PlanInspector.qml",
                 "qml/AssignmentChanges.qml",

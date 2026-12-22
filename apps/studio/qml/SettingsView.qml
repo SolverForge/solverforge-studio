@@ -171,6 +171,7 @@ Item {
         }
     }
 
+    readonly property var openPage: tools.current
     WorkDeck { id: tools }
     ColumnLayout {
         anchors.fill: parent
