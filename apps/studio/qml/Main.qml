@@ -557,12 +557,6 @@ ApplicationWindow {
                     return
                 }
                 const existing = root.workspaces.find(w => w.projectId === space.projectId)
-                if (existing) { space.destroy(); return }
-                if (space.dispatchCase) space.analysis = analysisFactory.createObject(contentArea, {app: space})
-                if (space.projectFiles) space.mathView = mathFactory.createObject(contentArea, {app: space})
-                root.workspaces = root.workspaces.concat([space])
-                return
-            }
                 if (existing) {
                     if (space.requestedFile) {
                         if (existing.projectRevision !== space.projectRevision) {
