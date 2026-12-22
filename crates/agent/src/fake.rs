@@ -31,6 +31,7 @@ struct ScriptInner {
     #[cfg(test)]
     remote: Option<(&'static str, &'static str)>,
     rich: bool,
+    active_admission: Option<String>,
     refuse_interrupts: bool,
     busy_input_mode: &'static str,
     approval_mode: Option<String>,
@@ -122,6 +123,7 @@ impl Script {
             "type": kind,
             "session_id": inner.session.as_deref().unwrap_or(SESSION),
             "seq": inner.events_sent,
+            "admission_id": inner.active_admission,
             "authority_epoch": 7,
             "execution_generation": inner.generation,
             "payload": payload,
@@ -183,7 +185,10 @@ impl Script {
         if inner.held || inner.busy || inner.pending.is_empty() {
             return;
         }
-        inner.pending.pop_front();
+        inner.active_admission = inner
+            .pending
+            .pop_front()
+            .and_then(|row| row["admission_id"].as_str().map(str::to_owned));
         inner.busy = true;
         drop(inner);
         self.turn(spread);
@@ -197,7 +202,7 @@ fn snapshot_from(inner: &ScriptInner) -> Value {
         "execution_generation": inner.generation,
         "running": inner.busy,
         "queue_held": inner.held,
-        "pending": (inner.rich && inner.busy).then(||json!({"admission_id":"live","status":"started","text":"Active input"})).into_iter().chain(inner.pending.iter().cloned()).collect::<Vec<_>>(),
+        "pending": (inner.rich && inner.busy).then(||json!({"admission_id":inner.active_admission.as_deref().unwrap_or("live"),"status":"started","text":"Active input"})).into_iter().chain(inner.pending.iter().cloned()).collect::<Vec<_>>(),
         "prompts": inner.approvals,
         "messages": inner.history.clone().unwrap_or_else(||vec![
             json!({"role": "user", "content": "hello", "row_id":11}),
@@ -418,6 +423,7 @@ fn handle(
                         }})
                     } else {
                         inner.busy = true;
+                        inner.active_admission = None;
                         let mut rows = snapshot_from(&inner)["messages"]
                             .as_array()
                             .unwrap()

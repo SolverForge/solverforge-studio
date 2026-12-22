@@ -246,7 +246,7 @@ pub struct Row {
     streaming: bool,
     /// The tool call this row follows, for `tool.*` events to update it.
     id: String,
-    /// A tool row's phase: `running` or `done`.
+    /// A tool row's phase: `running`, `failed` or `done`.
     status: String,
     /// Names a user row sent with attachments.
     files: Vec<String>,
@@ -1369,6 +1369,17 @@ fn run_attached(
         conv.set_backend_state(QString::from("ready"));
     });
 
+    // Queued input belongs to the FIFO until its own execution starts.
+    // Keep original attachment labels, never infer identity from prompt text.
+    let mut waiting = std::collections::HashMap::<String, Row>::new();
+    for item in snapshot["pending"].as_array().into_iter().flatten() {
+        if let Some(id) = queued_id(item) {
+            waiting.insert(
+                id,
+                Row::new("user", item["text"].as_str().unwrap_or_default()),
+            );
+        }
+    }
     loop {
         while let Ok(command) = commands.try_recv() {
             match command {
@@ -1386,26 +1397,32 @@ fn run_attached(
                             Input::Prompt { message, images } => gateway
                                 .submit(&sid, &submission_id, &message, &images)
                                 .inspect(|receipt| fences.adopt_receipt(receipt))
-                                .map(|receipt| receipt["voice_stopped"] != true),
+                                .map(|receipt| {
+                                    (receipt["voice_stopped"] != true).then_some(receipt)
+                                }),
                             Input::Output(output) => {
                                 let command = text.clone();
                                 post(thread, move |mut conv| {
                                     conv.as_mut().push(Row::new("user", command));
                                     conv.push(Row::new("assistant", output));
                                 });
-                                Ok(false)
+                                Ok(None)
                             }
                         });
                     match sent {
-                        Ok(true) => {
+                        Ok(Some(receipt)) => {
                             let mut row = Row::new("user", text);
                             row.files = attachments
                                 .iter()
                                 .map(|name| attachment_label(name))
                                 .collect();
-                            post(thread, move |conv| conv.push(row));
+                            if let Some(id) = queued_id(&receipt) {
+                                waiting.insert(id, row);
+                            } else {
+                                post(thread, move |conv| conv.push(row));
+                            }
                         }
-                        Ok(false) => post(thread, |conv| conv.set_busy(false)),
+                        Ok(None) => post(thread, |conv| conv.set_busy(false)),
                         Err(err) => {
                             failed_delivery(thread, &err, &submission_id, &text, &attachments);
                             if matches!(
@@ -1447,7 +1464,10 @@ fn run_attached(
                         .ok()
                         .and_then(|ack| ack["status"].as_str())
                         .unwrap_or_default();
-                    if matches!(status, "redirected" | "queued") {
+                    if let Some(id) = verdict.as_ref().ok().and_then(queued_id) {
+                        waiting.insert(id, Row::new("user", text));
+                        refresh_queue(&mut gateway, &sid, thread);
+                    } else if matches!(status, "redirected" | "queued") {
                         // The reply so far ends where the correction lands;
                         // the turn's output after it is a new reply.
                         post(thread, move |mut conv| {
@@ -1471,6 +1491,11 @@ fn run_attached(
                         let sent = gateway
                             .submit(&sid, &submission_id, &text, &[])
                             .inspect(|receipt| fences.adopt_receipt(receipt));
+                        if let Some(id) = sent.as_ref().ok().and_then(queued_id) {
+                            waiting.insert(id, Row::new("user", text));
+                            refresh_queue(&mut gateway, &sid, thread);
+                            continue;
+                        }
                         if let Err(err) = &sent {
                             failed_delivery(thread, err, &submission_id, &text, &[]);
                         }
@@ -1586,6 +1611,8 @@ fn run_attached(
                     if let Err(err) = cancelled {
                         let message = format!("Not removed: {}", refusal(&err));
                         post(thread, move |conv| conv.notice(message));
+                    } else {
+                        waiting.remove(&admission);
                     }
                     refresh_queue(&mut gateway, &sid, thread);
                 }
@@ -1781,6 +1808,15 @@ fn run_attached(
         }
         if fences.admit(&event) == Admission::Drop {
             continue;
+        }
+        if let Some(id) = &event.admission_id
+            && let Some(row) = waiting.remove(id)
+        {
+            post(thread, move |mut conv| {
+                conv.as_mut().set_busy(true);
+                conv.push(row);
+            });
+            refresh_queue(&mut gateway, &sid, thread);
         }
         match event.kind.as_str() {
             "approval.request" | "clarify.request" | "approval.settled" | "clarify.settled" => {
@@ -2037,6 +2073,15 @@ fn tool_done_text(name: &str, summary: Option<&str>, duration_s: Option<f64>) ->
     }
 }
 
+fn queued_id(receipt: &Value) -> Option<String> {
+    if receipt["status"] != "queued" {
+        return None;
+    }
+    receipt["admission_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+}
 /// Delivery reconciliation includes a claimed input. Only waiting inputs
 /// may appear in the removable FIFO; the first idle admission is starting.
 fn queue_of(snapshot: &Value) -> Value {

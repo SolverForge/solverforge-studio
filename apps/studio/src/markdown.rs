@@ -54,7 +54,7 @@ pub(crate) fn blocks(source: &str) -> Value {
             } else {
                 html::push_html(&mut text, events.drain(..));
                 if kind == "table" {
-                    text = text.replace("<table>", r#"<table cellspacing="0" cellpadding="7" border="1" style="border-collapse:collapse">"#);
+                    text = text.replace("<table>", r#"<table width="100%" cellspacing="0" cellpadding="7" border="1" style="border-collapse:collapse">"#);
                 }
             }
             result.push(json!({"kind":kind,"text":text}));

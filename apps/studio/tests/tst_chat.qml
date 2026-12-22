@@ -11,6 +11,7 @@ Item {
         roleName: "assistant"
         streaming: true
         mono: "monospace"
+        typeface: "sans-serif"
         blocks: []
     }
     ToolActivity {
@@ -37,7 +38,7 @@ Item {
         }
         function test_streamingOverflow() {
             const code = {kind: "code", text: "abcdef".repeat(50)}
-            const table = {kind: "table", text: "<table><tr><td>" + "distance".repeat(40) + "</td></tr></table>"}
+            const table = {kind: "table", text: "<table width='100%'><tr><td>" + "distance".repeat(40) + "</td></tr></table>"}
             message.blocks = [code, table]
             const first = findChild(message, "message-0")
             const second = findChild(message, "message-1")

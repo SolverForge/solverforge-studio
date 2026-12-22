@@ -2029,6 +2029,7 @@ ApplicationWindow {
                                         anchors.topMargin: author.visible || who.visible ? Theme.space(1) : Theme.space(2)
                                         roleName: entry.kind
                                         mono: controller.monoFamily
+                                        typeface: controller.bodyFamily
                                         streaming: entry.streaming
                                         blocks: entry.kind === "assistant" ? JSON.parse(root.activeChat.messageBlocks(entry.shown))
                                             : [{kind: "plain", text: entry.shown}]

@@ -7,6 +7,7 @@ Column {
     id: message
     required property var blocks
     required property string mono
+    required property string typeface
     required property string roleName
     required property bool streaming
     spacing: Theme.space(2)
@@ -70,12 +71,16 @@ Column {
                     selectionColor: Theme.mint
                     color: message.roleName === "reasoning" ? Theme.faint
                          : message.roleName === "notice" || block.kind === "quote" ? Theme.muted : Theme.text
-                    font.italic: message.roleName === "reasoning"
+                    font.italic: message.roleName === "reasoning" || block.kind === "quote"
                     font.pixelSize: block.kind === "code" || block.kind === "table" || message.roleName === "notice" || message.roleName === "reasoning" ? Theme.sizeUi : Theme.sizeBody
-                    font.family: block.kind === "code" ? message.mono : Qt.application.font.family
+                    font.family: block.kind === "code" ? message.mono : message.typeface
                     wrapMode: block.wide ? TextEdit.NoWrap : TextEdit.Wrap
                     textFormat: block.kind === "code" || block.kind === "plain" ? TextEdit.PlainText : TextEdit.RichText
-                    text: (textFormat === TextEdit.RichText ? "<style>a {color:" + Theme.blue + "} code {font-family:'" + message.mono + "'; background-color:" + Theme.raised + "} th {background-color:" + Theme.raised + "} td,th {border:1px solid " + Theme.edge + "} p,h1,h2,h3,h4 {margin:0}</style>" : "") + block.text
+                    readonly property string styleSheet: "<style>a {color:" + Theme.blue + "}"
+                        + "code {font-family:'" + message.mono + "'; background-color:" + Theme.raised + "}"
+                        + "th {background-color:" + Theme.raised + "} td,th {border:1px solid " + Theme.edge + "}"
+                        + "p,h1,h2,h3,h4,blockquote {margin:0} li {margin-bottom:4px}</style>"
+                    text: textFormat === TextEdit.RichText ? styleSheet + block.text : block.text
                     onLinkActivated: link => { if (/^https?:\/\//.test(link)) Qt.openUrlExternally(link) }
                 }
                 Rectangle {
