@@ -74,7 +74,12 @@ impl Cli {
         serde_json::from_slice(&result.stdout).unwrap()
     }
     fn call(&self, tool: &str, mut arguments: Value) -> Value {
-        if !matches!(tool, "project_list" | "project_open_folder") && !self.project.is_empty() {
+        if !matches!(
+            tool,
+            "project_list" | "project_open_folder" | "formulation_list"
+        ) && !tool.starts_with("problem_")
+            && !self.project.is_empty()
+        {
             arguments["project"] = json!(self.project);
         }
         let mut child = self
@@ -123,8 +128,8 @@ fn a_session_without_a_project_lists_and_opens_projects() {
     for tool in tools["tools"].as_array().unwrap() {
         let global = matches!(
             tool["name"].as_str(),
-            Some("project_list" | "project_open_folder")
-        );
+            Some("project_list" | "project_open_folder" | "formulation_list")
+        ) || tool["name"].as_str().unwrap().starts_with("problem_");
         assert_eq!(
             tool["inputSchema"]["required"]
                 .as_array()

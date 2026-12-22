@@ -66,6 +66,8 @@ pub trait IdKindLabel {
     fn label() -> &'static str;
 }
 
+define_id!(ProblemId, ProblemKind, "problem");
+define_id!(FormulationId, FormulationKind, "formulation");
 define_id!(ProjectId, ProjectKind, "prj");
 define_id!(RevisionId, RevisionKind, "rev");
 define_id!(RunId, RunKind, "run");

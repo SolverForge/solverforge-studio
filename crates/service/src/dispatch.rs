@@ -203,6 +203,9 @@ impl Service {
             "service.handshake" | "project.list" | "artifact.get" | "conversation.current" => {
                 return self.run(cmd, stage);
             }
+            "problem.list" | "problem.get" | "problem.targets" | "formulation.list" => {
+                return self.problem_op(cmd);
+            }
             "conversation.list" => return self.conversation_list(),
             "artifact.list" => return self.artifact_list(cmd),
             "workbench.experiments" => return self.experiment_list(cmd),
@@ -328,6 +331,8 @@ impl Service {
                 "schema_version": store::SCHEMA_VERSION,
                 "build": crate::server::BUILD,
             })),
+            "problem.create" | "problem.update" | "problem.delete" | "problem.link"
+            | "problem.unlink" => self.problem_op(cmd),
             "project.create" => self.project_create(cmd),
             "project.open_folder" => self.open_folder(cmd),
             "project.open" => self.record_snapshot(&cmd.args),

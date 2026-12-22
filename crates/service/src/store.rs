@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 44;
+pub const SCHEMA_VERSION: u32 = 45;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -437,6 +437,51 @@ pub fn migrations() -> &'static [&'static str] {
         "ALTER TABLE conversations ADD COLUMN harness TEXT NOT NULL DEFAULT 'hermes' CHECK(harness IN ('hermes','pi'));
          ALTER TABLE conversations ADD COLUMN model TEXT;
          CREATE UNIQUE INDEX pi_native_id ON conversations(gateway_profile,session_id) WHERE harness='pi';",
+        // v45: directories keep their historical IDs. No implicit Problems.
+        "CREATE TABLE problems(id TEXT PRIMARY KEY, archived INTEGER NOT NULL DEFAULT 0, updated TEXT NOT NULL);
+         CREATE TABLE problem_revisions(problem TEXT NOT NULL REFERENCES problems(id), revision INTEGER NOT NULL,
+            name TEXT NOT NULL, definition TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY(problem,revision));
+         CREATE TABLE formulations(id TEXT PRIMARY KEY, directory TEXT NOT NULL REFERENCES projects(id),
+            file TEXT NOT NULL, UNIQUE(directory,file));
+         CREATE TABLE formulation_versions(formulation TEXT NOT NULL REFERENCES formulations(id),
+            revision TEXT NOT NULL REFERENCES revisions(id), digest TEXT NOT NULL, PRIMARY KEY(formulation,revision));
+         CREATE TABLE formulation_index(revision TEXT PRIMARY KEY REFERENCES revisions(id));
+         CREATE TABLE problem_model(problem TEXT NOT NULL REFERENCES problems(id),
+            target TEXT NOT NULL, PRIMARY KEY(problem,target));
+         CREATE INDEX model_problems ON problem_model(target);
+         CREATE TABLE problem_dataset(problem TEXT NOT NULL REFERENCES problems(id),
+            target TEXT NOT NULL REFERENCES wb_datasets(id) ON DELETE CASCADE, PRIMARY KEY(problem,target));
+         CREATE INDEX dataset_problems ON problem_dataset(target);
+         CREATE TABLE problem_run(problem TEXT NOT NULL REFERENCES problems(id),
+            target TEXT NOT NULL REFERENCES wb_runs(id) ON DELETE CASCADE, PRIMARY KEY(problem,target));
+         CREATE INDEX run_problems ON problem_run(target);
+         CREATE TABLE problem_experiment(problem TEXT NOT NULL REFERENCES problems(id),
+            target TEXT NOT NULL REFERENCES wb_experiments(id) ON DELETE CASCADE, PRIMARY KEY(problem,target));
+         CREATE INDEX experiment_problems ON problem_experiment(target);
+         CREATE TABLE problem_directory(problem TEXT NOT NULL REFERENCES problems(id),
+            target TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, PRIMARY KEY(problem,target));
+         CREATE INDEX directory_problems ON problem_directory(target);
+         CREATE TABLE problem_session(problem TEXT NOT NULL REFERENCES problems(id),
+            target TEXT NOT NULL REFERENCES conversations(request_id) ON DELETE CASCADE, PRIMARY KEY(problem,target));
+         CREATE INDEX session_problems ON problem_session(target);
+         CREATE TABLE problem_artifact(problem TEXT NOT NULL REFERENCES problems(id),
+            target TEXT NOT NULL REFERENCES artifacts(sha256) ON DELETE CASCADE, PRIMARY KEY(problem,target));
+         CREATE INDEX artifact_problems ON problem_artifact(target);
+         CREATE TABLE problem_formulation(problem TEXT NOT NULL REFERENCES problems(id),
+            target TEXT NOT NULL REFERENCES formulations(id) ON DELETE CASCADE, PRIMARY KEY(problem,target));
+         CREATE INDEX formulation_problems ON problem_formulation(target);
+         CREATE TRIGGER unlink_model AFTER DELETE ON wb_models BEGIN
+            DELETE FROM problem_model WHERE target=OLD.id;
+         END;
+         CREATE TABLE problem_builds(problem TEXT NOT NULL REFERENCES problems(id),build TEXT NOT NULL REFERENCES wb_builds(id) ON DELETE CASCADE,PRIMARY KEY(problem,build));
+         CREATE TRIGGER link_built_model AFTER UPDATE OF status ON wb_builds WHEN NEW.status='done' BEGIN
+            INSERT OR IGNORE INTO problem_model SELECT problem,NEW.model FROM problem_builds JOIN problems ON problems.id=problem WHERE build=NEW.id AND archived=0;
+            DELETE FROM problem_builds WHERE build=NEW.id;
+         END;
+         CREATE TABLE run_origin(run TEXT PRIMARY KEY REFERENCES wb_runs(id) ON DELETE CASCADE,problem TEXT NOT NULL, revision INTEGER NOT NULL,
+            FOREIGN KEY(problem,revision) REFERENCES problem_revisions(problem,revision));
+         CREATE TABLE experiment_origin(experiment TEXT PRIMARY KEY REFERENCES wb_experiments(id) ON DELETE CASCADE,problem TEXT NOT NULL, revision INTEGER NOT NULL,
+            FOREIGN KEY(problem,revision) REFERENCES problem_revisions(problem,revision));",
     ]
 }
 

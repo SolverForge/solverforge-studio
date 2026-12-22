@@ -38,7 +38,10 @@ fn fits(schema: &Value, args: &Value) -> bool {
 }
 
 fn unbound(name: &Value) -> bool {
-    matches!(name.as_str(), Some("project_list" | "project_open_folder"))
+    matches!(
+        name.as_str(),
+        Some("project_list" | "project_open_folder" | "formulation_list")
+    ) || name.as_str().is_some_and(|n| n.starts_with("problem_"))
 }
 struct Adapter<'a> {
     data: &'a Path,

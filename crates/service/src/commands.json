@@ -1,5 +1,50 @@
 [
  {
+  "name":"problem_list","op":"problem.list",
+  "description":"List Problems independently of working directories.",
+  "inputSchema":{"type":"object","properties":{},"required":[],"additionalProperties":false}
+ },
+ {
+  "name":"problem_get","op":"problem.get",
+  "description":"Read the current or a specific Problem definition.",
+  "inputSchema":{"type":"object","properties":{"problem":{"type":"string","minLength":1},"problem_revision":{"type":"integer","minimum":1}},"required":["problem"],"additionalProperties":false}
+ },
+ {
+  "name":"problem_create","op":"problem.create",
+  "description":"Create a named optimization Problem.",
+  "inputSchema":{"type":"object","properties":{"name":{"type":"string","minLength":1},"definition":{"type":"string"},"request_id":{"type":"string","minLength":1}},"required":["name","request_id"],"additionalProperties":false}
+ },
+ {
+  "name":"problem_update","op":"problem.update",
+  "description":"Save a complete definition against its current revision.",
+  "inputSchema":{"type":"object","properties":{"problem":{"type":"string","minLength":1},"problem_revision":{"type":"integer","minimum":1},"name":{"type":"string","minLength":1},"definition":{"type":"string"},"request_id":{"type":"string","minLength":1}},"required":["problem","problem_revision","name","definition","request_id"],"additionalProperties":false}
+ },
+ {
+  "name":"problem_delete","op":"problem.delete",
+  "description":"Archive the Problem and detach its resources.",
+  "inputSchema":{"type":"object","properties":{"problem":{"type":"string","minLength":1},"problem_revision":{"type":"integer","minimum":1},"request_id":{"type":"string","minLength":1}},"required":["problem","problem_revision","request_id"],"additionalProperties":false}
+ },
+ {
+  "name":"problem_targets","op":"problem.targets",
+  "description":"List resources with membership in this Problem.",
+  "inputSchema":{"type":"object","properties":{"problem":{"type":"string","minLength":1},"kind":{"type":"string","enum":["model","dataset","run","experiment","directory","session","artifact","formulation"]}},"required":["problem","kind"],"additionalProperties":false}
+ },
+ {
+  "name":"problem_link","op":"problem.link",
+  "description":"Associate an existing resource without copying it.",
+  "inputSchema":{"type":"object","properties":{"problem":{"type":"string","minLength":1},"kind":{"type":"string","enum":["model","dataset","run","experiment","directory","session","artifact","formulation"]},"target":{"type":"string","minLength":1},"request_id":{"type":"string","minLength":1}},"required":["problem","kind","target","request_id"],"additionalProperties":false}
+ },
+ {
+  "name":"problem_unlink","op":"problem.unlink",
+  "description":"Detach a resource without deleting it.",
+  "inputSchema":{"type":"object","properties":{"problem":{"type":"string","minLength":1},"kind":{"type":"string","enum":["model","dataset","run","experiment","directory","session","artifact","formulation"]},"target":{"type":"string","minLength":1},"request_id":{"type":"string","minLength":1}},"required":["problem","kind","target","request_id"],"additionalProperties":false}
+ },
+ {
+  "name":"formulation_list","op":"formulation.list",
+  "description":"List LP and MPS files in recorded snapshots.",
+  "inputSchema":{"type":"object","properties":{},"required":[],"additionalProperties":false}
+ },
+ {
   "name":"project_list","op":"project.list",
   "description":"List local Studio projects, including their IDs and folders. No project required.",
   "inputSchema":{"type":"object","properties":{},"required":[],"additionalProperties":false}

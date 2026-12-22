@@ -12,6 +12,7 @@ pub(crate) mod guards;
 mod handoff;
 mod insight;
 mod patching;
+mod problems;
 mod profiles;
 mod projection;
 mod ranking;

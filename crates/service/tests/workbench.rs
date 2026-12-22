@@ -2771,3 +2771,54 @@ fn map_style_round_trips_and_rejects_other_values() {
     ));
     assert_eq!(code(&unknown), "unknown_project", "{unknown}");
 }
+
+#[test]
+fn problems_share_stock_models_without_owning_them() {
+    let mut f = fixture("problem-sharing");
+    let a = f.call("a", "problem.create", json!({"name":"North"}))["problem"]["id"].clone();
+    let b = f.call("b", "problem.create", json!({"name":"South"}))["problem"]["id"].clone();
+    for (id, problem, model) in [
+        ("a1", &a, MODELS[0]),
+        ("a2", &a, MODELS[1]),
+        ("b1", &b, MODELS[0]),
+    ] {
+        f.call(
+            id,
+            "problem.link",
+            json!({"problem":problem,"kind":"model","target":model}),
+        );
+    }
+    let count = |f: &mut Fixture, p: &Value| {
+        f.call(
+            "read",
+            "problem.targets",
+            json!({"problem":p,"kind":"model"}),
+        )["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|x| x["linked"] == true)
+            .count()
+    };
+    assert_eq!(count(&mut f, &a), 2);
+    f.call(
+        "detach",
+        "problem.unlink",
+        json!({"problem":a,"kind":"model","target":MODELS[0]}),
+    );
+    assert_eq!(count(&mut f, &a), 1);
+    f.call(
+        "delete",
+        "problem.delete",
+        json!({"problem":a,"problem_revision":1}),
+    );
+    f.service = Service::open(&f.dir).unwrap();
+    assert_eq!(count(&mut f, &b), 1);
+    assert_eq!(
+        f.call("list", "problem.list", json!({}))["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
