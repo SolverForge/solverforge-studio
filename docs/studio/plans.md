@@ -179,7 +179,8 @@ Search for **engine status** to see the running version, executable, stock model
 Studio ships with its own model engine. Updating Studio updates the engine.
 
 Choose a profile, time limits and priority for the next solve beside the dataset.
-Use Profiles to change the default for one model.
+Use Profiles to change the default for one model. A
+[Problem](projects.md) can prefer its own profile without changing that default.
 
 Settings (Ctrl+,) covers the interface font and
 density, every keyboard shortcut, whether Studio may download road maps,

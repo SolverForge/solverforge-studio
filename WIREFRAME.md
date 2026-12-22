@@ -63,10 +63,12 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `service.shutdown` | — | Exclusive-lock, ack, exit; used by the desktop's upgrade path |
 | `project.create` / `project.open` / `project.open_folder` | yes | Register a data dir / ingest files / snapshot a folder into a root revision |
 | `project.list` / `directory.select` | no / yes | Known directories / validate and remember a working path without ingesting files |
-| `problem.list` / `problem.get` / `problem.targets` | no | Names, versioned definition, resource membership and counts |
+| `problem.list` / `problem.get` / `problem.targets` / `problem.activity` | no | Names, versioned definition, owned and used resources with counts, and the Problem's work newest first |
 | `problem.create` / `problem.update` / `problem.delete` | yes | Named identity, append definition against `problem_revision`, archive without deleting evidence |
-| `problem.link` / `problem.unlink` | yes | Many-to-many references by kind and target, independent of immutable origins |
-| `formulation.list` / `formulation.link` | no / yes | Index snapshot files by directory ID and filename / attach the exact file identity |
+| `problem.link` / `problem.unlink` | yes | Use or stop using a shared model, dataset or session. Owned kinds are refused with `owned` |
+| `problem.file` | yes | Give an unfiled run or experiment its one owner; an experiment brings its runs |
+| `problem.prefer` | yes | Pin one version of a model's profile for this Problem; omit `profile` to use the model default |
+| `formulation.list` / `formulation.versions` / `formulation.link` | no / no / yes | Index snapshot files by directory ID and filename / distinct contents by stored digest / give the file its one owner |
 | `revision.commit` / `artifact.put` | yes / yes | Durable revision chain over content-addressed parts |
 | `artifact.list` / `artifact.get` | no | Filter by digest, page newest first, verify the bytes before returning them. `preview: true` requests a text excerpt with byte count and truncation flag. |
 | `workbench.status` / `workbench.models` / `workbench.model` | no | Engine capacity and CLI target, catalog and details. `list: "datasets"` or `list: "profiles"` includes a chronological cross-model index without loading each plan. |
@@ -358,7 +360,8 @@ tags show above the composer, and the text is sent ahead of the next message.
 
 ### Durable records
 
-- **Problem:** a stable ID and versioned definition. Resources remain global. A scoped submission carries `problem` and `problem_revision`; each run and experiment retains that pair through edits, unlink and archive. No directory or session implies a Problem.
+- **Problem:** a stable ID and versioned definition. It owns formulations, runs and experiments (`*_owner`, one row each) and uses shared models, datasets and sessions. A scoped submission carries `problem` and `problem_revision`; the run or experiment keeps that pair through edits and archive, and an experiment's runs follow it. A null revision means the work was filed later. No directory or session implies a Problem.
+- **Profile version:** saves append to `wb_profile_versions`. A run uses the profile it names, else the exact version its Problem prefers, else the model default, and records `profile_revision` beside its frozen settings.
 - **Directory** (`project` on the legacy wire): stable ID, name, folder, revision graph. Portable sources and inputs stay in the project; connection state, the job database, credentials and builds stay outside it. SQLite with transactions, foreign keys and schema versions. Blobs are stored by SHA-256 through a temporary file, checksum and atomic rename before any reference commits.
 - **Revision:** immutable digest of formulation, mapping, data, source, checker and assumptions, with parents and typed changes. It hashes actual bytes, including uncommitted ones. Changing a rule marks later results stale without rewriting earlier verdicts.
 - **Candidate:** instance digest, stable assignments, ordered lists, explicit unassigned set, pins and units. Row numbers are never identities. Each field links to its source row and rule where a mapping exists; missing mappings are visible.

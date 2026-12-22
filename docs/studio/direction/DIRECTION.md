@@ -13,9 +13,9 @@ The before/after captures below record how the design changed. Current screensho
   from a filter with no matches, a pending request and a failed request.
 - **Rail:** Sessions, Problems, Check, Formulations, Models, Datasets, Profiles, Runs, Experiments, Artifacts, Settings, always reachable.
   - Lists are newest first; directory, model and text are filters, never prerequisites.
-  - Several directories stay open at once. A Problem has its own identity and versioned definition. Stock and custom models are shared references.
+  - Several directories stay open at once. A Problem has its own identity and versioned definition. It owns its formulations, runs and experiments; models, datasets and sessions are shared references.
   - Problems is a destination, never a global selector. Show scope in the relevant breadcrumb. Keep up to three recent conversations in the sidebar.
-  - Workflows open in the workspace with breadcrumbs and Back.
+  - Workflows open in the workspace with breadcrumbs and Back. The breadcrumb names where a record belongs; the one Back, first in every page header, restores where the reader was, with filters, selection and scroll.
   - Context lives in a resizable, collapsible right inspector.
   - Sessions lists only Studio-created conversations, with independent, optional Directory and Problem controls.
   - There is one Experiments destination and no dashboard landing page.

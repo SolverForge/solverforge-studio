@@ -2,20 +2,36 @@
 
 ## Problems and directories
 
-**Problems → New problem** needs a name. Add a definition when you know what
+**Problems → New Problem** needs a name. Add a definition when you know what
 must be decided, which constraints matter and what to optimize. Each save
 preserves the previous definition. No working directory is required.
 
-Choose a resource type and **Add existing…**. Two Problems can use the same
-stock or registered model, and one Problem can compare several implementations.
-Datasets still have to fit the selected model. **Remove** detaches the reference;
-deleting the Problem leaves the models, files and results available.
+A Problem owns the work done in it: formulations, runs and experiments. Each
+belongs to one Problem. Models, datasets and sessions are shared, so two
+Problems can use the same stock model. **Activity** lists the Problem's work,
+newest first.
 
-Open a linked model or dataset to work under the Problem breadcrumb. Runs and
-experiments started there retain the submitted definition revision. Attaching
-an older result leaves its original provenance intact. The sidebar always opens
-the global catalog. In **Sessions**, **Directory** is the agent’s working path;
-the separate Problem control links the conversation to the work.
+Work started inside a Problem belongs to it, and the model and dataset it used
+appear there too. From the global pages, choose a Problem beside **Solve** or
+name a new one. Leave it **Unfiled** to try something first, then use
+**File in Problem…** on the run, experiment or formulation. Opening a file never
+creates a Problem. **Archive…** keeps the history and leaves shared models,
+datasets and sessions alone.
+
+**Formulations → Versions** lists every content Studio recorded for a file.
+Each opens from Studio's own copy, even after the file changed or moved.
+
+A Problem can prefer one of a model's profiles: pick it beside the dataset and
+choose **Prefer for …**. It keeps that exact version when the shared profile is
+edited, until you choose **Use v2** under the Problem's **Models**.
+
+**Trace** on a run names its Problem and definition revision, experiment,
+dataset, build, profile version and formulation. Press T to move there and
+Enter to open one. **Back** (Alt+Left) restores the previous page with its
+filters, selection and position.
+
+In **Sessions**, **Directory** is the agent's working path; the separate Problem
+control links the conversation to the work.
 
 **New directory** creates an empty folder. By default **New model** creates a folder
 under `projects/managed/<name>` in Studio’s data directory and prepares an
@@ -166,7 +182,8 @@ For worked examples, see the
 The sidebar works with or without a Problem. **Datasets** and **Profiles**
 list records from all models. Search for a model name to narrow the list.
 Click the same sidebar icon again to return from a detail view. **Runs**
-includes jobs started in chat.
+includes jobs started in chat. Runs, Experiments and Formulations name the
+owning Problem and filter by it, or by **Unfiled**.
 
 Under **Artifacts**, paste part of a SHA-256 digest and click
 **Inspect**. Studio verifies the whole file before showing the first 32 KiB.
