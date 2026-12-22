@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 jobs:
-  # Check the source before allocating the three independent build runners.
+  # Check the source before allocating the independent build runners.
   gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -59,22 +59,11 @@ jobs:
           name: linux
           path: dist/*.tar.gz*
           if-no-files-found: error
-  macos:
-    needs: gate
-    uses: ./.github/workflows/native.yml
-    with:
-      candidate: ${{ inputs.candidate }}
-      os: macos-15
-      arch: clang_64
-      artifact: macOS
   windows:
     needs: gate
     uses: ./.github/workflows/native.yml
     with:
       candidate: ${{ inputs.candidate }}
-      os: windows-latest
-      arch: win64_msvc2022_64
-      artifact: windows-runtime
   msi:
     needs: windows
     runs-on: ubuntu-24.04
@@ -147,7 +136,7 @@ jobs:
           if ((Test-Path "$dir\studio.exe") -or !(Test-Path "$state\service.db")) { throw 'Uninstall failed or deleted data' }
 
   attest:
-    needs: [linux, macos, installed-windows]
+    needs: [linux, installed-windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -156,7 +145,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: '{linux,macOS,windows}'
+          pattern: '{linux,windows}'
           merge-multiple: true
           path: packages
       - name: Bind all packages to the checked-out source and this run
@@ -166,7 +155,7 @@ jobs:
         run: |
           sha256sum --strict -c ./*.sha256
           printf '# source %s run %s\n' "$CANDIDATE" "$GITHUB_RUN_ID" > SHA256SUMS
-          sha256sum solverforge-*.tar.gz solverforge-*.dmg solverforge-*.msi solverforge-*.zip >> SHA256SUMS
+          sha256sum solverforge-*.tar.gz solverforge-*.msi solverforge-*.zip >> SHA256SUMS
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: packages/*
