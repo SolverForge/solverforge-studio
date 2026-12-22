@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file. See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [0.2.1](https://github.com/SolverForge/solverforge-studio/compare/v0.2.0...v0.2.1) (2026-12-22)
+
+
+### Features
+
+* **agent:** tell the modeling agent how a plan gets drawn ([cd08f53](https://github.com/SolverForge/solverforge-studio/commit/cd08f53a46a950814e9ba75aa81f0db1fd32fb63))
+* **engine:** draw declared plans as routes and timelines ([d69088e](https://github.com/SolverForge/solverforge-studio/commit/d69088e79facaea3441c5bc464a177e3e4580fe7))
+* **service:** draw custom models from their declared semantics ([d909686](https://github.com/SolverForge/solverforge-studio/commit/d909686eacf11419ba2566aefbaf6d075ce55fe3))
+* **studio:** redraw a rebuilt model and mark late stops ([bd7caa0](https://github.com/SolverForge/solverforge-studio/commit/bd7caa0678d9fba27d4ea2275479fb85704c08bd))
+
+
+### Bug Fixes
+
+* **service:** report a build that finishes between two watches ([e1f2d0f](https://github.com/SolverForge/solverforge-studio/commit/e1f2d0f2579e5f3d48978cd9823bdb7be1beef27))
+
+
+### Documentation
+
+* **studio:** explain how a registered model's plan is drawn ([65169a9](https://github.com/SolverForge/solverforge-studio/commit/65169a9fba1270d6479aa4af5ceda1b3f6ed2352))
+
+
 ## 0.2.0 (2026-12-21)
 
 
