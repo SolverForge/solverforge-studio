@@ -24,7 +24,8 @@ Treat the returned records as binding. Record changed decisions with `--supersed
   `assets/studio-architecture.svg` with the change.
 - Release only on explicit request. Preview with `csemver --dry-run`, rehearse in
   an independent disposable clone, then run `make pre-release` locally on the
-  exact commit to tag. Development CI alone does not qualify a release.
+  exact commit to tag. Use [make release](docs/studio/release.md) to qualify
+  the packages on both forges before tagging. Never move a tag.
 
 ## Build & test
 

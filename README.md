@@ -132,12 +132,13 @@ six-minute plan and watching the bundled checker reject the overload.
 
 ## Install
 
-Tagged versions come from the
-[distribution workflow](https://github.com/SolverForge/solverforge-studio/actions/workflows/distribution.yml)
-(sign in to GitHub to download). For `master`, [build from source](#build-from-source).
+Download the installer or archive from
+[GitHub Releases](https://github.com/SolverForge/solverforge-studio/releases).
+For `master`, [build from source](#build-from-source).
 
 | Artifact | Then |
 |:--|:--|
+| macOS (Apple silicon) | Open the DMG and copy Studio to Applications. |
 | `linux` | [Verify the archive](docs/studio/installation.md#install), extract it and run `bin/studio` or `./install.sh`. Needs Qt 6.9 or newer. |
 | `windows` | [Verify the downloads](docs/studio/installation.md#windows), then run the MSI or open `studio.exe` from the portable ZIP. |
 

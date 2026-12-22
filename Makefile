@@ -89,11 +89,12 @@ help: banner
 	item version 'Print the workspace version'
 	item bump-dry 'Preview the next csemver release'
 	item pre-release 'check, acceptance, package and bump-dry'
+	item release 'Qualify, tag and publish Studio (maintainers only)'
 	item clean 'Remove build output and dist/'
 	printf '\n%sReleases are tagged with csemver on request only; see AGENTS.md.%s\n' "$$gray" "$$reset"
 
 .PHONY: dev-check ci-local check fmt fmt-check lint clippy test test-quick test-unit test-one qmllint case acceptance \
-        windows win-test stage install rollback package build-release version bump-dry pre-release clean
+        windows win-test stage install rollback package build-release version bump-dry pre-release release clean
 
 # Fast feedback without Qt, HiGHS or release workers.
 dev-check: fmt-check
@@ -360,7 +361,10 @@ bump-dry: banner
 
 pre-release: check acceptance-extra package bump-dry
 	@$(palette)
-	printf '%s$(CHECK)  Ready to tag the next release of Studio %s%s\n' "$$mint" '$(VERSION)' "$$reset"
+	printf '%s$(CHECK)  Local checks passed for Studio %s%s\n' "$$mint" '$(VERSION)' "$$reset"
+
+release:
+	@bash ci/release.sh
 
 clean: banner
 	@$(call step,Remove build output and dist/)

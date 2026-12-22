@@ -4,11 +4,18 @@
 
 ## Install
 
-For `master`, [build from source](#build-from-source). Only version tags trigger
-[Studio distribution](https://github.com/SolverForge/solverforge-studio/actions/workflows/distribution.yml).
-When a tagged build is available, sign in to GitHub, open its successful run
-and download the artifact for your platform.
+Download the package for your platform and its checksum from
+[GitHub Releases](https://github.com/SolverForge/solverforge-studio/releases).
+For `master`, [build from source](#build-from-source).
 
+Verify the signed provenance of each download with `gh attestation verify FILE
+-R SolverForge/solverforge-studio --signer-workflow SolverForge/solverforge-studio/.github/workflows/distribution.yml`.
+The signed `SHA256SUMS` records the source commit and qualification run. Check
+that commit against the release tag. The workflow revision can be newer than
+the source when recovering an existing tag. These are detached signatures,
+not Windows Authenticode or Apple notarization.
+
+- macOS (Apple silicon): open the DMG and copy SolverForge Studio to Applications.
 - Windows: `windows` holds an MSI installer and a portable ZIP. The MSI adds a
   Start menu entry and uninstalls cleanly, leaving your projects in place.
 
@@ -33,7 +40,7 @@ switching builds. A missing or damaged file leaves the active build in place.
 
 ## Windows
 
-Extract the `windows` artifact. In Git Bash, from the folder containing the
+In Git Bash, from the folder containing the
 MSI, ZIP and `.sha256` file, run `sha256sum --strict -c *.sha256`. Both
 files must report `OK`. To inspect a portable copy, extract the ZIP into
 an empty folder and run `sha256sum --strict --quiet -c SHA256SUMS` there.
