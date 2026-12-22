@@ -238,6 +238,44 @@ fn solve_outlives_client_and_queue_recovers_after_engine_kill() {
 }
 
 #[test]
+fn long_solve_uses_the_captured_folder_and_replays_its_receipt() {
+    use serde_json::json;
+    let data =
+        std::env::temp_dir().join(format!("studio-{}", studio_project::RequestId::generate()));
+    let endpoint = ipc::endpoint(&data);
+    let server = start_service(&data, &endpoint);
+    let folder = data.join("projects/managed/bakery");
+    std::fs::create_dir_all(&folder).unwrap();
+    let open = |id: &str| {
+        client::call(
+            &endpoint,
+            &json!({"v":1,"actor":"ui","op":"project.open_folder","id":id,"args":{"path":folder}}),
+        )
+        .unwrap()
+    };
+    let before = open("empty");
+    std::fs::write(
+        folder.join("load.lp"),
+        include_bytes!("../../../samples/van-loading/load.lp"),
+    )
+    .unwrap();
+    std::fs::write(folder.join("load.lp.sol"), "a2 0\na3 1\nb2 1\nb3 0").unwrap();
+    let after = open("refresh");
+    assert_eq!(after["ok"], true, "{after}");
+    assert_eq!(before["project"]["id"], after["project"]["id"]);
+    assert_ne!(before["revision"]["id"], after["revision"]["id"]);
+    assert_eq!(after["revision"]["id"], open("unchanged")["revision"]["id"]);
+    let command = json!({"v":1,"actor":"ui","op":"formulation.review","id":"solve",
+        "project":after["project"]["id"],"expected_revision":after["revision"]["id"],
+        "args":{"file":"load.lp","mode":"original","limits":{"milliseconds":60000}}});
+    let response = client::call(&endpoint, &command).unwrap();
+    assert_eq!(response["report"]["objective"], 6., "{response}");
+    assert!(response["solution_digest"].is_string());
+    assert_eq!(response, client::call(&endpoint, &command).unwrap());
+    drop(server);
+    std::fs::remove_dir_all(data).unwrap();
+}
+#[test]
 fn lost_snapshot_reply_after_service_kill_cannot_roll_back_a_newer_revision() {
     use serde_json::json;
     let data =

@@ -317,6 +317,7 @@ ApplicationWindow {
         if (action === "answer")
             root.activeChat.answer(composer.text.trim())
         else {
+            if (root.activeChat.changedFolder) return
             const scope = root.activeChat.scope
             root.activeChat.sendWithAttachments(
                 scope ? scope.text + "\n" + composer.text : composer.text,
@@ -329,7 +330,7 @@ ApplicationWindow {
         transcript.following = true
     }
 
-    Conversation { id: idleChat; property string host: controller.gatewayHost; property string request: ""; property string draft: ""; property string owner: ""; property string folderPath: ""; property var files: []; property var recovery: []; property var readingPosition: null; property var scope: null }
+    Conversation { id: idleChat; property bool changedFolder: false; property string host: controller.gatewayHost; property string request: ""; property string draft: ""; property string owner: ""; property string folderPath: ""; property var files: []; property var recovery: []; property var readingPosition: null; property var scope: null }
     Component {
         id: chatFactory
         Conversation {
@@ -347,19 +348,20 @@ ApplicationWindow {
             /// Shown as tags above the composer and sent ahead of the message.
             property var scope: null
             property bool loaded: false
+            property bool changedFolder: false
             property var recovery: []
             onBusyChanged: {
                 if (busy || !owner) return
-                root.refreshLoad(root.workspaces.find(w => w.projectId === owner))
+                root.workspaces.find(w => w.projectId === owner)?.refreshFolder()
                 const catalog = workbench.item as WorkbenchView
                 if (catalog && root.focused.projectId === owner) catalog.refreshCatalog()
             }
             onDeliveryFailed: record => recovery = recovery.concat(JSON.parse(record))
             onQueueChanged: {
                 if (!loaded || !recovery.length || !queue) return
-                const rows = JSON.parse(queue).rows ?? []
+                const delivered = JSON.parse(queue).delivered ?? []
                 const remaining = recovery.filter(record => !record.unknown || !record.id
-                    || !rows.some(row => row.input_id === record.id))
+                    || !delivered.includes(record.id))
                 if (remaining.length !== recovery.length) recovery = remaining
             }
             function persist() {
@@ -408,6 +410,19 @@ ApplicationWindow {
         property string lastPage: ""
         property var analysis: null
         property var mathView: null
+        property string refreshingFrom: ""
+        property bool refreshPending: false
+        function refreshFolder() {
+            refreshPending = true
+            flushRefresh()
+        }
+        function flushRefresh() {
+            if (!refreshPending || inspecting || refreshingFrom || !projectId) return
+            refreshPending = false
+            refreshingFrom = projectRevision
+            selectFolder(projectPath)
+        }
+        onInspectingChanged: if (!inspecting && refreshPending) Qt.callLater(flushRefresh)
     }
     Component {
         id: workspaceFactory
@@ -416,6 +431,30 @@ ApplicationWindow {
             Component.onDestruction: { if (analysis) analysis.destroy(); if (mathView) mathView.destroy() }
             Component.onCompleted: space.initialize()
             onProjectLoaded: success => {
+                if (space.refreshingFrom) {
+                    const previous = space.refreshingFrom
+                    space.refreshingFrom = ""
+                    if (!success) root.listError = space.projectStatus
+                    else if (previous === space.projectRevision) root.refreshLoad(space)
+                    else {
+                        for (const chat of root.chats.filter(c => c.owner === space.projectId)) {
+                            if (chat.draft || chat.files.length || chat.scope) chat.changedFolder = true
+                            chat.advanceProject(previous, space.projectRevision)
+                        }
+                        const detached = root.detachedAnalysis
+                        const math = detached && detached === space.mathView
+                        const load = detached && detached === space.analysis
+                        if (space.mathView) space.mathView.destroy()
+                        if (space.analysis) space.analysis.destroy()
+                        space.mathView = space.projectFiles ? mathFactory.createObject(contentArea, {app: space}) : null
+                        space.analysis = space.dispatchCase ? analysisFactory.createObject(contentArea, {app: space}) : null
+                        if (math || load) root.detachedAnalysis = math ? space.mathView : space.analysis
+                        if (root.focused === space && ["dispatch", "formulation"].includes(root.section) && !root.currentAnalysis)
+                            root.navigate(space.mathView ? "formulation" : "home")
+                    }
+                    Qt.callLater(space.flushRefresh)
+                    return
+                }
                 if (!success) {
                     root.listError = space.projectStatus
                     if (!space.savedPanel) root.navigate("home")
@@ -534,7 +573,7 @@ ApplicationWindow {
         const actions = [action("newChat", qsTr("New session"), "messages-square"),
                          action("rename", qsTr("Rename project"), "folder"),
                          action("reveal", qsTr("Show in file manager"), "hard-drive")]
-        if (space) actions.push(action("close", qsTr("Close project"), "panel-left-close"))
+        if (space) actions.push(action("refreshFolder", qsTr("Refresh project files"), "folder"), action("close", qsTr("Close project folder"), "panel-left-close"))
         return actions
     }
     function findProjects() {
@@ -556,7 +595,7 @@ ApplicationWindow {
                               group: live === root.focused ? qsTr("Active") : live ? qsTr("Open") : qsTr("Recent"),
                               action: {kind: "project", project: project}})
             }
-            entries.push({title: qsTr("New project"), detail: qsTr("Create a workspace"), icon: "folder", group: qsTr("Create"), action: {kind: "new"}},
+            entries.push({title: qsTr("New project folder"), detail: qsTr("Create an empty folder"), icon: "folder", group: qsTr("Create"), action: {kind: "new"}},
                          {title: qsTr("Open folder"), shortcut: root.keys("project.open")[0] ?? "", icon: "hard-drive", group: qsTr("Open"), action: {kind: "open"}},
                          {title: qsTr("Open the sample project"), detail: qsTr("Van loading · 100 per van"), icon: "box", group: qsTr("Example"), action: {kind: "dispatch"}})
             if (root.hasProject) entries.push(...root.projectActions({id: root.focused.projectId, name: root.workspaceName, data_dir: root.focused.projectPath}))
@@ -605,7 +644,7 @@ ApplicationWindow {
         property string error: ""
         deck: globalPages
         origin: creatingModel ? qsTr("Models") : qsTr("Projects")
-        destinationName: creatingModel ? qsTr("New model") : project ? qsTr("Rename project") : qsTr("New project")
+        destinationName: creatingModel ? qsTr("New model") : project ? qsTr("Rename project") : qsTr("New project folder")
         facts: [[qsTr("Name"), nameField.text.trim() || qsTr("Untitled")],
                 [qsTr("Location"), project?.data_dir || naming.base.toString() || qsTr("Managed by Studio")]]
         function begin(p: var, model = false) {
@@ -634,6 +673,14 @@ ApplicationWindow {
         body: ColumnLayout {
             spacing: 10
             Heading { text: naming.creatingModel ? qsTr("New model with %1").arg(root.harnessName(root.preferPi)) : qsTr("Project name") }
+            Caption {
+                visible: !naming.project
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
+                text: naming.creatingModel ? qsTr("Your agent will write model files in a new project folder. Use the default location under Studio’s data directory or choose another location.")
+                    : qsTr("Studio creates an empty folder for your files. Open or close it from the project picker.")
+            }
             RowLayout {
                 TextField {
                     id: nameField
@@ -683,7 +730,7 @@ ApplicationWindow {
             }
             RowLayout {
                 visible: !naming.project
-                Meta { Layout.fillWidth: true; elide: Text.ElideMiddle; text: naming.base.toString() || qsTr("Managed by Studio") }
+                Meta { Layout.fillWidth: true; elide: Text.ElideMiddle; text: naming.base.toString() || qsTr("Studio data → projects/managed") }
                 StudioButton { kind: "quiet"; text: qsTr("Choose location…"); onClicked: location.open() }
             }
             Caption { visible: text !== ""; text: naming.error; Layout.fillWidth: true; color: Theme.coral }
@@ -773,6 +820,7 @@ ApplicationWindow {
             Qt.openUrlExternally("file://" + (path.startsWith("/") ? "" : "/") + encodeURI(path).replace(/#/g, "%23").replace(/\?/g, "%3F"))
             break
         }
+        case "refreshFolder": workspaces.find(w => w.projectId === action.project.id)?.refreshFolder(); break
         case "close": {
             const space = workspaces.find(w => w.projectId === action.project.id)
             if (space) closeProject(space)
@@ -901,7 +949,7 @@ ApplicationWindow {
                 }
                 StudioButton {
                     id: createSession
-                    text: qsTr("New session")
+                    text: root.sessionFilter && root.sessionFilter !== "none" ? qsTr("New project session") : qsTr("New session · No project")
                     onClicked: root.newSession()
                 }
             }
@@ -982,7 +1030,7 @@ ApplicationWindow {
                     anchors.fill: parent
                     visible: !history.count
                     title: root.sessions.length ? qsTr("No matching sessions") : qsTr("Conversations")
-                    actions: [{ text: root.sessions.length ? qsTr("Clear filters") : qsTr("New session"), kind: "primary" }]
+                    actions: [{ text: root.sessions.length ? qsTr("Clear filters") : createSession.text, kind: "primary" }]
                     onTriggered: {
                         if (!root.sessions.length) createSession.clicked()
                         else switcher.clearFilters()
@@ -1083,7 +1131,7 @@ ApplicationWindow {
                               icon: "folder", action: {kind: "project", project: project}})
             return entries.concat([
                 command("open", qsTr("Open folder…"), "folder", root.keys("project.open")[0]),
-                command("new", qsTr("New project"), "folder"),
+                command("new", qsTr("New project folder"), "folder"),
                 command("newModel", qsTr("New model with %1").arg(root.harnessName(root.preferPi)), "shapes"),
                 command("engineStatus", qsTr("Model engine status"), "activity"),
                 command("newChat", qsTr("Start chat"), "messages-square"),
@@ -1250,10 +1298,31 @@ ApplicationWindow {
                             iconName: "folder"
                             digest: root.hasProject ? String(root.focused.projectRevision) : ""
                             collapsed: rail.collapsed
-                            text: root.hasProject ? root.workspaceName : qsTr("Switch project")
+                            text: root.hasProject ? root.workspaceName : qsTr("Open project folder")
                             shortcut: root.keys("projects.switch")[0] ?? ""
                             selected: finder.visible
                             onClicked: root.findProjects()
+                        }
+                        AbstractButton {
+                            id: folderLink
+                            visible: root.hasProject && !rail.collapsed
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            hoverEnabled: true
+                            focusPolicy: Qt.StrongFocus
+                            Accessible.name: qsTr("Show project folder: %1").arg(text)
+                            text: root.focused.projectPath
+                            ToolTip.visible: hovered || visualFocus
+                            ToolTip.text: Accessible.name
+                            contentItem: Text {
+                                leftPadding: Theme.space(3)
+                                text: folderLink.text
+                                textFormat: Text.PlainText
+                                color: folderLink.hovered || folderLink.visualFocus ? Theme.mint : Theme.faint
+                                font.pixelSize: Theme.sizeMeta
+                                elide: Text.ElideMiddle
+                            }
+                            onClicked: root.go({kind: "reveal", project: {data_dir: text}})
                         }
 
                         NavItem {
@@ -1528,6 +1597,12 @@ ApplicationWindow {
                                 Item { Layout.fillWidth: true }
                                 Meta { text: qsTr("Local workspace") }
                             }
+                            Caption {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                elide: Text.ElideNone
+                                text: qsTr("Open a project folder to inspect formulations, chat about its files and export them. Models, datasets and runs are shared across projects.")
+                            }
                             Rectangle {
                                 Layout.fillWidth: true
                                 implicitHeight: 64
@@ -1662,7 +1737,9 @@ ApplicationWindow {
                     compact: !loadCheck.visible && !transcript.count && !root.activeChat.pendingApproval && !root.activeChat.question && !skillHints.visible && composer.contentHeight < 54
                     readonly property string contextName: root.projects.find(p => p.id === root.activeChat.owner)?.name || root.activeChat.folderPath.split(/[\\/]/).pop() || qsTr("No project")
                     readonly property string workspace: root.activeChat.folderPath || qsTr("No project")
-                    readonly property string connectionState: root.activeChat.backendState === "ready" ? qsTr("Connected")
+                    readonly property string connectionState: !root.hasProject && root.activeChat === idleChat ? qsTr("No project open")
+                        : root.activeChat === idleChat ? qsTr("No active chat")
+                        : root.activeChat.backendState === "ready" ? qsTr("Connected")
                         : root.activeChat.backendState === "reconnecting" ? qsTr("Reconnecting")
                         : root.activeChat.backendState === "connecting" ? qsTr("Connecting") : qsTr("Offline")
                     pi: root.activeChat.pi
@@ -1889,32 +1966,13 @@ ApplicationWindow {
                                 height: entry.kind === "tool" ? toolLine.height : bubble.height
                                 width: ListView.view.width
 
-                                // A tool call: one quiet line with a phase dot.
-                                RowLayout {
+                                ToolActivity {
                                     id: toolLine
-
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    spacing: Theme.space(2)
                                     visible: entry.kind === "tool"
                                     width: Math.min(880, entry.width - Theme.space(12))
-
-                                    Rectangle {
-                                        Layout.preferredWidth: 8
-                                        Layout.preferredHeight: 8
-                                        color: entry.status === "running" ? Theme.mint : Theme.faint
-                                        radius: 4
-                                    }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        color: entry.status === "running" ? Theme.text : Theme.muted
-                                        elide: Text.ElideRight
-                                        font.pixelSize: Theme.sizeUi
-                                        text: entry.text
-                                    }
-                                    Meta {
-                                        text: entry.status === "running" ? qsTr("running") : ""
-                                    }
-                                    Accessible.name: entry.text
+                                    label: entry.text
+                                    phase: entry.status
                                 }
 
                                 Rectangle {
@@ -1961,28 +2019,19 @@ ApplicationWindow {
                                         visible: text !== ""
                                     }
 
-                                    TextEdit {
+                                    ChatMessage {
                                         id: body
-
                                         anchors.left: parent.left
                                         anchors.leftMargin: bubble.mine || entry.kind === "notice" ? Theme.space(4) : 0
                                         anchors.right: parent.right
                                         anchors.rightMargin: anchors.leftMargin
                                         anchors.top: author.visible ? author.bottom : who.visible ? who.bottom : parent.top
                                         anchors.topMargin: author.visible || who.visible ? Theme.space(1) : Theme.space(2)
-                                        Accessible.name: entry.text
-                                        color: entry.kind === "notice" ? Theme.muted
-                                              : entry.kind === "reasoning" ? Theme.faint : Theme.text
-                                        font.italic: entry.kind === "reasoning"
-                                        font.pixelSize: entry.kind === "notice" || entry.kind === "reasoning" ? Theme.sizeUi : Theme.sizeBody
-                                        readOnly: true
-                                        selectByMouse: true
-                                        selectedTextColor: Theme.mintInk
-                                        selectionColor: Theme.mint
-                                        text: entry.shown + (entry.streaming ? " ▍" : "")
-                                        textFormat: TextEdit.PlainText
-                                        visible: entry.kind !== "tool"
-                                        wrapMode: TextEdit.Wrap
+                                        roleName: entry.kind
+                                        mono: controller.monoFamily
+                                        streaming: entry.streaming
+                                        blocks: entry.kind === "assistant" ? JSON.parse(root.activeChat.messageBlocks(entry.shown))
+                                            : [{kind: "plain", text: entry.shown}]
                                     }
 
                                     ColumnLayout {
@@ -2189,6 +2238,16 @@ ApplicationWindow {
                         }
                     }
 
+                    StudioButton {
+                        visible: root.activeChat.changedFolder
+                        Layout.alignment: Qt.AlignHCenter
+                        text: qsTr("Project files changed · Keep draft and clear old selection")
+                        onClicked: {
+                            root.activeChat.scope = null
+                            root.activeChat.changedFolder = false
+                            composer.forceActiveFocus()
+                        }
+                    }
                     // The owner's queued input, paused when a Stop held it.
                     Rectangle {
                         id: queuePanel
@@ -2252,12 +2311,7 @@ ApplicationWindow {
                                         elide: Text.ElideRight
                                         text: queuedRow.modelData.text
                                     }
-                                    Meta {
-                                        text: queuedRow.modelData.status === "queued" && queuePanel.held
-                                              ? qsTr("paused")
-                                              : queuedRow.modelData.status === "queued" ? qsTr("queued")
-                                              : queuedRow.modelData.status === "started" ? qsTr("starting") : ""
-                                    }
+                                    Meta { text: queuePanel.held ? qsTr("paused") : qsTr("queued") }
                                     StudioButton {
                                         kind: "quiet"
                                         text: qsTr("Remove")
@@ -2564,7 +2618,7 @@ ApplicationWindow {
                     value: chatSurface.connectionState
                 }
                 StatusItem {
-                    visible: !root.activeChat.pi
+                    visible: root.activeChat !== idleChat && !root.activeChat.pi
                     label: qsTr("Gateway")
                     value: root.activeChat.host === "legacy" ? qsTr("Enter an address") : root.activeChat.host || qsTr("this computer")
                     textLimit: Math.min(300, root.width * 0.18)

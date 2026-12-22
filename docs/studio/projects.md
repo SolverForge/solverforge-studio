@@ -1,12 +1,21 @@
 # Build and share an optimizer
 
-Use a project folder for your source, then register a build to run it in
-[Studio](../../README.md). You can write the model yourself or ask a connected
-agent to generate it. For LP and MPS files, start with the [formulation guide](formulations.md).
+A **project is a folder on disk**. Open it to inspect LP/MPS files, work on
+model source, start sessions in that folder and choose files for export. The
+sidebar path opens the folder in your file manager. Click the project name to
+switch, refresh or close it. Closing leaves files and saved sessions intact.
+Studio stores revisions and session associations in its data directory; the
+agent owns chat history. Registered models, datasets, profiles and runs share
+one catalog across folders. A run can still name its source project.
+
+**New project folder** creates an empty folder. By default **New model** creates a folder
+under `projects/managed/<name>` in Studio’s data directory and prepares an
+agent brief. Use **Choose location** to pick another parent. Registering a model builds existing source. For LP and MPS files,
+start with the [formulation guide](formulations.md).
 
 ## Bring your own scheduling or routing model
 
-Choose **Models → Register a project** and point Studio at the folder that
+Choose **Models → Register model from folder** and point Studio at the folder that
 contains `solverforge.app.toml` and `Cargo.toml`. Choose **Review project**,
 check the resolved folder and warnings, then choose **Build and register**.
 This runs project code on your machine, so use a project you trust.

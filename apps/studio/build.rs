@@ -23,6 +23,8 @@ fn main() {
                 "qml/HarnessPicker.qml",
                 "qml/ChatSurface.qml",
                 "qml/TranscriptView.qml",
+                "qml/ChatMessage.qml",
+                "qml/ToolActivity.qml",
                 "qml/TurnHistory.qml",
                 "qml/RunningBorder.qml",
                 "qml/RecordHistory.qml",

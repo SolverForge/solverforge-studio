@@ -30,6 +30,7 @@ struct Due {
 struct ScriptInner {
     #[cfg(test)]
     remote: Option<(&'static str, &'static str)>,
+    rich: bool,
     refuse_interrupts: bool,
     busy_input_mode: &'static str,
     approval_mode: Option<String>,
@@ -59,6 +60,10 @@ struct ScriptInner {
 pub struct Script(Mutex<ScriptInner>);
 
 impl Script {
+    /// Reproduce a live transcript with both tool outcomes and wide blocks.
+    pub fn rich_transcript(&self) {
+        self.0.lock().unwrap().rich = true;
+    }
     /// Another viewer answers the first request before this client's click arrives.
     pub fn competing_approvals(&self) {
         let mut inner = self.0.lock().unwrap();
@@ -135,6 +140,20 @@ impl Script {
     /// tests. Everything the turn stamps names its one generation.
     pub fn turn(&self, spread: Duration) -> &Self {
         self.0.lock().unwrap().generation += 1;
+        if self.0.lock().unwrap().rich {
+            let intro = "### Morning routes\n\n**Two vans** cover `C-101`. See [HiGHS](https://highs.dev).\n\n- Check capacity\n- Compare *distance*\n\n> The return trip counts.\n\n";
+            let code = "```sh\nhighs --time_limit 60 --solution_file bakery-morning.lp.sol bakery-morning.lp\n```\n\n";
+            let table = "| Result | Distance |\n|---|---:|\n| Your 60-second solve | 119.273 km |";
+            return self.stamp("tool.start",json!({"tool_id":"one","name":"read_file","args_text":"load.lp"}))
+                .stamp_later("tool.complete",json!({"tool_id":"one","name":"read_file","summary":"read load.lp","duration_s":0.4}),spread/5)
+                .stamp_later("tool.start",json!({"tool_id":"two","name":"terminal","args_text":"highs missing.lp"}),spread/4)
+                .stamp_later("tool.complete",json!({"tool_id":"two","name":"terminal","summary":"missing.lp not found","is_error":true}),spread/2)
+                .stamp_later("message.start",json!({}),spread/2)
+                .stamp_later("message.delta",json!({"text":intro}),spread*3/5)
+                .stamp_later("message.delta",json!({"text":code}),spread*7/10)
+                .stamp_later("message.delta",json!({"text":table}),spread*4/5)
+                .stamp_later("message.complete",json!({"text":format!("{intro}{code}{table}"),"status":"complete"}),spread);
+        }
         self.stamp("reasoning.delta", json!({"text": "Reading the formulation. "}))
             .stamp_later("reasoning.available", json!({"text": "Reading the formulation. The capacity check runs per van."}), spread / 6)
             .stamp_later("tool.start", json!({"tool_id": "t1", "name": "read_file", "args_text": "load.lp"}), spread / 4)
@@ -178,7 +197,7 @@ fn snapshot_from(inner: &ScriptInner) -> Value {
         "execution_generation": inner.generation,
         "running": inner.busy,
         "queue_held": inner.held,
-        "pending": inner.pending.iter().cloned().collect::<Vec<_>>(),
+        "pending": (inner.rich && inner.busy).then(||json!({"admission_id":"live","status":"started","text":"Active input"})).into_iter().chain(inner.pending.iter().cloned()).collect::<Vec<_>>(),
         "prompts": inner.approvals,
         "messages": inner.history.clone().unwrap_or_else(||vec![
             json!({"role": "user", "content": "hello", "row_id":11}),

@@ -910,7 +910,7 @@ Item {
             StudioButton {
                 visible: view.modelId === "" && view.place === "models"
                 kind: "quiet"
-                text: qsTr("Register a project…")
+                text: qsTr("Register model from folder…")
                 onClicked: { registerPopup.path = ""; registerPopup.modelId = ""; registerPopup.open() }
             }
             StudioButton {
@@ -1164,7 +1164,7 @@ Item {
                 Layout.fillHeight: true
                 Layout.fillWidth: true
                 title: qsTr("Models")
-                actions: [{ text: qsTr("Register a project…"), kind: "primary" }]
+                actions: [{ text: qsTr("Register model from folder…"), kind: "primary" }]
                 onTriggered: { registerPopup.path = ""; registerPopup.modelId = ""; registerPopup.open() }
             }
         }

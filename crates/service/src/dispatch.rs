@@ -3,6 +3,7 @@
 
 mod investigation;
 use crate::{artifact::ArtifactStore, store};
+use investigation::Review;
 use rusqlite::{Connection, OptionalExtension};
 impl From<rusqlite::Error> for ServiceError {
     fn from(e: rusqlite::Error) -> Self {
@@ -118,7 +119,7 @@ impl Service {
     /// Dispatch one command and produce the JSON receipt. Idempotent per
     /// (project, key); a different body under the same key conflicts.
     pub fn dispatch(&mut self, cmd: &Command) -> Value {
-        let receipt = self.transaction(cmd);
+        let receipt = self.transaction(cmd, &mut Review::Inline);
         if receipt.is_err() {
             self.graphs.clear();
         }
@@ -128,7 +129,29 @@ impl Service {
         }
     }
 
-    fn transaction(&mut self, cmd: &Command) -> Result<Value> {
+    /// Release both the service mutex and SQLite transaction for a long solve.
+    /// Repeat receipt, revision and mapping checks before publishing its result.
+    pub(crate) fn review_shared(service: &std::sync::Mutex<Self>, cmd: &Command) -> Result<Value> {
+        let lock = || {
+            service
+                .lock()
+                .map_err(|_| ServiceError::new("busy", "Service unavailable"))
+        };
+        let mut stage = Review::Prepare;
+        let response = lock()?.transaction(cmd, &mut stage)?;
+        let Review::Pending {
+            snapshot,
+            source,
+            args,
+        } = stage
+        else {
+            return Ok(response);
+        };
+        let result = Self::run_dossier(snapshot, &source, &args)?;
+        lock()?.transaction(cmd, &mut Review::Ready { args, result })
+    }
+
+    fn transaction(&mut self, cmd: &Command, stage: &mut Review) -> Result<Value> {
         // Poll a consistent WAL snapshot without competing with workers for
         // the writer slot. Mutations reserve it before checking receipts.
         let begin = match cmd.op.as_str() {
@@ -143,7 +166,7 @@ impl Service {
             _ => "BEGIN IMMEDIATE",
         };
         self.conn.execute_batch(begin)?;
-        let result = self.dispatch_inner(cmd).and_then(|v| {
+        let result = self.dispatch_inner(cmd, stage).and_then(|v| {
             self.conn.execute_batch("COMMIT")?;
             Ok(v)
         });
@@ -155,7 +178,7 @@ impl Service {
         result
     }
 
-    fn dispatch_inner(&mut self, cmd: &Command) -> Result<Value> {
+    fn dispatch_inner(&mut self, cmd: &Command, stage: &mut Review) -> Result<Value> {
         if cmd.v != 1 {
             return Err(ServiceError::new("invalid_version", "v must be 1"));
         }
@@ -178,7 +201,7 @@ impl Service {
         // Reads answer from current state; only writes carry receipts.
         match cmd.op.as_str() {
             "service.handshake" | "project.list" | "artifact.get" | "conversation.current" => {
-                return self.run(cmd);
+                return self.run(cmd, stage);
             }
             "conversation.list" => return self.conversation_list(),
             "artifact.list" => return self.artifact_list(cmd),
@@ -202,7 +225,7 @@ impl Service {
                     .ok_or_else(|| ServiceError::new("not_found", "Unknown Studio project"));
             }
             "check.current" | "formulation.source" | "formulation.current" => {
-                return self.investigate(cmd);
+                return self.investigate(cmd, stage);
             }
             "settings.get" | "settings.map_style" => {
                 return self.preferences_op(&cmd.op, &cmd.args);
@@ -275,7 +298,11 @@ impl Service {
             ));
         }
 
-        let response = self.run(cmd)?;
+        let response = self.run(cmd, stage)?;
+        if matches!(stage, Review::Pending { .. }) {
+            // No effect yet: never persist an admission as a completed review.
+            return Ok(response);
+        }
         self.conn
             .execute(
                 "INSERT INTO receipts (project_id, actor, key, body_hash, response, created_at)
@@ -293,7 +320,7 @@ impl Service {
         Ok(response)
     }
 
-    fn run(&mut self, cmd: &Command) -> Result<Value> {
+    fn run(&mut self, cmd: &Command, stage: &mut Review) -> Result<Value> {
         match cmd.op.as_str() {
             "service.handshake" => Ok(serde_json::json!({
                 "ok": true,
@@ -353,7 +380,7 @@ impl Service {
             | "check.apply"
             | "check.discard"
             | "check.focus"
-            | "check.capture" => self.investigate(cmd),
+            | "check.capture" => self.investigate(cmd, stage),
             "revision.commit" => self.revision_commit(cmd),
             "artifact.put" => self.artifact_put(cmd),
             "artifact.get" => self.artifact_get(cmd),

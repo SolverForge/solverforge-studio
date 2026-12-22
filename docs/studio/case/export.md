@@ -62,9 +62,9 @@ The coefficient tells you how much one unit of the selected variable contributes
 
 ## Check a saved solution
 
-Keep the model and its HiGHS solution together. For `converted.mps`, run `highs --solution_file converted.mps.sol converted.mps` before opening the folder. Studio captures the UTF-8 `.sol` file (up to 1 MiB) with the model. Reopen the folder to capture a newer file.
+Keep the model and its HiGHS solution together. For `converted.mps`, run `highs --solution_file converted.mps.sol converted.mps` before opening the folder. Studio captures the UTF-8 `.sol` file (up to 1 MiB) with the model. Studio refreshes after a chat turn. For external edits, choose **Refresh project files**.
 
-Choose **Formulation → Assignment → Check .sol file**. Studio matches each primal value by column name, including auxiliary variables. It rejects missing, duplicate or unknown columns and nonfinite values. It recalculates the constraints and objective without solving. A feasible assignment does not establish optimality or validate unmapped business rules.
+Choose **Formulation → Assignment → Check .sol file**. A plain UTF-8 list with one `column_name value` per line also works. The objective and `# Rows` are optional. Studio matches each primal value by column name, including auxiliary variables. It rejects missing, duplicate or unknown columns and nonfinite values. It recalculates the constraints and objective without solving. A feasible assignment does not establish optimality or validate unmapped business rules.
 
 Choose **Use result values** to edit a copy in the Inspector, then **Check assignment** to test your changes. For integer models, **Solve from values** starts from a feasible assignment and allows every variable to change. **Complete with … fixed** keeps the entered values fixed instead.
 

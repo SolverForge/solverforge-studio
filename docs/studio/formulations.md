@@ -4,6 +4,12 @@
 whole problem takes too long. For a worked example with your own solver's
 output, follow [Check an exported model](case/export.md).
 
+Studio refreshes the folder after each agent turn. For external changes use
+**Refresh project files**. Put `model.lp.sol` beside `model.lp` to [check a
+saved assignment](case/export.md#check-a-saved-solution). Set **Seconds** for
+an original or warm-start solve: blank uses one second, `0.250` gives 250 ms,
+`60` gives one minute and `3600` is the maximum. A limit is a budget, not proof
+of optimality. Check the bound and termination status.
 ## How SolverForge and HiGHS work together
 
 Suppose your dispatch model minimizes delay. You want to try a faster way

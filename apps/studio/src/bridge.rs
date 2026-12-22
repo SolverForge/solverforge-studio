@@ -1092,7 +1092,7 @@ impl qobject::AppController {
         };
         let generation = self.generation + 1;
         self.as_mut().rust_mut().generation = generation;
-        self.as_mut().set_inspecting(false);
+        self.as_mut().set_inspecting(true);
 
         self.as_mut()
             .set_project_status(QString::from("Opening project…"));
@@ -1106,7 +1106,21 @@ impl qobject::AppController {
                 if app.generation != generation {
                     return;
                 }
+                app.as_mut().set_inspecting(false);
                 let message = match result {
+                    Ok(reply)
+                        if reply["ok"] == true
+                            && !app.project_id.is_empty()
+                            && reply["project"]["id"] != app.project_id.to_string() =>
+                    {
+                        "The folder no longer belongs to this project".to_owned()
+                    }
+                    Ok(reply)
+                        if reply["ok"] == true
+                            && reply["revision"]["id"] == app.project_revision.to_string() =>
+                    {
+                        String::new()
+                    }
                     Ok(reply) if reply["ok"] == true => {
                         app.as_mut().rust_mut().mapped_files = reply["mapped_files"].clone();
                         app.as_mut().set_dispatch_case(false);

@@ -166,6 +166,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "sendAction"]
         fn send_action(self: &Conversation, text: &QString) -> QString;
+        #[qinvokable]
+        #[cxx_name = "messageBlocks"]
+        fn message_blocks(self: &Conversation, source: &QString) -> QString;
 
         /// Answer the pending approval: `once` or `deny`.
         #[qinvokable]
@@ -181,6 +184,11 @@ pub mod qobject {
 
         #[qinvokable]
         fn rename(self: Pin<&mut Conversation>, title: &QString);
+
+        /// Follow a confirmed folder refresh, never an arbitrary service head.
+        #[qinvokable]
+        #[cxx_name = "advanceProject"]
+        fn advance_project(self: Pin<&mut Conversation>, previous: &QString, revision: &QString);
 
         /// Release the input a Stop held, so the FIFO runs.
         #[qinvokable]
@@ -322,6 +330,7 @@ enum Command {
     Rename {
         title: String,
     },
+    AdvanceProject(String, String),
     /// Release the input a Stop held.
     ResumeQueue,
     /// Withdraw one queued admission.
@@ -824,6 +833,22 @@ impl qobject::Conversation {
         }
     }
 
+    pub fn message_blocks(&self, source: &QString) -> QString {
+        QString::from(
+            crate::markdown::blocks(&source.to_string())
+                .to_string()
+                .as_str(),
+        )
+    }
+    pub fn advance_project(self: Pin<&mut Self>, previous: &QString, revision: &QString) {
+        if let Some(tx) = &self.commands {
+            let _ = tx.send(Command::AdvanceProject(
+                previous.to_string(),
+                revision.to_string(),
+            ));
+        }
+    }
+
     pub fn resume_queue(self: Pin<&mut Self>) {
         if let Some(commands) = &self.commands {
             let _ = commands.send(Command::ResumeQueue);
@@ -916,6 +941,12 @@ impl Link {
         self.check_snapshot(&context)
     }
 
+    fn advance(&mut self, previous: &str, revision: String) {
+        if self.revision.as_deref() == Some(previous) && !revision.is_empty() {
+            self.revision = Some(revision);
+        }
+    }
+
     fn check_snapshot(&mut self, context: &Value) -> Result<(), AgentError> {
         let folder = context["folder"]
             .as_str()
@@ -958,6 +989,11 @@ fn stale_revision_is_refused_without_writing() {
         .check_snapshot(&json!({"folder":folder,"revision":"rev-next"}))
         .unwrap_err();
     assert_eq!(stale.code(), "stale_revision");
+    link.advance("unrelated", "rev-next".into());
+    assert_eq!(link.revision.as_deref(), Some("rev-original"));
+    link.advance("rev-original", "rev-next".into());
+    link.check_snapshot(&json!({"folder":folder,"revision":"rev-next"}))
+        .unwrap();
     let moved = link
         .check_snapshot(&json!({"folder":folder.join("other"),"revision":"rev-original"}))
         .unwrap_err();
@@ -1184,6 +1220,7 @@ fn run(
                     while let Ok(command) = commands.try_recv() {
                         match command {
                             Command::Disconnect => return Ok(()),
+                            Command::AdvanceProject(old, new) => link.advance(&old, new),
                             Command::Send {
                                 text,
                                 submission_id,
@@ -1520,6 +1557,7 @@ fn run_attached(
                         }
                     }
                 }
+                Command::AdvanceProject(old, new) => link.advance(&old, new),
                 Command::ResumeQueue => {
                     let released = gateway.call("prompt.resume_queue", json!({"session_id": sid}));
                     if let Err(err) = released {
@@ -1529,6 +1567,18 @@ fn run_attached(
                     refresh_queue(&mut gateway, &sid, thread);
                 }
                 Command::CancelQueued { admission } => {
+                    // prompt.cancel on a started admission interrupts it. Never
+                    // trust a button from an older snapshot after FIFO promotion.
+                    let latest = queue_of(&gateway.resume(&sid)?);
+                    if !latest["rows"]
+                        .as_array()
+                        .is_some_and(|rows| rows.iter().any(|row| row["id"] == admission))
+                    {
+                        post(thread, move |conv| {
+                            conv.set_queue(QString::from(latest.to_string().as_str()))
+                        });
+                        continue;
+                    }
                     let cancelled = gateway.call(
                         "prompt.cancel",
                         json!({"session_id": sid, "admission_id": admission}),
@@ -1737,10 +1787,10 @@ fn run_attached(
                 refresh_prompts(&mut gateway, &sid, &mut fences, thread)?;
             }
             other => {
-                let settled = other == "message.complete";
+                let queue_changed = matches!(other, "message.start" | "message.complete");
                 apply(thread, event);
                 // The FIFO may run on behind a settled turn.
-                if settled {
+                if queue_changed {
                     refresh_queue(&mut gateway, &sid, thread);
                 }
             }
@@ -1987,34 +2037,34 @@ fn tool_done_text(name: &str, summary: Option<&str>, duration_s: Option<f64>) ->
     }
 }
 
-/// The owner's queued input as the UI reads it: `{held, rows}` with one row
-/// per still-pending admission.
+/// Delivery reconciliation includes a claimed input. Only waiting inputs
+/// may appear in the removable FIFO; the first idle admission is starting.
 fn queue_of(snapshot: &Value) -> Value {
-    let rows: Vec<Value> = snapshot["pending"]
+    let held = snapshot["queue_held"] == true;
+    let pending = snapshot["pending"]
         .as_array()
-        .map(|rows| {
-            rows.iter()
-                .map(|row| {
-                    let mut item = json!({
-                        "id": row["admission_id"],
-                        "text": row["text"],
-                        "status": row["status"],
-                    });
-                    if let Some(input) = row["input_id"].as_str().filter(|s| !s.is_empty())
-                        && row["admission_id"].as_str().is_some_and(|s| !s.is_empty())
-                        && matches!(row["status"].as_str(), Some("queued" | "started"))
-                    {
-                        item["input_id"] = json!(input);
-                    }
-                    item
-                })
-                .collect()
-        })
+        .map(Vec::as_slice)
         .unwrap_or_default();
-    json!({
-        "held": snapshot["queue_held"] == true,
-        "rows": rows,
-    })
+    let mut occupied =
+        held || snapshot["running"] == true || pending.iter().any(|r| r["status"] == "started");
+    let mut rows = Vec::new();
+    let mut delivered = Vec::new();
+    for row in pending {
+        let Some(id) = row["admission_id"].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if !matches!(row["status"].as_str(), Some("queued" | "started")) {
+            continue;
+        }
+        if let Some(input) = row["input_id"].as_str().filter(|s| !s.is_empty()) {
+            delivered.push(input);
+        }
+        if row["status"] == "queued" && occupied {
+            rows.push(json!({"id":id,"text":row["text"]}));
+        }
+        occupied = true;
+    }
+    json!({"held":held,"rows":rows,"delivered":delivered})
 }
 
 fn apply(thread: &Thread, event: SessionEvent) {
@@ -2102,18 +2152,20 @@ fn apply(thread: &Thread, event: SessionEvent) {
             let summary = payload["summary"].as_str();
             let duration = payload["duration_s"].as_f64();
             let text = tool_done_text(&name, summary, duration);
+            let failed = payload["is_error"] == true;
             post(thread, move |mut conv| {
                 conv.as_mut().update_where(
                     |row| row.kind == "tool" && row.id == id,
                     move |row| {
                         row.text = text.clone();
-                        row.status = "done".to_owned();
+                        row.status = if failed { "failed" } else { "done" }.to_owned();
                         row.streaming = false;
                     },
                 );
             });
         }
         "message.start" => post(thread, |mut conv| {
+            conv.as_mut().set_busy(true);
             conv.as_mut().rust_mut().turns += 1;
             conv.push(Row::streaming("assistant"))
         }),
@@ -2316,26 +2368,30 @@ mod tests {
     }
 
     #[test]
-    fn the_queue_panel_reads_the_snapshot_s_pending() {
-        let queue = queue_of(&json!({
-            "queue_held": true,
-            "pending": [
-                {"admission_id": "adm-1", "input_id":"studio-second", "text": "then the shifts", "status": "queued"},
-                {"admission_id": "adm-2", "text": "also this", "status": "started"},
-            ],
-        }));
+    fn only_waiting_admissions_are_removable() {
+        let mut snap = json!({"pending":[{"admission_id":"a","status":"queued","input_id":"first","text":"same"}]});
+        assert_eq!(queue_of(&snap)["rows"], json!([]));
+        snap["pending"][0]["status"] = json!("started");
+        snap["running"] = json!(true);
+        assert_eq!(queue_of(&snap)["rows"], json!([]));
+        snap["pending"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"admission_id":"b","status":"queued","input_id":"second","text":"same"}));
         assert_eq!(
-            queue,
-            json!({
-                "held": true,
-                "rows": [
-                    {"id": "adm-1", "input_id":"studio-second", "text": "then the shifts", "status": "queued"},
-                    {"id": "adm-2", "text": "also this", "status": "started"},
-                ],
-            })
+            queue_of(&snap),
+            json!({"held":false,"rows":[{"id":"b","text":"same"}],"delivered":["first","second"]})
         );
-        // An owner without a queue reports an empty, released panel.
-        assert_eq!(queue_of(&json!({})), json!({"held": false, "rows": []}));
+        snap["pending"].as_array_mut().unwrap().remove(0);
+        snap["running"] = json!(false);
+        snap["queue_held"] = json!(true);
+        assert_eq!(queue_of(&snap)["rows"].as_array().unwrap().len(), 1);
+        snap["pending"][0]["status"] = json!("started");
+        assert_eq!(queue_of(&snap)["rows"], json!([]));
+        assert_eq!(
+            queue_of(&json!({})),
+            json!({"held":false,"rows":[],"delivered":[]})
+        );
     }
 
     #[test]

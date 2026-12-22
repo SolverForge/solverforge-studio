@@ -340,10 +340,17 @@ pub fn call(socket: &Path, command: &Value) -> io::Result<Value> {
     if !crate::ipc::peer_is_owner(&stream)? {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    crate::ipc::set_timeouts(
-        &stream,
-        reply_timeout(command["op"].as_str().unwrap_or_default()),
-    )?;
+    let op = command["op"].as_str().unwrap_or_default();
+    let timeout = if op == "formulation.review" {
+        let ms = command["args"]["limits"]["milliseconds"]
+            .as_u64()
+            .filter(|&ms| ms <= studio_project::revision::MAX_REVIEW_MS)
+            .unwrap_or(1000);
+        Duration::from_millis(ms) + Duration::from_secs(30)
+    } else {
+        reply_timeout(op)
+    };
+    crate::ipc::set_timeouts(&stream, timeout)?;
     writeln!(stream, "{command}")?;
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line)?;

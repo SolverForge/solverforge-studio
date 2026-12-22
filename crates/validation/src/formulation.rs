@@ -135,8 +135,8 @@ fn apply_limits(h: &HighsJob, limits: &Value, mip: bool, settings: &mut Value) -
             "milliseconds" => {
                 let ms = value
                     .as_u64()
-                    .filter(|&v| v <= 1000)
-                    .ok_or("Expected 0 to 1000 milliseconds")?;
+                    .filter(|&v| v <= studio_project::revision::MAX_REVIEW_MS)
+                    .ok_or("Expected 0 to 3600000 milliseconds")?;
                 let seconds = ms as f64 / 1000.;
                 h.set_double_option("time_limit", seconds)?;
                 settings["seconds"] = json!(seconds);

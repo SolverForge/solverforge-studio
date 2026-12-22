@@ -110,6 +110,24 @@ fn handle_connection(stream: Stream, service: Arc<Mutex<Service>>) -> std::io::R
                 .and_then(|service| service.tile_request(&cmd.args))
                 .and_then(crate::workbench::tiles::fetch)
                 .unwrap_or_else(|err| err.to_json()),
+            Ok(cmd)
+                if cmd.op == "formulation.review"
+                    && cmd.args["limits"]["milliseconds"]
+                        .as_u64()
+                        .is_some_and(|ms| ms > 1000) =>
+            {
+                // Keep the previous single-worker bound without blocking unrelated clients.
+                static LONG_SOLVE: Mutex<()> = Mutex::new(());
+                match LONG_SOLVE.try_lock() {
+                    Ok(_slot) => {
+                        Service::review_shared(&service, &cmd).unwrap_or_else(|e| e.to_json())
+                    }
+                    Err(_) => {
+                        ServiceError::new("busy", "A long formulation solve is already running")
+                            .to_json()
+                    }
+                }
+            }
             Ok(cmd) => {
                 // Locks are per-command; a busy writer never blocks a
                 // different project's reads longer than one command.

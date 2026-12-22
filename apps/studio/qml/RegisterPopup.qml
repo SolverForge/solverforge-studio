@@ -116,7 +116,7 @@ WorkPage {
     }
 
     origin: qsTr("Models")
-    destinationName: popup.modelId ? qsTr("Rebuild model") : qsTr("Register project")
+    destinationName: popup.modelId ? qsTr("Rebuild model") : qsTr("Register model from folder")
     guarded: popup.locked
     facts: [[qsTr("Model"), idField.text || qsTr("From project")],
             [qsTr("Version"), popup.review?.version ?? "—"],

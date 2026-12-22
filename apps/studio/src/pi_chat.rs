@@ -115,7 +115,12 @@ fn history(message: &Value) -> Option<Row> {
                 tool_row_text(&text(&message["toolName"]), Some(&message_text(message))),
             );
             row.id = text(&message["toolCallId"]);
-            row.status = "done".into();
+            row.status = if message["isError"] == true {
+                "failed"
+            } else {
+                "done"
+            }
+            .into();
             Some(row)
         }
         _ => None,
@@ -173,10 +178,12 @@ fn event(thread: &Thread, frame: Value) {
                 conv.update_where(
                     |r| r.id == id && r.kind == "tool",
                     |r| {
-                        r.status = "done".into();
-                        if frame["isError"] == true {
-                            r.text.push_str(" · failed");
+                        r.status = if frame["isError"] == true {
+                            "failed"
+                        } else {
+                            "done"
                         }
+                        .into();
                         r.text
                             .push_str(&format!("\n{}", message_text(&frame["result"])));
                     },
@@ -286,6 +293,7 @@ pub(super) fn run(
         match commands.try_recv() {
             Err(mpsc::TryRecvError::Disconnected) | Ok(Command::Disconnect) => return Ok(()),
             Err(mpsc::TryRecvError::Empty) => {}
+            Ok(Command::AdvanceProject(old, new)) => link.advance(&old, new),
             Ok(Command::Send {
                 text,
                 submission_id,

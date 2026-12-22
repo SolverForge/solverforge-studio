@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as ShaDigest, Sha256};
 use std::fmt;
 
+/// Upper bound for an explicit formulation solve on a snapshot.
+pub const MAX_REVIEW_MS: u64 = 3_600_000;
+
 /// A change from a parent revision to this one, typed for display and
 /// staleness propagation (editing an upstream rule makes descendants
 /// stale for the new version without rewriting historical verdicts).

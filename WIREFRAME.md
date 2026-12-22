@@ -238,6 +238,19 @@ state and solve host. Local solving is independent of gateway availability.
 Rust side; QML consumes the observed properties through the generated
 `ai.solverforge.studio` module.
 
+The desktop refreshes a project folder through `project.open_folder` after
+turns and on request. Only a changed revision replaces analysis views. A chat
+advances from its matching revision; pending drafts require review. Gateway
+`pending` includes claimed admissions: reconcile delivery from both states,
+show only waiting admissions and recheck before `prompt.cancel`. Assistant
+Markdown becomes selectable native blocks; tools update in place by call ID.
+
+`formulation.review` takes 0–3,600,000 milliseconds (default 1,000). For
+budgets above one second the IPC service releases its transaction and mutex
+while the worker runs, then repeats revision, receipt and input checks before
+publishing. A second long solve receives `busy`. Named primal values need no
+reported objective or row section; the judge recomputes both.
+
 | Item | Kind | Notes |
 |---|---|---|
 | `bridge::AppController` | QObject | Properties: backend/session state, project identity and revision, `dispatch_case`, `inspecting`, `investigation` JSON. Invokables: `initialize`, `open_project`, `open_sample`, `investigate(op, args)`, `choose_font` |

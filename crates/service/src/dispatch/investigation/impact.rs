@@ -31,54 +31,61 @@ fn columns(report: &Value) -> Result<BTreeMap<&str, usize>> {
 
 /// Read only the primal vector. Recount row activities and the objective in the judge.
 pub(super) fn solution(bytes: &[u8], report: &Value) -> Result<Value> {
-    let invalid = || {
-        ServiceError::new(
-            "invalid_solution",
-            "Expected a HiGHS solution with a finite objective and one value per named column",
-        )
-    };
-    let mut lines = std::str::from_utf8(bytes)
-        .map_err(|_| invalid())?
+    let invalid = |reason: &str| ServiceError::new("invalid_solution", reason);
+    let input = std::str::from_utf8(bytes).map_err(|_| invalid("Expected UTF-8 solution text"))?;
+    let mut lines = input
         .lines()
-        .map(str::trim);
-    if lines.find(|s| *s == "# Primal solution values").is_none()
-        || !matches!(lines.next(), Some("Feasible" | "Infeasible"))
-    {
-        return Err(invalid());
-    }
-    let number = |s: &str| {
-        s.parse::<f64>()
-            .ok()
-            .filter(|v| v.is_finite())
-            .ok_or_else(invalid)
-    };
-    let claimed = number(
-        lines
-            .next()
-            .and_then(|s| s.strip_prefix("Objective "))
-            .ok_or_else(invalid)?
-            .trim(),
-    )?;
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .peekable();
     let mut names = columns(report)?;
-    if lines
-        .next()
-        .and_then(|s| s.strip_prefix("# Columns "))
-        .and_then(|s| s.trim().parse::<usize>().ok())
-        != Some(names.len())
+    let mut request = json!({"mode":"check"});
+    // HiGHS may include a model status preamble. A values-only export can
+    // start directly at the column header, or at the first named value.
+    let header = lines.clone().position(|s| s == "# Primal solution values");
+    if let Some(at) = header {
+        lines.nth(at);
+        if !matches!(lines.next(), Some("Feasible" | "Infeasible")) {
+            return Err(invalid("Missing HiGHS primal solution status"));
+        }
+    }
+    let number = |s: &str| s.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+    if let Some(value) = lines.peek().and_then(|s| s.strip_prefix("Objective "))
+        && (header.is_some() || !names.contains_key("Objective"))
     {
-        return Err(invalid());
+        request["claimed"] =
+            json!(number(value).ok_or_else(|| invalid("Expected a finite Objective value"))?);
+        lines.next();
+    }
+    if let Some(count) = lines.peek().and_then(|s| s.strip_prefix("# Columns ")) {
+        if count.trim().parse::<usize>().ok() != Some(names.len()) {
+            return Err(invalid("# Columns count does not match the formulation"));
+        }
+        lines.next();
     }
     let mut values = vec![0.; names.len()];
     for _ in 0..values.len() {
-        let line = lines.next().ok_or_else(invalid)?;
-        let (name, value) = line.rsplit_once(char::is_whitespace).ok_or_else(invalid)?;
-        let index = names.remove(name.trim_end()).ok_or_else(invalid)?;
-        values[index] = number(value)?;
+        let line = lines
+            .next()
+            .filter(|s| !s.starts_with("# Rows "))
+            .ok_or_else(|| {
+                invalid("Missing column values: include each named column exactly once")
+            })?;
+        let (name, value) = line
+            .rsplit_once(char::is_whitespace)
+            .ok_or_else(|| invalid("Expected a column name followed by a value"))?;
+        let index = names
+            .remove(name.trim_end())
+            .ok_or_else(|| invalid("Unknown or duplicate column name"))?;
+        values[index] = number(value).ok_or_else(|| invalid("Expected a finite column value"))?;
     }
-    if !lines.next().is_some_and(|s| s.starts_with("# Rows ")) {
-        return Err(invalid());
+    if lines.next().is_some_and(|s| !s.starts_with("# Rows ")) {
+        return Err(invalid(
+            "Unexpected data after the last column; expected # Rows or end of file",
+        ));
     }
-    Ok(json!({"mode":"check", "values":values, "claimed":claimed}))
+    request["values"] = json!(values);
+    Ok(request)
 }
 
 // GLPK's plain solution uses one-based indices, not the exported model's column order.

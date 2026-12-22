@@ -237,6 +237,33 @@ fn glpk_indices_bind_the_solution_to_named_columns_and_direction() {
 }
 
 #[test]
+fn values_only_solutions_recount_the_objective_and_require_a_complete_vector() {
+    use serde_json::json;
+    let mut f = fixture("values-only");
+    let values = "b3 0\na3 1\nb2 1\na2 0";
+    for (i, header) in [
+        "",
+        "# Columns 4\n",
+        "# Primal solution values\nFeasible\nObjective 6\n# Columns 4\n",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let receipt = f.service.dispatch(&cmd(&format!("open-{i}"),"project.open",None,json!({"path":f.dir.join("src"),"files":{"load.lp":String::from_utf8_lossy(LP),"load.lp.sol":format!("{header}{values}\n")}})));
+        f.revision = receipt["revision"]["id"].as_str().unwrap().into();
+        let inspected = f.call(
+            &format!("inspect-{i}"),
+            "formulation.review",
+            json!({"file":"load.lp","mode":"inspect"}),
+        );
+        let checked = f.call(&format!("check-{i}"), "formulation.review", json!({"file":"load.lp","mode":"solution","solution_digest":inspected["solution_digest"]}));
+        assert_eq!(checked["report"]["status"], "feasible", "{checked}");
+        assert_eq!(checked["report"]["objective"], 6.);
+        assert_eq!(checked["report"]["claimed"].is_null(), i < 2);
+    }
+}
+
+#[test]
 fn saved_solution_checks_named_columns_and_ignores_reported_feasibility() {
     use serde_json::json;
     let mut f = fixture("saved-solution");
@@ -1219,7 +1246,8 @@ fn time_limit_preserves_a_checked_start_without_pinning_it() {
     assert_eq!(report["objective"], 15.);
     assert_eq!(report["check"]["consistent"], true);
     assert_eq!(report["values"], json!([1., 1., 0., 0.]));
-    let improved = f.call("improve", "formulation.review", solve(&start, 1000));
+    let improved = f.call("improve", "formulation.review", solve(&start, 60_000));
+    assert_eq!(improved["report"]["settings"]["seconds"], 60.);
     assert_eq!(improved["report"]["start"]["objective"], 15.);
     assert_eq!(improved["report"]["objective"], 6.);
     for bad in [
@@ -1274,8 +1302,22 @@ fn formulation_limits_keep_native_termination_and_never_invent_an_incumbent() {
             assert_eq!(report["nodes"], 0);
         }
     }
+    for ms in [1001, 60_000, 3_600_000] {
+        let response = f.call(
+            &format!("long-{ms}"),
+            "formulation.review",
+            json!({"file":"load.lp","mode":"original","limits":{"milliseconds":ms}}),
+        );
+        assert_eq!(
+            response["report"]["settings"]["seconds"],
+            f64::from(ms) / 1000.,
+            "{response}"
+        );
+        assert_eq!(response["report"]["objective"], 6.);
+    }
     for limits in [
-        json!({"milliseconds":1001}),
+        json!({"milliseconds":3_600_001}),
+        json!({"milliseconds":-1}),
         json!({"iterations":0}),
         json!({"nodes":-1}),
         json!({"presolve":"off"}),

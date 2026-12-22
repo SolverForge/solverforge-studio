@@ -46,6 +46,20 @@ fn clock() -> Result<i64> {
     now().parse().map_err(storage)
 }
 
+pub(super) enum Review {
+    Inline,
+    Prepare,
+    Pending {
+        snapshot: std::path::PathBuf,
+        source: Vec<u8>,
+        args: Value,
+    },
+    Ready {
+        args: Value,
+        result: Value,
+    },
+}
+
 impl Service {
     fn save_record(&self, record: &Value) -> Result<String> {
         let bytes = serde_json::to_vec(record).map_err(storage)?;
@@ -66,13 +80,29 @@ impl Service {
         serde_json::from_slice(&self.verified_bytes(key)?).map_err(storage)
     }
 
-    fn compute_dossier(&self, bytes: &[u8], extension: &str, review: &Value) -> Result<Value> {
+    fn worker_path(&self, extension: &str) -> Result<std::path::PathBuf> {
         let root = self
             .conn
             .path()
             .and_then(|p| std::path::Path::new(p).parent())
             .ok_or_else(invalid)?;
-        let snapshot = root.join(format!("{}.{extension}", RequestId::generate().as_str()));
+        Ok(root.join(format!("{}.{extension}", RequestId::generate().as_str())))
+    }
+
+    fn compute_dossier(&self, bytes: &[u8], extension: &str, review: &Value) -> Result<Value> {
+        Self::run_dossier(self.worker_path(extension)?, bytes, review)
+    }
+
+    pub(super) fn run_dossier(
+        snapshot: std::path::PathBuf,
+        bytes: &[u8],
+        review: &Value,
+    ) -> Result<Value> {
+        let budget = review["limits"]["milliseconds"]
+            .as_u64()
+            .filter(|&ms| ms <= studio_project::revision::MAX_REVIEW_MS)
+            .unwrap_or(1000);
+        let deadline = Duration::from_millis(budget.max(1000)) + Duration::from_secs(5);
         let mut file = std::fs::File::create_new(&snapshot).map_err(storage)?;
         let result = (|| -> Result<Value> {
             file.write_all(bytes).map_err(storage)?;
@@ -123,7 +153,7 @@ impl Service {
                 if let Some(s) = child.try_wait().map_err(storage)? {
                     break s;
                 }
-                if start.elapsed() > Duration::from_secs(3) {
+                if start.elapsed() > deadline {
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(ServiceError::new(
@@ -152,7 +182,7 @@ impl Service {
         let _ = std::fs::remove_file(snapshot);
         result
     }
-    pub(super) fn investigate(&mut self, cmd: &Command) -> Result<Value> {
+    pub(super) fn investigate(&mut self, cmd: &Command, stage: &mut Review) -> Result<Value> {
         let project = cmd.project.as_ref().ok_or_else(invalid)?.as_str();
         let rev = cmd.expected_revision.as_ref().ok_or_else(invalid)?.as_str();
         let (head, digest): (String, String) = self
@@ -575,7 +605,22 @@ impl Service {
                 }
                 impact::glpk_index(&self.verified_bytes(digest)?, &inspected["report"])?;
             }
-            let mut result = self.compute_dossier(&source, extension, args)?;
+            let mut result = match stage {
+                Review::Prepare => {
+                    *stage = Review::Pending {
+                        snapshot: self.worker_path(extension)?,
+                        source,
+                        args: args.clone(),
+                    };
+                    return Ok(Value::Null);
+                }
+                Review::Ready {
+                    args: prepared,
+                    result,
+                } if prepared == args => result.take(),
+                Review::Inline => self.compute_dossier(&source, extension, args)?,
+                _ => return Err(stale()),
+            };
             if result["digest"] != key {
                 return Err(ServiceError::new(
                     "invalid_artifact",

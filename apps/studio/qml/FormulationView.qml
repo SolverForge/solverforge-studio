@@ -80,7 +80,7 @@ Rectangle {
 
     function limits(relaxed: bool): var {
         const options = {presolve: !disablePresolve.checked}
-        if (timeCap.text) options.milliseconds = Number(timeCap.text)
+        if (timeCap.text) options.milliseconds = Math.round(Number(timeCap.text) * 1000)
         const field = relaxed && hasIntegers ? relaxationCap : workCap
         if (field.text) options[hasIntegers && !relaxed ? "nodes" : "iterations"] = Number(field.text)
         return options
@@ -219,13 +219,15 @@ Rectangle {
             Layout.fillWidth: true
             columns: solveToolbar.width > 930 ? 8 : 4
             enabled: !view.app.inspecting
-            Caption { text: qsTr("Time (ms)") }
+            Caption { text: qsTr("Seconds") }
             TextField {
                 id: timeCap
                 Layout.preferredWidth: 85
-                placeholderText: qsTr("0–1000 ms")
-                Accessible.name: qsTr("Time limit in milliseconds, default 1000")
-                validator: RegularExpressionValidator { regularExpression: /(?:[0-9]{1,3}|1000)/ }
+                placeholderText: qsTr("1 (default)")
+                Accessible.name: qsTr("Time limit in seconds, 0 to 3600, default 1")
+                validator: RegularExpressionValidator { regularExpression: /(?:(?:[0-9]{1,3}|[12][0-9]{3}|3[0-5][0-9]{2})(?:\.[0-9]{1,3})?|3600(?:\.0{1,3})?)/ }
+                ToolTip.visible: hovered || activeFocus
+                ToolTip.text: qsTr("0–3600 seconds, e.g. 0.250 or 60")
             }
             Caption { text: view.hasIntegers ? qsTr("Nodes") : qsTr("Iterations") }
             TextField {
