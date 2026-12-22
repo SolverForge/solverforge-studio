@@ -93,8 +93,10 @@ impl Service {
                     self.conn
                         .execute(&format!("DELETE FROM problem_{k} WHERE problem=?"), [id])?;
                 }
-                self.conn
-                    .execute("DELETE FROM problem_builds WHERE problem=?", [id])?;
+                for table in ["problem_builds", "problem_profile"] {
+                    self.conn
+                        .execute(&format!("DELETE FROM {table} WHERE problem=?"), [id])?;
+                }
                 self.conn
                     .execute("UPDATE problems SET archived=1 WHERE id=?", [id])?;
                 Ok(json!({"ok":true}))
@@ -174,8 +176,8 @@ impl Service {
                     Some(profile) => {
                         let profile = self.profile_record(model, Some(profile))?;
                         self.conn.execute(
-                            "INSERT INTO problem_profile VALUES (?1,?2,?3) ON CONFLICT(problem,model) DO UPDATE SET profile=?3",
-                            [id, model, &profile.id],
+                            "INSERT INTO problem_profile VALUES (?1,?2,?3,?4) ON CONFLICT(problem,model) DO UPDATE SET profile=?3,revision=?4",
+                            params![id, model, profile.id, profile.revision],
                         )?;
                     }
                     None => {
@@ -372,15 +374,15 @@ impl Service {
         let items: Vec<Value> = if k == "model" {
             let preferred = self
                 .conn
-                .prepare("SELECT q.model,q.profile,p.name FROM problem_profile q JOIN wb_profiles p ON p.id=q.profile WHERE q.problem=?")?
-                .query_map([id], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, String>(2)?))))?
+                .prepare("SELECT q.model,q.profile,p.name,q.revision,p.revision FROM problem_profile q JOIN wb_profiles p ON p.id=q.profile WHERE q.problem=?")?
+                .query_map([id], |r| Ok((r.get::<_, String>(0)?, json!({"profile":r.get::<_, String>(1)?,"profile_name":r.get::<_, String>(2)?,
+                    "profile_revision":r.get::<_, i64>(3)?,"profile_latest":r.get::<_, i64>(4)?}))))?
                 .collect::<Result<std::collections::HashMap<_, _>, _>>()?;
             catalog(self)?.iter().map(|m|{
                 let key = m["model"].as_str().unwrap_or_default();
                 let mut item = json!({"id":m["model"],"name":m["name"],"detail":m["model"],"linked":linked.contains(key)});
-                if let Some((profile, name)) = preferred.get(key) {
-                    item["profile"] = json!(profile);
-                    item["profile_name"] = json!(name);
+                if let Some(Value::Object(profile)) = preferred.get(key) {
+                    item.as_object_mut().unwrap().extend(profile.clone());
                 }
                 item
             }).collect()
@@ -406,24 +408,38 @@ impl Service {
 }
 
 impl Service {
-    /// The profile a Problem prefers for a model, used when a submission
-    /// names none. An explicit profile always wins.
-    pub(super) fn preferred_profile(
+    /// The profile a submission uses: the one it names, else the exact
+    /// version its Problem prefers, else the model's default.
+    pub(super) fn submitted_profile(
         &self,
         args: &Value,
         model: &str,
-    ) -> Result<Option<String>, ServiceError> {
-        let Some(problem) = args["problem"].as_str() else {
-            return Ok(None);
+        named: &str,
+    ) -> Result<profiles::Profile, ServiceError> {
+        let preferred: Option<(String, i64)> = match args["problem"].as_str() {
+            Some(problem) if named.is_empty() => self
+                .conn
+                .query_row(
+                    "SELECT profile,revision FROM problem_profile WHERE problem=? AND model=?",
+                    [problem, model],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?,
+            _ => None,
         };
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT profile FROM problem_profile WHERE problem=? AND model=?",
-                [problem, model],
-                |r| r.get(0),
-            )
-            .optional()?)
+        let Some((id, revision)) = preferred else {
+            return self.profile_record(model, Some(named));
+        };
+        let mut profile = self.profile_record(model, Some(&id))?;
+        let settings: String = self.conn.query_row(
+            "SELECT settings FROM wb_profile_versions WHERE profile=? AND revision=?",
+            params![id, revision],
+            |r| r.get(0),
+        )?;
+        profile.settings = serde_json::from_str(&settings)
+            .map_err(|e| ServiceError::new("storage", e.to_string()))?;
+        profile.revision = revision;
+        Ok(profile)
     }
     // Called inside the same transaction as the write and its retry receipt.
     pub(crate) fn associate_output(&self, cmd: &Command, out: &Value) -> Result<(), ServiceError> {

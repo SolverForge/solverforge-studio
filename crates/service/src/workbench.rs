@@ -1973,16 +1973,11 @@ impl Service {
             .ok_or_else(|| invalid_argument("a dataset id"))?;
         let (model, _demo, own, _digest) = self.wb_dataset(dataset)?;
         let overrides = settings::check(Some(&args["overrides"]).filter(|o| !o.is_null()))?;
-        let named = args["profile"].as_str().filter(|p| !p.is_empty());
-        let preferred = match named {
-            None => self.preferred_profile(args, &model)?,
-            Some(_) => None,
-        };
-        let (profile, name, profile_settings) =
-            self.profile_settings(&model, named.or(preferred.as_deref()))?;
-        let (config, sources) = self.layered(dataset, &profile_settings, &overrides, &own)?;
+        let profile =
+            self.submitted_profile(args, &model, args["profile"].as_str().unwrap_or_default())?;
+        let (config, sources) = self.layered(dataset, &profile.settings, &overrides, &own)?;
         Ok(json!({"ok": true, "settings": config, "sources": sources,
-                  "profile": profile, "profile_name": name}))
+                  "profile": profile.id, "profile_name": profile.name, "profile_revision": profile.revision}))
     }
 
     fn require_current_build(&self, model: &str) -> Result<(), ServiceError> {
@@ -2030,14 +2025,9 @@ impl Service {
         }
         let described = described(self, &model)?;
         let travels = described["roads"] == true;
-        // No profile named: the Problem's preference, else the model's default.
-        let preferred = match profile {
-            "" => self.preferred_profile(&cmd.args, &model)?,
-            _ => None,
-        };
-        let (profile, _, profile_settings) =
-            self.profile_settings(&model, Some(preferred.as_deref().unwrap_or(profile)))?;
-        let (mut config, _) = self.layered(dataset, &profile_settings, &overrides, &own)?;
+        let profile = self.submitted_profile(&cmd.args, &model, profile)?;
+        let (mut config, _) = self.layered(dataset, &profile.settings, &overrides, &own)?;
+        config["profile_revision"] = json!(profile.revision);
         settings::check_weight_names(&described, &config["weights"])?;
         settings::check_params(&described, &config["params"])?;
         if travels {
@@ -2069,7 +2059,7 @@ impl Service {
                 dataset,
                 model,
                 if solving { "solve" } else { "evaluate" },
-                profile,
+                profile.id,
                 config.to_string(),
                 overrides.to_string(),
                 priority,

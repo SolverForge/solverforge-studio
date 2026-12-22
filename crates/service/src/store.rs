@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 48;
+pub const SCHEMA_VERSION: u32 = 49;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -518,6 +518,20 @@ pub fn migrations() -> &'static [&'static str] {
         // v48: a Problem can prefer one of a shared model's profiles.
         "CREATE TABLE problem_profile(problem TEXT NOT NULL REFERENCES problems(id), model TEXT NOT NULL,
             profile TEXT NOT NULL REFERENCES wb_profiles(id) ON DELETE CASCADE, PRIMARY KEY(problem,model));",
+        // v49: every saved version of a profile stays readable, and a Problem
+        // prefers one exact version. Triggers record versions so no writer can
+        // change a profile without leaving the earlier settings behind.
+        "CREATE TABLE wb_profile_versions(profile TEXT NOT NULL REFERENCES wb_profiles(id) ON DELETE CASCADE,
+            revision INTEGER NOT NULL, settings TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(profile,revision));
+         INSERT INTO wb_profile_versions SELECT id,revision,settings,updated_at FROM wb_profiles;
+         CREATE TRIGGER profile_created AFTER INSERT ON wb_profiles BEGIN
+            INSERT INTO wb_profile_versions VALUES (NEW.id,NEW.revision,NEW.settings,NEW.updated_at);
+         END;
+         CREATE TRIGGER profile_saved AFTER UPDATE OF revision ON wb_profiles WHEN NEW.revision<>OLD.revision BEGIN
+            INSERT INTO wb_profile_versions VALUES (NEW.id,NEW.revision,NEW.settings,NEW.updated_at);
+         END;
+         ALTER TABLE problem_profile ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+         UPDATE problem_profile SET revision=(SELECT revision FROM wb_profiles WHERE id=profile);",
     ]
 }
 

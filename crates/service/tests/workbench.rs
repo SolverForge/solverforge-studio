@@ -2978,6 +2978,45 @@ fn a_problem_prefers_its_own_profile_without_changing_the_model_default() {
         .find(|m| m["id"] == MODELS[0])
         .unwrap();
     assert_eq!(row["profile_name"], "Distance first");
+    // Editing the shared profile leaves the Problem on the version it chose.
+    f.call(
+        "edit",
+        "workbench.profile_save",
+        json!({"model":MODELS[0],"profile":profile,"name":"Distance first","expected_revision":1,
+               "settings":{"solve":{"seconds":7}}}),
+    );
+    let seconds = |f: &mut Fixture, extra: Value| {
+        let mut args = json!({"dataset":dataset,"problem":bakery});
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let s = f.call("settings", "workbench.settings", args);
+        (
+            s["profile_revision"].clone(),
+            s["settings"]["solve"]["seconds"].clone(),
+        )
+    };
+    assert_eq!(seconds(&mut f, json!({})).0, 1);
+    assert_ne!(seconds(&mut f, json!({})).1, 7);
+    assert_eq!(
+        seconds(&mut f, json!({"profile":profile})),
+        (json!(2), json!(7))
+    );
+    let prefer = |f: &mut Fixture, key: &str| {
+        f.call(
+            key,
+            "problem.prefer",
+            json!({"problem":bakery,"model":MODELS[0],"profile":profile}),
+        )
+    };
+    prefer(&mut f, "adopt");
+    assert_eq!(seconds(&mut f, json!({})), (json!(2), json!(7)));
+    let kept = f.service.dispatch(&cmd(
+        "delete-used",
+        "workbench.profile_delete",
+        json!({"model":MODELS[0],"profile":profile,"confirmed":true}),
+    ));
+    assert_eq!(kept["code"], "in_use", "{kept}");
     f.call(
         "clear",
         "problem.prefer",

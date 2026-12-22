@@ -311,6 +311,21 @@ impl Service {
                         "the Standard profile cannot be deleted",
                     ));
                 }
+                let user: Option<String> = self
+                    .conn
+                    .query_row(
+                        "SELECT (SELECT name FROM problem_revisions r WHERE r.problem=q.problem ORDER BY revision DESC LIMIT 1)
+                         FROM problem_profile q WHERE q.profile=?1 LIMIT 1",
+                        params![profile.id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if let Some(user) = user {
+                    return Err(ServiceError::new(
+                        "in_use",
+                        format!("{user} prefers this profile. Choose another one there first."),
+                    ));
+                }
                 self.conn
                     .execute("DELETE FROM wb_profiles WHERE id=?1", params![profile.id])?;
                 Ok(json!({"ok": true, "deleted": profile.id}))
