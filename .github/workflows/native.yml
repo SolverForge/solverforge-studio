@@ -1,0 +1,102 @@
+name: Native Studio build
+on:
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
+      arch:
+        type: string
+        required: true
+      artifact:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.9.3'
+          arch: ${{ inputs.arch }}
+      - name: Install pkg-config for native bindings
+        if: runner.os == 'Windows'
+        run: choco install pkgconfiglite -y --no-progress
+      - name: Build pinned HiGHS
+        shell: bash
+        run: bash ci/highs.sh
+      - name: Test native build and deploy dependencies
+        shell: bash
+        run: |
+          export HIGHS_LIB_DIR QMAKE
+          if [[ $RUNNER_OS == Windows ]]; then
+            HIGHS_LIB_DIR="$(cygpath -m "$PWD/target/highs/lib")"
+            export PATH="$PWD/target/highs/bin:$PATH"
+            QMAKE="$(cygpath -m "$(command -v qmake.exe)")"
+          else
+            export HIGHS_LIB_DIR="$PWD/target/highs/lib"
+            export DYLD_LIBRARY_PATH="$HIGHS_LIB_DIR:${DYLD_LIBRARY_PATH:-}"
+            QMAKE="$(command -v qmake)"
+            export TMPDIR=/tmp
+          fi
+          export PKG_CONFIG_PATH="$HIGHS_LIB_DIR/pkgconfig"
+          if [[ $RUNNER_OS == Windows ]]; then
+            # Git Bash's coreutils `link` shadows MSVC's linker on PATH.
+            vc="$(cygpath -m "$VCToolsInstallDir")"
+            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="${vc%/}/bin/Hostx64/x64/link.exe"
+          else
+            # Qt 6.9.1 needed these; keeping them is harmless on 6.9.3.
+            # qyieldcpu.h called __yield without <arm_acle.h>, which
+            # current Apple clang refuses as an implicit declaration.
+            export CXXFLAGS="-include arm_acle.h"
+            # .prl files used to name the AGL framework, which the
+            # macOS 26 SDK no longer ships and nothing in Qt 6 calls.
+            find "$("$QMAKE" -query QT_INSTALL_LIBS)" -name '*.prl' \
+              -exec perl -pi -e 's/\s*-framework AGL\b//g' {} +
+          fi
+          exe=""; [[ $RUNNER_OS == Windows ]] && exe=.exe
+          # The vendored engine builds in its own workspace, outside its tree.
+          bash packaging/model-host.sh target/host-runtime
+          cargo build --locked --release --manifest-path target/host-runtime/Cargo.toml \
+            --target-dir target/workbench-build -p solverforge-workbench -p solverforge-workbench-testkit
+          mkdir -p target/workbench
+          cp "target/workbench-build/release/solverforge-workbench$exe" \
+            "target/workbench-build/release/workbench-testkit$exe" target/workbench/
+          if [[ $RUNNER_OS == Windows ]]; then
+            # The service starts its worker with an empty environment, so on
+            # Windows HiGHS must sit beside the worker, as it does installed.
+            mkdir -p target/debug target/release
+            cp target/highs/bin/*.dll target/debug/
+            cp target/highs/bin/*.dll target/release/
+          fi
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace
+          cargo test --locked -p studio-validation --features seed-capacity-fault --test scenario_a
+          cargo test --locked -p dispatch --features seed-capacity-fault --test benchmark
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then exit 0; fi
+          cargo build --locked --release -p studio -p studio-service
+          # --bin filters every listed package, so the worker builds on its own.
+          cargo build --locked --release -p studio-validation --bin studio-check
+          mkdir -p dist
+          if [[ $RUNNER_OS == Windows ]]; then
+            cp target/release/{studio,studio-service,studio-check}.exe target/workbench/solverforge-workbench.exe target/highs/bin/*.dll dist/
+            bash packaging/modeling.sh dist
+            windeployqt --release --qmldir apps/studio/qml --no-translations dist/studio.exe
+          else
+            bash packaging/macos.sh
+          fi
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: ${{ inputs.artifact }}
+          path: dist/
+          if-no-files-found: error
