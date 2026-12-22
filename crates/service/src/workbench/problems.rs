@@ -160,6 +160,27 @@ impl Service {
                 }
                 Ok(json!({"ok":true}))
             }
+            "problem.prefer" => {
+                let id = text(a, "problem")?;
+                self.current_problem(id)?;
+                let model = text(a, "model")?;
+                match a["profile"].as_str().filter(|p| !p.is_empty()) {
+                    Some(profile) => {
+                        let profile = self.profile_record(model, Some(profile))?;
+                        self.conn.execute(
+                            "INSERT INTO problem_profile VALUES (?1,?2,?3) ON CONFLICT(problem,model) DO UPDATE SET profile=?3",
+                            [id, model, &profile.id],
+                        )?;
+                    }
+                    None => {
+                        self.conn.execute(
+                            "DELETE FROM problem_profile WHERE problem=? AND model=?",
+                            [id, model],
+                        )?;
+                    }
+                }
+                Ok(json!({"ok":true}))
+            }
             "problem.file" => {
                 let id = text(a, "problem")?;
                 self.current_problem(id)?;
@@ -308,7 +329,20 @@ impl Service {
                 .collect::<Result<std::collections::HashSet<_>, _>>()?
         };
         let items: Vec<Value> = if k == "model" {
-            catalog(self)?.iter().map(|m|json!({"id":m["model"],"name":m["name"],"detail":m["model"],"linked":linked.contains(m["model"].as_str().unwrap_or_default())})).collect()
+            let preferred = self
+                .conn
+                .prepare("SELECT q.model,q.profile,p.name FROM problem_profile q JOIN wb_profiles p ON p.id=q.profile WHERE q.problem=?")?
+                .query_map([id], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, String>(2)?))))?
+                .collect::<Result<std::collections::HashMap<_, _>, _>>()?;
+            catalog(self)?.iter().map(|m|{
+                let key = m["model"].as_str().unwrap_or_default();
+                let mut item = json!({"id":m["model"],"name":m["name"],"detail":m["model"],"linked":linked.contains(key)});
+                if let Some((profile, name)) = preferred.get(key) {
+                    item["profile"] = json!(profile);
+                    item["profile_name"] = json!(name);
+                }
+                item
+            }).collect()
         } else {
             let mut stmt = self.conn.prepare(rows)?;
             let bound: &[&dyn rusqlite::ToSql] = if owned { &[&id] } else { &[] };
@@ -341,6 +375,25 @@ impl Service {
 }
 
 impl Service {
+    /// The profile a Problem prefers for a model, used when a submission
+    /// names none. An explicit profile always wins.
+    pub(super) fn preferred_profile(
+        &self,
+        args: &Value,
+        model: &str,
+    ) -> Result<Option<String>, ServiceError> {
+        let Some(problem) = args["problem"].as_str() else {
+            return Ok(None);
+        };
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT profile FROM problem_profile WHERE problem=? AND model=?",
+                [problem, model],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
     // Called inside the same transaction as the write and its retry receipt.
     pub(crate) fn associate_output(&self, cmd: &Command, out: &Value) -> Result<(), ServiceError> {
         if !matches!(

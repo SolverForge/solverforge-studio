@@ -2933,6 +2933,56 @@ fn unfiled_work_is_filed_once_and_scoped_lists_show_only_their_own() {
     assert!(filed["run"]["problem_revision"].is_null(), "{filed}");
 }
 #[test]
+fn a_problem_prefers_its_own_profile_without_changing_the_model_default() {
+    let mut f = fixture("problem-profile");
+    let dataset = f.first_demo_dataset(MODELS[0]);
+    let bakery = f.call("a", "problem.create", json!({"name":"Bakery"}))["problem"]["id"].clone();
+    let pharmacy =
+        f.call("b", "problem.create", json!({"name":"Pharmacy"}))["problem"]["id"].clone();
+    let profile = f.call(
+        "p",
+        "workbench.profile_save",
+        json!({"model":MODELS[0],"name":"Distance first","copy_from":"Standard"}),
+    )["profile"]["id"]
+        .clone();
+    f.call(
+        "prefer",
+        "problem.prefer",
+        json!({"problem":bakery,"model":MODELS[0],"profile":profile}),
+    );
+    let used = |f: &mut Fixture, key: &str, problem: &Value, extra: Value| {
+        let mut args = json!({"dataset":dataset,"problem":problem,"problem_revision":1});
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        f.call(key, "workbench.evaluate", args)["run"]["profile"].clone()
+    };
+    assert_eq!(used(&mut f, "bakery", &bakery, json!({})), profile);
+    assert_ne!(used(&mut f, "pharmacy", &pharmacy, json!({})), profile);
+    assert_ne!(
+        used(&mut f, "explicit", &bakery, json!({"profile":"Standard"})),
+        profile
+    );
+    let models = f.call(
+        "models",
+        "problem.targets",
+        json!({"problem":bakery,"kind":"model"}),
+    );
+    let row = models["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == MODELS[0])
+        .unwrap();
+    assert_eq!(row["profile_name"], "Distance first");
+    f.call(
+        "clear",
+        "problem.prefer",
+        json!({"problem":bakery,"model":MODELS[0]}),
+    );
+    assert_ne!(used(&mut f, "cleared", &bakery, json!({})), profile);
+}
+#[test]
 fn a_directory_is_not_a_problem_and_two_sources_have_distinct_histories() {
     let mut f = fixture("problem-sources");
     let path = f.dir.with_extension("sources");

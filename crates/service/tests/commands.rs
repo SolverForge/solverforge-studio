@@ -707,6 +707,10 @@ fn every_catalog_tool_answers_through_the_adapter() {
         [json!("employee-scheduling")]
     );
     call(
+        "problem_prefer",
+        json!({"problem":problem,"model":"employee-scheduling","profile":"Standard","request_id":"prefer-p"}),
+    );
+    call(
         "problem_unlink",
         json!({"problem":problem,"kind":"model","target":"employee-scheduling","request_id":"unlink-p"}),
     );

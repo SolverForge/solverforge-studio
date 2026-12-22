@@ -334,7 +334,9 @@ impl Service {
                 "build": crate::server::BUILD,
             })),
             "problem.create" | "problem.update" | "problem.delete" | "problem.link"
-            | "problem.unlink" | "problem.file" | "formulation.link" => self.problem_op(cmd),
+            | "problem.unlink" | "problem.file" | "problem.prefer" | "formulation.link" => {
+                self.problem_op(cmd)
+            }
             "project.create" => self.project_create(cmd),
             "directory.select" | "project.open_folder" => self.open_folder(cmd),
             "project.open" => self.record_snapshot(&cmd.args),

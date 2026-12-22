@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 47;
+pub const SCHEMA_VERSION: u32 = 48;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -515,6 +515,9 @@ pub fn migrations() -> &'static [&'static str] {
          CREATE INDEX formulation_owner_problem ON formulation_owner(problem);
          INSERT INTO formulation_owner SELECT target,min(problem) FROM problem_formulation GROUP BY target HAVING count(*)=1;
          DROP TABLE problem_formulation;",
+        // v48: a Problem can prefer one of a shared model's profiles.
+        "CREATE TABLE problem_profile(problem TEXT NOT NULL REFERENCES problems(id), model TEXT NOT NULL,
+            profile TEXT NOT NULL REFERENCES wb_profiles(id) ON DELETE CASCADE, PRIMARY KEY(problem,model));",
     ]
 }
 
