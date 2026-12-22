@@ -9,7 +9,12 @@ version=$("$qt" -query QT_VERSION)
 [[ $version == 6.* && $plugins == /* && -d $plugins ]]
 # Qt Quick's software and RHI renderers are in Qt Quick itself. The renderers/
 # directory belongs to Qt 3D. Ship the desktop surface integrations instead.
-for plugin in platforms/{libqoffscreen,libqxcb,libqwayland-generic,libqwayland-egl}.so \
+# Newer Qt Base ships one Wayland platform plugin instead of the split pair.
+wayland=(platforms/libqwayland-{generic,egl}.so)
+if [[ -f $plugins/platforms/libqwayland.so ]]; then
+    wayland=(platforms/libqwayland.so)
+fi
+for plugin in platforms/{libqoffscreen,libqxcb}.so "${wayland[@]}" \
     xcbglintegrations/libqxcb-{egl,glx}-integration.so \
     wayland-shell-integration/libxdg-shell.so \
     wayland-graphics-integration-client/libqt-plugin-wayland-egl.so \
