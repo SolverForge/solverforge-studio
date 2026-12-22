@@ -333,9 +333,9 @@ impl Service {
                 "build": crate::server::BUILD,
             })),
             "problem.create" | "problem.update" | "problem.delete" | "problem.link"
-            | "problem.unlink" => self.problem_op(cmd),
+            | "problem.unlink" | "formulation.link" => self.problem_op(cmd),
             "project.create" => self.project_create(cmd),
-            "project.open_folder" => self.open_folder(cmd),
+            "directory.select" | "project.open_folder" => self.open_folder(cmd),
             "project.open" => self.record_snapshot(&cmd.args),
             "project.list" => {
                 let mut reply = self.project_list()?;
@@ -646,6 +646,13 @@ impl Service {
         } else {
             crate::workbench::guards::check_path(&folder, data.as_deref())?;
         }
+        if cmd.op == "directory.select" {
+            let path = folder
+                .to_str()
+                .ok_or_else(|| ServiceError::new("invalid_path", "Expected a UTF-8 directory"))?;
+            let (id, name) = self.directory_identity(path)?;
+            return Ok(serde_json::json!({"ok":true,"id":id,"name":name,"path":path}));
+        }
         let snapshot = crate::client::snapshot_folder(&folder)
             .map_err(|e| ServiceError::new("invalid_path", e.to_string()))?;
         let mut receipt = self.record_snapshot(&snapshot)?;
@@ -653,12 +660,7 @@ impl Service {
         Ok(receipt)
     }
 
-    fn record_snapshot(&mut self, args: &Value) -> Result<Value> {
-        use serde_json::json;
-        let path = args["path"]
-            .as_str()
-            .filter(|p| std::path::Path::new(p).is_absolute())
-            .ok_or_else(|| ServiceError::new("invalid_path", "Absolute project folder required"))?;
+    fn directory_identity(&self, path: &str) -> Result<(ProjectId, String)> {
         let name = std::path::Path::new(path)
             .file_name()
             .and_then(|n| n.to_str())
@@ -682,6 +684,16 @@ impl Service {
                 (id, name.to_owned())
             }
         };
+        Ok((project, name))
+    }
+
+    fn record_snapshot(&mut self, args: &Value) -> Result<Value> {
+        use serde_json::json;
+        let path = args["path"]
+            .as_str()
+            .filter(|p| std::path::Path::new(p).is_absolute())
+            .ok_or_else(|| ServiceError::new("invalid_path", "Absolute project folder required"))?;
+        let (project, name) = self.directory_identity(path)?;
         let mut files = std::collections::BTreeMap::new();
         for (file, value) in args["files"]
             .as_object()

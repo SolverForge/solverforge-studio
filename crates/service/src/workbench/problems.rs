@@ -46,7 +46,7 @@ impl Service {
         let a = &cmd.args;
         match cmd.op.as_str() {
             "problem.list" => {
-                let mut stmt=self.conn.prepare("SELECT id,name,revision FROM problems p JOIN problem_revisions r ON r.problem=p.id WHERE archived=0 AND revision=(SELECT max(revision) FROM problem_revisions WHERE problem=p.id) ORDER BY name COLLATE NOCASE,id")?;
+                let mut stmt=self.conn.prepare("SELECT id,name,revision FROM problems p JOIN problem_revisions r ON r.problem=p.id WHERE archived=0 AND revision=(SELECT max(revision) FROM problem_revisions WHERE problem=p.id) ORDER BY CAST(updated AS INTEGER) DESC,p.rowid DESC")?;
                 let items=stmt.query_map([],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"revision":r.get::<_,i64>(2)?})))?.collect::<Result<Vec<_>,_>>()?;
                 Ok(json!({"ok":true,"items":items}))
             }
@@ -101,6 +101,25 @@ impl Service {
                 Ok(json!({"ok":true}))
             }
             "formulation.list" => self.targets("formulation", ""),
+            "formulation.link" => {
+                let problem = text(a, "problem")?;
+                self.current_problem(problem)?;
+                self.index_formulations()?;
+                let id: String = self
+                    .conn
+                    .query_row(
+                        "SELECT id FROM formulations WHERE directory=? AND file=?",
+                        [text(a, "directory")?, text(a, "file")?],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .ok_or_else(|| invalid_argument("file"))?;
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO problem_formulation VALUES (?,?)",
+                    [problem, &id],
+                )?;
+                Ok(json!({"ok":true,"formulation":id}))
+            }
             "problem.targets" => {
                 let id = text(a, "problem")?;
                 self.current_problem(id)?;
@@ -172,7 +191,7 @@ impl Service {
             "experiment" => "SELECT id,name,model FROM wb_experiments ORDER BY rowid DESC",
             "directory" => "SELECT id,name,data_dir FROM projects",
             "session" => {
-                "SELECT request_id,coalesce(title,session_id,request_id),harness FROM conversations ORDER BY updated_at DESC"
+                "SELECT request_id,coalesce(title,session_id,request_id),harness FROM conversations WHERE session_id IS NOT NULL ORDER BY updated_at DESC"
             }
             "artifact" => "SELECT sha256,sha256,size||' B' FROM artifacts",
             "formulation" => {
@@ -197,7 +216,18 @@ impl Service {
                 Ok(item)
             })?.collect::<Result<_,_>>()?
         };
-        Ok(json!({"ok":true,"items":items}))
+        let mut counts = Map::new();
+        if !id.is_empty() {
+            for k in KINDS {
+                let count: i64 = self.conn.query_row(
+                    &format!("SELECT count(*) FROM problem_{k} WHERE problem=?"),
+                    [id],
+                    |r| r.get(0),
+                )?;
+                counts.insert((*k).into(), json!(count));
+            }
+        }
+        Ok(json!({"ok":true,"items":items,"counts":counts}))
     }
 }
 
@@ -217,7 +247,7 @@ impl Service {
         } else if out["build"].is_object() {
             ("builds", &out["build"]["id"])
         } else {
-            ("model", &out["model"]["model"])
+            ("model", &out["model"]["id"])
         };
         self.conn.execute(
             &format!("INSERT OR IGNORE INTO problem_{table} VALUES (?,?)"),

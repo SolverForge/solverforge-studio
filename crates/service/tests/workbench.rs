@@ -2860,3 +2860,62 @@ fn a_run_keeps_its_submitted_definition_after_detach_and_archive() {
         "Night"
     );
 }
+#[test]
+fn a_directory_is_not_a_problem_and_two_sources_have_distinct_histories() {
+    let mut f = fixture("problem-sources");
+    let path = f.dir.with_extension("sources");
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::write(path.join("one.lp"), [0xff]).unwrap();
+    let dir = f.call("dir", "directory.select", json!({"path":path}));
+    assert_eq!(
+        f.call("read", "problem.list", json!({}))["items"],
+        json!([])
+    );
+    assert_eq!(
+        f.call("files", "formulation.list", json!({}))["items"],
+        json!([])
+    );
+    let snapshot = |f: &mut Fixture, key: &str, v: &str| {
+        f.call(
+            key,
+            "project.open",
+            json!({"path":dir["path"],"files":{"one.lp":v,"two.mps":"B"}}),
+        )
+    };
+    snapshot(&mut f, "first", "A");
+    let list = |f: &mut Fixture| {
+        f.call("files", "formulation.list", json!({}))["items"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let files = list(&mut f);
+    assert_eq!(files.len(), 2);
+    let p = f.call("p", "problem.create", json!({"name":"Assignment"}))["problem"]["id"].clone();
+    let link = f.call(
+        "link",
+        "formulation.link",
+        json!({"directory":dir["id"],"file":"one.lp","problem":p}),
+    );
+    let old = files
+        .iter()
+        .find(|r| r["id"] == link["formulation"])
+        .unwrap();
+    snapshot(&mut f, "second", "C");
+    let reply = f.call(
+        "members",
+        "problem.targets",
+        json!({"kind":"formulation","problem":p}),
+    );
+    let linked: Vec<_> = reply["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["linked"] == true)
+        .collect();
+    assert_eq!(linked.len(), 1);
+    assert_eq!(linked[0]["id"], old["id"]);
+    assert_ne!(linked[0]["digest"], old["digest"]);
+    std::fs::remove_file(path.join("one.lp")).unwrap();
+    std::fs::remove_dir(path).unwrap();
+}

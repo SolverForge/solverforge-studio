@@ -790,8 +790,23 @@ fn variants_of_one_parent_compare_on_the_same_datasets() {
 fn a_scalar_project_is_a_model_with_weights_that_solves() {
     let mut wb = bench("scalar");
     let root = wb.project("crew-tasks");
-    let (started, build) =
-        wb.register(json!({"path": root.to_str().unwrap(), "name": "Crew tasks"}));
+    let first = wb.call("problem.create", json!({"name":"First"}))["problem"]["id"].clone();
+    let second = wb.call("problem.create", json!({"name":"Second"}))["problem"]["id"].clone();
+    let (started, build) = wb.register(json!({"path": root.to_str().unwrap(), "name": "Crew tasks","problem":first,"problem_revision":1}));
+    wb.call(
+        "problem.link",
+        json!({"problem":second,"kind":"model","target":"crew-tasks"}),
+    );
+    for id in [first, second] {
+        let targets = wb.call("problem.targets", json!({"problem":id,"kind":"model"}));
+        assert!(
+            targets["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["id"] == "crew-tasks" && m["linked"] == true)
+        );
+    }
     assert_eq!(started["built"], true);
     assert_eq!(started["warnings"], json!([]));
     assert_eq!(build["status"], "done", "{build}");
