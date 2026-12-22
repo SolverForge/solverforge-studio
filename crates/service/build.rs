@@ -54,10 +54,11 @@ fn main() {
         let mut sources = Vec::new();
         collect(&PathBuf::from(format!("../../engine/{dir}")), &mut sources);
         for source in sources {
-            let name = source.strip_prefix("../../engine").unwrap().to_string_lossy().trim_start_matches('/').to_string();
+            let relative = source.strip_prefix("../../engine").unwrap();
             assert!(
-                listed.contains(&name.as_str()),
-                "engine/{name} is compiled by exports but missing from export/stock-files.txt"
+                listed.iter().any(|name| Path::new(name) == relative),
+                "engine/{} is compiled by exports but missing from export/stock-files.txt",
+                relative.display()
             );
         }
         println!("cargo::rerun-if-changed=../../engine/{dir}");
