@@ -47,8 +47,23 @@ fn main() {
         }
     }
     // Embed only pinned host files. Never package an installed tree or target directory.
+    // Every engine source the exported workspace compiles must be listed, or an export
+    // builds in Studio and fails outside it.
+    let listed: Vec<&str> = include_str!("export/stock-files.txt").lines().collect();
+    for dir in ["host/src", "app/src"] {
+        let mut sources = Vec::new();
+        collect(&PathBuf::from(format!("../../engine/{dir}")), &mut sources);
+        for source in sources {
+            let name = source.strip_prefix("../../engine").unwrap().to_string_lossy().trim_start_matches('/').to_string();
+            assert!(
+                listed.contains(&name.as_str()),
+                "engine/{name} is compiled by exports but missing from export/stock-files.txt"
+            );
+        }
+        println!("cargo::rerun-if-changed=../../engine/{dir}");
+    }
     let mut stock = String::from("&[\n");
-    for name in include_str!("export/stock-files.txt").lines() {
+    for name in listed {
         let source = PathBuf::from(format!("../../engine/{name}"));
         println!("cargo::rerun-if-changed={}", source.display());
         stock.push_str(&format!(

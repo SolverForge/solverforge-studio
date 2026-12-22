@@ -23,6 +23,7 @@ host/src/stock.rs
 host/src/traffic.rs
 host/src/view.rs
 host/src/view/assignments.rs
+host/src/view/declared.rs
 models/employee-scheduling/Cargo.toml
 models/employee-scheduling/solver.toml
 models/employee-scheduling/src/catalog.rs
