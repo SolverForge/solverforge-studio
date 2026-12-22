@@ -17,7 +17,7 @@ pub struct Action {
 pub const ACTIONS: [Action; 21] = [
     Action {
         id: "projects.switch",
-        title: "Switch project",
+        title: "Directories",
         group: "Everywhere",
         defaults: &["Ctrl+E"],
     },
@@ -65,7 +65,7 @@ pub const ACTIONS: [Action; 21] = [
     },
     Action {
         id: "project.open",
-        title: "Add a project folder",
+        title: "Open directory",
         group: "Everywhere",
         defaults: &["Ctrl+O"],
     },

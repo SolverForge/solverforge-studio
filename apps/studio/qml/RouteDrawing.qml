@@ -75,7 +75,7 @@ ColumnLayout {
     required property AppController app
     readonly property var styles: ["original", "schematic", "hacker", "grid"]
     property int styleIndex: 0
-    readonly property string styleProject: app ? (app.workbenchProject || app.projectId) : ""
+    readonly property string styleProject: app ? (app.projectId || "catalog") : ""
     property int styleGeneration: 0
     property string styleTag: ""
     property string styleError: ""

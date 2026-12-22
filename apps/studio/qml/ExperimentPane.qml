@@ -96,7 +96,9 @@ ColumnLayout {
     signal inspect(string modelId, string runId, var point)
     spacing: Theme.space(3)
 
+    property var originProblem: ({})
     function request(op: string, args: var) {
+        if (op === "experiment_create") args = Object.assign({}, args, originProblem)
         error = ""
         pending = "trial:" + (++serial)
         app.workbench(pending, "workbench." + op, JSON.stringify(args))

@@ -68,7 +68,6 @@ pub mod qobject {
         #[qproperty(QString, project_name, cxx_name = "projectName")]
         #[qproperty(QString, project_revision, cxx_name = "projectRevision")]
         #[qproperty(QString, project_id, cxx_name = "projectId")]
-        #[qproperty(QString, workbench_project, cxx_name = "workbenchProject")]
         #[qproperty(QString, data_dir, cxx_name = "dataDir")]
         #[qproperty(i32, project_files, cxx_name = "projectFiles")]
         #[qproperty(QString, font_choice, cxx_name = "fontChoice")]
@@ -326,7 +325,6 @@ pub struct AppControllerRust {
     gateway_busy: bool,
     gateway_remembered: bool,
     project_id: QString,
-    workbench_project: QString,
     data_dir: QString,
     data_path: Option<PathBuf>,
 }
@@ -1024,21 +1022,18 @@ impl qobject::AppController {
         use serde_json::{Value, json};
         use studio_service::client;
         let op = operation.to_string();
-        // The shared catalog outlives each workspace. Attribute the command at
-        // submission, even if the user switches projects before the reply.
-        let project = if op.starts_with("workbench.") {
-            Some(self.workbench_project.to_string()).filter(|id| !id.is_empty())
-        } else {
-            None
-        };
         if !(matches!(
             op.as_str(),
             "project.list"
+                | "formulation.list"
+                | "formulation.link"
+                | "directory.select"
                 | "project.rename"
                 | "conversation.list"
                 | "artifact.list"
                 | "artifact.get"
         ) || op.starts_with("workbench.")
+            || op.starts_with("problem.")
             || op.starts_with("settings."))
         {
             return;
@@ -1052,9 +1047,7 @@ impl qobject::AppController {
         std::thread::spawn(move || {
             let reply = match workbench_args(&op, &args) {
                 Err(message) => Ok(json!({"ok":false,"code":"invalid_argument","error":message})),
-                Ok(body @ Value::Object(_)) => {
-                    client::request(&data, &op, project.as_deref(), body)
-                }
+                Ok(body @ Value::Object(_)) => client::request(&data, &op, None, body),
                 _ => Ok(
                     json!({"ok":false,"code":"invalid_argument","error":"Expected a JSON object"}),
                 ),
@@ -1095,7 +1088,7 @@ impl qobject::AppController {
         self.as_mut().set_inspecting(true);
 
         self.as_mut()
-            .set_project_status(QString::from("Opening project…"));
+            .set_project_status(QString::from("Opening directory…"));
         let thread = self.qt_thread();
         std::thread::spawn(move || {
             let result = match path {
@@ -1113,7 +1106,7 @@ impl qobject::AppController {
                             && !app.project_id.is_empty()
                             && reply["project"]["id"] != app.project_id.to_string() =>
                     {
-                        "The folder no longer belongs to this project".to_owned()
+                        "Directory identity changed".to_owned()
                     }
                     Ok(reply)
                         if reply["ok"] == true

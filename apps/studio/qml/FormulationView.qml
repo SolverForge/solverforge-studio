@@ -121,6 +121,15 @@ Rectangle {
             args.recheck_candidate = true
         app.investigate("formulation." + action, JSON.stringify(args))
     }
+    function selectFile(file: string): bool {
+        const index = source.find(file)
+        if (index < 0) return false
+        if (source.currentIndex !== index) {
+            source.currentIndex = index
+            source.activated(index)
+        }
+        return true
+    }
     function initial() {
         if (resumePoint && record && !failure) { restorePosition(); return }
         if (visible && source.currentText && !record && !failure && !app.inspecting)

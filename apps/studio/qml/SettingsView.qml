@@ -656,7 +656,7 @@ Item {
                         title: qsTr("Pi · this computer")
                         visible: settings.sectionShown("connections") && settings.shows("pi")
                         detail: (settings.app.piDetail ? settings.app.piDetail + "\n" : "")
-                            + qsTr("Pi stores the key. Its tools run as your account and can change files outside the project.")
+                            + qsTr("Pi stores the key. Its tools run as your account and can change files outside the directory.")
                         ColumnLayout {
                             enabled: !settings.app.piBusy
                             Layout.preferredWidth: 260
@@ -699,7 +699,7 @@ Item {
                         readonly property bool automatic: Array.from(settings.app.userSettings).includes("pi:" + settings.project.projectId)
                         source: automatic ? "user" : "default"
                         onReset: settings.app.resumePi(settings.project.projectId, false)
-                        detail: settings.project.projectId ? qsTr("Automatically resume Pi for %1.").arg(settings.project.projectName) : qsTr("Select a project first.")
+                        detail: settings.project.projectId ? qsTr("Automatically resume Pi for %1.").arg(settings.project.projectName) : qsTr("Choose a directory first.")
                         Toggle {
                             enabled: !!settings.project.projectId
                             checked: piResume.automatic
@@ -713,7 +713,7 @@ Item {
                         source: settings.app.gatewayHost ? "user" : "default"
                         visible: settings.sectionShown("connections") && settings.shows("hermes")
                         detail: settings.app.gatewayDetail || (settings.app.gatewayHost === "legacy"
-                            ? qsTr("This project used an SSH connection, which Studio no longer supports. Enter the gateway's address.")
+                            ? qsTr("This directory used an SSH connection, which Studio no longer supports. Enter the gateway's address.")
                             : qsTr("Leave blank to find Hermes on this computer. Solves always run here."))
                         readonly property var discovery: JSON.parse(settings.app.gatewayMethods || "{}")
                         readonly property bool signing: !!discovery.address && discovery.address === gatewayAddress.text.trim()
@@ -823,7 +823,7 @@ Item {
                         id: hermesRow
                         source: automatic ? "user" : "default"
                         onReset: settings.app.enableHermes(settings.project.projectId, false)
-                        detail: !settings.project.projectId ? qsTr("Select a project first.")
+                        detail: !settings.project.projectId ? qsTr("Choose a directory first.")
                                 : qsTr("Resume the session automatically for %1.").arg(settings.project.projectName)
                                   + (automatic ? " · " + (settings.conversation.backendDetail || settings.conversation.backendState) : "")
                         title: qsTr("Hermes")

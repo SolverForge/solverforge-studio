@@ -47,7 +47,7 @@ ApplicationWindow {
         const panel = page === "dispatch" ? space.analysis : space.mathView
         if (!panel || (saved && (saved.id !== space.projectId || saved.revision !== space.projectRevision))) {
             controller.rememberAnalysis("")
-            listError = qsTr("The saved analysis no longer matches this project revision.")
+            listError = qsTr("The saved analysis no longer matches this snapshot.")
             return
         }
         if (saved) panel.resumePoint = saved
@@ -116,7 +116,75 @@ ApplicationWindow {
         const state = JSON.parse(space.investigation)
         if (state.dossier && !state.proposal) space.investigate("check.current", JSON.stringify({file: state.dossier.file}))
     }
+    property var sourceFiles: []
+    property var problems: []
+    property int problemSerial: 0
+    function refreshProblems() {
+        controller.workbench("problem-list:" + (++problemSerial), "problem.list", "{}")
+    }
+    function inspectResource(kind: string, row: var, problem: var) {
+        if (kind === "session") {
+            if (!row) {
+                resumeChat("", "", "", true, true)
+                activeChat.pendingProblem = problem
+                activeChat.attachProblem()
+            } else {
+                const session = sessions.find(s => s.request_id === row.id)
+                if (session) openSession(session)
+                else problemPage.failure = qsTr("Session unavailable")
+            }
+        } else if (kind === "directory") {
+            go({kind:"reveal", project:{data_dir:row.detail}})
+        } else if (kind === "formulation") {
+            if (row) openSource(row.detail, row.name, null)
+            else { sourceDialog.problem = problem; sourceDialog.open() }
+        } else if (kind === "artifact" || kind === "experiment") {
+            navigate(kind + "s")
+            records.problem = problem
+            if (kind === "artifact") records.inspectArtifact(row.id)
+            else records.openExperiment(row?.id ?? "")
+        } else {
+            if (row) go({kind:kind, model:kind === "model" ? row.id : row.detail, run:row.id, dataset:row.id})
+            else navigate("models")
+            const page = workbench.item as WorkbenchView
+            page.problem = problem
+            if (!row) page.registerModel()
+        }
+    }
+    function openSource(path: string, file: string, problem: var) {
+        const space = workspaceFactory.createObject(root, {requestedFile:file, linkProblem:problem}) as AppController
+        space.selectFolder(path)
+    }
+    function showSource(space: var, file: string, problem: var) {
+        if (!space.mathView || !space.mathView.selectFile(file)) {
+            listError = qsTr("File unavailable: %1").arg(file)
+            navigate("home")
+            return
+        }
+        focused = space
+        navigate("formulation")
+        if (problem) controller.workbench("file-link:" + space.projectId, "formulation.link", JSON.stringify({problem:problem.id, directory:space.projectId, file:file}))
+    }
+    FileDialog {
+        id: sourceDialog
+        property var problem: null
+        title: qsTr("Open formulation")
+        nameFilters: [qsTr("Formulations (*.lp *.mps *.LP *.MPS)")]
+        onAccepted: {
+            const path = controller.localPath(selectedFile)
+            const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
+            root.openSource(path.slice(0, slash + 1), path.slice(slash + 1), problem)
+        }
+    }
     function navigate(place: string) {
+        if (place === "problems") refreshSessions()
+        records.problem = null
+        if (workbench.item) (workbench.item as WorkbenchView).problem = null
+        if (place === "dispatch" && !focused.dispatchCase) {
+            const mapped = workspaces.find(w => w.dispatchCase)
+            if (mapped) focused = mapped
+            else { findProjects(); return }
+        }
         globalPages.leave()
         if (chatMode === "full" || chatMode === "beside") chatMode = "pill"
         const current = workbench.item as WorkbenchView
@@ -130,7 +198,7 @@ ApplicationWindow {
             else current.refreshCatalog()
         }
         if (place === "dispatch") refreshLoad(focused)
-        if (hasProject && place !== "settings") {
+        if (hasProject && ["dispatch", "formulation"].includes(place)) {
             focused.lastPage = place
             controller.rememberWorkspace(focused.projectId, place)
         }
@@ -140,7 +208,7 @@ ApplicationWindow {
     function openSession(s: var) {
         globalPages.leave()
         if (typeof s.address !== "string") {
-            listError = qsTr("This project used an SSH connection, which Studio no longer supports. Enter the gateway's address.")
+            listError = qsTr("This session used an SSH connection, which Studio no longer supports. Enter the gateway's address.")
             return
         }
         resumeChat(s.project ?? "", s.path ?? "", s.request_id, false, true, s.address, s.harness === "pi")
@@ -150,11 +218,24 @@ ApplicationWindow {
             const project = root.projects.find(p => p.id === root.sessionFilter)
             switcher.close()
             resumeChat(project?.id ?? "", project?.data_dir ?? "", "", true, true, null, usePi)
-        } else if (activeChat !== idleChat && ["full", "beside", "hud"].includes(chatMode)) {
-            resumeChat(activeChat.owner, activeChat.folderPath, "", true, true, activeChat.pi === usePi ? activeChat.host : null, usePi)
         } else {
-            resumeChat(focused.projectId, focused.projectPath, "", true, true, null, usePi)
+            resumeChat("", "", "", true, true, null, usePi)
         }
+    }
+    function chatIn(id: string, path: string) {
+        const old = activeChat
+        const carry = !transcript.count && !old.busy && !old.scope && !old.files.length
+        const draft = carry ? composer.text : ""
+        resumeChat(id, path, "", true, true, old.host, old.pi)
+        for (const p of chatProblems(old)) {
+            if (activeChat.bindingId) controller.workbench("chat-link:" + activeChat.bindingId, "problem.link", JSON.stringify({problem:p.id, target:activeChat.bindingId, kind:"session"}))
+            else activeChat.pendingProblem = p
+        }
+        if (draft) { composer.text = draft; old.draft = "" }
+    }
+    function chatProblems(chat: var): var {
+        const ids = sessions.find(s => s.request_id === (chat.bindingId || chat.request))?.problems ?? []
+        return problems.filter(p => ids.includes(p.id))
     }
     function showSessions() {
         refreshSessions()
@@ -175,6 +256,7 @@ ApplicationWindow {
     property int historyGeneration: 0
     function refreshProjects() {
         controller.workbench("projects:" + (++listGeneration), "project.list", "{}")
+        controller.workbench("sources:" + listGeneration, "formulation.list", "{}")
     }
     function refreshSessions() {
         controller.workbench("sessions:" + (++historyGeneration), "conversation.list", "{}")
@@ -289,8 +371,7 @@ ApplicationWindow {
     height: 900
     minimumHeight: 600
     minimumWidth: 960
-    title: hasProject ? qsTr("%1 — SolverForge Studio").arg(root.workspaceName)
-                      : qsTr("SolverForge Studio")
+    title: qsTr("SolverForge Studio")
     visible: true
     width: 1440
 
@@ -320,7 +401,7 @@ ApplicationWindow {
             if (root.activeChat.changedFolder) return
             const scope = root.activeChat.scope
             root.activeChat.sendWithAttachments(
-                scope ? scope.text + "\n" + composer.text : composer.text,
+                [...chatProblems(root.activeChat).map(p => "Problem: " + JSON.stringify(p)), scope?.text, composer.text].filter(Boolean).join("\n"),
                 JSON.stringify(root.pendingFiles))
             root.activeChat.files = []
             root.activeChat.scope = null
@@ -340,6 +421,12 @@ ApplicationWindow {
             property string folderPath
 
             property string request
+            property var pendingProblem: null
+            function attachProblem() {
+                if (!pendingProblem || !bindingId) return
+                controller.workbench("chat-link:" + bindingId, "problem.link", JSON.stringify({problem:pendingProblem.id, target:bindingId, kind:"session"}))
+                pendingProblem = null
+            }
             property bool fresh
             property string draft: ""
             property var readingPosition: null
@@ -370,6 +457,7 @@ ApplicationWindow {
             onRecoveryChanged: persist()
             onBindingIdChanged: {
                 if (!bindingId || loaded) return
+                attachProblem()
                 const saved = JSON.parse(readDraft() || "null")
                 recovery = saved?.recovery ?? []
                 if (saved && !draft && !files.length) {
@@ -403,6 +491,8 @@ ApplicationWindow {
     // An open project: the service connection plus what the desktop keeps
     // about it between visits.
     component Workspace: AppController {
+        property string requestedFile: ""
+        property var linkProblem: null
         property var savedPanel: null
         property bool automatic: false
         property bool piAutomatic: false
@@ -452,6 +542,11 @@ ApplicationWindow {
                         if (root.focused === space && ["dispatch", "formulation"].includes(root.section) && !root.currentAnalysis)
                             root.navigate(space.mathView ? "formulation" : "home")
                     }
+                    if (success && space.requestedFile) {
+                        root.showSource(space, space.requestedFile, space.linkProblem)
+                        space.requestedFile = ""
+                        space.linkProblem = null
+                    }
                     Qt.callLater(space.flushRefresh)
                     return
                 }
@@ -462,8 +557,20 @@ ApplicationWindow {
                     return
                 }
                 const existing = root.workspaces.find(w => w.projectId === space.projectId)
+                if (existing) { space.destroy(); return }
+                if (space.dispatchCase) space.analysis = analysisFactory.createObject(contentArea, {app: space})
+                if (space.projectFiles) space.mathView = mathFactory.createObject(contentArea, {app: space})
+                root.workspaces = root.workspaces.concat([space])
+                return
+            }
                 if (existing) {
-                    if (space.savedPanel) root.detach(existing, space.savedPanel.page, space.savedPanel)
+                    if (space.requestedFile) {
+                        if (existing.projectRevision !== space.projectRevision) {
+                            existing.requestedFile = space.requestedFile
+                            existing.linkProblem = space.linkProblem
+                            existing.refreshFolder()
+                        } else root.showSource(existing, space.requestedFile, space.linkProblem)
+                    } else if (space.savedPanel) root.detach(existing, space.savedPanel.page, space.savedPanel)
                     else root.focusProject(existing)
                     space.destroy()
                     return
@@ -484,7 +591,11 @@ ApplicationWindow {
                 if (root.restore?.id === space.projectId && ["models", "datasets", "profiles", "runs", "experiments", "artifacts"].includes(root.restore.page)) space.lastPage = root.restore.page
                 if (root.restore?.id === space.projectId && root.restore.page === "formulation" && space.projectFiles) space.lastPage = "formulation"
                 root.restore = null
-                root.focusProject(space)
+                if (space.requestedFile) {
+                    root.showSource(space, space.requestedFile, space.linkProblem)
+                    space.requestedFile = ""
+                    space.linkProblem = null
+                } else root.focusProject(space)
                 root.refreshProjects()
                 if (space.modelBrief) {
                     root.navigate("models")
@@ -506,7 +617,6 @@ ApplicationWindow {
     }
     AppController {
         id: controller
-        workbenchProject: root.hasProject ? root.focused.projectId : ""
         onUserSettingsChanged: root.syncConnections()
         onWorkbenchReply: (tag, text) => {
             if (tag === "archive:dismiss") {
@@ -517,6 +627,27 @@ ApplicationWindow {
             }
             if (tag === "local:engine") {
                 engineInfo.finish(JSON.parse(text))
+                return
+            }
+            if (tag === "sources:" + root.listGeneration) { root.sourceFiles = JSON.parse(text).items ?? []; return }
+            if (tag === "directory:" + chatFolder.serial) {
+                const result = JSON.parse(text)
+                if (!result.ok) { root.listError = result.error; root.navigate("home"); return }
+                root.refreshProjects()
+                if (root.activeChat === chatFolder.ownerChat && !root.activeChat.busy && !transcript.count && !root.activeChat.scope && !root.activeChat.files.length)
+                    root.chatIn(result.id, result.path)
+                return
+            }
+            if (tag === "problem-list:" + root.problemSerial) {
+                const result = JSON.parse(text)
+                if (result.ok) root.problems = result.items
+                else root.listError = result.error
+                return
+            }
+            if (tag.startsWith("file-link:") || tag.startsWith("chat-link:")) {
+                const result = JSON.parse(text)
+                if (!result.ok) { root.listError = result.error; root.navigate("home") }
+                else root.refreshSessions()
                 return
             }
             if (tag === "jobs:watch") {
@@ -560,6 +691,7 @@ ApplicationWindow {
             jobWatch.interval = 1
             jobWatch.start()
             if (!launchPath) root.restore = JSON.parse(controller.lastWorkspace() || "null")
+            root.refreshProblems()
             root.refreshProjects()
             root.refreshSessions()
             if (launchPath) (workspaceFactory.createObject(root) as AppController).selectFolder(launchPath)
@@ -569,11 +701,11 @@ ApplicationWindow {
     property var restore: null
     function projectActions(project: var): var {
         const space = workspaces.find(w => w.projectId === project.id)
-        const action = (kind, title, icon) => ({title: title, icon: icon, detail: project.name, group: qsTr("Project"), action: {kind: kind, project: project}})
+        const action = (kind, title, icon) => ({title: title, icon: icon, detail: project.name, group: qsTr("Directory"), action: {kind: kind, project: project}})
         const actions = [action("newChat", qsTr("New session"), "messages-square"),
-                         action("rename", qsTr("Rename project"), "folder"),
+                         action("rename", qsTr("Rename directory"), "folder"),
                          action("reveal", qsTr("Show in file manager"), "hard-drive")]
-        if (space) actions.push(action("refreshFolder", qsTr("Refresh project files"), "folder"), action("close", qsTr("Close project folder"), "panel-left-close"))
+        if (space) actions.push(action("refreshFolder", qsTr("Refresh files"), "folder"), action("close", qsTr("Close directory"), "panel-left-close"))
         return actions
     }
     function findProjects() {
@@ -585,19 +717,19 @@ ApplicationWindow {
         id: finder
         deck: globalPages
         app: controller
-        prompt: qsTr("Switch project or type a command…")
+        prompt: qsTr("Find a directory…")
         localOnly: true
         commands: {
             const entries = []
             for (const project of root.projects) {
                 const live = root.workspaces.find(w => w.projectId === project.id)
                 entries.push({title: project.name, detail: project.data_dir, icon: "folder",
-                              group: live === root.focused ? qsTr("Active") : live ? qsTr("Open") : qsTr("Recent"),
+                              group: live ? qsTr("Open") : qsTr("Recent"),
                               action: {kind: "project", project: project}})
             }
-            entries.push({title: qsTr("New project folder"), detail: qsTr("Create an empty folder"), icon: "folder", group: qsTr("Create"), action: {kind: "new"}},
+            entries.push({title: qsTr("New directory"), detail: qsTr("Create an empty folder"), icon: "folder", group: qsTr("Create"), action: {kind: "new"}},
                          {title: qsTr("Open folder"), shortcut: root.keys("project.open")[0] ?? "", icon: "hard-drive", group: qsTr("Open"), action: {kind: "open"}},
-                         {title: qsTr("Open the sample project"), detail: qsTr("Van loading · 100 per van"), icon: "box", group: qsTr("Example"), action: {kind: "dispatch"}})
+                         {title: qsTr("Van loading sample"), detail: qsTr("Van loading · 100 per van"), icon: "box", group: qsTr("Example"), action: {kind: "dispatch"}})
             if (root.hasProject) entries.push(...root.projectActions({id: root.focused.projectId, name: root.workspaceName, data_dir: root.focused.projectPath}))
             return entries
         }
@@ -621,7 +753,7 @@ ApplicationWindow {
     }
     FolderDialog {
         id: location
-        title: qsTr("Create project inside…")
+        title: qsTr("Create directory inside…")
         onAccepted: naming.base = selectedFolder
     }
     FileDialog {
@@ -643,8 +775,8 @@ ApplicationWindow {
         property url base: ""
         property string error: ""
         deck: globalPages
-        origin: creatingModel ? qsTr("Models") : qsTr("Projects")
-        destinationName: creatingModel ? qsTr("New model") : project ? qsTr("Rename project") : qsTr("New project folder")
+        origin: creatingModel ? qsTr("Models") : qsTr("Directories")
+        destinationName: creatingModel ? qsTr("New model") : project ? qsTr("Rename directory") : qsTr("New directory")
         facts: [[qsTr("Name"), nameField.text.trim() || qsTr("Untitled")],
                 [qsTr("Location"), project?.data_dir || naming.base.toString() || qsTr("Managed by Studio")]]
         function begin(p: var, model = false) {
@@ -672,22 +804,14 @@ ApplicationWindow {
         }
         body: ColumnLayout {
             spacing: 10
-            Heading { text: naming.creatingModel ? qsTr("New model with %1").arg(root.harnessName(root.preferPi)) : qsTr("Project name") }
-            Caption {
-                visible: !naming.project
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                elide: Text.ElideNone
-                text: naming.creatingModel ? qsTr("Your agent will write model files in a new project folder. Use the default location under Studio’s data directory or choose another location.")
-                    : qsTr("Studio creates an empty folder for your files. Open or close it from the project picker.")
-            }
+            Heading { text: naming.creatingModel ? qsTr("New model with %1").arg(root.harnessName(root.preferPi)) : qsTr("Directory name") }
             RowLayout {
                 TextField {
                     id: nameField
                     Layout.fillWidth: true
                     color: Theme.text
                     font.pixelSize: Theme.sizeTitle
-                    placeholderText: qsTr("Project name")
+                    placeholderText: qsTr("Directory name")
                     Accessible.name: placeholderText
                     onAccepted: if (naming.creatingModel) brief.forceActiveFocus(); else naming.accept()
                 }
@@ -737,6 +861,16 @@ ApplicationWindow {
         }
     }
 
+    FolderDialog {
+        id: chatFolder
+        title: qsTr("Directory")
+        property var ownerChat: null
+        property int serial: 0
+        onAccepted: {
+            ownerChat = root.activeChat
+            controller.workbench("directory:" + (++serial), "directory.select", JSON.stringify({path:controller.localPath(selectedFolder)}))
+        }
+    }
     FolderDialog {
         id: folder
 
@@ -812,6 +946,9 @@ ApplicationWindow {
         case "engineStatus": engineInfo.run("status"); break
         case "beside": root.openBeside("", ""); break
         case "section": if (action.section === "sessions") root.showSessions(); else if (action.section === "projects") root.findProjects(); else root.navigate(action.section); break
+        case "source": root.openSource(action.file.detail, action.file.name, null); break
+        case "problem": root.navigate("problems"); problemPage.request("problem.get", {problem:action.id}); break
+        case "newProblem": root.navigate("problems"); problemPage.record = null; problemPage.editDefinition(); break
         case "new": naming.begin(null); break
         case "newModel": naming.begin(null, true); break
         case "rename": naming.begin(action.project); break
@@ -949,7 +1086,7 @@ ApplicationWindow {
                 }
                 StudioButton {
                     id: createSession
-                    text: root.sessionFilter && root.sessionFilter !== "none" ? qsTr("New project session") : qsTr("New session · No project")
+                    text: qsTr("New session")
                     onClicked: root.newSession()
                 }
             }
@@ -980,11 +1117,11 @@ ApplicationWindow {
                     Layout.preferredHeight: 32
                     padding: 0
                     hoverEnabled: true
-                    Accessible.name: qsTr("Filter sessions by project: %1").arg(currentText)
+                    Accessible.name: qsTr("Filter sessions by directory: %1").arg(currentText)
                     ToolTip.visible: hovered && !down
                     ToolTip.delay: 400
                     ToolTip.text: Accessible.name
-                    model: [qsTr("All projects"), qsTr("No project")].concat(root.projects.map(p => p.name + " · " + p.data_dir))
+                    model: [qsTr("All directories"), qsTr("No directory")].concat(root.projects.map(p => p.data_dir))
                     currentIndex: root.sessionFilter === "" ? 0 : root.projects.findIndex(p => p.id === root.sessionFilter) + 2
                     onActivated: index => root.sessionFilter = index === 0 ? "" : index === 1 ? "none" : root.projects[index - 2].id
                     indicator: null
@@ -1018,7 +1155,7 @@ ApplicationWindow {
                         && (modelFilter.currentIndex <= 0 || s.model === modelFilter.currentText))
                     const query = historySearch.text.trim()
                     if (query) {
-                        const items = rows.map(s => ({title:s.title || qsTr("Untitled conversation"), group:s.name || qsTr("No project"), detail:[s.harness, s.model, s.path, s.session_id, s.profile, Theme.when(s.created_at)].join(" "), session:s}))
+                        const items = rows.map(s => ({title:s.title || qsTr("Untitled conversation"), group:s.path || qsTr("No directory"), detail:[s.harness, s.model, s.path, s.session_id, s.profile, Theme.when(s.created_at)].join(" "), session:s}))
                         return JSON.parse(controller.search(query, JSON.stringify(items))).map(r => Object.assign({}, r.item.session, {hits:r.hits}))
                     }
                     const matches = rows
@@ -1074,7 +1211,7 @@ ApplicationWindow {
                                     id: details
                                     Layout.leftMargin: 10
                                     Layout.fillWidth: true
-                                    text: [result.modelData.model, Theme.when(result.modelData.created_at), result.modelData.profile, result.modelData.name || qsTr("No project"), result.modelData.path].filter(Boolean).join(" · ")
+                                    text: [result.modelData.model, Theme.when(result.modelData.created_at), result.modelData.profile, result.modelData.path || qsTr("No directory")].filter(Boolean).join(" · ")
                                 }
                             }
                         }
@@ -1108,13 +1245,16 @@ ApplicationWindow {
             const setting = (page, title, icon) => ({title: title, group: qsTr("Settings"), detail: "", icon: icon,
                                                      action: {kind: "settings", section: page}})
             let entries = [place("sessions", qsTr("Sessions"), "messages-square"),
-                           place("projects", qsTr("Projects"), "folder")]
+                           place("problems", qsTr("Problems"), "folder"), place("files", qsTr("Formulations"), "sliders-horizontal"),
+                           place("projects", qsTr("Directories"), "hard-drive")]
+            for (const problem of root.problems)
+                entries.push({title:problem.name, group:qsTr("Problems"), icon:"folder", detail:problem.id, action:{kind:"problem", id:problem.id}})
             if (root.focused.dispatchCase) {
                 entries.push(place("dispatch", qsTr("Check"), "box"))
                 if (root.currentSpace?.analysis?.trail.length)
                     entries.push(command("loadBack", qsTr("Back to previous load selection"), "box", root.keys("analysis.back")[0]))
             }
-            if (root.focused.projectFiles) entries.push(place("formulation", qsTr("Formulation"), "sliders-horizontal"))
+            for (const file of root.sourceFiles) entries.push({title:file.name, group:qsTr("Formulations"), detail:file.detail, icon:"sliders-horizontal", action:{kind:"source", file:file}})
             entries = entries.concat([place("models", qsTr("Models"), "shapes"),
                                           place("datasets", qsTr("Datasets"), "database"),
                                           place("profiles", qsTr("Profiles"), "sliders-horizontal"),
@@ -1122,20 +1262,21 @@ ApplicationWindow {
                                           place("experiments", qsTr("Experiments"), "flask-conical"),
                                           place("artifacts", qsTr("Artifacts"), "archive")])
             for (const session of root.sessions)
-                entries.push({title: (session.title || session.name || qsTr("No project")) + " · " + Theme.when(session.created_at),
+                entries.push({title: (session.title || session.name || qsTr("No directory")) + " · " + Theme.when(session.created_at),
                               group: qsTr("Sessions"), detail: [root.harnessName(session.harness === "pi"), session.model, session.profile, session.path ?? session.session_id].join(" · "),
                               displayDetail: [session.model, session.profile, session.path ?? session.session_id].filter(Boolean).join(" · "),
                               icon: session.harness, action: {kind: "session", session: session}})
             for (const project of root.projects)
-                entries.push({title: project.name, group: qsTr("Projects"), detail: project.data_dir,
+                entries.push({title: project.name, group: qsTr("Directories"), detail: project.data_dir,
                               icon: "folder", action: {kind: "project", project: project}})
             return entries.concat([
                 command("open", qsTr("Open folder…"), "folder", root.keys("project.open")[0]),
-                command("new", qsTr("New project folder"), "folder"),
+                command("newProblem", qsTr("New problem"), "folder"),
+                command("new", qsTr("New directory"), "folder"),
                 command("newModel", qsTr("New model with %1").arg(root.harnessName(root.preferPi)), "shapes"),
                 command("engineStatus", qsTr("Model engine status"), "activity"),
                 command("newChat", qsTr("Start chat"), "messages-square"),
-                command("dispatch", qsTr("Open the sample project"), "box"),
+                command("dispatch", qsTr("Van loading sample"), "box"),
                 command("beside", qsTr("Open models beside the chat"), "panel-left-open"),
                 command("rail", controller.railCollapsed ? qsTr("Expand sidebar") : qsTr("Collapse sidebar"),
                         controller.railCollapsed ? "panel-left-open" : "panel-left-close", root.keys("sidebar.toggle")[0]),
@@ -1295,34 +1436,11 @@ ApplicationWindow {
 
                         NavItem {
                             Layout.fillWidth: true
-                            iconName: "folder"
-                            digest: root.hasProject ? String(root.focused.projectRevision) : ""
                             collapsed: rail.collapsed
-                            text: root.hasProject ? root.workspaceName : qsTr("Open project folder")
-                            shortcut: root.keys("projects.switch")[0] ?? ""
-                            selected: finder.visible
-                            onClicked: root.findProjects()
-                        }
-                        AbstractButton {
-                            id: folderLink
-                            visible: root.hasProject && !rail.collapsed
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            hoverEnabled: true
-                            focusPolicy: Qt.StrongFocus
-                            Accessible.name: qsTr("Show project folder: %1").arg(text)
-                            text: root.focused.projectPath
-                            ToolTip.visible: hovered || visualFocus
-                            ToolTip.text: Accessible.name
-                            contentItem: Text {
-                                leftPadding: Theme.space(3)
-                                text: folderLink.text
-                                textFormat: Text.PlainText
-                                color: folderLink.hovered || folderLink.visualFocus ? Theme.mint : Theme.faint
-                                font.pixelSize: Theme.sizeMeta
-                                elide: Text.ElideMiddle
-                            }
-                            onClicked: root.go({kind: "reveal", project: {data_dir: text}})
+                            iconName: "folder"
+                            text: qsTr("Problems")
+                            selected: !globalPages.current && root.chatMode !== "full" && root.section === "problems"
+                            onClicked: root.navigate("problems")
                         }
 
                         NavItem {
@@ -1355,10 +1473,9 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             collapsed: rail.collapsed
                             iconName: "sliders-horizontal"
-                            visible: root.focused.projectFiles > 0
-                            selected: !globalPages.current && root.chatMode !== "full" && root.section === "formulation"
-                            text: qsTr("Formulation")
-                            onClicked: root.navigate("formulation")
+                            selected: !globalPages.current && root.chatMode !== "full" && ["files", "formulation"].includes(root.section)
+                            text: qsTr("Formulations")
+                            onClicked: root.navigate("files")
                         }
                         Repeater {
                             model: [
@@ -1480,12 +1597,16 @@ ApplicationWindow {
                     spacing: 0
                     PageHeader {
                         visible: root.section === "home"
-                        Crumb { text: qsTr("Projects") }
+                        Crumb { text: qsTr("Studio") }
                         Item { Layout.fillWidth: true }
                     }
                     PageHeader {
                         visible: root.hasProject && ["dispatch", "formulation"].includes(root.section)
-                        Crumb { text: root.section === "dispatch" ? qsTr("Check") : qsTr("Formulation") }
+                        Crumb {
+                            text: root.section === "dispatch" ? qsTr("Check") : qsTr("Formulations")
+                            current: root.section === "dispatch"
+                            onClicked: root.navigate("files")
+                        }
                         Meta { text: "›"; visible: projectTitle.visible }
                         Crumb {
                             id: projectTitle
@@ -1502,6 +1623,8 @@ ApplicationWindow {
                             Accessible.name: qsTr("Revision %1").arg(root.focused.projectRevision)
                         }
                         Item { Layout.fillWidth: true }
+                        StudioButton { text: qsTr("Refresh"); kind: "quiet"; onClicked: root.focused.refreshFolder() }
+                        StudioButton { text: qsTr("Open file…"); onClicked: { sourceDialog.problem = null; sourceDialog.open() } }
                         StudioButton {
                             visible: root.section === "dispatch" && root.detachedAnalysis !== root.currentAnalysis
                             enabled: !!root.currentSpace?.analysis?.trail.length
@@ -1526,14 +1649,14 @@ ApplicationWindow {
                             visible: root.section === "dispatch" && !chatSurface.beside
                             text: root.currentSpace?.analysis?.mapping
                                 ? qsTr("Ask about %1").arg(root.currentSpace.analysis.selection)
-                                : qsTr("Project chat")
+                                : qsTr("Directory chat")
                             onClicked: {
                                 const panel = root.currentSpace.analysis
                                 const lines = panel?.mapping ? panel.mapping.line ?? "—" : ""
                                 const scope = panel?.mapping ? {
                                     tags: [[qsTr("selection"), panel.selection], [qsTr("source"), panel.dossier.file + ":" + lines],
                                            [qsTr("plan"), panel.plan.digest.slice(0, 8)], [qsTr("revision"), String(root.focused.projectRevision).replace(/^rev-/, "").slice(0, 8)]],
-                                    text: qsTr("%1 · %2 · %3 · %4 · plan %5 · project %6")
+                                    text: qsTr("%1 · %2 · %3 · %4 · plan %5 · directory %6")
                                         .arg(root.workspaceName).arg(root.focused.projectRevision).arg(panel.selection)
                                         .arg(panel.dossier.file + ":" + lines).arg(panel.plan.digest).arg(root.focused.projectId)
                                         + "\n" + panel.sourceContext()
@@ -1565,8 +1688,26 @@ ApplicationWindow {
                                 analysisWindow.requestActivate()
                             }
                         }
+                        ProblemsView {
+                            id: problemPage
+                            anchors.fill: parent
+                            app: controller
+                            files: false
+                            visible: root.section === "problems"
+                            onChanged: { root.refreshProblems(); root.refreshSessions() }
+                            onInspect: (kind, row, problem) => root.inspectResource(kind, row, problem)
+                        }
+                        ProblemsView {
+                            anchors.fill: parent
+                            app: controller
+                            files: true
+                            visible: root.section === "files"
+                            onOpenFile: { sourceDialog.problem = null; sourceDialog.open() }
+                            onInspect: (kind, row, problem) => root.inspectResource(kind, row, problem)
+                        }
                         RecordHistory {
                             id: records
+                            onBackToProblem: root.navigate("problems")
                             property int generation: 0
                             anchors.fill: parent
                             app: controller
@@ -1597,12 +1738,6 @@ ApplicationWindow {
                                 Item { Layout.fillWidth: true }
                                 Meta { text: qsTr("Local workspace") }
                             }
-                            Caption {
-                                Layout.fillWidth: true
-                                wrapMode: Text.Wrap
-                                elide: Text.ElideNone
-                                text: qsTr("Open a project folder to inspect formulations, chat about its files and export them. Models, datasets and runs are shared across projects.")
-                            }
                             Rectangle {
                                 Layout.fillWidth: true
                                 implicitHeight: 64
@@ -1617,7 +1752,7 @@ ApplicationWindow {
                                         id: launcher
                                         Layout.fillWidth: true
                                         background: null
-                                        placeholderText: qsTr("Find a project, start a chat or run a command…")
+                                        placeholderText: qsTr("Search…")
                                         Accessible.name: placeholderText
                                         color: Theme.text
                                         placeholderTextColor: Theme.muted
@@ -1635,7 +1770,7 @@ ApplicationWindow {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Repeater {
-                                    model: finder.commands.filter(c => ["new", "open", "dispatch"].includes(c.action.kind)).concat([{ title: qsTr("Start chat"), action: {kind:"newChat"} }])
+                                    model: [{title: qsTr("New problem"), action:{kind:"newProblem"}}, {title: qsTr("Formulations"), action:{kind:"section",section:"files"}}, {title: qsTr("Van loading sample"), action:{kind:"dispatch"}}, {title: qsTr("New session"), action:{kind:"newChat"}}]
                                     delegate: StudioButton {
                                         required property var modelData
                                         text: modelData.title
@@ -1707,6 +1842,7 @@ ApplicationWindow {
                             visible: inCatalog
                             sourceComponent: WorkbenchView {
                                 app: controller
+                                onBackToProblem: root.navigate("problems")
                                 place: workbench.destination
                                 onCreateModel: naming.begin(null, true)
                                 onBrowseModels: root.navigate("models")
@@ -1735,15 +1871,14 @@ ApplicationWindow {
                     running: root.activeChat.busy
                     reduced: controller.reduceMotion
                     compact: !loadCheck.visible && !transcript.count && !root.activeChat.pendingApproval && !root.activeChat.question && !skillHints.visible && composer.contentHeight < 54
-                    readonly property string contextName: root.projects.find(p => p.id === root.activeChat.owner)?.name || root.activeChat.folderPath.split(/[\\/]/).pop() || qsTr("No project")
-                    readonly property string workspace: root.activeChat.folderPath || qsTr("No project")
-                    readonly property string connectionState: !root.hasProject && root.activeChat === idleChat ? qsTr("No project open")
-                        : root.activeChat === idleChat ? qsTr("No active chat")
+                    readonly property string contextName: root.projects.find(p => p.id === root.activeChat.owner)?.name || root.activeChat.folderPath.split(/[\\/]/).pop() || qsTr("No directory")
+                    readonly property string workspace: root.activeChat.folderPath || qsTr("No directory")
+                    readonly property string connectionState: root.activeChat === idleChat ? qsTr("No active chat")
                         : root.activeChat.backendState === "ready" ? qsTr("Connected")
                         : root.activeChat.backendState === "reconnecting" ? qsTr("Reconnecting")
                         : root.activeChat.backendState === "connecting" ? qsTr("Connecting") : qsTr("Offline")
                     pi: root.activeChat.pi
-                    status: [contextName, root.activeChat.model, root.activeChat.backendState === "ready" ? root.chatStatus : connectionState].filter(Boolean).join("  ·  ")
+                    status: [root.activeChat.model, root.activeChat.backendState === "ready" ? root.chatStatus : connectionState].filter(Boolean).join("  ·  ")
                     onChangeMode: next => root.chatMode = next
                     Rectangle {
                         Layout.fillWidth: true
@@ -1778,12 +1913,7 @@ ApplicationWindow {
                                     if (renaming.visible) renaming.forceActiveFocus()
                                 }
                             }
-                            Caption {
-                                Layout.fillWidth: true
-                                elide: Text.ElideMiddle
-                                visible: !renaming.visible
-                                text: chatSurface.workspace
-                            }
+                            Item { Layout.fillWidth: true; visible: !renaming.visible }
                             StudioButton {
                                 kind: "quiet"
                                 visible: !root.activeChat.pi && !renaming.visible && transcript.count > 0
@@ -2063,7 +2193,7 @@ ApplicationWindow {
                             visible: !chatSurface.floating && transcript.count === 0
                             // The header already names the conversation; an empty
                             // one is named by what it is about.
-                            title: root.hasProject ? root.workspaceName : qsTr("New conversation")
+                            title: qsTr("New conversation")
                             note: root.activeChat.backendDetail || root.chatStatus
                             noteMono: !!root.activeChat.backendDetail
                             noteColor: root.focused.projectStatus === "" ? Theme.faint : Theme.coral
@@ -2242,7 +2372,7 @@ ApplicationWindow {
                     StudioButton {
                         visible: root.activeChat.changedFolder
                         Layout.alignment: Qt.AlignHCenter
-                        text: qsTr("Project files changed · Keep draft and clear old selection")
+                        text: qsTr("Files changed · Keep draft and clear old selection")
                         onClicked: {
                             root.activeChat.scope = null
                             root.activeChat.changedFolder = false
@@ -2519,8 +2649,77 @@ ApplicationWindow {
                             onClicked: filePicker.open()
                         }
 
-                        Text {
+                        AbstractButton {
+                            id: contextPicker
                             anchors.left: attach.right
+                            anchors.verticalCenter: attach.verticalCenter
+                            height: 34
+                            width: Math.min(implicitWidth, (send.x - x) * 0.4)
+                            implicitWidth: folderCaption.implicitWidth + 58
+                            hoverEnabled: true
+                            text: root.activeChat.folderPath ? chatSurface.contextName : qsTr("Choose directory")
+                            Accessible.name: qsTr("Directory: %1").arg(chatSurface.workspace)
+                            ToolTip.text: chatSurface.workspace
+                            ToolTip.visible: !folderOptions.visible && (hovered || visualFocus)
+                            enabled: !root.activeChat.busy && !transcript.count && !root.activeChat.scope && !root.activeChat.files.length && root.activeChat !== idleChat
+                            background: Rectangle { radius: Theme.radius; color: contextPicker.hovered ? Theme.hover : "transparent"; border.color: contextPicker.visualFocus ? Theme.mint : "transparent" }
+                            contentItem: RowLayout {
+                                spacing: 6
+                                Item { Layout.preferredWidth: 2 }
+                                IconImage { source: "../assets/icons/folder.svg"; sourceSize: Qt.size(16,16); color: Theme.muted }
+                                Caption { id: folderCaption; Layout.fillWidth: true; elide: Text.ElideMiddle; text: contextPicker.text; color: Theme.text }
+                                IconImage { source: "../assets/icons/chevron-down.svg"; sourceSize: Qt.size(14,14); color: Theme.muted }
+                            }
+                            onClicked: { root.refreshProjects(); folderOptions.popup(0, -folderOptions.implicitHeight - 8) }
+                            Menu {
+                                id: folderOptions
+                                width: Math.min(310, chatSurface.width - 80)
+                                height: Math.min(root.height * 0.5, implicitHeight)
+                                MenuItem { text: qsTr("Choose directory…"); onTriggered: chatFolder.open() }
+                                MenuItem { text: qsTr("No directory"); enabled: !!root.activeChat.owner; onTriggered: root.chatIn("", "") }
+                                MenuSeparator { visible: root.projects.length > 0 }
+                                Repeater {
+                                    model: root.projects
+                                    delegate: MenuItem {
+                                        required property var modelData
+                                        text: modelData.data_dir.split(/[\\/]/).pop()
+                                        ToolTip.delay: 900
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: modelData.data_dir
+                                        checked: modelData.id === root.activeChat.owner
+                                        onTriggered: if (!checked) root.chatIn(modelData.id, modelData.data_dir)
+                                    }
+                                }
+                            }
+                        }
+                        StudioButton {
+                            id: sessionProblem
+                            anchors.left: contextPicker.right
+                            anchors.verticalCenter: attach.verticalCenter
+                            readonly property var linked: root.chatProblems(root.activeChat)
+                            text: linked.length ? linked.map(p => p.name).join(", ") : qsTr("Problem")
+                            kind: "quiet"
+                            width: Math.min(implicitWidth, Math.max(0, (send.x - x) * 0.55))
+                            enabled: !!root.activeChat.bindingId && !root.activeChat.busy
+                            onClicked: { root.refreshProblems(); problemMenu.popup(0, -problemMenu.height - 8) }
+                            Menu {
+                                id: problemMenu
+                                height: Math.min(root.height * 0.5, implicitHeight)
+                                MenuItem { text: qsTr("Problems"); onTriggered: root.navigate("problems") }
+                                MenuSeparator {}
+                                Repeater {
+                                    model: root.problems
+                                    delegate: MenuItem {
+                                        required property var modelData
+                                        text: modelData.name
+                                        checked: sessionProblem.linked.some(p => p.id === modelData.id)
+                                        onTriggered: controller.workbench("chat-link:" + root.activeChat.bindingId, checked ? "problem.unlink" : "problem.link", JSON.stringify({problem:modelData.id, kind:"session", target:root.activeChat.bindingId}))
+                                    }
+                                }
+                            }
+                        }
+                        Text {
+                            anchors.left: sessionProblem.right
                             anchors.leftMargin: Theme.space(2)
                             anchors.verticalCenter: send.verticalCenter
                             font.pixelSize: Theme.sizeMeta
@@ -2534,7 +2733,7 @@ ApplicationWindow {
                                   : root.activeChat.busy ? qsTr("%1 is working…").arg(root.harnessName(root.activeChat.pi))
                                   : root.activeChat.backendState === "ready" ? qsTr("Enter sends · Shift+Enter starts a new line")
                                   : root.activeChat.backendState === "unavailable" ? qsTr("Draft only · %1 is unavailable").arg(root.harnessName(root.activeChat.pi)) : root.activeChat.backendDetail
-                            width: send.x - Theme.space(8)
+                            width: Math.max(0, send.x - x - 8)
                         }
 
                         AbstractButton {
@@ -2680,16 +2879,6 @@ ApplicationWindow {
                     Layout.fillWidth: true
                 }
 
-                Text {
-                    Accessible.name: qsTr("Project folder")
-                    Layout.maximumWidth: 640
-                    color: Theme.faint
-                    elide: Text.ElideMiddle
-                    font.family: controller.monoFamily
-                    font.pixelSize: Theme.sizeMeta
-                    text: root.chatMode === "full" ? chatSurface.workspace
-                          : root.hasProject ? root.focused.projectPath : ""
-                }
             }
         }
     }

@@ -79,6 +79,9 @@ impl Service {
             .as_str()
             .filter(|s| !s.is_empty())
             .ok_or_else(|| ServiceError::new("invalid_argument", "name a project"))?;
+        if project == "catalog" {
+            return Ok(project);
+        }
         let exists: bool = self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
             [project],

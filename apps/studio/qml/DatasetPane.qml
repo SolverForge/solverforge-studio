@@ -27,7 +27,11 @@ ColumnLayout {
     onDatasetChanged: confirming = false
     property string notice: ""
 
-    function call(tag: string, op: string, args: var) { app.workbench(prefix + tag, op, JSON.stringify(args)) }
+    property var originProblem: ({})
+    function call(tag: string, op: string, args: var) {
+        if (op === "workbench.dataset_patch") args = Object.assign({}, args, originProblem)
+        app.workbench(prefix + tag, op, JSON.stringify(args))
+    }
     function beginRename() {
         editingToken = dataset.edit_token
         nameField.text = dataset.name
@@ -253,6 +257,7 @@ ColumnLayout {
     Rule { visible: !!pane.dataset }
     Meta { visible: !!pane.dataset; text: qsTr("Data") }
     DataEditor {
+        originProblem: pane.originProblem
         Layout.fillWidth: true
         visible: !!pane.dataset
         app: pane.app

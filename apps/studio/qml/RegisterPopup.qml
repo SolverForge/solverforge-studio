@@ -27,7 +27,11 @@ WorkPage {
     property string notice: ""
     readonly property bool running: build?.status === "queued" || build?.status === "building"
 
-    function call(tag: string, op: string, args: var) { app.workbench("register:" + tag, op, JSON.stringify(args)) }
+    property var originProblem: ({})
+    function call(tag: string, op: string, args: var) {
+        if (op === "workbench.model_register") args = Object.assign({}, args, originProblem)
+        app.workbench("register:" + tag, op, JSON.stringify(args))
+    }
     function buildVariant(candidate: string) {
         submitting = true
         call("started", "workbench.model_register", {path: pathField.text.trim(),

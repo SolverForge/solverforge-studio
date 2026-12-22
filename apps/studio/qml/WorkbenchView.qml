@@ -10,6 +10,14 @@ import ai.solverforge.studio
 // explain and export. Every state change comes from a service reply.
 Item {
     id: view
+    property var problem: null
+    signal backToProblem()
+    readonly property var origin: problem ? {problem:problem.id, problem_revision:problem.revision} : ({})
+    function registerModel() {
+        registerPopup.path = ""
+        registerPopup.modelId = ""
+        registerPopup.open()
+    }
     required property AppController app
     property var models: []
     readonly property bool narrowCatalog: width < 960
@@ -83,8 +91,7 @@ Item {
     readonly property var shownRuns: found(runs, runQuery, r => [r.label || r.kind, r.status, runDetail(r)])
     function runOrigin(run: var): string {
         if (!run.submitted_by) return ""
-        return (run.project_name || run.submitted_project || qsTr("No project")) + "  ·  "
-            + Theme.actorLabel(run.submitted_by)
+        return [run.problem_name ? run.problem_name + " · r" + run.problem_revision : run.project_name || run.submitted_project, Theme.actorLabel(run.submitted_by)].filter(Boolean).join("  ·  ")
     }
     function runDetail(run: var, includeScore = true) {
         const parts = run.submitted_by ? [runOrigin(run)] : []
@@ -124,6 +131,7 @@ Item {
             latestRead[tag] = ++readSequence
             tag = tag + "#" + readSequence
         }
+        if (["workbench.solve", "workbench.evaluate"].includes(op)) args = Object.assign({}, args, origin)
         app.workbench(tag, op, JSON.stringify(args))
     }
     function jobsChanged(events: var, cursor: var) {
@@ -429,7 +437,7 @@ Item {
             }
             problem = ""
             pending = "upload:" + (++serial)
-            view.app.workbench(pending, save ? "workbench.dataset_create" : "workbench.dataset_check", JSON.stringify(args))
+            view.app.workbench(pending, save ? "workbench.dataset_create" : "workbench.dataset_check", JSON.stringify(save ? Object.assign({}, args, view.origin) : args))
         }
         Connections {
             target: view.app
@@ -596,6 +604,7 @@ Item {
     }
     RegisterPopup {
         id: registerPopup
+        originProblem: view.origin
         deck: tools
         app: view.app
         onRegistered: view.refreshCatalog()
@@ -871,6 +880,15 @@ Item {
 
         // Where the view is: Models › a model › a run.
         PageHeader {
+            Crumb {
+                visible: !!view.problem
+                current: false
+                Layout.maximumWidth: view.width * 0.22
+                elide: Text.ElideRight
+                text: view.problem?.name ?? ""
+                onClicked: view.backToProblem()
+            }
+            Meta { visible: !!view.problem; text: "›" }
             Crumb {
                 text: view.place === "runs" ? qsTr("Runs") : view.place === "profiles" ? qsTr("Profiles") : view.place === "datasets" ? qsTr("Datasets") : qsTr("Models")
                 current: view.modelId === ""
@@ -1440,6 +1458,7 @@ Item {
                         text: qsTr("No run selected")
                     }
                     DatasetPane {
+                        originProblem: view.origin
                         Layout.fillWidth: true
                         Layout.leftMargin: Theme.space(6)
                         Layout.rightMargin: Theme.space(6)

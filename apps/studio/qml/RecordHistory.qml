@@ -7,6 +7,9 @@ import ai.solverforge.studio
 
 Item {
     id: view
+    property var problem: null
+    signal backToProblem()
+    readonly property var origin: problem ? {problem:problem.id, problem_revision:problem.revision} : ({})
     required property AppController app
     readonly property bool vacant: !experiment.visible && !digest && history.count === 0
                                    && !error && !pending && !filter.text
@@ -91,6 +94,15 @@ Item {
         anchors.bottomMargin: Theme.space(6)
         spacing: Theme.space(3)
         PageHeader {
+            Crumb {
+                visible: !!view.problem
+                current: false
+                Layout.maximumWidth: view.width * 0.22
+                elide: Text.ElideRight
+                text: view.problem?.name ?? ""
+                onClicked: view.backToProblem()
+            }
+            Meta { visible: !!view.problem; text: "›" }
             Layout.leftMargin: -Theme.space(6)
             Layout.rightMargin: -Theme.space(6)
             Crumb {
@@ -120,6 +132,7 @@ Item {
         }
         ExperimentPane {
             id: experiment
+            originProblem: view.origin
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: view.detail && !view.artifacts

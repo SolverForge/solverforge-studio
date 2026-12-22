@@ -37,7 +37,11 @@ ColumnLayout {
     readonly property var changes: Object.values(staged)
     readonly property var openRow: table?.single ? (rows[0] ?? null) : rows.find(r => r.address === open) ?? null
 
-    function call(tag: string, op: string, args: var) { app.workbench("editor:" + tag, op, JSON.stringify(args)) }
+    property var originProblem: ({})
+    function call(tag: string, op: string, args: var) {
+        if (op === "workbench.dataset_patch") args = Object.assign({}, args, originProblem)
+        app.workbench("editor:" + tag, op, JSON.stringify(args))
+    }
     property int generation: 0
     function load() {
         if (stale || saving) return
