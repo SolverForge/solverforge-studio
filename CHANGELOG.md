@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file. See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [0.2.3](https://github.com/SolverForge/solverforge-studio/compare/v0.2.2...v0.2.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* **chat:** preserve block identity when the streamed reply grows ([7a68ae4](https://github.com/SolverForge/solverforge-studio/commit/7a68ae4fa29f240bd9668b35058cb6d80a0a5322))
+* **chat:** show a waiting prompt once and promote it by admission ID ([fafa0d4](https://github.com/SolverForge/solverforge-studio/commit/fafa0d42d3340583ba394e5742f6ee44b7b80a38))
+* **release:** check out Forgejo candidates with Git Bash and match dispatch events ([4cc55df](https://github.com/SolverForge/solverforge-studio/commit/4cc55df3a0821766ff5952a304e2b8b6234b4cce))
+* **release:** parse linked csemver headings and verify the Linux and Windows package set ([3d318b5](https://github.com/SolverForge/solverforge-studio/commit/3d318b578c70499d82c12eacc7c537d275bc99d2))
+* **studio:** keep chat delivery, project snapshots and formulation reviews in sync ([4de6033](https://github.com/SolverForge/solverforge-studio/commit/4de6033964f8c8731e77892018697f2f5c12822e))
+
+
+### Documentation
+
+* **readme:** embed the Studio explainer film ([fbeffd7](https://github.com/SolverForge/solverforge-studio/commit/fbeffd7bc1dddb9c3a2ad866f0a27cf578d2530e))
+
+
 ## [0.2.2](https://github.com/SolverForge/solverforge-studio/compare/v0.2.1...v0.2.2) (2026-12-22)
 
 

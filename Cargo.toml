@@ -6,7 +6,7 @@ members = ["docs/studio/case", "crates/project", "crates/service", "apps/studio"
 exclude = ["engine", "crates/service/tests/fixtures"]
 
 [workspace.package]
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 publish = false
 license = "Apache-2.0"

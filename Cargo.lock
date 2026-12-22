@@ -839,7 +839,7 @@ dependencies = [
 
 [[package]]
 name = "dispatch"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "clap",
  "parking_lot",
@@ -2445,7 +2445,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "studio"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "cxx",
  "cxx-qt",
@@ -2460,7 +2460,7 @@ dependencies = [
 
 [[package]]
 name = "studio-agent"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "base64",
  "command-group",
@@ -2481,11 +2481,11 @@ dependencies = [
 
 [[package]]
 name = "studio-capacity-check"
-version = "0.2.2"
+version = "0.2.3"
 
 [[package]]
 name = "studio-project"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "rand 0.9.5",
  "serde",
@@ -2495,7 +2495,7 @@ dependencies = [
 
 [[package]]
 name = "studio-service"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "base64",
  "flate2",
@@ -2518,7 +2518,7 @@ dependencies = [
 
 [[package]]
 name = "studio-validation"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "dispatch",
  "serde",
@@ -3151,7 +3151,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "worker-highs"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "highs-sys",
  "pkg-config",
