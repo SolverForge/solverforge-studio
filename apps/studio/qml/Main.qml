@@ -1656,7 +1656,6 @@ ApplicationWindow {
                     spacing: 0
                     PageHeader {
                         visible: root.section === "home"
-                        Crumb { text: qsTr("Studio") }
                         Item { Layout.fillWidth: true }
                     }
                     PageHeader {
