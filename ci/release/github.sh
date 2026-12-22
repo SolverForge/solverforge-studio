@@ -30,7 +30,7 @@ for _ in {1..360}; do
     if [[ $(jq -r .status <<<"$run") != completed ]]; then sleep 30; continue; fi
     jobs=$(gh api "repos/$repo/actions/runs/$id/jobs?filter=latest&per_page=100")
     if jq -e '.conclusion=="success"' <<<"$run" >/dev/null; then
-        jq -e '([.jobs[].name]|sort)==(["gate","linux","windows / native","macos / native","msi","installed-windows","attest"]|sort) and all(.jobs[];.conclusion=="success")' <<<"$jobs" >/dev/null
+        jq -e '([.jobs[].name]|sort)==(["gate","linux","windows / native","msi","installed-windows","attest"]|sort) and all(.jobs[];.conclusion=="success")' <<<"$jobs" >/dev/null
         echo "$workflow" > "$state/signer"
         exit 0
     fi

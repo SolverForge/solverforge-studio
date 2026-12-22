@@ -138,7 +138,6 @@ For `master`, [build from source](#build-from-source).
 
 | Artifact | Then |
 |:--|:--|
-| macOS (Apple silicon) | Open the DMG and copy Studio to Applications. |
 | `linux` | [Verify the archive](docs/studio/installation.md#install), extract it and run `bin/studio` or `./install.sh`. Needs Qt 6.9 or newer. |
 | `windows` | [Verify the downloads](docs/studio/installation.md#windows), then run the MSI or open `studio.exe` from the portable ZIP. |
 

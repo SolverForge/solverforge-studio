@@ -98,6 +98,7 @@ help: banner
 
 # Fast feedback without Qt, HiGHS or release workers.
 dev-check: fmt-check
+	@bash ci/release/test-notes.sh
 	@$(call step,Lint and test the project and agent crates)
 	cargo clippy --locked -p studio-project -p studio-agent --all-targets -- -D warnings
 	cargo test --locked -p studio-project -p studio-agent --lib

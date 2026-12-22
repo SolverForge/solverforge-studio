@@ -10,7 +10,7 @@ until publication is confirmed.
 Run `make release RELEASE_AS=patch` for a patch, or `make release` for the
 csemver default. The command rehearses in a disposable clone, prepares the
 release commit without a tag, pushes it and checks development CI. GitHub builds
-Linux, Windows and macOS in parallel. Local `make pre-release` and Forgejo
+Linux and Windows in parallel. Local `make pre-release` and Forgejo
 Linux and Windows qualification run sequentially to avoid competing for disk.
 GitHub signs the tested downloads and a manifest identifying the source.
 Only after verification does csemver tag that commit. The publisher checks

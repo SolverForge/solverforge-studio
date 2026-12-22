@@ -15,10 +15,9 @@ fi
 cd packages
 base=solverforge-studio-$version
 linux=$base-linux-x86_64.tar.gz
-mac=$base-macos-arm64.dmg
 win=$base-windows-x86_64
-files=("$linux" "$mac" "$win.msi" "$win.zip")
-checks=("$linux.sha256" "$mac.sha256" "$win.sha256")
+files=("$linux" "$win.msi" "$win.zip")
+checks=("$linux.sha256" "$win.sha256")
 diff -u <(printf '%s\n' "${files[@]}" "${checks[@]}" SHA256SUMS | LC_ALL=C sort) <(find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)
 for file in *; do [[ -s $file && -f $file && ! -L $file ]]; done
 diff -u SHA256SUMS <(printf '# source %s run %s\n' "$sha" "$id"; sha256sum "${files[@]}")

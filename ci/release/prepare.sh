@@ -13,7 +13,7 @@ git clone -q --no-local . "$clone"
     cargo metadata --locked --format-version 1 >/dev/null
     test -z "$(git status --porcelain)"
     version=$(make -s version)
-    grep -F "## [$version]" CHANGELOG.md
+    awk -v version="$version" -f ci/release/notes.awk CHANGELOG.md >/dev/null
     if git show-ref --verify --quiet "refs/tags/v$version"; then exit 1; fi
     before=$(git rev-parse HEAD)
     csemver --release-as "$version" --skip bump --skip changelog --skip commit

@@ -13,9 +13,8 @@ Verify the signed provenance of each download with `gh attestation verify FILE
 The signed `SHA256SUMS` records the source commit and qualification run. Check
 that commit against the release tag. The workflow revision can be newer than
 the source when recovering an existing tag. These are detached signatures,
-not Windows Authenticode or Apple notarization.
+not Windows Authenticode.
 
-- macOS (Apple silicon): open the DMG and copy SolverForge Studio to Applications.
 - Windows: `windows` holds an MSI installer and a portable ZIP. The MSI adds a
   Start menu entry and uninstalls cleanly, leaving your projects in place.
 
@@ -127,8 +126,7 @@ The installer adds Studio to your applications menu for the current user.
 
 `make msi WIN_STAGE=<dir>` builds the Windows installer from a deployed
 Windows tree. The experimental macOS packaging script, `bash packaging/macos.sh`,
-creates an app and DMG. The `macOS` CI artifact is not notarized. On systems
-that allow it, right-click the app and choose Open on first launch.
+is for local builds only. Releases cover Linux and Windows.
 
 ## How it fits together
 

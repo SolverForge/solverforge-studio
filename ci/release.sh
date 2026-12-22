@@ -44,7 +44,7 @@ tag=v$version
 state=$PWD/evidence/release/$sha/$driver
 mkdir -p "$state"
 printf 'Candidate %s at %s; receipts: %s\n' "$tag" "$sha" "$state"
-git show "$sha:CHANGELOG.md" | awk -v heading="[$version]" '/^## / {active=($2==heading); next} active' > "$state/notes"
+git show "$sha:CHANGELOG.md" | awk -v version="$version" -f ci/release/notes.awk > "$state/notes"
 test -s "$state/notes"
 fj development "$driver" "$driver"
 for _ in {1..60}; do
