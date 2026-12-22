@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file. See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [0.2.2](https://github.com/SolverForge/solverforge-studio/compare/v0.2.1...v0.2.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* **export:** compare manifest entries as native paths ([8f85144](https://github.com/SolverForge/solverforge-studio/commit/8f8514484b8aae7c8216c9f3c720dfb8e2430d71))
+* **export:** ship the declared plan view with exported optimizers ([74a04b8](https://github.com/SolverForge/solverforge-studio/commit/74a04b8df29bff9fb56a9a4e1bb79daab7fe651c))
+
+
 ## [0.2.1](https://github.com/SolverForge/solverforge-studio/compare/v0.2.0...v0.2.1) (2026-12-22)
 
 
