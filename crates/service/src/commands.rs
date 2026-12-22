@@ -257,15 +257,14 @@ pub fn list() -> Value {
         let needs_snapshot = project_tools().any(|t| tool["name"] == t.name());
         let schema = &mut tool["inputSchema"];
         schema["properties"]["project"] = json!({"type":"string","minLength":1,"description":"Directory ID for relative paths from project_list or project_open_folder"});
-        if !needs_snapshot {
-            continue;
-        }
         let mut required = schema["required"]
             .take()
             .as_array()
             .cloned()
             .unwrap_or_default();
-        required.push(json!("project"));
+        if needs_snapshot {
+            required.push(json!("project"));
+        }
         schema["required"] = Value::Array(required);
     }
     json!({"ok":true,"tools":available})
