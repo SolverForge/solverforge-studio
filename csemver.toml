@@ -1,6 +1,9 @@
 tagPrefix = "v"
 releaseCommitMessageFormat = "chore(release): {{currentTag}}"
 suppressRevertPairs = true
+commitUrlFormat = "https://github.com/SolverForge/solverforge-studio/commit/{{hash}}"
+compareUrlFormat = "https://github.com/SolverForge/solverforge-studio/compare/{{previousTag}}...{{currentTag}}"
+issueUrlFormat = "https://github.com/SolverForge/solverforge-studio/issues/{{id}}"
 types = [
   { type = "feat", section = "Features" },
   { type = "fix", section = "Bug Fixes" },
