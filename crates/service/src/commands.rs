@@ -223,6 +223,9 @@ impl Adapter<'_> {
             .get_mut("arguments")
             .and_then(Value::as_object_mut)
             .and_then(|args| args.remove("project"));
+        if project.is_none() && catalog().iter().any(|t| t["name"] == params["name"]) {
+            return self.invoke_catalog(params, &Value::Null);
+        }
         let Some(id) = project
             .as_ref()
             .and_then(Value::as_str)
@@ -252,7 +255,10 @@ pub fn list() -> Value {
             continue;
         }
         let schema = &mut tool["inputSchema"];
-        schema["properties"]["project"] = json!({"type":"string","minLength":1,"description":"Studio project ID from project_list or project_open_folder"});
+        schema["properties"]["project"] = json!({"type":"string","minLength":1,"description":"Directory ID for relative paths from project_list or project_open_folder"});
+        if !project_tools().any(|t| tool["name"] == t.name()) {
+            continue;
+        }
         let mut required = schema["required"]
             .take()
             .as_array()

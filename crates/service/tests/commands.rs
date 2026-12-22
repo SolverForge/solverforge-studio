@@ -126,16 +126,13 @@ fn a_session_without_a_project_lists_and_opens_projects() {
     let cli = Cli::new(&bench.data, "");
     let tools = cli.catalog();
     for tool in tools["tools"].as_array().unwrap() {
-        let global = matches!(
-            tool["name"].as_str(),
-            Some("project_list" | "project_open_folder" | "formulation_list")
-        ) || tool["name"].as_str().unwrap().starts_with("problem_");
+        let needs_snapshot = tool["name"].as_str().unwrap().starts_with("check_");
         assert_eq!(
             tool["inputSchema"]["required"]
                 .as_array()
                 .unwrap()
                 .contains(&json!("project")),
-            !global,
+            needs_snapshot,
             "{tool}"
         );
     }
@@ -675,6 +672,40 @@ fn every_catalog_tool_answers_through_the_adapter() {
         reply
     };
     let projects = call("project_list", json!({}));
+    assert_eq!(call("problem_list", json!({}))["items"], json!([]));
+    let problem = call(
+        "problem_create",
+        json!({"name":"Coverage","request_id":"create-p"}),
+    )["problem"]["id"]
+        .clone();
+    call(
+        "problem_update",
+        json!({"name":"Roster","definition":"Every shift staffed","problem":problem,"problem_revision":1,"request_id":"edit-p"}),
+    );
+    assert_eq!(
+        call("problem_get", json!({"problem":problem}))["problem"]["revision"],
+        2
+    );
+    call(
+        "problem_link",
+        json!({"problem":problem,"kind":"directory","target":bench.id,"request_id":"link-p"}),
+    );
+    assert_eq!(
+        call(
+            "problem_targets",
+            json!({"problem":problem,"kind":"directory"})
+        )["items"][0]["linked"],
+        true
+    );
+    call(
+        "problem_unlink",
+        json!({"problem":problem,"kind":"directory","target":bench.id,"request_id":"unlink-p"}),
+    );
+    call(
+        "problem_delete",
+        json!({"problem":problem,"problem_revision":2,"request_id":"delete-p"}),
+    );
+    call("formulation_list", json!({}));
     assert_eq!(projects["projects"][0]["id"], bench.id);
     let opened = call(
         "project_open_folder",
