@@ -254,9 +254,10 @@ pub fn list() -> Value {
         if unbound(&tool["name"]) {
             continue;
         }
+        let needs_snapshot = project_tools().any(|t| tool["name"] == t.name());
         let schema = &mut tool["inputSchema"];
         schema["properties"]["project"] = json!({"type":"string","minLength":1,"description":"Directory ID for relative paths from project_list or project_open_folder"});
-        if !project_tools().any(|t| tool["name"] == t.name()) {
+        if !needs_snapshot {
             continue;
         }
         let mut required = schema["required"]
