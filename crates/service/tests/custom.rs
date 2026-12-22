@@ -968,6 +968,16 @@ fn a_scalar_project_is_a_model_with_weights_that_solves() {
             .unwrap()
             .success()
     );
+    // A valid dependency tree alone does not prove the exported runtime has every module.
+    assert!(
+        std::process::Command::new("cargo")
+            .args(["build", "--locked", "--offline", "--release"])
+            .current_dir(&kit)
+            .env("CARGO_TARGET_DIR", kit.join("target"))
+            .status()
+            .unwrap()
+            .success()
+    );
     // A change to the project shows on the model and a new registration rebuilds it.
     let lib = root.join("src/lib.rs");
     std::fs::write(&lib, std::fs::read_to_string(&lib).unwrap() + "\n").unwrap();
