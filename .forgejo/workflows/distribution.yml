@@ -1,7 +1,12 @@
 name: Studio distribution
+run-name: Qualify ${{ inputs.candidate }}
 on:
-  push:
-    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Full release commit on master
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -16,6 +21,18 @@ jobs:
           apt-get install -y cmake g++ libclang-dev pkg-config sqlite3 jq make libgl1-mesa-dev libxkbcommon-dev libfontconfig1 libdbus-1-3 libegl1 libxcb-cursor0 libglib2.0-0t64
           apt-get install -y git curl ca-certificates nodejs python3-venv
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require an immutable candidate in the workflow history
+        shell: bash
+        env:
+          CANDIDATE: ${{ github.event.inputs.candidate }}
+        run: |
+          [[ $CANDIDATE =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$CANDIDATE" HEAD
+          git checkout --detach "$CANDIDATE"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
       - name: Build, install and launch the Linux package
         run: |
           set -eu
@@ -34,4 +51,45 @@ jobs:
         with:
           name: linux
           path: dist/*.tar.gz*
+          if-no-files-found: error
+  windows:
+    runs-on: windows-native
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require an immutable candidate in the workflow history
+        shell: powershell
+        env:
+          CANDIDATE: ${{ github.event.inputs.candidate }}
+        run: |
+          if ($env:CANDIDATE -cnotmatch '^[0-9a-f]{40}$') { throw 'Expected a full SHA' }
+          git merge-base --is-ancestor $env:CANDIDATE HEAD
+          if ($LASTEXITCODE) { throw 'Unknown candidate' }
+          git checkout --detach $env:CANDIDATE
+          if ((git rev-parse HEAD) -cne $env:CANDIDATE) { throw 'Wrong checkout' }
+      - name: Check Studio with the native MSVC toolchain
+        env:
+          STUDIO_EVENT: ${{ github.event_name }}
+          STUDIO_REF: ${{ github.ref }}
+          STUDIO_QUALIFY: 'true'
+        shell: cmd
+        run: |
+          @echo off
+          echo Runner: %RUNNER_NAME% on %COMPUTERNAME%
+          git rev-parse HEAD || exit /b 1
+          where git cargo rustc cmake python bash clang
+          for %%i in (git.exe) do set "GITBIN=%%~dp$PATH:i"
+          set "VSROOT="
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT (echo MSVC x64 build tools are required & exit /b 1)
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          "%GITBIN%..\bin\bash.exe" ci/native-windows.sh
+          exit /b %ERRORLEVEL%
+      - uses: https://data.forgejo.org/forgejo/upload-artifact@v4
+        with:
+          name: studio-windows-${{ github.event.inputs.candidate }}
+          path: dist/
           if-no-files-found: error

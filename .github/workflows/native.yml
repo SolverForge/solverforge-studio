@@ -2,6 +2,9 @@ name: Native Studio build
 on:
   workflow_call:
     inputs:
+      candidate:
+        type: string
+        required: true
       os:
         type: string
         required: true
@@ -19,6 +22,9 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.candidate }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -82,7 +88,6 @@ jobs:
           cargo test --locked --workspace
           cargo test --locked -p studio-validation --features seed-capacity-fault --test scenario_a
           cargo test --locked -p dispatch --features seed-capacity-fault --test benchmark
-          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then exit 0; fi
           cargo build --locked --release -p studio -p studio-service
           # --bin filters every listed package, so the worker builds on its own.
           cargo build --locked --release -p studio-validation --bin studio-check
@@ -93,9 +98,16 @@ jobs:
             windeployqt --release --qmldir apps/studio/qml --no-translations dist/studio.exe
           else
             bash packaging/macos.sh
+            (cd dist && shasum -a 256 -c ./*.dmg.sha256)
+            mount=$(mktemp -d)
+            hdiutil attach -readonly -nobrowse -mountpoint "$mount" dist/*.dmg
+            trap 'hdiutil detach "$mount"' EXIT
+            app="$mount/SolverForge Studio.app"
+            codesign --verify --deep --strict "$app"
+            unset DYLD_LIBRARY_PATH QML_IMPORT_PATH QML2_IMPORT_PATH QT_PLUGIN_PATH
+            QT_QPA_PLATFORM=cocoa bash ci/launch.sh "$app/Contents/MacOS/studio"
           fi
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push'
         with:
           name: ${{ inputs.artifact }}
           path: dist/

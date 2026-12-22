@@ -1,9 +1,12 @@
 name: Studio distribution
+run-name: Qualify ${{ inputs.candidate }}
 on:
-  # Manual qualification runs native tests only, without producing distributions.
   workflow_dispatch:
-  push:
-    tags: ['v*']
+    inputs:
+      candidate:
+        description: Full release commit on master
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -13,6 +16,18 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require an immutable candidate in the workflow history
+        shell: bash
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          [[ $CANDIDATE =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$CANDIDATE" HEAD
+          git checkout --detach "$CANDIDATE"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -20,11 +35,13 @@ jobs:
       - run: cargo metadata --locked --no-deps --format-version 1 > /dev/null
   linux:
     needs: gate
-    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.candidate }}
       - name: Install build and desktop dependencies
         run: |
           sudo apt-get update
@@ -46,22 +63,26 @@ jobs:
     needs: gate
     uses: ./.github/workflows/native.yml
     with:
-      os: macos-latest
+      candidate: ${{ inputs.candidate }}
+      os: macos-15
       arch: clang_64
       artifact: macOS
   windows:
     needs: gate
     uses: ./.github/workflows/native.yml
     with:
+      candidate: ${{ inputs.candidate }}
       os: windows-latest
       arch: win64_msvc2022_64
       artifact: windows-runtime
   msi:
-    if: github.event_name == 'push'
     needs: windows
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.candidate }}
       - uses: actions/download-artifact@v4
         with:
           name: windows-runtime
@@ -79,6 +100,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.candidate }}
       - uses: actions/download-artifact@v4
         with:
           name: windows
@@ -96,8 +120,7 @@ jobs:
             $process = Start-Process msiexec -ArgumentList "$op `"$msi`" /qn /norestart" -Wait -PassThru
             if ($process.ExitCode -ne 0) { throw "MSI failed: $($process.ExitCode)" }
           }
-          Installer '/i'
-          try {
+          function Open-Project($dir, $state) {
             $app = Start-Process "$dir\studio.exe" -ArgumentList "--project `"$project`" --data-dir `"$state`"" -PassThru
             for ($i=0; $i -lt 60; $i++) {
               Start-Sleep -Seconds 1
@@ -106,8 +129,50 @@ jobs:
               if ($app.MainWindowTitle -like 'fixture*SolverForge Studio') { break }
             }
             if ($app.MainWindowTitle -notlike 'fixture*SolverForge Studio') { throw 'Project did not open' }
+          }
+          $portable = "$env:RUNNER_TEMP\portable"
+          Expand-Archive -Path (Get-Item dist/*.zip).FullName -DestinationPath $portable
+          try {
+            Open-Project $portable "$state-portable"
+          } finally {
+            Get-Process studio,studio-service -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$portable\*" } | Stop-Process -Force
+          }
+          Installer '/i'
+          try {
+            Open-Project $dir $state
           } finally {
             Get-Process studio,studio-service -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dir\*" } | Stop-Process -Force
             Installer '/x'
           }
           if ((Test-Path "$dir\studio.exe") -or !(Test-Path "$state\service.db")) { throw 'Uninstall failed or deleted data' }
+
+  attest:
+    needs: [linux, macos, installed-windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '{linux,macOS,windows}'
+          merge-multiple: true
+          path: packages
+      - name: Bind all packages to the checked-out source and this run
+        working-directory: packages
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          sha256sum --strict -c ./*.sha256
+          printf '# source %s run %s\n' "$CANDIDATE" "$GITHUB_RUN_ID" > SHA256SUMS
+          sha256sum solverforge-*.tar.gz solverforge-*.dmg solverforge-*.msi solverforge-*.zip >> SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: packages/*
+          create-storage-record: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qualified
+          path: packages/
+          if-no-files-found: error
