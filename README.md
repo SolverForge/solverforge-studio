@@ -20,6 +20,13 @@ instances, and hand every plan it produces to [HiGHS](https://highs.dev/) and an
 independent checker that knows your original equations. When you're happy,
 export the optimizer as source code and ship it without Studio.
 
+You don't have to write the model yourself. Describe a bakery's morning in one
+paragraph and Studio's coding agent writes the SolverForge model. The search
+plans 80 shops in a minute, and HiGHS proves no plan could be more than 15%
+shorter:
+
+https://github.com/user-attachments/assets/26278dad-c02e-447c-80f8-f3bfc18df4e9
+
 [See it catch a bad plan](#the-zero-minute-plan) · [Bring your own model](#bring-your-own-model) · [Compare strategies](#compare-search-strategies) · [Install](#install)
 
 ## The zero-minute plan
