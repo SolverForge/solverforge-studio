@@ -72,7 +72,17 @@ struct Transfer {
     pinned: Option<&'static demo_roads::Pinned>,
     other_modes: bool,
 }
-struct Stage(PathBuf);
+pub(super) struct Stage(pub(super) PathBuf);
+impl Stage {
+    pub(super) fn create(root: &Path) -> Result<Self> {
+        let path = root.with_file_name(format!(
+            "roads-{}",
+            studio_project::RequestId::generate().as_str()
+        ));
+        fs::create_dir(&path).map_err(storage)?;
+        Ok(Self(path))
+    }
+}
 impl Drop for Stage {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -82,16 +92,13 @@ impl Transfer {
     fn run(mut self, queue: &Queue) -> Result<()> {
         let mut db = Connection::open(&self.db)?;
         online(&db)?;
-        let path = self.root.with_file_name(format!(
-            "roads-{}",
-            studio_project::RequestId::generate().as_str()
-        ));
-        fs::create_dir(&path).map_err(storage)?;
-        let stage = Stage(path);
+        let stage = Stage::create(&self.root)?;
         let state = &queue.maps;
         state.phase("Downloading roads")?;
         if let Some(p) = self.pinned {
-            demo_roads::install(&stage.0, p)?;
+            let installed = demo_roads::install(&stage.0, p);
+            state.phase("Verifying download")?;
+            installed?;
         }
         self.request["roads"] = json!({"cache_dir":stage.0,"offline":false});
         let limits = queue.immediate(&Value::Null)?;

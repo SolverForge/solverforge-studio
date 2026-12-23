@@ -203,7 +203,16 @@ impl Service {
                 .ok_or_else(invalid)?
                 .remove("travelMatrix");
             let exe = engine_for(&self.conn, &model)?;
-            let request = json!({"command":"roads","model":model,"plan":plan,"roads":{"cache_dir":root,"offline":true}});
+            // The maps reader unlinks invalid graphs even offline. Give it a
+            // private directory so a read never deletes the user's cache.
+            let stage = super::map_transfer::Stage::create(&root)?;
+            for file in files.iter().filter(|file| file.kind == "network") {
+                let dest = stage.0.join(&file.name);
+                if fs::hard_link(&file.path, &dest).is_err() {
+                    fs::copy(&file.path, dest).map_err(storage)?;
+                }
+            }
+            let request = json!({"command":"roads","model":model,"plan":plan,"roads":{"cache_dir":stage.0,"offline":true}});
             answer(
                 &self.queue.immediate(&Value::Null)?,
                 &exe,

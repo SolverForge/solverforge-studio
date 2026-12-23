@@ -1394,8 +1394,8 @@ Item {
                                     elide: Text.ElideNone
                                     text: [view.roads?.cached ? ""
                                            : view.roads?.source?.kind === "solverforge"
-                                           ? qsTr("Demo roads · %1 MB from %2\nsha256 %3")
-                                             .arg(((view.roads.source.bytes ?? 0) / 1e6).toFixed(1)).arg(view.roads.source.url)
+                                           ? qsTr("Demo roads · %1 MiB from %2\nsha256 %3")
+                                             .arg(((view.roads.source.bytes ?? 0) / 1048576).toFixed(1)).arg(view.roads.source.url)
                                              .arg(view.roads.source.sha256)
                                            : qsTr("OpenStreetMap · %1").arg(view.roads?.source?.url ?? ""),
                                            view.roads?.source?.modes

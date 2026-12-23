@@ -4,6 +4,9 @@
 //! dead worker is reported instead of solving forever, unknown models and
 //! constraints are refused with their codes, runs survive a service reopen.
 
+#[path = "workbench/maps.rs"]
+mod maps;
+
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use studio_service::dispatch::{Command, Service};

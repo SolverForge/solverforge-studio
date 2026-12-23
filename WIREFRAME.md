@@ -110,7 +110,14 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `workbench.roads` / `workbench.tile` | no | Road status under global Network settings and one visible map tile |
 | `workbench.trends` | no | Score history by model |
 | `settings.get` | no | Network keys `network.offline`, `network.openstreetmap`, solve slots and cache usage |
-| `settings.set` / `settings.reset` / `settings.roads_clear` | yes | Edit or reset settings, or clear cached roads |
+| `settings.set` / `settings.reset` | yes | Edit or reset settings |
+| `settings.maps` / `settings.map_area` | no | Disk inventory, covering modes and datasets, free space and current job; render a local network by inventory name |
+| `settings.map_validate` | no | Ask the engine to measure the dataset offline in an isolated cache, ignoring saved travel times |
+| `settings.map_download` / `settings.map_cancel` | yes | Start one staged transfer by dataset, or cancel by job ID before installation. Check Network policy at admission and publication. |
+| `settings.map_progress` | no | Current service-local job ID, dataset, phase and cancellation state |
+| `settings.map_keep` / `settings.map_limit` | yes | Persist per-file protection and a manual cleanup target in bytes (zero disables the target) |
+| `settings.map_preview` | no | Select one network, `tiles` or `limit`; return count, bytes, affected datasets and a confirmation token |
+| `settings.roads_clear` | yes | Rescan and require the matching selector and token. Skip kept networks and unknown files; refuse during transfers, tile reads or active/queued runs. |
 | `settings.map_style` / `settings.set_map_style` | no / yes | Read or store the catalog or directory map appearance |
 
 ### workbench modules — the model engine surface
@@ -374,7 +381,7 @@ tags show above the composer, and the text is sent ahead of the next message.
 Each operation has a typed input, output, stable error codes, progress events and one native control. The desktop and Hermes call the same operation and produce the same records.
 
 - Writes carry an idempotency key per project and caller: the same key and body return the original receipt, and a changed body conflicts.
-- Schema 50 keeps ordinary replies inline (`receipts.report_ref=0`). For a formulation report over 32 KiB, `report_ref=1` stores the artifact digest and the original `review`, `regressions`, `prior_checks`, `candidate_targets` and `ok` fields when present. Replay verifies the digest before restoring that envelope; a missing or altered report returns `invalid_artifact` without rerunning the worker. Migration converts only exact JSON round trips. After commit, compaction requires free space of at least twice the database size; otherwise SQLite reuses the freed pages.
+- Schema 50 keeps ordinary replies inline (`receipts.report_ref=0`). For a formulation report over 32 KiB, `report_ref=1` stores the artifact digest and the original `review`, `regressions`, `prior_checks`, `candidate_targets` and `ok` fields when present. Replay verifies the digest before restoring that envelope; a missing or altered report returns `invalid_artifact` without rerunning the worker. After the schema transaction commits, the service converts only exact JSON round trips in the background. Restart resumes pending work. An inspection is reusable only for the same revision, file and service build; a saved check or solve wins. After commit, compaction requires free space of at least twice the database size; otherwise SQLite reuses the freed pages.
 - Reads return current state.
 - A stale write is refused with the current revision.
 - `preview` returns an immutable proposed change with the original digest, check report and expiry.

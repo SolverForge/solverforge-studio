@@ -96,7 +96,8 @@ ColumnLayout {
     Caption { Layout.fillWidth: true; visible: !!maps.notice; color: Theme.amber; wrapMode: Text.Wrap; text: maps.notice }
     SettingRow {
         visible: !!maps.preview
-        title: qsTr("Remove %1 in %2 files?").arg(maps.bytes(maps.preview?.bytes ?? 0)).arg(maps.preview?.count ?? 0)
+        title: maps.preview?.count === 1 ? qsTr("Remove one file (%1)?").arg(maps.bytes(maps.preview.bytes))
+              : qsTr("Remove %1 files (%2)?").arg(maps.preview?.count ?? 0).arg(maps.bytes(maps.preview?.bytes ?? 0))
         detail: maps.preview?.name === "tiles" ? qsTr("Street images will need to be loaded again. Roads and plans stay on disk.")
               : qsTr("Roads may need downloading again for: %1. Saved plans and travel times stay on disk.").arg(maps.preview?.datasets.join(", ") || qsTr("no current datasets"))
         RowLayout {
@@ -176,7 +177,7 @@ ColumnLayout {
                 readonly property bool missing: modelData.missing.length > 0
                 title: modelData.name + " · " + modelData.modes.join(", ")
                 detail: (modelData.saved ? qsTr("Solve from saved times") : qsTr("Measure before solving")) + " · "
-                    + (checked === true ? qsTr("Measurement and route drawing available offline") : missing ? qsTr("Missing roads: %1").arg(modelData.missing.join(", ")) : qsTr("Measurement and drawing not verified"))
+                    + (checked === true ? qsTr("Measured offline · roads available for drawing") : missing ? qsTr("Missing roads: %1").arg(modelData.missing.join(", ")) : qsTr("Measurement and drawing not verified"))
                     + "\n" + (modelData.source ? qsTr("SolverForge · %1 transfer").arg(maps.bytes(modelData.source.bytes)) : qsTr("OpenStreetMap · transfer size unknown"))
                     + (modelData.source && modelData.modes.length > 1 ? qsTr(" + OpenStreetMap for other modes") : "")
                     + (maps.inventory.online ? "" : qsTr(" · Downloads off"))

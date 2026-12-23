@@ -133,7 +133,7 @@ doesn't establish the best possible result.
 ## Follow a delivery across Milan
 
 Open **Datasets → Milan, two days**. The demo's roads come ready-made: Studio
-downloads SolverForge's copy of the Milan network once (16 MB, checked against
+downloads SolverForge's copy of the Milan network once (15.4 MiB, checked against
 a pinned SHA-256) instead of asking the public Overpass service. Any other area
 is fetched from Overpass and kept in the cache `solverforge-maps` keeps on disk,
 and any cached area that covers the route will do, so you download a city once.
@@ -142,7 +142,30 @@ Cars and bicycles each get their own network.
 With downloads off and nothing cached for the area, Studio says
 `roads_unavailable` and leaves the network alone. **Open network settings**
 lets you allow the one download; then go back to the dataset and solve.
-Clearing cached roads takes that offline coverage away again.
+### Keep an area offline
+
+Open **Maps** from a route or **Settings → Network**, or go to **Settings → Data**.
+The map inventory counts each file once even if several datasets share it. Use
+**Rescan** after changing files outside Studio. **Show map** draws the stored roads
+without requesting public tiles.
+
+1. Find Milan and choose **Download** before travelling. With downloads enabled,
+   Studio can also fetch missing roads when measuring a route. The transfer figure
+   is compressed; the installed figure is the space used after unpacking.
+2. Choose **Check offline**. This measures the dataset with the local networks,
+   even if the plan already has travel times. Saved times can let you solve
+   without the roads needed to draw the route. A filename alone cannot prove
+   the roads are usable. Choose **Repair** after a failed check, or **Refresh roads**
+   to replace an older copy. Cancelling discards the staged download.
+3. Choose **Keep offline** on each network and travel mode you need. Remove
+   Turin separately or clear only the street tiles. Check the affected datasets
+   and bytes before confirming. Saved plans and travel matrices stay in place.
+4. A storage limit is a cleanup target. Review the oldest unpinned files first;
+   Studio never deletes them automatically. Kept files and unrelated leftovers
+   can keep the total above the target. Set zero for no target.
+
+**Load visible tiles** requests only the background images in view. An online
+request can refresh a tile after seven days. It does not expire stored roads.
 
 ![One technician's day around Turin on cached roads, with numbered visits](../../assets/screens/turin.webp)
 

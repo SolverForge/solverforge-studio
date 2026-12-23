@@ -77,7 +77,7 @@
   <rect x="400" y="620" width="270" height="120" rx="6" fill="#0f172a"/>
   <rect x="400" y="620" width="270" height="120" rx="6" fill="rgba(23,98,75,0.22)" stroke="#17624B" stroke-width="1.5"/>
   <text x="535" y="646" fill="#EFEAE0" font-size="12" font-weight="bold" text-anchor="middle">model engine</text>
-  <text x="535" y="670" fill="#8FA79C" font-size="9" text-anchor="middle">engine/ · solverforge-maps road cache</text>
+  <text x="535" y="670" fill="#8FA79C" font-size="9" text-anchor="middle">engine/ · offline network validation</text>
   <text x="535" y="686" fill="#8FA79C" font-size="9" text-anchor="middle">four stock models · registered user models</text>
   <text x="535" y="702" fill="#8FA79C" font-size="9" text-anchor="middle">runs · full search telemetry</text>
   <text x="535" y="718" fill="#8FA79C" font-size="9" text-anchor="middle">user plans drawn from declared [semantics]</text>
@@ -101,10 +101,10 @@
   <rect x="700" y="430" width="430" height="170" rx="6" fill="#0f172a"/>
   <rect x="700" y="430" width="430" height="170" rx="6" fill="rgba(61,187,138,0.10)" stroke="#3DBB8A" stroke-width="1.5"/>
   <text x="915" y="456" fill="#EFEAE0" font-size="12" font-weight="bold" text-anchor="middle">crates/service · Problems</text>
-  <text x="915" y="480" fill="#8FA79C" font-size="9" text-anchor="middle">SQLite history · content-addressed artifacts · event journal</text>
+  <text x="915" y="480" fill="#8FA79C" font-size="9" text-anchor="middle">SQLite history · verified report references · event journal</text>
   <text x="915" y="496" fill="#8FA79C" font-size="9" text-anchor="middle">idempotent writes · revision graph · proposals with expiry</text>
   <text x="915" y="512" fill="#8FA79C" font-size="9" text-anchor="middle">owner-only IPC: Unix socket / Windows named pipe</text>
-  <text x="915" y="528" fill="#8FA79C" font-size="9" text-anchor="middle">reads answer current state, never a stored receipt</text>
+  <text x="915" y="528" fill="#8FA79C" font-size="9" text-anchor="middle">map inventory · staged transfers · confirmed cleanup</text>
   <text x="915" y="552" fill="#3DBB8A" font-size="10" text-anchor="middle">Experiments · versions × datasets × repeats</text>
   <text x="915" y="568" fill="#8FA79C" font-size="9" text-anchor="middle">shared budget · parallel runs · checked plans · paired results</text>
   <text x="915" y="586" fill="#8FA79C" font-size="9" text-anchor="middle">a Problem owns its work · models, datasets and sessions are shared</text>
