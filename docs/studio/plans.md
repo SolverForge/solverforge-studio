@@ -144,7 +144,7 @@ With downloads off and nothing cached for the area, Studio says
 lets you allow the one download; then go back to the dataset and solve.
 Clearing cached roads takes that offline coverage away again.
 
-![Field-service routes around Turin on cached roads, after a solve](../../assets/screens/turin.webp)
+![One technician's day around Turin on cached roads, with numbered visits](../../assets/screens/turin.webp)
 
 <p align="center">
   <img src="../../assets/screens/milan.webp" alt="Routes through Milan with pickup and delivery stops and the search history above the map" width="960">
