@@ -162,7 +162,7 @@ WorkPage {
                 }
                 inspector.revealKey = ""
                 inspector.stale = reply.code === "stale"
-                inspector.error = reply.error ?? qsTr("No response")
+                inspector.error = (reply.code ? reply.code + ": " : "") + (reply.error ?? qsTr("No response"))
                 return
             }
             if (reply.move) {
