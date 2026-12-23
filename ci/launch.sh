@@ -2,9 +2,23 @@
 set -euo pipefail
 # Project guards reject hidden ancestors, including a developer's TMPDIR.
 mkdir -p target
+pid= service= project=
 d=$(mktemp -d)
+cleanup() {
+    trap '' HUP INT TERM
+    if [[ -n ${pid:-} ]]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" || true
+    fi
+    if [[ -n ${service:-} ]]; then
+        kill "$service" 2>/dev/null || true
+        wait "$service" || true
+    fi
+    rm -rf -- "$d" ${project:+"$project"}
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 project=$(mktemp -d "$PWD/target/launch.XXXXXXXX")
-trap 'rm -rf -- "$project"' EXIT
 mkdir "$project/fixture"
 # Exercise the installed payload, not a fallback from the build tree.
 bin=$(dirname "$1")
@@ -19,9 +33,19 @@ jq -e '.original.status == "optimal" and .parent.objective == 6 and
 cp "$sample/load.lp" "$project/fixture/"
 # Headless by default; a bundle that ships only its native platform names it.
 export QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen} QT_QUICK_BACKEND=software
+# Own both children so even a failed launch can wait for the exact service.
+mkdir -p "$d/state/ipc"
+socket="$d/state/ipc/service.sock"
+"$bin/studio-service" --data-dir "$d/state" --socket "$socket" &
+service=$!
+for _ in {1..100}; do
+    kill -0 "$service"
+    [[ -S $socket ]] && break
+    sleep .05
+done
+test -S "$socket"
 "$1" --data-dir "$d/state" --project "$project/fixture" &
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true; rm -rf -- "$project"' EXIT
 for ((i=0;i<60;i++)); do
     kill -0 "$pid"
     # SQLite creates the file before the service commits its schema.
