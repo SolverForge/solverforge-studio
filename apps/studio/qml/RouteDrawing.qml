@@ -384,15 +384,23 @@ ColumnLayout {
                 const ctx = getContext("2d")
                 ctx.reset()
                 ctx.clearRect(0, 0, width, height)
+                // Routes turn back on themselves at dead ends; miter joins
+                // would spike there, and the wider casing's spike outruns the
+                // route colour as a dark tail.
+                ctx.lineJoin = "round"; ctx.lineCap = "round"
                 ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = "600 " + Theme.sizeMeta + "px 'Mona Sans'"
                 let missing = 0
                 function marker(p, label, ink, small) {
                     const x = map.px(p.lon), y = map.py(p.lat)
                     if (x < 0 || y < 0 || x > width || y > height) { if (label === "!" || Number(label) > 0) ++missing; return }
-                    ctx.beginPath(); ctx.arc(x, y, small ? 3.5 : 10, 0, Math.PI * 2)
-                    ctx.fillStyle = small ? ink : Theme.surface; ctx.fill()
-                    ctx.strokeStyle = small ? Theme.canvas : ink; ctx.lineWidth = small ? 1 : 2; ctx.stroke()
-                    if (!small) { ctx.fillStyle = Theme.text; ctx.fillText(label, x, y) }
+                    // Each stop wears its route's colour, so the map shows
+                    // which vehicle serves it without following the line.
+                    const r = small ? 3.5 : 10
+                    const half = small ? r : Math.max(r, ctx.measureText(label).width / 2 + 6)
+                    ctx.beginPath(); ctx.roundedRect(x - half, y - r, half * 2, r * 2, r, r)
+                    ctx.fillStyle = ink; ctx.fill()
+                    ctx.strokeStyle = Theme.rail; ctx.lineWidth = small ? 1 : 2; ctx.stroke()
+                    if (!small) { ctx.fillStyle = Theme.rail; ctx.fillText(label, x, y) }
                 }
                 function tone(i) {
                     // Routes take the categorical series derived from the
