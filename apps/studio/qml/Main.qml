@@ -226,7 +226,7 @@ ApplicationWindow {
         title: qsTr("Open formulation")
         nameFilters: [qsTr("Formulations (*.lp *.mps *.LP *.MPS)")]
         onAccepted: {
-            const path = controller.localPath(selectedFile)
+            const path = String(controller.localPath(selectedFile))
             const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
             root.openSource(path.slice(0, slash + 1), path.slice(slash + 1), problem)
         }
@@ -671,7 +671,8 @@ ApplicationWindow {
     AppController {
         id: controller
         onUserSettingsChanged: root.syncConnections()
-        onWorkbenchReply: (tag, text) => {
+        onWorkbenchReply: (replyTag, text) => {
+            const tag = String(replyTag)
             if (tag === "archive:dismiss") {
                 const result = JSON.parse(text)
                 if (result.ok) root.archivePath = ""
@@ -1770,12 +1771,12 @@ ApplicationWindow {
                             selected: ["artifacts", "experiments"].includes(root.section)
                             artifacts: root.section === "artifacts"
                             onInspect: (modelId, runId, point) => {
-                                const problem = records.problem
+                                const inspectedProblem = problem
                                 root.leave()
                                 root.show("runs")
                                 const target = workbench.item as WorkbenchView
                                 if (!target) return
-                                target.problem = problem
+                                target.problem = inspectedProblem
                                 target.inspectExperiment(modelId, runId, point)
                             }
                             onRequest: (operation, args) => {

@@ -95,6 +95,10 @@ libclang, pkg-config, Make, Git, Bash, curl, jq and SQLite. The
 [distribution workflow](../../.github/workflows/distribution.yml) lists the system packages.
 Use `QMAKE=/usr/bin/qmake6` if your default qmake points at another Qt installation.
 
+On Arch Linux and Omarchy, `qt6-base` and `qt6-declarative` provide the Qt
+libraries and QML tools. Make queries `qmake6` for the tools directory, so
+you don't need to add `/usr/lib/qt6/bin` to `PATH`.
+
 ```bash
 git clone https://github.com/SolverForge/solverforge-studio.git
 cd solverforge-studio

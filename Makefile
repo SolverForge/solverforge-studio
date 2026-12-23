@@ -9,8 +9,12 @@ HIGHS_LIB ?= $(CURDIR)/target/highs/lib
 export HIGHS_LIB_DIR := $(HIGHS_LIB)
 export PKG_CONFIG_PATH := $(HIGHS_LIB)/pkgconfig:$(PKG_CONFIG_PATH)
 export LD_LIBRARY_PATH := $(HIGHS_LIB):$(LD_LIBRARY_PATH)
-QMLLINT ?= $(shell command -v qmllint6 || command -v qmllint || echo qmllint6)
-QMLTESTRUNNER ?= $(shell command -v qmltestrunner6 || command -v qmltestrunner || echo qmltestrunner6)
+# Arch installs Qt tools outside PATH. Prefer the selected Qt's host tools.
+qt_tool = $(shell bins=$$("$${QMAKE:-qmake6}" -query QT_HOST_BINS 2>/dev/null) && \
+  test -x "$$bins/$(1)" && printf '%s' "$$bins/$(1)" || \
+  command -v $(1)6 || command -v $(1) || echo $(1)6)
+QMLLINT ?= $(call qt_tool,qmllint)
+QMLTESTRUNNER ?= $(call qt_tool,qmltestrunner)
 QML_STAGE := target/qmllint
 VERSION := $(shell awk '/^version *=/ {gsub(/"/, "", $$3); print $$3; exit}' Cargo.toml)
 BUNDLE := solverforge-studio-$(VERSION)-linux-$(shell uname -m)
@@ -221,7 +225,7 @@ qmllint: banner
 	cp "$$qmldir" "$$(dirname "$$qmldir")/plugin.qmltypes" $(QML_STAGE)/ai/solverforge/studio/; \
 	ln -s "$(CURDIR)/apps/studio/qml" $(QML_STAGE)/ai/solverforge/studio/qml; \
 	ln -s "$(CURDIR)/apps/studio/style" $(QML_STAGE)/ai/solverforge/studio/style; \
-	$(QMLLINT) --max-warnings 0 -I $(CURDIR)/$(QML_STAGE) $(CURDIR)/$(QML_STAGE)/ai/solverforge/studio/qml/*.qml \
+	"$(QMLLINT)" --max-warnings 0 -I $(CURDIR)/$(QML_STAGE) $(CURDIR)/$(QML_STAGE)/ai/solverforge/studio/qml/*.qml \
 	  $(CURDIR)/$(QML_STAGE)/ai/solverforge/studio/style/*.qml
 
 $(CURDIR)/target/highs/lib/pkgconfig/highs.pc: ci/highs.sh | banner

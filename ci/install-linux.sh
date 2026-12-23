@@ -12,7 +12,11 @@ test -s "$XDG_DATA_HOME/icons/hicolor/256x256/apps/ai.solverforge.studio.png"
 first=$(readlink "$base/current")
 stage=$base/current
 (cd "$stage" && sha256sum --strict --quiet -c SHA256SUMS)
-for path in bin/platforms/{libqxcb,libqwayland-generic,libqoffscreen}.so \
+if [[ ! -s $stage/bin/platforms/libqwayland.so ]]; then
+    test -s "$stage/bin/platforms/libqwayland-generic.so"
+    test -s "$stage/bin/platforms/libqwayland-egl.so"
+fi
+for path in bin/platforms/{libqxcb,libqoffscreen}.so \
     bin/wayland-shell-integration/libxdg-shell.so bin/wayland-graphics-integration-client/libqt-plugin-wayland-egl.so \
     bin/xcbglintegrations/libqxcb-glx-integration.so licenses/qt/NOTICE licenses/dependencies.tsv; do
     test -s "$stage/$path"
