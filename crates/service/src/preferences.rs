@@ -41,7 +41,9 @@ fn usage(dir: &Path) -> (u64, u64) {
                 (bytes + b, files + f)
             }
             Ok(kind) if kind.is_file() => {
-                (bytes + entry.metadata().map_or(0, |m| m.len()), files + 1)
+                let size = entry.metadata().map_or(0, |m| m.len());
+                let lock = size == 0 && entry.path().extension().is_some_and(|ext| ext == "lock");
+                (bytes + size, files + u64::from(!lock))
             }
             _ => (bytes, files),
         })
@@ -237,31 +239,16 @@ impl Service {
                 }
                 self.preferences_view()
             }
-            // Clearing the cache cannot interrupt a running solve.
-            "settings.roads_clear" => {
-                let solving: i64 = self.conn.query_row(
-                    "SELECT count(*) FROM wb_runs WHERE status IN ('queued','solving')",
-                    [],
-                    |r| r.get(0),
-                )?;
-                if solving > 0 {
-                    return Err(ServiceError::new(
-                        "busy",
-                        "solves are queued or running; clear the road cache when they finish",
-                    ));
-                }
-                let roads = self
-                    .conn
-                    .path()
-                    .and_then(|db| Path::new(db).parent())
-                    .map(|data| data.join("roads"))
-                    .ok_or_else(|| ServiceError::new("storage", "no service database"))?;
-                if roads.is_dir() {
-                    std::fs::remove_dir_all(&roads)
-                        .map_err(|e| ServiceError::new("storage", e.to_string()))?;
-                }
-                self.preferences_view()
-            }
+            "settings.maps"
+            | "settings.map_area"
+            | "settings.map_preview"
+            | "settings.map_keep"
+            | "settings.map_limit"
+            | "settings.map_validate"
+            | "settings.map_download"
+            | "settings.map_progress"
+            | "settings.map_cancel"
+            | "settings.roads_clear" => self.maps(op, args),
             _ => Err(ServiceError::new("unknown_op", format!("unknown op {op}"))),
         }
     }

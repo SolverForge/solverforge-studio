@@ -21,6 +21,11 @@ impl ArtifactStore {
         Self { root }
     }
 
+    /// Workers share the live store. Only service startup can recover abandoned writes.
+    pub(crate) fn worker(root: PathBuf) -> Self {
+        Self { root }
+    }
+
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, ArtifactError> {
         let root = root.into();
         std::fs::create_dir_all(&root)?;
@@ -48,9 +53,22 @@ impl ArtifactStore {
             }
             return Ok(sha);
         }
-        let tmp = self.root.join(format!("{sha}.tmp"));
-        std::fs::write(&tmp, bytes)?;
-        std::fs::rename(&tmp, &final_path)?;
+        // Identical plans can finish together. Never share an in-progress file.
+        let tmp = self
+            .root
+            .join(format!("{}.tmp", studio_project::RequestId::generate()));
+        use std::io::Write;
+        let mut file = std::fs::File::create_new(&tmp)?;
+        let write = file.write_all(bytes).and_then(|()| file.sync_all());
+        drop(file);
+        if let Err(error) = write.and_then(|()| std::fs::rename(&tmp, &final_path)) {
+            let _ = std::fs::remove_file(&tmp);
+            if self.get_verified(&sha)?.is_none() {
+                return Err(error.into());
+            }
+        }
+        #[cfg(unix)]
+        std::fs::File::open(&self.root)?.sync_all()?;
         Ok(sha)
     }
 
@@ -109,6 +127,37 @@ mod tests {
         assert_eq!(store.get(&sha).unwrap().unwrap().len(), 7);
         assert_eq!(store.get_verified("deadbeef").unwrap(), None);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn workers_leave_live_writes_alone_and_publish_identical_plans() {
+        let dir = std::env::temp_dir().join(format!(
+            "studio-race-{}",
+            studio_project::RequestId::generate()
+        ));
+        let store = ArtifactStore::open(&dir).unwrap();
+        let pending = dir.join("active.tmp");
+        std::fs::write(&pending, b"unfinished").unwrap();
+        let start = std::sync::Barrier::new(8);
+        let plan = vec![37; 65536];
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let worker = ArtifactStore::worker(dir.clone());
+                        start.wait();
+                        worker.put(&plan).unwrap()
+                    })
+                })
+                .collect();
+            for worker in workers {
+                let digest = worker.join().unwrap();
+                assert_eq!(store.get_verified(&digest).unwrap().as_ref(), Some(&plan));
+            }
+        });
+        assert_eq!(std::fs::read(pending).unwrap(), b"unfinished");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

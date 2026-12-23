@@ -4,6 +4,8 @@
 #include <QQuickWindow>
 #include <QQuickItem>
 #include <QJSValue>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QSignalSpy>
@@ -360,10 +362,62 @@ void exerciseBack(QQuickWindow *window) {
     QCoreApplication::quit();
 }
 
+// Use the actual desktop bridge, the saved run and the visible drawing. A CLI
+// view alone misses errors while QML constructs the run selector.
+void exerciseFinishedPlan(QQuickWindow *window) {
+    QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, QStringLiteral("models")));
+    QQuickItem *view = nullptr;
+    if (!QTest::qWaitFor([&] {
+            view = catalog(window->contentItem());
+            return view && view->property("shownModels").value<QJSValue>().property("length").toInt() == 4;
+        }, 15000)) qFatal("Stock models did not load");
+    const auto model = QStringLiteral("employee-scheduling");
+    QMetaObject::invokeMethod(view, "openModel", Q_ARG(QString, model));
+    if (!QTest::qWaitFor([&] { return view->property("canMeasure").toBool(); }, 15000))
+        qFatal("No roster to solve");
+    const QVariantMap solve{{"seconds", 3}};
+    const QVariantMap overrides{{"solve", solve}};
+    const QVariant args = QVariantMap{{"dataset", view->property("datasetId")}, {"overrides", overrides}};
+    if (!QMetaObject::invokeMethod(view, "call", Q_ARG(QString, QStringLiteral("started")),
+                                  Q_ARG(QString, QStringLiteral("workbench.solve")), Q_ARG(QVariant, args)))
+        qFatal("Could not submit roster");
+    auto run = [&] { return view->property("run").value<QJSValue>(); };
+    if (!QTest::qWaitFor([&] { return run().property("status").toString() == "completed"; }, 45000))
+        qFatal("No finished roster: %s %s", qPrintable(run().property("status").toString()),
+               qPrintable(view->property("notice").toString()));
+    const auto id = run().property("id").toString();
+    auto *inspect = button(window->contentItem(), "Inspect plan");
+    if (id.isEmpty() || !inspect || !inspect->isEnabled()) qFatal("No Inspect plan action");
+    auto *app = view->property("app").value<QObject *>();
+    QSignalSpy replies(app, SIGNAL(workbenchReply(QString,QString)));
+    if (!replies.isValid()) qFatal("Cannot observe the desktop replies");
+    inspect->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Space);
+    auto drawn = [&](auto &visit, QQuickItem *item) -> bool {
+        if (!item->isVisible()) return false;
+        if (item->width() > 0 && item->height() > 0 && item->property("planData").isValid()
+            && item->property("visibleLanes").value<QJSValue>().property("length").toInt() > 0) return true;
+        for (auto *child : item->childItems()) if (visit(visit, child)) return true;
+        return false;
+    };
+    if (!QTest::qWaitFor([&] {
+            while (!replies.isEmpty()) {
+                auto reply = replies.takeFirst();
+                if (!reply.first().toString().startsWith("plan:")) continue;
+                const auto body = QJsonDocument::fromJson(reply.last().toString().toUtf8()).object();
+                if (!body["ok"].toBool()) qFatal("Inspect plan: %s: %s", qPrintable(body["code"].toString()), qPrintable(body["error"].toString()));
+            }
+            return drawn(drawn, window->contentItem());
+        }, 20000)) qFatal("Finished roster has no visible lanes");
+    qInfo() << "Finished roster drawn" << id;
+    QCoreApplication::quit();
+}
+
 void exercise() {
     auto *window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());
     if (!window) qFatal("Desktop has no active window");
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Sizes") return exerciseSizes(window);
+    if (qEnvironmentVariable("STUDIO_TEST_KEY") == "FinishedPlan") return exerciseFinishedPlan(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Back") return exerciseBack(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Pages") return exercisePages(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Experiments") return exerciseExperimentCells(window);

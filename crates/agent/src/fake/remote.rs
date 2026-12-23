@@ -18,7 +18,7 @@ fn endpoint() -> (TcpListener, GatewayAddress, std::net::IpAddr) {
 }
 
 #[test]
-#[ignore = "requires a non-loopback IPv4 route"]
+#[ignore = "make acceptance-gateway: requires a non-loopback IPv4 route"]
 fn reconnect_reconciles_admission_and_refuses_changed_owner_or_revoked_token() {
     let project = std::env::current_dir().unwrap();
     for cwd in [None, Some(project.as_path())] {
@@ -172,7 +172,7 @@ impl Broker {
 }
 
 #[test]
-#[ignore = "requires a non-loopback IPv4 route"]
+#[ignore = "make acceptance-gateway: requires a non-loopback IPv4 route"]
 fn password_sign_in_then_token() {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     use sha2::{Digest, Sha256};
@@ -236,7 +236,7 @@ fn password_sign_in_then_token() {
 }
 
 #[test]
-#[ignore = "requires a non-loopback IPv4 route"]
+#[ignore = "make acceptance-gateway: requires a non-loopback IPv4 route"]
 fn oauth_only_gateway_is_refused_with_a_clear_message() {
     let (listener, address, ip) = endpoint();
     let server = std::thread::spawn(move || Broker { listener, ip }.providers("oidc", false));
@@ -252,7 +252,7 @@ fn oauth_only_gateway_is_refused_with_a_clear_message() {
 }
 
 #[test]
-#[ignore = "requires a non-loopback IPv4 route"]
+#[ignore = "make acceptance-gateway: requires a non-loopback IPv4 route"]
 fn wrong_token_is_refused_and_nothing_is_stored() {
     let (listener, address, ip) = endpoint();
     let server = std::thread::spawn(move || {

@@ -153,7 +153,7 @@ impl Bench {
 }
 
 #[test]
-#[ignore = "builds the CLI project and checks the same assignment through both engines"]
+#[ignore = "make acceptance: builds the CLI project and checks the same assignment through both engines"]
 fn one_hot_assignment_executes_the_registered_scalar_model() {
     let mut wb = bench("projection");
     let root = wb.project("crew-tasks");
@@ -325,6 +325,21 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
     let save =
         |r: &Value| json!({"file":"crew-finish.lp","review":r["review"],"artifact":r["artifact"]});
     let op = "formulation.save_candidate";
+    // Exercise both representations of the exact same real candidate review.
+    let db = rusqlite::Connection::open(wb.dir.join("service.db")).unwrap();
+    let set_review = |value: &Value, reference: bool| {
+        assert_eq!(
+            db.execute(
+                "UPDATE receipts SET response=?1,report_ref=?2 WHERE key='correct'",
+                rusqlite::params![value.to_string(), reference]
+            )
+            .unwrap(),
+            1
+        )
+    };
+    set_review(&corrected, false);
+    assert_eq!(dispatch("keep-inline", op, save(&corrected))["ok"], true);
+    set_review(&save(&corrected), true);
     assert_eq!(
         dispatch("refuse", op, save(&rejected))["code"],
         "invalid_plan"
@@ -375,7 +390,7 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
 }
 
 #[test]
-#[ignore = "builds the registered parent with cargo"]
+#[ignore = "make acceptance: builds the registered parent with cargo"]
 fn review_shows_the_diff_and_writes_nothing() {
     use sha2::{Digest, Sha256};
     let mut wb = bench("variant-review");
@@ -430,7 +445,7 @@ fn review_shows_the_diff_and_writes_nothing() {
 }
 
 #[test]
-#[ignore = "builds the draft's parent with cargo"]
+#[ignore = "make acceptance: builds the draft's parent with cargo"]
 fn drafts_survive_reopen_and_record_the_proposer() {
     let mut wb = bench("variant-drafts");
     let root = wb.project("crew-tasks");
@@ -478,7 +493,7 @@ fn drafts_survive_reopen_and_record_the_proposer() {
 }
 
 #[test]
-#[ignore = "builds the parent and a variant with a doubled skill penalty"]
+#[ignore = "make acceptance: builds the parent and a variant with a doubled skill penalty"]
 fn changed_penalty_is_caught_on_fixed_plans() {
     let mut wb = bench("penalty");
     let root = wb.project("crew-tasks");
@@ -531,7 +546,7 @@ fn changed_penalty_is_caught_on_fixed_plans() {
 }
 
 #[test]
-#[ignore = "builds the parent and accepted variant with cargo"]
+#[ignore = "make acceptance: builds the parent and accepted variant with cargo"]
 fn accepted_variant_builds_with_identity() {
     accepted_variant("identity");
 }
@@ -612,7 +627,7 @@ fn check_demo(wb: &mut Bench) -> Value {
 }
 
 #[test]
-#[ignore = "builds the parent, variant and full-assert worker"]
+#[ignore = "make acceptance: builds the parent, variant and full-assert worker"]
 fn unchanged_variant_passes_both_checks() {
     let (mut wb, binary) = accepted_variant("full-assert");
     let before = std::fs::read(&binary).unwrap();
@@ -632,7 +647,7 @@ fn unchanged_variant_passes_both_checks() {
 }
 
 #[test]
-#[ignore = "builds then removes a variant engine"]
+#[ignore = "make acceptance: builds then removes a variant engine"]
 fn engine_error_is_unknown() {
     let (mut wb, binary) = accepted_variant("missing-check");
     std::fs::remove_file(binary).unwrap();
@@ -676,7 +691,7 @@ fn stale_build_is_refused_and_previous_build_kept() {
 }
 
 #[test]
-#[ignore = "builds the parent and a changed optimizer with cargo"]
+#[ignore = "make acceptance: builds the parent and a changed optimizer with cargo"]
 fn variants_of_one_parent_compare_on_the_same_datasets() {
     let mut wb = bench("variant-comparison");
     let root = wb.project("crew-tasks");

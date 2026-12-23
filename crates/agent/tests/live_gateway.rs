@@ -7,7 +7,7 @@ use serde_json::json;
 use studio_agent::Gateway;
 
 #[test]
-#[ignore = "requires the Hermes CLI"]
+#[ignore = "make acceptance: requires the Hermes CLI"]
 fn describe_the_live_owner() {
     let mut owner = Owner::new();
     let gateway = owner.connect();
@@ -16,7 +16,7 @@ fn describe_the_live_owner() {
 }
 
 #[test]
-#[ignore = "requires the Hermes CLI"]
+#[ignore = "make acceptance: requires the Hermes CLI"]
 fn turn_retry_and_resume() {
     use std::time::{Duration, Instant};
     let mut owner = Owner::new();

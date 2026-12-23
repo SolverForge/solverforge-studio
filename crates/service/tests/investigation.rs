@@ -2,6 +2,9 @@
 //! expiry and artifact integrity. The worker is the real studio-check
 //! process; these tests exercise the same path the desktop uses.
 
+#[path = "investigation/receipts.rs"]
+mod receipts;
+
 use studio_project::id::ProjectId;
 use studio_service::dispatch::{Command, Service};
 
@@ -574,7 +577,7 @@ fn preview_apply_then_stale_writes_are_refused() {
 }
 
 #[test]
-#[ignore = "builds both sample optimizers and runs the independent checker"]
+#[ignore = "make acceptance: builds both sample optimizers and runs the independent checker"]
 fn replay_saved_parent_after_repair() {
     use serde_json::json;
     use studio_service::optimizer::replay::compare;

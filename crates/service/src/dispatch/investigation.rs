@@ -347,8 +347,10 @@ impl Service {
                 let artifact: Option<String> = self
                     .conn
                     .query_row(
-                        "SELECT artifact FROM formulation_results WHERE revision=?1 AND file=?2",
-                        params![rev, name],
+                        "SELECT artifact FROM formulation_results WHERE revision=?1 AND file=?2
+                         UNION ALL SELECT artifact FROM formulation_inspections
+                         WHERE revision=?1 AND file=?2 AND build=?3 LIMIT 1",
+                        params![rev, name, crate::server::BUILD],
                         |row| row.get(0),
                     )
                     .optional()?;
@@ -798,6 +800,14 @@ impl Service {
                     "INSERT INTO formulation_results(revision,file,artifact) VALUES (?1,?2,?3)
                      ON CONFLICT(revision,file) DO UPDATE SET artifact=excluded.artifact",
                     params![rev, name, artifact],
+                )?;
+            } else if cmd.op == "formulation.review"
+                && cmd.args == json!({"file":name,"mode":"inspect"})
+            {
+                self.conn.execute(
+                    "INSERT INTO formulation_inspections(revision,file,build,artifact) VALUES (?1,?2,?3,?4)
+                     ON CONFLICT(revision,file) DO UPDATE SET build=excluded.build,artifact=excluded.artifact",
+                    params![rev,name,crate::server::BUILD,artifact],
                 )?;
             }
             return finish(result);

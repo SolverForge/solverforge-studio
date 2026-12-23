@@ -11,6 +11,8 @@ mod experiments;
 pub(crate) mod guards;
 mod handoff;
 mod insight;
+mod map_transfer;
+mod maps;
 mod patching;
 mod problems;
 mod profiles;
@@ -48,6 +50,8 @@ const EVALUATE_TIMEOUT: Duration = Duration::from_secs(300);
 /// the job, closing the pipe, when the run ends, then starts the next.
 pub struct Queue {
     jobs: Mutex<HashMap<String, Job>>,
+    maps: map_transfer::State,
+    tile_readers: Arc<()>,
     /// Serializes claiming: the active count and the claim stay consistent.
     claim: Mutex<()>,
     /// Parallel solves; 0 delegates to upstream's automatic policy.
@@ -74,6 +78,8 @@ impl Queue {
     pub fn new(parallel: usize) -> Arc<Self> {
         Arc::new(Self {
             jobs: Mutex::new(HashMap::new()),
+            maps: Default::default(),
+            tile_readers: Arc::new(()),
             claim: Mutex::new(()),
             parallel: parallel.into(),
         })
@@ -191,7 +197,12 @@ fn read_events(
 fn write_request(stdin: &mut ChildStdin, request: &Value) -> Result<(), ServiceError> {
     writeln!(stdin, "{request}")
         .and_then(|_| stdin.flush())
-        .map_err(|_| ServiceError::new("engine_io", "the engine closed stdin early"))
+        .map_err(|error| {
+            ServiceError::new(
+                "engine_failed",
+                format!("Could not write the request to the engine: {error}"),
+            )
+        })
 }
 
 struct EngineRun {
@@ -248,10 +259,11 @@ fn collect_engine(
     // Drain stdout while sending the plan. A worker can print before reading stdin.
     let (events, code) = std::thread::scope(|scope| {
         // EOF cancels a solve. Keep its control pipe open until the worker exits.
-        scope.spawn(|| {
+        let writer = scope.spawn(|| {
             if let Some(request) = request {
-                let _ = write_request(&mut stdin, request);
+                write_request(&mut stdin, request)?;
             }
+            Ok::<_, ServiceError>(())
         });
         let result = receive.recv_timeout(timeout).unwrap_or_else(|err| {
             Err(match err {
@@ -273,6 +285,9 @@ fn collect_engine(
                 let _ = child.kill();
                 let _ = child.wait();
             })?;
+        writer
+            .join()
+            .map_err(|_| ServiceError::new("engine_io", "The engine request writer stopped"))??;
         Ok::<_, ServiceError>((events, code))
     })?;
     let run = EngineRun { events };
@@ -564,6 +579,12 @@ fn adopt_demo(
 
 /// Every stored field of a run, JSON columns parsed.
 fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
+    project_run(service, id, true)
+}
+
+// The list shows timing, settings and scores. Never pull the full constraint
+// matches through SQLite and serde just to discard them in run_brief.
+fn project_run(service: &Service, id: &str, detail: bool) -> Result<Value, ServiceError> {
     let parse = |text: Option<String>| -> Value {
         text.and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or(Value::Null)
@@ -573,7 +594,7 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
         .query_row(
             "SELECT r.id, r.dataset, r.model, r.kind, r.status, r.priority, r.profile, r.label,
                     r.plan_digest, r.initial_score, r.score, r.feasible, r.config, r.overrides,
-                    r.telemetry, r.analysis, r.kpis, r.issues, r.error, r.created_at,
+                    r.telemetry, CASE WHEN ?2 THEN r.analysis END, CASE WHEN ?2 THEN r.kpis END, CASE WHEN ?2 THEN r.issues END, r.error, r.created_at,
                     r.started_at, r.finished_at, d.name, p.name, r.experiment, r.judged_score, r.judged_feasible, r.judge_error,
                     r.submitted_project, r.submitted_by, workspace.name, r.termination,
                     r.judge_config IS NOT NULL AND r.score IS NOT NULL AND r.status IN ('completed','incomplete') AND r.judged_score IS NULL AND r.judge_error IS NULL,
@@ -583,7 +604,7 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
                             LEFT JOIN wb_profiles p ON p.id = r.profile
                             LEFT JOIN projects workspace ON workspace.id = r.submitted_project
              WHERE r.id = ?1",
-            params![id],
+            params![id,detail],
             |r| {
                 Ok(json!({
                     "id": r.get::<_, String>(0)?,
@@ -694,7 +715,7 @@ fn run_brief(record: &Value) -> Value {
 }
 
 fn brief(service: &Service, id: &str) -> Result<Value, ServiceError> {
-    Ok(run_brief(&run_record(service, id)?))
+    Ok(run_brief(&project_run(service, id, false)?))
 }
 
 /// Score history: one point per elapsed millisecond the engine reported,
@@ -1036,16 +1057,18 @@ struct RunStore<'a> {
 }
 
 impl RunStore<'_> {
-    fn put_plan(&self, plan: &Value) -> Option<String> {
-        let bytes = serde_json::to_vec(plan).ok()?;
-        let sha = self.artifacts.put(&bytes).ok()?;
-        self.conn
-            .execute(
-                "INSERT OR IGNORE INTO artifacts VALUES (?1, ?2, ?3)",
-                params![sha, bytes.len(), now()],
-            )
-            .ok()?;
-        Some(sha)
+    fn put_plan(&self, plan: &Value) -> Result<String, ServiceError> {
+        let storage = |error: String| ServiceError::new("storage", error);
+        let bytes = serde_json::to_vec(plan).map_err(|e| storage(e.to_string()))?;
+        let sha = self
+            .artifacts
+            .put(&bytes)
+            .map_err(|e| storage(e.to_string()))?;
+        self.conn.execute(
+            "INSERT OR IGNORE INTO artifacts VALUES (?1, ?2, ?3)",
+            params![sha, bytes.len(), now()],
+        )?;
+        Ok(sha)
     }
 
     /// Ends a run that produced no result, with the reason.
@@ -1109,12 +1132,14 @@ fn run_worker(
             Ok(conn)
         })
         .ok();
-    let artifacts = crate::artifact::ArtifactStore::open(
+    let artifacts = crate::artifact::ArtifactStore::worker(
         db_path.parent().unwrap_or(Path::new(".")).join("artifacts"),
-    )
-    .ok();
-    if let (Some(conn), Some(artifacts)) = (&conn, &artifacts) {
-        let store = RunStore { conn, artifacts };
+    );
+    if let Some(conn) = &conn {
+        let store = RunStore {
+            conn,
+            artifacts: &artifacts,
+        };
         if !evaluate_only {
             match budget::start(conn, &run_id) {
                 Ok(true) => run_now(&limits, &store, &run_id, &queue),
@@ -1311,7 +1336,7 @@ fn drive_run(
             let plan = measured["plan"].take();
             // Measured once and kept with the dataset, so later solves read
             // travel instead of the road network.
-            work.plan_digest = store.put_plan(&plan);
+            work.plan_digest = Some(store.put_plan(&plan).map_err(|e| ("failed", e))?);
             let _ = store.conn.execute(
                 "UPDATE wb_datasets SET plan_digest=?1 WHERE id=?2",
                 params![work.plan_digest, work.dataset],
@@ -1412,11 +1437,7 @@ fn drive_run(
             job.cancel();
         }
     }
-    let outcome = if written.is_ok() {
-        record_solve(run_id, store, stdout)
-    } else {
-        Ok(None)
-    };
+    let outcome = written.and_then(|()| record_solve(run_id, store, stdout));
     // Close the control pipe but retain the slot through common evaluation.
     if let Some(job) = queue.jobs.lock().unwrap().get_mut(&work.run_id) {
         job.stdin = None;
@@ -1455,7 +1476,11 @@ fn drive_run(
         _ => "completed",
     };
     let digest = if outcome["plan"].is_object() {
-        store.put_plan(&outcome["plan"])
+        Some(
+            store
+                .put_plan(&outcome["plan"])
+                .map_err(|e| ("failed", e))?,
+        )
     } else {
         None
     };
@@ -1578,7 +1603,7 @@ fn record_solve(
                     && last_plan_write.is_none_or(|at| at.elapsed() >= PLAN_WRITE_INTERVAL);
                 let digest = if due {
                     last_plan_write = Some(Instant::now());
-                    store.put_plan(&event["plan"])
+                    Some(store.put_plan(&event["plan"])?)
                 } else {
                     None
                 };

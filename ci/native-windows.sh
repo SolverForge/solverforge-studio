@@ -35,7 +35,9 @@ mkdir -p target/workbench
 cp target/model-build/release/solverforge-workbench.exe target/highs/bin/*.dll target/workbench/
 cargo test --locked --release -p studio-service --test workbench -- \
     experiment_ budget_spent plan_reports_cost restart_releases restart_recovers \
-    runs_are_pinned a_run_that_exceeds --include-ignored --test-threads=1
+    runs_are_pinned a_run_that_exceeds problem a_run_keeps_its_submitted_definition unfiled_work \
+    --include-ignored --test-threads=1
+cargo test --locked --release -p studio-service --test commands -- every_catalog_tool_answers_through_the_adapter --exact
 if [[ ${STUDIO_EVENT:-push} == workflow_dispatch && ${STUDIO_QUALIFY:-false} != true ]]; then exit 0; fi
 
 if ! command -v qmake.exe >/dev/null || [[ $(qmake.exe -query QT_VERSION) != 6.9.3 ]]; then
@@ -54,19 +56,7 @@ cp target/release/{studio,studio-service,studio-check}.exe target/model-build/re
 bash packaging/modeling.sh dist
 windeployqt --release --qmldir apps/studio/qml --no-translations dist/studio.exe
 if [[ ${STUDIO_EVENT:-push} == workflow_dispatch ]]; then
-    # Keep the optional test driver outside the runtime used to make the MSI.
-    mkdir -p target/desktop-tests
-    (
-        cd target/desktop-tests
-        # A drive colon splits a Bash PATH entry and lets Git's Unix link win.
-        tools=$(cygpath -u "${vc%/}/bin/Hostx64/x64")
-        export PATH="$tools:$PATH"
-        test "$(command -v link.exe)" = "$tools/link.exe"
-        "$QMAKE" ../../apps/studio/cpp/catalog_keys.pro
-        nmake.exe
-    )
-    mkdir -p dist/driver/generic
-    cp target/desktop-tests/generic/studio_keys.dll dist/driver/generic/
-    cp "$(dirname "$(command -v qmake.exe)")/Qt6Test.dll" dist/driver/
+    bash ci/desktop-windows.sh
+    cp -R target/driver dist/
 fi
 sha256sum dist/*.exe

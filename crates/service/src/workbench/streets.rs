@@ -28,7 +28,6 @@ struct Edge<'a> {
     road_class: Option<&'a str>,
 }
 
-const SIDE: usize = 4096;
 struct Cached {
     file: PathBuf,
     modified: SystemTime,
@@ -51,24 +50,10 @@ pub(super) fn covering(
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
-            let key = name.strip_suffix(".json")?;
-            let (area, saved_mode) = key.split_once('~').unwrap_or((key, "car"));
-            if saved_mode != mode || !entry.file_type().ok()?.is_file() {
-                return None;
-            }
-            let [s, w, n, e]: [f64; 4] = area
-                .split('_')
-                .map(str::parse)
-                .collect::<Result<Vec<_>, _>>()
-                .ok()?
-                .try_into()
-                .ok()?;
-            (s < n
-                && w < e
-                && s >= -90.
-                && n <= 90.
-                && w >= -180.
-                && e <= 180.
+            let (bbox, saved_mode) = super::maps::bounds(&name)?;
+            let [s, w, n, e] = bbox;
+            (saved_mode == mode
+                && entry.file_type().ok()?.is_file()
                 && places
                     .iter()
                     .all(|[lat, lon]| (s..=n).contains(lat) && (w..=e).contains(lon)))
@@ -92,7 +77,7 @@ pub(super) fn layer(cache: &Path, places: &[[f64; 2]]) -> Option<Value> {
         .as_ref()
         .is_some_and(|c| c.file == path && c.modified == modified)
     {
-        let image = render(&fs::read(&path).ok()?, [s, w, n, e])?;
+        let image = render::<4096>(&fs::read(&path).ok()?, [s, w, n, e])?;
         *last = Some(Cached {
             file: path,
             modified,
@@ -102,7 +87,7 @@ pub(super) fn layer(cache: &Path, places: &[[f64; 2]]) -> Option<Value> {
     Some(json!({"south":s,"west":w,"north":n,"east":e,"image":last.as_ref()?.image}))
 }
 
-fn render(bytes: &[u8], [s, w, n, e]: [f64; 4]) -> Option<String> {
+pub(super) fn render<const SIDE: usize>(bytes: &[u8], [s, w, n, e]: [f64; 4]) -> Option<String> {
     let network: Network = serde_json::from_slice(bytes).ok()?;
     if network.version != 8 {
         return None;

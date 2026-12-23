@@ -2301,11 +2301,54 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "needs a local Hermes gateway and STUDIO_TEST_SKILL; no model turn"]
+    #[ignore = "make acceptance-gateway: disposable Hermes skill and image"]
     fn live_skill_with_image() {
+        use std::process::{Child, Command, Stdio};
+        use std::time::{Duration, Instant};
+        struct Owner(Child);
+        impl Drop for Owner {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
         let skill = std::env::var("STUDIO_TEST_SKILL").unwrap();
-        let hermes = studio_agent::attach::locate_hermes(None).unwrap();
-        let mut gateway = Gateway::connect(&hermes).unwrap();
+        let hermes = std::env::var_os("HERMES_CLI").unwrap();
+        let addr = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let mut owner = Owner(
+            Command::new(&hermes)
+                .args([
+                    "gateway",
+                    "run",
+                    "--no-supervise",
+                    "--listen",
+                    &addr.to_string(),
+                ])
+                .stdout(Stdio::null())
+                .stdin(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut gateway = loop {
+            assert!(
+                owner.0.try_wait().unwrap().is_none(),
+                "disposable Hermes exited"
+            );
+            if let Ok(ticket) = studio_agent::attach::attach_running(Command::new(&hermes)) {
+                assert_eq!(
+                    ticket.endpoint.profile_id,
+                    std::env::var("HERMES_HOME").unwrap()
+                );
+                assert_eq!(ticket.url, format!("ws://{addr}/api/ws"));
+                break Gateway::open_direct(ticket).unwrap();
+            }
+            assert!(Instant::now() < deadline, "disposable Hermes did not start");
+            std::thread::sleep(Duration::from_millis(200));
+        };
         let id = format!("studio-skill-{}", studio_project::RequestId::generate());
         let created = gateway
             .create_session(&id, Some(&std::env::temp_dir()))

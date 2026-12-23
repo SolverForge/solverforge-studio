@@ -305,6 +305,8 @@ fn service_env(
 /// database get the time that work takes; everything else answers at once.
 fn reply_timeout(op: &str) -> Duration {
     const SLOW: &[&str] = &[
+        "settings.map_validate",
+        "settings.map_area",
         "workbench.edits",
         "workbench.view",
         "workbench.move_preview",
@@ -353,7 +355,27 @@ pub fn call(socket: &Path, command: &Value) -> io::Result<Value> {
     crate::ipc::set_timeouts(&stream, timeout)?;
     writeln!(stream, "{command}")?;
     let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line)?;
+    let closed = || {
+        io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            format!("The service closed the connection without replying to {op}"),
+        )
+    };
+    BufReader::new(stream)
+        .read_line(&mut line)
+        .map_err(|e| match e.kind() {
+            io::ErrorKind::BrokenPipe
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::UnexpectedEof
+                if line.is_empty() =>
+            {
+                closed()
+            }
+            _ => e,
+        })?;
+    if line.trim().is_empty() {
+        return Err(closed());
+    }
     serde_json::from_str(&line).map_err(io::Error::other)
 }
 

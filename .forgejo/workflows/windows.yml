@@ -1,9 +1,9 @@
-name: Native Windows build
+name: Windows checks
 on:
   workflow_dispatch:
     inputs:
       qualify:
-        description: Stage a private Windows runtime and Qt test driver for installed testing
+        description: Also build the desktop, exercise Pages, Back and Experiments and upload the runtime
         required: false
         default: 'false'
   push:
@@ -12,6 +12,7 @@ permissions:
   contents: read
 jobs:
   studio:
+    name: ${{ github.event_name == 'push' && 'Project unit tests' || github.event.inputs.qualify == 'true' && 'Service, engine and desktop keyboard tests' || 'Service and engine tests' }}
     runs-on: windows-native
     timeout-minutes: 120
     steps:

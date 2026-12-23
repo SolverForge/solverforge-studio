@@ -6,6 +6,7 @@ import ai.solverforge.studio
 
 ColumnLayout {
     id: drawing
+    signal manageMaps()
     required property var planData
     required property var searchKeys
     /// Answers the desktop search for the board filter.
@@ -258,6 +259,7 @@ ColumnLayout {
     }
     Caption { Layout.fillWidth: true; text: drawing.planData.subtitle ?? "" }
     RouteDrawing {
+        onManageMaps: drawing.manageMaps()
         id: routeMap
         app: drawing.app
         canRank: drawing.canRank

@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::{fs, path::PathBuf, sync::LazyLock, time::Duration};
 
 pub(crate) struct Tile {
+    _reader: std::sync::Arc<()>,
     file: PathBuf,
     url: String,
     online: bool,
@@ -31,6 +32,7 @@ impl Service {
             .join("tiles")
             .join(format!("{z}-{x}-{y}.png"));
         Ok(Tile {
+            _reader: self.queue.tile_readers.clone(),
             file,
             online,
             url: format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png"),

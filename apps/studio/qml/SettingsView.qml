@@ -57,7 +57,7 @@ Item {
             row("network.offline", "network", qsTr("Offline"), qsTr("download internet")),
             row("network.openstreetmap", "network", qsTr("OpenStreetMap roads"), qsTr("overpass map download")),
             row("data_dir", "data", qsTr("Data folder"), qsTr("location storage disk size")),
-            row("roads_cache", "data", qsTr("Road cache"), qsTr("location storage clear size")),
+            row("roads_cache", "data", qsTr("Maps"), qsTr("roads cache location storage clear size tiles offline")),
             row("pi", "connections", qsTr("Pi"), qsTr("local harness provider API key new sessions")),
             row("hermes", "connections", qsTr("Hermes"), qsTr("backend gateway connect")),
             row("approvals", "connections", qsTr("Command approvals"), qsTr("Hermes profile manual smart off")),
@@ -105,11 +105,11 @@ Item {
     }
     function bytes(n: real): string {
         if (n >= 1073741824)
-            return qsTr("%1 GB").arg((n / 1073741824).toFixed(1))
+            return qsTr("%1 GiB").arg((n / 1073741824).toFixed(1))
         if (n >= 1048576)
-            return qsTr("%1 MB").arg((n / 1048576).toFixed(1))
+            return qsTr("%1 MiB").arg((n / 1048576).toFixed(1))
         if (n >= 1024)
-            return qsTr("%1 KB").arg(Math.round(n / 1024))
+            return qsTr("%1 KiB").arg(Math.round(n / 1024))
         return qsTr("%1 bytes").arg(n)
     }
     function keyProblem(id: string, problem: string) {
@@ -258,16 +258,12 @@ Item {
                 color: Theme.separator
             }
 
-            Flickable {
+            PageViewport {
                 id: page
 
                 Layout.fillHeight: true
                 Layout.fillWidth: true
-                boundsBehavior: Flickable.StopAtBounds
-                clip: true
-                contentHeight: column.implicitHeight + Theme.space(12)
-
-                ScrollBar.vertical: ScrollBar {}
+                minimumHeight: column.implicitHeight + Theme.space(12)
 
                 ColumnLayout {
                     id: column
@@ -559,8 +555,13 @@ Item {
                     }
 
                     // Network ----------------------------------------------
+                    SettingRow {
+                        visible: settings.sectionShown("network") && settings.shows("network.openstreetmap")
+                        title: qsTr("Offline maps")
+                        StudioButton { text: qsTr("Manage maps"); onClicked: settings.show("data") }
+                    }
                     SectionTitle {
-                        detail: qsTr("Asks before any road download.")
+                        detail: qsTr("Missing roads can download automatically when online. Street tiles require a separate request.")
                         section: "network"
                         onReset: settings.call("set", "settings.reset", {section: "network"})
                     }
@@ -601,7 +602,7 @@ Item {
                     SettingRow {
                         detail: settings.app.dataDir + (settings.service
                                 ? " · " + settings.bytes(settings.service.storage.data.bytes)
-                                  + " · " + qsTr("database %1").arg(settings.bytes(settings.service.storage.database_bytes))
+                                  + " · " + qsTr("database %1 · artifacts %2").arg(settings.bytes(settings.service.storage.database_bytes)).arg(settings.bytes(settings.service.storage.artifacts.bytes))
                                 : "")
                         source: settings.about.data_dir_option ? qsTr("Set with --data-dir") : qsTr("Default")
                         title: qsTr("Data folder")
@@ -614,20 +615,10 @@ Item {
                         }
                     }
 
-                    SettingRow {
-                        detail: settings.service?.storage.roads
-                                ? qsTr("%1 · %2 in %3 files").arg(settings.service.storage.roads.path)
-                                  .arg(settings.bytes(settings.service.storage.roads.bytes)).arg(settings.service.storage.roads.files)
-                                : ""
-                        title: qsTr("Road cache")
+                    MapStorage {
+                        app: settings.app
+                        onInventoryChanged: if (inventory) settings.call("get", "settings.get", {})
                         visible: settings.sectionShown("data") && settings.shows("roads_cache")
-
-                        StudioButton {
-                            enabled: (settings.service?.storage.roads?.files ?? 0) > 0
-                            kind: "secondary"
-                            text: qsTr("Clear")
-                            onClicked: settings.call("set", "settings.roads_clear", {})
-                        }
                     }
 
                     // Connections ------------------------------------------

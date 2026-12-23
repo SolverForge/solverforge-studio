@@ -111,6 +111,14 @@ make install          # installs that build for you, with a menu entry
 `make` alone lists every target. `make rollback` returns to the build you
 had before the last `make install`.
 
+On Linux, `make acceptance` also exercises memory limits, CPU affinity and
+the saved parent optimizer. It needs a systemd user manager and two CPUs.
+`make acceptance-gateway` runs the sign-in and image skill tests in a
+temporary home and private D-Bus session. It needs a non-loopback IPv4 route,
+`ip`, `jq`, `dbus-run-session`, `gnome-keyring-daemon`, `secret-tool` and
+the Hermes CLI. Set `HERMES_CLI` to the installed runtime executable if the
+launcher normally selects an environment from your home directory.
+
 To build and verify a Linux archive from the same checkout:
 
 ```bash

@@ -4,6 +4,9 @@
 //! dead worker is reported instead of solving forever, unknown models and
 //! constraints are refused with their codes, runs survive a service reopen.
 
+#[path = "workbench/maps.rs"]
+mod maps;
+
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use studio_service::dispatch::{Command, Service};
@@ -2068,7 +2071,10 @@ fn cancel_keeps_the_best_plan_as_incomplete() {
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "requires a user systemd manager")]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "make acceptance: requires a user systemd manager"
+)]
 fn a_run_that_exceeds_its_memory_is_stopped_and_marked_failed() {
     let mut f = fixture("memory-cap");
     // Windows charges private committed pages, not the mapped executable.
@@ -2182,7 +2188,7 @@ fn engine_masks() -> Vec<usize> {
 #[test]
 #[cfg_attr(
     target_os = "linux",
-    ignore = "requires a user systemd manager and two CPUs"
+    ignore = "make acceptance: requires a user systemd manager and two CPUs"
 )]
 fn runs_are_pinned_to_distinct_cores() {
     let mut f = fixture("core-mask");

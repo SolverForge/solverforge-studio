@@ -68,3 +68,14 @@ jobs:
           name: windows-runtime
           path: dist/
           if-no-files-found: error
+      - name: Exercise packaged Windows desktop offscreen
+        shell: bash
+        run: |
+          export QMAKE="$(cygpath -m "$(command -v qmake.exe)")"
+          bash ci/desktop-windows.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-desktop-driver
+          path: target/driver/
+          if-no-files-found: warn

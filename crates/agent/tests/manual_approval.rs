@@ -15,7 +15,7 @@ const WAIT: Duration = Duration::from_secs(30);
 const ANSWER: &str = "Left the fixture alone.";
 
 #[test]
-#[ignore = "requires the Hermes CLI; starts a disposable loopback gateway"]
+#[ignore = "make acceptance: requires the Hermes CLI; starts a disposable loopback gateway"]
 fn denied_action_has_no_effect() {
     let mut owner = Owner::new();
     let mut g = owner.connect();

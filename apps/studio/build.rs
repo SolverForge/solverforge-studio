@@ -58,6 +58,7 @@ fn main() {
                 "qml/StatusItem.qml",
                 "qml/ApprovalPicker.qml",
                 "qml/SettingsView.qml",
+                "qml/MapStorage.qml",
                 "qml/SettingRow.qml",
                 "qml/PercentSlider.qml",
                 "qml/Toggle.qml",

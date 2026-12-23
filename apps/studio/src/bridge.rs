@@ -4,6 +4,9 @@
 // Keep pasted JSON out of JavaScript's number conversion, including integer IDs.
 fn workbench_args(op: &str, text: &str) -> Result<serde_json::Value, String> {
     use serde_json::Value;
+    if text.trim().is_empty() {
+        return Err(format!("The desktop supplied no arguments for {op}"));
+    }
     let mut args: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if matches!(op, "workbench.dataset_check" | "workbench.dataset_create")
         && let Some(raw) = args.as_object_mut().and_then(|obj| obj.remove("plan_text"))
