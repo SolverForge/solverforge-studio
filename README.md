@@ -4,7 +4,7 @@
 
 <img src="assets/studio-hero.png" alt="Cordelia optimizing at her desk, helped by the Studio mascots" width="720">
 
-[![CI](https://github.com/SolverForge/solverforge-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/SolverForge/solverforge-studio/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/check-runs/SolverForge/solverforge-studio/master?label=Studio)](https://github.com/SolverForge/solverforge-studio/actions?query=branch%3Amaster)
 
 </div>
 
