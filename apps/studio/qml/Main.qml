@@ -430,7 +430,7 @@ ApplicationWindow {
     height: 900
     minimumHeight: 600
     minimumWidth: 960
-    title: qsTr("SolverForge Studio")
+    title: root.hasProject && root.workspaceName ? root.workspaceName + " — " + qsTr("SolverForge Studio") : qsTr("SolverForge Studio")
     visible: true
     width: 1440
 
@@ -1912,6 +1912,7 @@ ApplicationWindow {
                                 onCreateModel: naming.begin(null, true)
                                 onBrowseModels: root.navigate("models")
                                 onNetworkSettings: root.openSettings("network")
+                                onManageMaps: root.openSettings("data")
                             }
                         }
                     }

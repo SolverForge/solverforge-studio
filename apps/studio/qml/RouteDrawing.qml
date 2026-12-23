@@ -8,6 +8,7 @@ import ai.solverforge.studio
 // Route geometry always comes from the engine, independent of the basemap.
 ColumnLayout {
     id: map
+    signal manageMaps()
     required property var routes
     required property bool canRank
     signal rank(string item)
@@ -260,9 +261,9 @@ ColumnLayout {
     }
     Caption { visible: !!map.styleError; text: map.styleError; color: Theme.amber }
     RowLayout {
-        visible: tiles.visible && !map.online
-        Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Cached tiles only. Loading sends the visible area and zoom to tile.openstreetmap.org.") }
-        StudioButton { text: qsTr("Load visible tiles"); onClicked: map.online = true }
+        Caption { visible: tiles.visible && !map.online; Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Cached tiles only. Loading sends the visible area and zoom to tile.openstreetmap.org.") }
+        StudioButton { visible: tiles.visible && !map.online; text: qsTr("Load visible tiles"); onClicked: map.online = true }
+        StudioButton { text: qsTr("Maps"); onClicked: map.manageMaps() }
     }
     ListView {
         id: warnings

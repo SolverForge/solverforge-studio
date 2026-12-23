@@ -6,6 +6,7 @@ import ai.solverforge.studio
 
 WorkPage {
     id: inspector
+    signal manageMaps()
     required property AppController app
     required property var card
     required property var record
@@ -58,7 +59,7 @@ WorkPage {
         if (!visible || mode !== "view" || !drawing) return
         if (pending) { Qt.callLater(redraw); return }
         if (run && snapshotMs >= 0) request("view", {run: run, snapshot_ms: snapshotMs})
-        else request("view", source)
+        else request("view", planSource())
     }
     onPendingChanged: if (!pending) Qt.callLater(followLatest)
     onFollowingChanged: if (following) Qt.callLater(followLatest)
@@ -88,7 +89,10 @@ WorkPage {
     property var values: ({})
     property string profile: ""
     property string rankedItem: ""
-    readonly property var source: run ? {run: run} : {dataset: dataset}
+    function planSource(): var {
+        if (inspector.run.length > 0) return {run: inspector.run}
+        return {dataset: inspector.dataset}
+    }
     readonly property var edit: answer?.edits?.[operation.currentIndex] ?? null
     readonly property string disruptionDay: mode === "edits" && ["timeline", "routes"].includes(card?.view)
         && /^\d{4}-\d{2}-\d{2}$/.test(values.day ?? "") ? values.day : ""
@@ -132,8 +136,8 @@ WorkPage {
         }
         answer = null
         if (op === "fill") {
-            request(op, Object.assign({}, source, {items: item ? [item] : [], profile: profile}))
-        } else request(op, source)
+            request(op, Object.assign(planSource(), {items: item ? [item] : [], profile: profile}))
+        } else request(op, planSource())
     }
     function inspect(id: string, runId: string, label: string, op: string) {
         fillFilter.clear()
@@ -401,6 +405,7 @@ WorkPage {
             minimumCanvas: 700
             visible: inspector.mode === "view" && !!inspector.drawing
             primary: PlanDrawing {
+                onManageMaps: inspector.manageMaps()
                 id: plan
                 enabled: !inspector.pending && (!inspector.error || !!inspector.proposal)
                 editableRoster: inspector.drawing?.model === "employee-scheduling" && inspector.following && (!inspector.run || inspector.observed?.status === "completed")
@@ -409,7 +414,7 @@ WorkPage {
                 onPickedChanged: if (inspector.proposal && String(picked?.id) !== inspector.proposal.item) inspector.discardMove()
                 onPropose: (item, lane) => {
                     inspector.reviewed = null
-                    inspector.proposal = Object.assign({}, inspector.source, {item, lane, expected_revision: inspector.revision})
+                    inspector.proposal = Object.assign(inspector.planSource(), {item, lane, expected_revision: inspector.revision})
                     inspector.request("move_preview", inspector.proposal)
                 }
                 planData: inspector.drawing?.view ?? ({})
@@ -591,7 +596,7 @@ WorkPage {
                             }
                             StudioButton {
                                 text: qsTr("Apply to copy")
-                                onClicked: inspector.request("fill_apply", Object.assign({}, inspector.source, {
+                                onClicked: inspector.request("fill_apply", Object.assign(inspector.planSource(), {
                                     item: entry.modelData.id, value: option.modelData.id, profile: inspector.profile,
                                     expected_revision: inspector.answer.revision}))
                             }

@@ -138,6 +138,7 @@ Item {
         return parts.join("  ·  ")
     }
     signal networkSettings()
+    signal manageMaps()
     signal createModel()
     signal browseModels()
 
@@ -255,6 +256,7 @@ Item {
     readonly property var openPage: tools.current
     WorkDeck { id: tools }
     PlanInspector {
+        onManageMaps: view.manageMaps()
         id: inspector
         deck: tools
         searchKeys: view.keymap["page.search"] ?? []
