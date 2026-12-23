@@ -2,21 +2,62 @@
 
 All notable changes to this project will be documented in this file. See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
-## [0.2.3](https://github.com/SolverForge/solverforge-studio/compare/v0.2.2...v0.2.3) (2026-12-22)
+## [0.2.3](https://github.com/SolverForge/solverforge-studio/compare/v0.2.2...v0.2.3) (2026-12-23)
+
+
+### Features
+
+* **cli:** allow catalog work without a directory ([9a51349](https://github.com/SolverForge/solverforge-studio/commit/9a5134945c8666675e110706d0b34dabf360a421))
+* **service:** give every run, experiment and formulation one owning Problem ([a43050d](https://github.com/SolverForge/solverforge-studio/commit/a43050df42c173366615e541558b8a5b6e995a20))
+* **service:** give problems versioned definitions and shared references ([48069d5](https://github.com/SolverForge/solverforge-studio/commit/48069d5fdb42d2ae850547e06cf1bb0e0a18360a))
+* **service:** keep a Problem on the exact profile version it chose ([f7be26e](https://github.com/SolverForge/solverforge-studio/commit/f7be26e446565c702823cb2ad3ddc0aff87ea24f))
+* **service:** let a Problem prefer one of a shared model's profiles ([854c2f0](https://github.com/SolverForge/solverforge-studio/commit/854c2f0b67219b1b1c2ea1c71a94f0ffaba078e5))
+* **service:** name what a Problem and a run used ([01424b1](https://github.com/SolverForge/solverforge-studio/commit/01424b118b188b15630aa65d53ac5727d8bb2a8c))
+* **service:** open every recorded version of a formulation from stored content ([fae3ba1](https://github.com/SolverForge/solverforge-studio/commit/fae3ba161db3cdadcc1f83085bc2c40c9931f578))
+* **service:** pin explicit problem revisions when admitting work ([b6f8dd3](https://github.com/SolverForge/solverforge-studio/commit/b6f8dd306fb51e9b6399834f48df9dd4a6bc67b1))
+* **service:** reference verified reports and manage offline road storage ([1729f69](https://github.com/SolverForge/solverforge-studio/commit/1729f6999e48a4ffc8791fb51e70c00890296fc4))
+* **service:** select session directories separately from file snapshots ([5e464ed](https://github.com/SolverForge/solverforge-studio/commit/5e464ed8e1b903a97785c6c703b90beb1e0d3201))
+* **studio:** browse problems without changing global catalog or chat scope ([7985dc9](https://github.com/SolverForge/solverforge-studio/commit/7985dc97973652b0aae3f588173b31e4e08d9115))
+* **studio:** make a Problem the place its work lives ([9478cc6](https://github.com/SolverForge/solverforge-studio/commit/9478cc62d54b782d69500c06f0479e029bc47a19))
 
 
 ### Bug Fixes
 
+* **build:** locate Qt host tools and pass Qt 6.12 QML checks on Omarchy ([940ca26](https://github.com/SolverForge/solverforge-studio/commit/940ca269574d7feadc0745674399a39a0d89aae8))
 * **chat:** preserve block identity when the streamed reply grows ([7a68ae4](https://github.com/SolverForge/solverforge-studio/commit/7a68ae4fa29f240bd9668b35058cb6d80a0a5322))
 * **chat:** show a waiting prompt once and promote it by admission ID ([fafa0d4](https://github.com/SolverForge/solverforge-studio/commit/fafa0d42d3340583ba394e5742f6ee44b7b80a38))
+* **ci:** reap both children of the installed launch check ([2a76b20](https://github.com/SolverForge/solverforge-studio/commit/2a76b2053c7a161543bdb6b6849747e1b456497c))
+* **ci:** supply the offscreen Qt platform with the Windows driver ([f9eedcd](https://github.com/SolverForge/solverforge-studio/commit/f9eedcd71e80139eff90dd224a0b2ffc5d4b9584))
+* **ci:** wait for service readiness without inferring the pipe from Bash ([e080b97](https://github.com/SolverForge/solverforge-studio/commit/e080b979ba1e0b58d60c9a0d2a8a5a0b4a68eed1))
+* **cli:** emit required arrays even for optional-only tools ([6493eb8](https://github.com/SolverForge/solverforge-studio/commit/6493eb8be01b36634621ea42723ee6626ffe0cb9))
+* **cli:** resolve directory requirements before editing the input schema ([28cbadc](https://github.com/SolverForge/solverforge-studio/commit/28cbadc2d59ce55b606a1236259dada936c54134))
+* **maps:** isolate offline checks and protect retained networks across restart ([3fabfec](https://github.com/SolverForge/solverforge-studio/commit/3fabfec4322f99a8e18c96c6ffbf3038eab7d73d))
+* **packaging:** support unified and split Qt Wayland plugins ([5d1bcd8](https://github.com/SolverForge/solverforge-studio/commit/5d1bcd8d588e97b3b7767132418559daa3a3cab3))
 * **release:** check out Forgejo candidates with Git Bash and match dispatch events ([4cc55df](https://github.com/SolverForge/solverforge-studio/commit/4cc55df3a0821766ff5952a304e2b8b6234b4cce))
 * **release:** parse linked csemver headings and verify the Linux and Windows package set ([3d318b5](https://github.com/SolverForge/solverforge-studio/commit/3d318b578c70499d82c12eacc7c537d275bc99d2))
+* **service:** keep parallel runs from losing the plan behind a score ([70b601a](https://github.com/SolverForge/solverforge-studio/commit/70b601ac71939fb383cb9085b60ea28caa76b905))
+* **service:** omit analysis from list reads and preserve engine failure details ([cf0ca49](https://github.com/SolverForge/solverforge-studio/commit/cf0ca49227a57f69589cc080da2ab68125457367))
+* **studio:** color route stops by vehicle and round the route lines ([38b195f](https://github.com/SolverForge/solverforge-studio/commit/38b195f84bb9e678c2d49f403e7381ad91ed1466))
+* **studio:** construct plan selectors at request time and expose offline maps ([5f4dad9](https://github.com/SolverForge/solverforge-studio/commit/5f4dad913a0b69ad6263d6c57527bbf6c363c738))
+* **studio:** identify the source of plan inspection errors ([c8b37b6](https://github.com/SolverForge/solverforge-studio/commit/c8b37b6b7fd1b53b1b7f61e984678bccd90e37fa))
 * **studio:** keep chat delivery, project snapshots and formulation reviews in sync ([4de6033](https://github.com/SolverForge/solverforge-studio/commit/4de6033964f8c8731e77892018697f2f5c12822e))
+* **studio:** keep compiled interface text readable on Windows ([cf9aec4](https://github.com/SolverForge/solverforge-studio/commit/cf9aec4244cb412b27f03b9ebf91c84c8a4a8ed4))
+* **studio:** keep map controls and cleanup confirmation in keyboard view ([4100939](https://github.com/SolverForge/solverforge-studio/commit/4100939f6976ca56baf1a49a7e3745fa34eb72e1))
+* **studio:** keep problem actions visible and identify runs by dataset and time ([432745f](https://github.com/SolverForge/solverforge-studio/commit/432745f17f01adb6ad377e172e0034e11f73fd34))
+* **studio:** remove the superseded chat workspace callback ([e295100](https://github.com/SolverForge/solverforge-studio/commit/e2951003042bd6c5b0e2621c4258050e8842b864))
+* **studio:** show the product name once beside the brand ([52c6abc](https://github.com/SolverForge/solverforge-studio/commit/52c6abcd3687bf7868b0582056bac00b48819979))
 
 
 ### Documentation
 
+* describe Problem ownership, filing, profile preference and Trace ([0099f40](https://github.com/SolverForge/solverforge-studio/commit/0099f40ebf04a8f0937a15120d20eddeed289ae7))
+* open the van loading sample through Search ([186fe75](https://github.com/SolverForge/solverforge-studio/commit/186fe75a65e45db9cca14e5183d667e7f3f811ef)), references [#295](https://github.com/SolverForge/solverforge-studio/issues/295)
 * **readme:** embed the Studio explainer film ([fbeffd7](https://github.com/SolverForge/solverforge-studio/commit/fbeffd7bc1dddb9c3a2ad866f0a27cf578d2530e))
+* **readme:** show checks for the tip of master ([3e70f13](https://github.com/SolverForge/solverforge-studio/commit/3e70f131e23d8defb4310b09da09f85b5e983d67))
+* **readme:** show the current interface on Windows ([2f6b58a](https://github.com/SolverForge/solverforge-studio/commit/2f6b58a964d38065f05d17aec6438fb62145b1c9))
+* **studio:** distinguish problem identity from working directories ([c13d67a](https://github.com/SolverForge/solverforge-studio/commit/c13d67a91c6e1c85101ef298527a862651a2ff33))
+* **studio:** show the colored stops in the route screenshots ([5658602](https://github.com/SolverForge/solverforge-studio/commit/565860294731f8f33219e2e5608b745d0cfd4c18))
+* **studio:** show the current interface in the guides ([afbaec1](https://github.com/SolverForge/solverforge-studio/commit/afbaec1ab1606b81ef783f1410a0c87916598349))
 
 
 ## [0.2.2](https://github.com/SolverForge/solverforge-studio/compare/v0.2.1...v0.2.2) (2026-12-22)
