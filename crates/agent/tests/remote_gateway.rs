@@ -2,14 +2,14 @@
 //! gateway, uses the user's profile, or submits a model turn.
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "requires the Hermes CLI and a LAN address"]
+#[ignore = "make acceptance-gateway: requires the Hermes CLI and a LAN address"]
 fn native_password_exchange_with_hermes() {
     exercise_sign_in(false);
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "requires a private unlocked Secret Service and the Hermes CLI"]
+#[ignore = "make acceptance-gateway: requires a private unlocked Secret Service and the Hermes CLI"]
 fn remember_verified_token_across_restart() {
     assert_eq!(
         std::env::var("STUDIO_TEST_PRIVATE_WALLET").as_deref(),
@@ -58,7 +58,7 @@ fn exercise_sign_in(remember: bool) {
         .next()
         .unwrap();
     let addr = TcpListener::bind((ip, 0)).unwrap().local_addr().unwrap();
-    let root = std::env::temp_dir().join(format!("studio-auth-{:032x}", rand::random::<u128>()));
+    let root = std::env::temp_dir().join(format!("a{:016x}", rand::random::<u64>()));
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new()
         .mode(0o700)

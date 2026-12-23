@@ -61,6 +61,11 @@ timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Experiments "${driver[@]}" \
     "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
 grep -q 'Experiment cells ok' "$sandbox/result"
+timeout 100 env \
+    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=FinishedPlan "${driver[@]}" \
+    "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"
+grep -q 'Finished roster drawn' "$sandbox/result"
+if [[ ${2:-} == qualification ]]; then exit 0; fi
 timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Routes "${driver[@]}" \
     "$app" --data-dir "$sandbox/data" 2>&1 | tee "$sandbox/result"

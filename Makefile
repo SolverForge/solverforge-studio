@@ -72,6 +72,7 @@ help: banner
 	item qmltest 'QML component tests'
 	item case 'Capacity probe against the expected result'
 	item acceptance 'Sandboxed Hermes, IPC, models and import'
+	item acceptance-gateway 'Linux gateway sign-in, private wallet and image skill'
 	printf '\n'
 	section 'Quality'
 	item fmt 'Format Rust code'
@@ -249,7 +250,10 @@ case: banner $(HIGHS_LIB)/pkgconfig/highs.pc
 
 # `check` already runs the non-ignored service tests via cargo test --workspace.
 # Standalone acceptance also needs those tests; pre-release adds only the rest.
-.PHONY: acceptance-service acceptance-extra
+.PHONY: acceptance-service acceptance-extra acceptance-gateway
+acceptance-gateway:
+	bash ci/acceptance-gateway.sh
+
 acceptance: acceptance-service acceptance-extra
 
 acceptance-service: case workbench
@@ -262,6 +266,7 @@ acceptance-extra: case workbench pi-runtime
 	bash ci/scenario-a.sh
 	@$(call step,Exercise sandboxed Hermes and generated models)
 	cargo test --locked -p studio-agent --test live_gateway --test manual_approval -- --ignored --test-threads 1
+	cargo test --locked -p studio-service --test workbench --test investigation -- --ignored --test-threads 1
 	# Share Cargo artifacts, not service data. Print failures before the suite ends.
 	cargo test --locked -p studio-service --test custom -- --ignored --test-threads 1 --nocapture
 	STUDIO_CUSTOM_TARGET="$(CURDIR)/target/custom-models" cargo test --locked -p studio-service --test commands -- --ignored --test-threads 1 --nocapture
