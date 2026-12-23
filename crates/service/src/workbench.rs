@@ -1057,16 +1057,18 @@ struct RunStore<'a> {
 }
 
 impl RunStore<'_> {
-    fn put_plan(&self, plan: &Value) -> Option<String> {
-        let bytes = serde_json::to_vec(plan).ok()?;
-        let sha = self.artifacts.put(&bytes).ok()?;
-        self.conn
-            .execute(
-                "INSERT OR IGNORE INTO artifacts VALUES (?1, ?2, ?3)",
-                params![sha, bytes.len(), now()],
-            )
-            .ok()?;
-        Some(sha)
+    fn put_plan(&self, plan: &Value) -> Result<String, ServiceError> {
+        let storage = |error: String| ServiceError::new("storage", error);
+        let bytes = serde_json::to_vec(plan).map_err(|e| storage(e.to_string()))?;
+        let sha = self
+            .artifacts
+            .put(&bytes)
+            .map_err(|e| storage(e.to_string()))?;
+        self.conn.execute(
+            "INSERT OR IGNORE INTO artifacts VALUES (?1, ?2, ?3)",
+            params![sha, bytes.len(), now()],
+        )?;
+        Ok(sha)
     }
 
     /// Ends a run that produced no result, with the reason.
@@ -1130,12 +1132,14 @@ fn run_worker(
             Ok(conn)
         })
         .ok();
-    let artifacts = crate::artifact::ArtifactStore::open(
+    let artifacts = crate::artifact::ArtifactStore::worker(
         db_path.parent().unwrap_or(Path::new(".")).join("artifacts"),
-    )
-    .ok();
-    if let (Some(conn), Some(artifacts)) = (&conn, &artifacts) {
-        let store = RunStore { conn, artifacts };
+    );
+    if let Some(conn) = &conn {
+        let store = RunStore {
+            conn,
+            artifacts: &artifacts,
+        };
         if !evaluate_only {
             match budget::start(conn, &run_id) {
                 Ok(true) => run_now(&limits, &store, &run_id, &queue),
@@ -1332,7 +1336,7 @@ fn drive_run(
             let plan = measured["plan"].take();
             // Measured once and kept with the dataset, so later solves read
             // travel instead of the road network.
-            work.plan_digest = store.put_plan(&plan);
+            work.plan_digest = Some(store.put_plan(&plan).map_err(|e| ("failed", e))?);
             let _ = store.conn.execute(
                 "UPDATE wb_datasets SET plan_digest=?1 WHERE id=?2",
                 params![work.plan_digest, work.dataset],
@@ -1472,7 +1476,11 @@ fn drive_run(
         _ => "completed",
     };
     let digest = if outcome["plan"].is_object() {
-        store.put_plan(&outcome["plan"])
+        Some(
+            store
+                .put_plan(&outcome["plan"])
+                .map_err(|e| ("failed", e))?,
+        )
     } else {
         None
     };
@@ -1595,7 +1603,7 @@ fn record_solve(
                     && last_plan_write.is_none_or(|at| at.elapsed() >= PLAN_WRITE_INTERVAL);
                 let digest = if due {
                     last_plan_write = Some(Instant::now());
-                    store.put_plan(&event["plan"])
+                    Some(store.put_plan(&event["plan"])?)
                 } else {
                     None
                 };
