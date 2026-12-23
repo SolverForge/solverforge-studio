@@ -117,7 +117,7 @@ pin. To use the same release outside Studio, run `cargo update -p solverforge
 
 ## Edit a variant
 
-![Registered model with its build identity, source review and parent information](../../assets/screens/build.webp)
+![Registered model with its source folder, build actions and datasets](../../assets/screens/build.webp)
 
 Record the build identity before comparing results. Two runs with the same
 model name can use different source. Match the build first, then compare the
