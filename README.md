@@ -117,8 +117,8 @@ results as Markdown.
 
 ![An experiment on Windows: two runs side by side, their budget and score history](assets/screens/windows-experiment.webp)
 
-*The same app on Windows. Two runs shared the budget here and were stopped
-halfway; Studio kept what they had found.*
+*The same app on Windows. Two runs shared the budget here, and both
+found a feasible roster.*
 
 ## Take the optimizer with you
 
@@ -152,7 +152,7 @@ No agent or account needed for a first look. Open **Datasets → A month of
 shifts**, set a time limit and press **Solve**. Then **Inspect plan → Hold view**
 lets you study one shift while the search keeps going.
 
-![A task schedule in Inspect plan on Windows, with resource lanes and the selected task](assets/screens/windows-schedule.webp)
+![Factory tasks waiting to be scheduled on Windows, with one selected](assets/screens/windows-schedule.webp)
 
 [Installation, backups and rollback](docs/studio/installation.md) · [Replay a roster or follow a delivery](docs/studio/plans.md)
 
