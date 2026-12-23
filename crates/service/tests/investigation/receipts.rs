@@ -51,6 +51,23 @@ fn a_large_review_replays_without_a_second_report_or_a_second_check() {
         )),
         "conflict"
     );
+    let check = |f: &mut Fixture| {
+        f.call(
+            "check",
+            "formulation.review",
+            json!({"file":"load.lp","mode":"check","values":[0]}),
+        )
+    };
+    let before = size();
+    let checked = check(&mut f);
+    assert_eq!(checked["ok"], true, "{checked}");
+    assert!(checked.to_string().len() > 100_000);
+    assert!(size() < before + 100_000);
+    f.service = Service::open(&f.dir).unwrap();
+    assert_eq!(check(&mut f), checked);
+    let another = f.call("later-inspection", "formulation.review", args.clone());
+    assert_eq!(another["ok"], true);
+    assert_eq!(current(&mut f)["artifact"], checked["artifact"]);
     let file = f
         .dir
         .join("artifacts")

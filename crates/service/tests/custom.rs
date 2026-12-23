@@ -325,6 +325,21 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
     let save =
         |r: &Value| json!({"file":"crew-finish.lp","review":r["review"],"artifact":r["artifact"]});
     let op = "formulation.save_candidate";
+    // Exercise both representations of the exact same real candidate review.
+    let db = rusqlite::Connection::open(wb.dir.join("service.db")).unwrap();
+    let set_review = |value: &Value, reference: bool| {
+        assert_eq!(
+            db.execute(
+                "UPDATE receipts SET response=?1,report_ref=?2 WHERE key='correct'",
+                rusqlite::params![value.to_string(), reference]
+            )
+            .unwrap(),
+            1
+        )
+    };
+    set_review(&corrected, false);
+    assert_eq!(dispatch("keep-inline", op, save(&corrected))["ok"], true);
+    set_review(&save(&corrected), true);
     assert_eq!(
         dispatch("refuse", op, save(&rejected))["code"],
         "invalid_plan"

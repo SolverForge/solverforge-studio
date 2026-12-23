@@ -197,7 +197,12 @@ fn read_events(
 fn write_request(stdin: &mut ChildStdin, request: &Value) -> Result<(), ServiceError> {
     writeln!(stdin, "{request}")
         .and_then(|_| stdin.flush())
-        .map_err(|_| ServiceError::new("engine_io", "the engine closed stdin early"))
+        .map_err(|error| {
+            ServiceError::new(
+                "engine_failed",
+                format!("Could not write the request to the engine: {error}"),
+            )
+        })
 }
 
 struct EngineRun {
@@ -574,6 +579,12 @@ fn adopt_demo(
 
 /// Every stored field of a run, JSON columns parsed.
 fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
+    project_run(service, id, true)
+}
+
+// The list shows timing, settings and scores. Never pull the full constraint
+// matches through SQLite and serde just to discard them in run_brief.
+fn project_run(service: &Service, id: &str, detail: bool) -> Result<Value, ServiceError> {
     let parse = |text: Option<String>| -> Value {
         text.and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or(Value::Null)
@@ -583,7 +594,7 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
         .query_row(
             "SELECT r.id, r.dataset, r.model, r.kind, r.status, r.priority, r.profile, r.label,
                     r.plan_digest, r.initial_score, r.score, r.feasible, r.config, r.overrides,
-                    r.telemetry, r.analysis, r.kpis, r.issues, r.error, r.created_at,
+                    r.telemetry, CASE WHEN ?2 THEN r.analysis END, CASE WHEN ?2 THEN r.kpis END, CASE WHEN ?2 THEN r.issues END, r.error, r.created_at,
                     r.started_at, r.finished_at, d.name, p.name, r.experiment, r.judged_score, r.judged_feasible, r.judge_error,
                     r.submitted_project, r.submitted_by, workspace.name, r.termination,
                     r.judge_config IS NOT NULL AND r.score IS NOT NULL AND r.status IN ('completed','incomplete') AND r.judged_score IS NULL AND r.judge_error IS NULL,
@@ -593,7 +604,7 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
                             LEFT JOIN wb_profiles p ON p.id = r.profile
                             LEFT JOIN projects workspace ON workspace.id = r.submitted_project
              WHERE r.id = ?1",
-            params![id],
+            params![id,detail],
             |r| {
                 Ok(json!({
                     "id": r.get::<_, String>(0)?,
@@ -704,7 +715,7 @@ fn run_brief(record: &Value) -> Value {
 }
 
 fn brief(service: &Service, id: &str) -> Result<Value, ServiceError> {
-    Ok(run_brief(&run_record(service, id)?))
+    Ok(run_brief(&project_run(service, id, false)?))
 }
 
 /// Score history: one point per elapsed millisecond the engine reported,
@@ -1422,11 +1433,7 @@ fn drive_run(
             job.cancel();
         }
     }
-    let outcome = if written.is_ok() {
-        record_solve(run_id, store, stdout)
-    } else {
-        Ok(None)
-    };
+    let outcome = written.and_then(|()| record_solve(run_id, store, stdout));
     // Close the control pipe but retain the slot through common evaluation.
     if let Some(job) = queue.jobs.lock().unwrap().get_mut(&work.run_id) {
         job.stdin = None;
