@@ -258,16 +258,12 @@ Item {
                 color: Theme.separator
             }
 
-            Flickable {
+            PageViewport {
                 id: page
 
                 Layout.fillHeight: true
                 Layout.fillWidth: true
-                boundsBehavior: Flickable.StopAtBounds
-                clip: true
-                contentHeight: column.implicitHeight + Theme.space(12)
-
-                ScrollBar.vertical: ScrollBar {}
+                minimumHeight: column.implicitHeight + Theme.space(12)
 
                 ColumnLayout {
                     id: column
@@ -621,6 +617,7 @@ Item {
 
                     MapStorage {
                         app: settings.app
+                        onInventoryChanged: if (inventory) settings.call("get", "settings.get", {})
                         visible: settings.sectionShown("data") && settings.shows("roads_cache")
                     }
 

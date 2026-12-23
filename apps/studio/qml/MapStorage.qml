@@ -65,7 +65,10 @@ ColumnLayout {
                 maps.job = reply.job
                 if (!reply.job?.active) maps.refresh()
             } else if (tag.endsWith(":map_area")) maps.area = reply
-            else if (tag.endsWith(":map_preview")) maps.preview = reply
+            else if (tag.endsWith(":map_preview")) {
+                maps.preview = reply
+                Qt.callLater(() => { if (maps.preview) cancelRemoval.forceActiveFocus() })
+            }
             else if (tag.endsWith(":map_validate")) {
                 const next = Object.assign({}, maps.validation)
                 next[reply.dataset] = true
@@ -100,8 +103,9 @@ ColumnLayout {
               : qsTr("Remove %1 files (%2)?").arg(maps.preview?.count ?? 0).arg(maps.bytes(maps.preview?.bytes ?? 0))
         detail: maps.preview?.name === "tiles" ? qsTr("Street images will need to be loaded again. Roads and plans stay on disk.")
               : qsTr("Roads may need downloading again for: %1. Saved plans and travel times stay on disk.").arg(maps.preview?.datasets.join(", ") || qsTr("no current datasets"))
-        RowLayout {
-            StudioButton { text: qsTr("Cancel"); onClicked: maps.preview = null }
+        GridLayout {
+            columns: maps.width < 600 ? 1 : 2
+            StudioButton { id: cancelRemoval; text: qsTr("Cancel"); onClicked: maps.preview = null }
             StudioButton { text: qsTr("Confirm removal"); onClicked: maps.call("roads_clear", {name: maps.preview.name, confirm: maps.preview.token}) }
         }
     }
