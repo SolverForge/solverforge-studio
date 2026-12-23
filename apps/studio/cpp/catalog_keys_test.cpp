@@ -63,6 +63,14 @@ void exerciseExperimentCells(QQuickWindow *desktop) {
     if (!QTest::qWaitForWindowActive(&window)) qFatal("Experiment matrix not active");
     QSignalSpy selected(grid, SIGNAL(selectRun(QString)));
     QSignalSpy inspected(grid, SIGNAL(inspect(QString,QString)));
+    // Compiled QML text keeps its characters whatever the system code page.
+    bool arrow = false;
+    auto read = [&](auto &visit, QQuickItem *item) -> void {
+        arrow |= item->property("text").toString().contains(QChar(0x2192));
+        for (auto *child : item->childItems()) visit(visit, child);
+    };
+    read(read, grid);
+    if (!arrow) qFatal("The rank heading lost its arrow");
     QList<QQuickItem *> ticks, dots, tiles;
     auto collect = [&](auto &visit, QQuickItem *item) -> void {
         if (!item->isVisible()) return;

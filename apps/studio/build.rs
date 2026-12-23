@@ -5,7 +5,7 @@ fn main() {
         println!("cargo:rustc-link-lib=dxgi");
         windows_resources();
     }
-    CxxQtBuilder::new_qml_module(
+    let builder = CxxQtBuilder::new_qml_module(
         QmlModule::new("ai.solverforge.studio")
             // Conversation derives QAbstractListModel, declared by QtQml.Models.
             .depend("QtQml.Models")
@@ -166,8 +166,11 @@ fn main() {
         "style/TextField.qml",
         "style/ToolTip.qml",
         "style/qmldir",
-    ])
-    .build();
+    ]);
+    // The C++ generated from QML is UTF-8; MSVC otherwise reads it in the
+    // system code page and garbles every arrow, dot and ellipsis.
+    // SAFETY: the closure only adds a compiler flag.
+    unsafe { builder.cc_builder(|cc| _ = cc.flag_if_supported("/utf-8")) }.build();
     println!("cargo::rerun-if-changed=cpp/native.h");
 }
 
