@@ -8,7 +8,8 @@ Moving C-101 back to Van 2 fixes this plan, but the optimizer still needs its ca
 
 ## See the fault
 
-In Studio choose **Projects → Open the sample project → Check**.
+In Studio, press **Ctrl+P** or **Ctrl+K**, search for **Van loading sample**,
+open it and choose **Check**.
 Select the overload, select **C-101**, choose **Van 2**, then **Preview move**.
 Compare the changed assignments with `load.lp` and the four cases in `observed.txt`.
 Choose **Apply** to keep the repaired plan alongside its parent.
