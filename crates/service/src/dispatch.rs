@@ -72,6 +72,7 @@ pub struct Service {
     pub(crate) queue: std::sync::Arc<crate::workbench::Queue>,
     /// Set when a command queued Workbench solves: the queue is kicked
     /// once it commits.
+    pub(crate) map_start: Option<Box<dyn FnOnce() + Send>>,
     pub(crate) wb_kick: Option<std::path::PathBuf>,
     /// Custom model builds a command queued: started once it commits.
     pub(crate) wb_builds: Vec<(String, String)>,
@@ -85,12 +86,14 @@ impl Service {
             .map_err(|e| ServiceError::new("storage", e.to_string()))?;
         crate::workbench::interrupt_orphans(&conn)?;
         crate::workbench::interrupt_builds(&conn)?;
+        crate::receipts::schedule(&conn, &data_dir.join("service.db"))?;
         Ok(Self {
             conn,
             artifacts,
             graphs: std::collections::HashMap::new(),
             wb_describes: std::sync::Mutex::new(std::collections::HashMap::new()),
             queue: crate::workbench::Queue::new(0),
+            map_start: None,
             wb_kick: None,
             wb_builds: Vec::new(),
         })
@@ -162,6 +165,11 @@ impl Service {
             | "workbench.runs"
             | "workbench.watch"
             | "workbench.status"
+            | "settings.maps"
+            | "settings.map_preview"
+            | "settings.map_validate"
+            | "settings.map_progress"
+            | "settings.map_area"
             | "events.replay" => "BEGIN DEFERRED",
             _ => "BEGIN IMMEDIATE",
         };
@@ -172,6 +180,11 @@ impl Service {
         });
         if result.is_err() {
             self.conn.execute_batch("ROLLBACK")?;
+        }
+        if let Some(start) = self.map_start.take()
+            && result.is_ok()
+        {
+            start();
         }
         self.workbench_committed(result.is_ok());
         self.builds_committed(result.is_ok());
@@ -235,7 +248,13 @@ impl Service {
             "check.current" | "formulation.source" | "formulation.current" => {
                 return self.investigate(cmd, stage);
             }
-            "settings.get" | "settings.map_style" => {
+            "settings.get"
+            | "settings.map_style"
+            | "settings.maps"
+            | "settings.map_preview"
+            | "settings.map_validate"
+            | "settings.map_area"
+            | "settings.map_progress" => {
                 return self.preferences_op(&cmd.op, &cmd.args);
             }
             "events.replay" => return self.replay(cmd),
@@ -281,24 +300,23 @@ impl Service {
             .unwrap_or_default();
         // Actor probes use the existing primary key. Historical databases
         // may have two effects: preserve each original caller's own receipt.
-        let existing: Option<(String, String, String)> = self
+        let existing: Option<(String, String, String, bool)> = self
             .conn
             .query_row(
-                "SELECT actor, body_hash, response FROM receipts
+                "SELECT actor, body_hash, response, report_ref FROM receipts
                  WHERE project_id = ?1 AND actor IN ('ui','cli','mcp:hermes') AND key = ?2
                  ORDER BY actor = ?3 DESC LIMIT 1",
                 rusqlite::params![project_key, cmd.id, cmd.actor],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        if let Some((actor, stored_hash, response)) = existing {
+        if let Some((actor, stored_hash, response, reference)) = existing {
             // Legacy hashes include the actor. Compare under the identity
             // recorded at commit, without rewriting the audit trail.
             let mut original = cmd.clone();
             original.actor = actor;
             if stored_hash == body_hash(&original) {
-                return serde_json::from_str(&response)
-                    .map_err(|e| ServiceError::new("storage", e.to_string()));
+                return crate::receipts::decode(&self.artifacts, &response, reference);
             }
             return Err(ServiceError::new(
                 "conflict",
@@ -312,17 +330,19 @@ impl Service {
             // No effect yet: never persist an admission as a completed review.
             return Ok(response);
         }
+        let (stored, reference) = crate::receipts::encode(&self.artifacts, &cmd.op, &response);
         self.conn
             .execute(
-                "INSERT INTO receipts (project_id, actor, key, body_hash, response, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO receipts (project_id, actor, key, body_hash, response, created_at, report_ref)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 rusqlite::params![
                     project_key,
                     cmd.actor,
                     cmd.id,
                     body_hash(cmd),
-                    response.to_string(),
-                    now()
+                    stored,
+                    now(),
+                    reference
                 ],
             )
             .map_err(|e| ServiceError::new("storage", e.to_string()))?;

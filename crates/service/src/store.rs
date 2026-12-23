@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 49;
+pub const SCHEMA_VERSION: u32 = 50;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -532,6 +532,14 @@ pub fn migrations() -> &'static [&'static str] {
          END;
          ALTER TABLE problem_profile ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
          UPDATE problem_profile SET revision=(SELECT revision FROM wb_profiles WHERE id=profile);",
+        // v50: a verified report reference is distinct from an inline reply.
+        "ALTER TABLE receipts ADD COLUMN report_ref INTEGER NOT NULL DEFAULT 0;
+         CREATE TABLE map_kept(name TEXT PRIMARY KEY);
+         CREATE TABLE formulation_inspections (
+            revision TEXT NOT NULL REFERENCES revisions(id), file TEXT NOT NULL,
+            build TEXT NOT NULL, artifact TEXT NOT NULL REFERENCES artifacts(sha256),
+            PRIMARY KEY (revision,file)
+         );",
     ]
 }
 
@@ -623,6 +631,9 @@ fn migrate(conn: &Connection) -> Result<(), ServiceError> {
                 [version.to_string()],
             )?;
         }
+    }
+    if current != 0 && current < 50 {
+        tx.execute("INSERT INTO meta(key,value) SELECT 'receipt_upgrade',coalesce(max(rowid),0) FROM receipts", [])?;
     }
     tx.commit()?;
     Ok(())

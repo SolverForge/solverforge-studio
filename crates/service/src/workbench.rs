@@ -11,6 +11,8 @@ mod experiments;
 pub(crate) mod guards;
 mod handoff;
 mod insight;
+mod map_transfer;
+mod maps;
 mod patching;
 mod problems;
 mod profiles;
@@ -48,6 +50,8 @@ const EVALUATE_TIMEOUT: Duration = Duration::from_secs(300);
 /// the job, closing the pipe, when the run ends, then starts the next.
 pub struct Queue {
     jobs: Mutex<HashMap<String, Job>>,
+    maps: map_transfer::State,
+    tile_readers: Arc<()>,
     /// Serializes claiming: the active count and the claim stay consistent.
     claim: Mutex<()>,
     /// Parallel solves; 0 delegates to upstream's automatic policy.
@@ -74,6 +78,8 @@ impl Queue {
     pub fn new(parallel: usize) -> Arc<Self> {
         Arc::new(Self {
             jobs: Mutex::new(HashMap::new()),
+            maps: Default::default(),
+            tile_readers: Arc::new(()),
             claim: Mutex::new(()),
             parallel: parallel.into(),
         })
@@ -248,10 +254,11 @@ fn collect_engine(
     // Drain stdout while sending the plan. A worker can print before reading stdin.
     let (events, code) = std::thread::scope(|scope| {
         // EOF cancels a solve. Keep its control pipe open until the worker exits.
-        scope.spawn(|| {
+        let writer = scope.spawn(|| {
             if let Some(request) = request {
-                let _ = write_request(&mut stdin, request);
+                write_request(&mut stdin, request)?;
             }
+            Ok::<_, ServiceError>(())
         });
         let result = receive.recv_timeout(timeout).unwrap_or_else(|err| {
             Err(match err {
@@ -273,6 +280,9 @@ fn collect_engine(
                 let _ = child.kill();
                 let _ = child.wait();
             })?;
+        writer
+            .join()
+            .map_err(|_| ServiceError::new("engine_io", "The engine request writer stopped"))??;
         Ok::<_, ServiceError>((events, code))
     })?;
     let run = EngineRun { events };

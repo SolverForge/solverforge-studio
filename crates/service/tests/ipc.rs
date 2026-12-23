@@ -6,6 +6,28 @@ use std::path::Path;
 use studio_service::{client, ipc};
 
 #[test]
+fn empty_reply_names_the_operation() {
+    let dir = std::env::temp_dir().join(studio_project::RequestId::generate().as_str());
+    std::fs::create_dir_all(&dir).unwrap();
+    let endpoint = dir.join("ipc/service.sock");
+    let listener = ipc::bind(&endpoint).unwrap();
+    let server = std::thread::spawn(move || {
+        let mut line = String::new();
+        let stream = listener.accept().unwrap();
+        assert!(BufReader::new(stream).read_line(&mut line).unwrap() > 0);
+    });
+    let error = client::call(&endpoint, &serde_json::json!({"op":"workbench.view"})).unwrap_err();
+    server.join().unwrap();
+    assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof);
+    assert!(
+        error
+            .to_string()
+            .contains("closed the connection without replying to workbench.view")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn endpoint_roundtrip_owner_check_and_single_claim() {
     let dir = std::env::temp_dir().join(format!("studio-ipc-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();

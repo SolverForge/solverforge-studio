@@ -87,7 +87,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `check.preview` / `check.apply` / `check.discard` | yes | Reserve a revision-bound repair, create a child plan or discard the proposal |
 | `formulation.review` / `formulation.save_candidate` / `formulation.capture` | yes | Inspect against the mapping, save a candidate or capture a regression |
 | `formulation.replay` / `formulation.compare` | yes | Replay a report or compare plans with a command receipt |
-| `formulation.current` / `formulation.source` | no | Active dossier and exact source snapshot |
+| `formulation.current` / `formulation.source` | no | Active dossier and exact source snapshot. Restore the last check or solve first; otherwise reuse a plain inspection only for the same immutable revision, file and service build. |
 | `workbench.experiment_plan` | no | Preview the matrix and resource cost before reserving runs |
 | `workbench.experiment_final` | yes | Run selected held-out datasets separately and record their use |
 | `workbench.experiment_save_finding` / `workbench.experiment_export` | yes | Bind findings to evidence and export the reviewed Markdown report |
@@ -374,6 +374,7 @@ tags show above the composer, and the text is sent ahead of the next message.
 Each operation has a typed input, output, stable error codes, progress events and one native control. The desktop and Hermes call the same operation and produce the same records.
 
 - Writes carry an idempotency key per project and caller: the same key and body return the original receipt, and a changed body conflicts.
+- Schema 50 keeps ordinary replies inline (`receipts.report_ref=0`). For a formulation report over 32 KiB, `report_ref=1` stores the artifact digest and the original `review`, `regressions`, `prior_checks`, `candidate_targets` and `ok` fields when present. Replay verifies the digest before restoring that envelope; a missing or altered report returns `invalid_artifact` without rerunning the worker. Migration converts only exact JSON round trips. After commit, compaction requires free space of at least twice the database size; otherwise SQLite reuses the freed pages.
 - Reads return current state.
 - A stale write is refused with the current revision.
 - `preview` returns an immutable proposed change with the original digest, check report and expiry.

@@ -49,8 +49,14 @@ impl ArtifactStore {
             return Ok(sha);
         }
         let tmp = self.root.join(format!("{sha}.tmp"));
-        std::fs::write(&tmp, bytes)?;
+        use std::io::Write;
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
         std::fs::rename(&tmp, &final_path)?;
+        #[cfg(unix)]
+        std::fs::File::open(&self.root)?.sync_all()?;
         Ok(sha)
     }
 

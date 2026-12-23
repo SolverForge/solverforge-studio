@@ -12,6 +12,7 @@ pub mod limits;
 pub mod optimizer;
 pub mod preferences;
 mod process;
+mod receipts;
 pub mod server;
 pub mod store;
 pub mod workbench;
