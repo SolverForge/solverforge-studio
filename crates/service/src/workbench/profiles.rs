@@ -91,7 +91,6 @@ impl Service {
         model: &str,
         reference: Option<&str>,
     ) -> Result<Profile, ServiceError> {
-        self.ensure_standard_profile(model)?;
         let found = match reference.filter(|r| !r.is_empty()) {
             None => self
                 .conn
@@ -160,7 +159,6 @@ impl Service {
             ));
         }
         let described = described(self, model)?;
-        self.ensure_standard_profile(model)?;
         let given = Some(&args["settings"]).filter(|s| !s.is_null());
         let merged = match args["copy_from"].as_str().filter(|c| !c.is_empty()) {
             Some(base) => {

@@ -150,7 +150,6 @@ impl Service {
         }
         let mut choices = Vec::new();
         for (index, (owner, build)) in builds.into_iter().enumerate() {
-            self.ensure_standard_profile(&owner)?;
             for profile in self.profiles_of(&owner)? {
                 choices.push(json!({"version":{"model":owner,"build":build,"profile":profile.id},
                     "name":profile.name,"current":index==0,"selected":index==0 && profile.readonly}));

@@ -148,6 +148,18 @@ impl Bench {
 #[test]
 fn each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted() {
     let mut wb = bench("demos");
+    let db = rusqlite::Connection::open(wb.dir.join("service.db")).unwrap();
+    let before = db
+        .query_row(
+            "SELECT count(*) FROM wb_datasets WHERE model='toy'",
+            [],
+            |r| r.get::<_, usize>(0),
+        )
+        .unwrap();
+    assert!(before > 0);
+    db.execute_batch("CREATE TRIGGER forbid_demo BEFORE INSERT ON wb_datasets BEGIN SELECT raise(ABORT,'catalog wrote input'); END;
+                      CREATE TRIGGER forbid_profile BEFORE INSERT ON wb_profiles BEGIN SELECT raise(ABORT,'catalog wrote profile'); END;").unwrap();
+    wb.call("workbench.models", json!({}));
     let demos = wb.call("workbench.model", json!({"model": "toy"}))["model"]["demo_info"].clone();
     let made: Vec<Value> = wb
         .datasets(json!({"model": "toy"}))
@@ -164,6 +176,9 @@ fn each_demo_is_a_dataset_from_the_start_and_a_deleted_one_stays_deleted() {
     made_names.sort();
     demo_names.sort();
     assert_eq!(made_names, demo_names);
+    assert_eq!(before, made.len());
+    db.execute_batch("DROP TRIGGER forbid_demo; DROP TRIGGER forbid_profile;")
+        .unwrap();
     for dataset in &made {
         wb.call(
             "workbench.dataset_delete",
@@ -604,7 +619,7 @@ fn a_patch_makes_a_child_dataset_and_leaves_the_parent_alone() {
 #[test]
 fn staged_rows_cannot_overwrite_or_fork_a_changed_plan() {
     let mut wb = bench("stale-editor");
-    let dataset = wb.demo(json!({}));
+    let dataset = wb.datasets(json!({"model":"toy"})).remove(0);
     let id = &dataset["id"];
     let table = wb.call(
         "workbench.dataset_table",

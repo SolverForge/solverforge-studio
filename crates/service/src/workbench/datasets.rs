@@ -448,14 +448,16 @@ impl Service {
 
     /// The model's demo `demo` (its first when empty) as a new dataset.
     pub(super) fn dataset_from_demo(
-        &mut self,
-        model: &str,
+        &self,
+        described: &Value,
         demo: Option<&str>,
         name: &str,
         tags: &[String],
         config: &Value,
     ) -> Result<String, ServiceError> {
-        let described = described(self, model)?;
+        let model = described["model"]
+            .as_str()
+            .ok_or_else(|| invalid_argument("model id"))?;
         let exe = engine_for(&self.conn, model)?;
         let answer = engine_answer(
             &exe,
@@ -463,7 +465,7 @@ impl Service {
             DESCRIBE_TIMEOUT,
         )?;
         let id = answer["id"].as_str().unwrap_or_default().to_string();
-        let named = demo_info(&described)
+        let named = demo_info(described)
             .as_array()
             .into_iter()
             .flatten()
@@ -475,7 +477,7 @@ impl Service {
             name.to_string()
         };
         let plan = &answer["plan"];
-        let size = size_of(&described, plan);
+        let size = size_of(described, plan);
         self.add_dataset(
             model,
             &name,
@@ -767,7 +769,7 @@ impl Service {
                 let model = args["model"]
                     .as_str()
                     .ok_or_else(|| invalid_argument("a model id"))?;
-                described(self, model)?;
+                let reader = described(self, model)?;
                 let given = |key: &str| args.get(key).is_some_and(|v| !v.is_null());
                 let sources = [given("demo"), given("plan"), given("path")];
                 if sources.iter().filter(|s| **s).count() != 1 {
@@ -783,7 +785,7 @@ impl Service {
                     if args.get("check_digest").is_some() {
                         return Err(invalid_argument("a checked file or inline plan"));
                     }
-                    self.dataset_from_demo(model, args["demo"].as_str(), name, &tags, &config)?
+                    self.dataset_from_demo(&reader, args["demo"].as_str(), name, &tags, &config)?
                 } else {
                     let plan = match args["path"].as_str() {
                         Some(path) => self.read_json(path)?,
@@ -804,7 +806,7 @@ impl Service {
                             ));
                         }
                     }
-                    let size = size_of(&described(self, model)?, &plan);
+                    let size = size_of(&reader, &plan);
                     let name = if name.is_empty() { "Dataset" } else { name };
                     self.add_dataset(
                         model, name, &plan, "upload", &tags, None, &config, None, &size, None,
@@ -836,7 +838,7 @@ impl Service {
             "workbench.datasets" => {
                 let model = args["model"].as_str().unwrap_or_default();
                 if !model.is_empty() {
-                    ensure_demo_datasets(self, model)?;
+                    described(self, model)?;
                 }
                 let query = args["query"].as_str().unwrap_or_default();
                 let tag = args["tag"].as_str().unwrap_or_default();

@@ -1409,6 +1409,12 @@ fn run_build(db_path: PathBuf, build_id: String, expected: String) {
     let Ok(conn) = crate::store::open(&db_path) else {
         return;
     };
+    let Ok(artifacts) = crate::artifact::ArtifactStore::open(db_path.with_file_name("artifacts"))
+    else {
+        return;
+    };
+    let publisher = Service::with_store(conn, artifacts);
+    let conn = &publisher.conn;
     let row: Option<(String, String, String)> = conn
         .query_row(
             "SELECT model, name, path FROM wb_builds WHERE id=?1 AND status='queued'",
@@ -1426,7 +1432,7 @@ fn run_build(db_path: PathBuf, build_id: String, expected: String) {
         params![now(), build_id],
     );
     let mut progress = Progress {
-        conn: Some(&conn),
+        conn: Some(conn),
         build: &build_id,
         phase: String::new(),
         compiled: 0,
@@ -1531,6 +1537,8 @@ fn run_build(db_path: PathBuf, build_id: String, expected: String) {
             ],
         )
         .map_err(failed)?;
+        ensure_demo_datasets(&publisher, &described)
+            .map_err(|e| refuse("build_failed", e.message))?;
         tx.commit().map_err(failed)
     })();
     if let Err(error) = outcome {

@@ -491,8 +491,10 @@ fn described(service: &mut Service, model: &str) -> Result<Value, ServiceError> 
 /// Demos are datasets from the start: each model demo becomes a dataset
 /// once, and one the user deleted stays deleted (catalog behavior
 /// `demo_lifecycle`).
-fn ensure_demo_datasets(service: &mut Service, model: &str) -> Result<(), ServiceError> {
-    let described = described(service, model)?;
+fn ensure_demo_datasets(service: &Service, described: &Value) -> Result<(), ServiceError> {
+    let model = described["model"]
+        .as_str()
+        .ok_or_else(|| invalid_argument("model id"))?;
     service.ensure_standard_profile(model)?;
     let demos: Vec<String> = described["demos"]
         .as_array()
@@ -508,11 +510,11 @@ fn ensure_demo_datasets(service: &mut Service, model: &str) -> Result<(), Servic
             params![model, demo],
             |r| r.get(0),
         )?;
-        if !made && adopt_demo(service, model, &demo, &described)? {
+        if !made && adopt_demo(service, model, &demo, described)? {
             continue;
         }
         if !made {
-            match service.dataset_from_demo(model, Some(&demo), "", &[], &json!({})) {
+            match service.dataset_from_demo(described, Some(&demo), "", &[], &json!({})) {
                 Err(error) if error.code == "engine_missing" => return Ok(()),
                 other => {
                     other?;
@@ -542,7 +544,7 @@ fn title_case(text: &str) -> String {
 /// name it was given, the demo's own or "Demo Large_Month". It is adopted
 /// rather than made twice.
 fn adopt_demo(
-    service: &mut Service,
+    service: &Service,
     model: &str,
     demo: &str,
     described: &Value,
@@ -1704,6 +1706,21 @@ fn road_coverage(cache: &Path, described: &Value, plan: &Value) -> (bool, Vec<St
 }
 
 impl Service {
+    /// Initialize once per install/upgrade. Browsing does not create inputs.
+    pub(crate) fn initialize_library(&mut self) -> Result<(), ServiceError> {
+        let models = match catalog(self) {
+            Ok(models) => models,
+            Err(error) if error.code.starts_with("engine_") => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let tx = self.conn.unchecked_transaction()?;
+        for model in models {
+            ensure_demo_datasets(self, &model)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     fn require_roads(blocked: Option<&str>) -> Result<(), ServiceError> {
         if let Some(reason) = blocked {
             return Err(ServiceError::new(
@@ -2369,9 +2386,6 @@ impl Service {
             }
             "workbench.models" => {
                 let catalog = catalog(self)?;
-                for described in &catalog {
-                    ensure_demo_datasets(self, described["model"].as_str().unwrap_or_default())?;
-                }
                 let mut out = Vec::new();
                 for described in &catalog {
                     let id = described["model"].as_str().unwrap_or_default();
@@ -2392,7 +2406,6 @@ impl Service {
                     .ok_or_else(|| invalid_argument("a model id"))?
                     .to_string();
                 let described = described(self, &model)?;
-                ensure_demo_datasets(self, &model)?;
                 let mut datasets = Vec::new();
                 let mut stmt = self
                     .conn

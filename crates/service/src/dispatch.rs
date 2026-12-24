@@ -88,7 +88,13 @@ impl Service {
         crate::workbench::interrupt_orphans(&conn)?;
         crate::workbench::interrupt_builds(&conn)?;
         crate::receipts::schedule(&conn, &data_dir.join("service.db"))?;
-        Ok(Self {
+        let mut service = Self::with_store(conn, artifacts);
+        service.initialize_library()?;
+        Ok(service)
+    }
+
+    pub(crate) fn with_store(conn: Connection, artifacts: ArtifactStore) -> Self {
+        Self {
             conn,
             artifacts,
             graphs: std::collections::HashMap::new(),
@@ -98,7 +104,7 @@ impl Service {
             removed_engine: None,
             wb_kick: None,
             wb_builds: Vec::new(),
-        })
+        }
     }
 
     /// How many Workbench solves run at once; 0 is upstream's automatic
@@ -160,7 +166,9 @@ impl Service {
         // Poll a consistent WAL snapshot without competing with workers for
         // the writer slot. Mutations reserve it before checking receipts.
         let begin = match cmd.op.as_str() {
-            "workbench.impact"
+            "workbench.models"
+            | "workbench.model"
+            | "workbench.impact"
             | "workbench.related"
             | "workbench.experiment"
             | "workbench.experiment_plan"
