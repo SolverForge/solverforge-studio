@@ -94,6 +94,12 @@ timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Check "${driver[@]}" \
     "$app" --data-dir "$data" --project "$sandbox/packing" 2>&1 | tee "$sandbox/result"
 grep -q 'Check view ok' "$sandbox/result"
+# Restart with a directory to restore. Its asynchronous reply must not
+# replace Models after the user has already navigated there.
+timeout 40 env \
+    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Return "${driver[@]}" \
+    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"
+grep -q 'Escape, Tab, Return opened' "$sandbox/result"
 for width in 1280 1440 1920; do
     for scale in 1 1.5 2; do
         timeout 60 env \

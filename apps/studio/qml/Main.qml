@@ -577,6 +577,7 @@ ApplicationWindow {
         id: workspaceFactory
         Workspace {
             id: space
+            property bool startupRestore: false
             Component.onDestruction: { if (analysis) analysis.destroy(); if (mathView) mathView.destroy() }
             Component.onCompleted: space.initialize()
             onProjectLoaded: success => {
@@ -609,6 +610,13 @@ ApplicationWindow {
                     Qt.callLater(space.flushRefresh)
                     return
                 }
+                // A navigation made while the directory was loading wins over startup.
+                if (space.startupRestore && (root.section !== "home" || root.chatMode !== "hidden" || globalPages.current)) {
+                    root.restore = null
+                    space.destroy()
+                    return
+                }
+                space.startupRestore = false
                 if (!success) {
                     root.listError = space.projectStatus
                     if (!space.savedPanel) root.navigate("home")
@@ -736,7 +744,8 @@ ApplicationWindow {
                     const owner = root.projects.find(p => p.id === saved.id)
                     if (owner) (workspaceFactory.createObject(root, {savedPanel: saved}) as AppController).selectFolder(owner.data_dir)
                 }
-                if (previous && root.section === "home" && root.chatMode === "hidden") root.selectProject(previous)
+                if (previous && root.section === "home" && root.chatMode === "hidden" && !globalPages.current)
+                    (workspaceFactory.createObject(root, {startupRestore: true}) as AppController).selectFolder(previous.data_dir)
                 else root.restore = null
             }
             else root.sessions = reply.sessions
