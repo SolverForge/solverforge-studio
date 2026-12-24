@@ -80,6 +80,10 @@ pub(crate) fn operation(op: &str) -> bool {
     matches!(
         op,
         "project.context"
+            | "formulation.current"
+            | "formulation.source"
+            | "formulation.review"
+            | "formulation.save_candidate"
             | "check.inspect"
             | "check.focus"
             | "check.preview"
@@ -97,6 +101,10 @@ fn project_tools() -> impl Iterator<Item = Tool> {
         ("request_id", "string"),
     ];
     [
+        Tool {suffix:"check_formulation_current",description:"Restore a saved review for the current file and revision, including candidate targets. Does not solve.",fields:&[("file","string"),("revision","string")],required:&["file"]},
+        Tool {suffix:"check_formulation_source",description:"Read the recorded source at a one-based line, optionally checking its digest.",fields:&[("file","string"),("revision","string"),("line","integer"),("digest","string"),("part","integer")],required:&["file","line"]},
+        Tool {suffix:"check_formulation_review",description:"Inspect or solve the original formulation, or check an assignment or a finished solve. Pass candidate with mapping_digest, and candidate_run with id and plan_digest for a solve.",fields:&[("revision","string"),("file","string"),("mode","string"),("candidate","object"),("candidate_run","object"),("limits","object"),("values","array"),("request_id","string")],required:&["revision","file","mode","request_id"]},
+        Tool {suffix:"check_formulation_save",description:"Set link_only to true to associate a verified review with this exact input revision, false to create a corrected dataset.",fields:&[("revision","string"),("file","string"),("review","string"),("artifact","string"),("link_only","boolean"),("problem","string"),("problem_revision","integer"),("request_id","string")],required:&["revision","file","review","artifact","link_only","request_id"]},
         Tool {suffix:"check_inspect",description:"Specify file for a non-default mapping and repeat it for subsequent operations. Inspect a mapped formulation, its active plan, violations with all contributors, and restricted repair bounds. Use child.plan when present, otherwise dossier.parent.",fields:&[("file","string")],required:&[]},
         Tool {suffix:"check_focus",description:"Select a mapped business_id in Check. Use the revision and active digest from check_inspect. Does not change the plan.",fields:&[("file","string"),("revision","string"),("entity","string"),("parent","string"),("request_id","string")],required:&["revision","entity","parent","request_id"]},
         Tool {suffix:"check_preview",description:"Preview moving an item to a mapped resource. Supply the active digest and pinned item IDs. Return changed source rows and checks without applying.",fields:&[("file","string"),("revision","string"),("item","string"),("destination","string"),("parent","string"),("pins","array"),("request_id","string")],required:&["revision","item","destination","parent","pins","request_id"]},
@@ -114,6 +122,7 @@ impl Tool {
         let mut properties = json!({});
         for &(name, kind) in self.fields {
             properties[name] = match name {
+                "values" => json!({"type":"array","items":{"type":"number"}}),
                 "pins" => json!({"type":"array","items":{"type":"string"},"uniqueItems":true}),
                 "request_id" => json!({"type":kind,"minLength":1,"maxLength":128}),
                 _ => json!({"type":kind}),
@@ -130,6 +139,9 @@ impl Tool {
                 self.fields.iter().any(|&(key, kind)| {
                     key == k
                         && match kind {
+                            "array" if key == "values" => {
+                                v.as_array().is_some_and(|a| a.iter().all(Value::is_number))
+                            }
                             "array" => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
                             "integer" => v.is_u64(),
                             "object" => v.is_object(),
@@ -169,6 +181,10 @@ impl Adapter<'_> {
             .and_then(Value::as_str)
             .unwrap_or(request.as_str());
         let op = match tool.suffix {
+            "check_formulation_current" => "formulation.current",
+            "check_formulation_source" => "formulation.source",
+            "check_formulation_review" => "formulation.review",
+            "check_formulation_save" => "formulation.save_candidate",
             "check_inspect" => "check.inspect",
             "check_focus" => "check.focus",
             "check_preview" => "check.preview",

@@ -441,6 +441,22 @@ fn check_tools_apply_the_exact_checked_preview_without_a_second_approval() {
     let inspected = client::call(&socket, &json!({"v":1,"actor":"ui","op":"check.inspect","id":"inspect","project":bench.id,"expected_revision":rev,"args":{}})).unwrap();
     assert_eq!(inspected["ok"], true, "{inspected}");
     let cli = bench.cli();
+    let source = cli.call(
+        "check_formulation_source",
+        json!({"file":"load.lp","line":1}),
+    );
+    assert_eq!(source["revision"], *rev, "{source}");
+    let review =
+        json!({"file":"load.lp","mode":"original","revision":rev,"request_id":"cli-original"});
+    let original = cli.call("check_formulation_review", review.clone());
+    assert_eq!(original["digest"], source["digest"], "{original}");
+    assert_eq!(original, cli.call("check_formulation_review", review));
+    assert_eq!(
+        cli.call("check_formulation_current", json!({"file":"load.lp"}))["report"],
+        original["report"]
+    );
+    let refused = cli.call("check_formulation_save",json!({"file":"load.lp","revision":rev,"request_id":"bad-check","review":"unknown","artifact":original["artifact"],"link_only":true}));
+    assert_ne!(refused["ok"], true);
     let parent = &inspected["active"];
     assert_eq!(&cli.call("check_inspect", json!({}))["active"], parent);
     let focus = |entity: &str, plan: &Value, id: &str| json!({"request_id":id,"revision":rev,"parent":plan,"entity":entity});

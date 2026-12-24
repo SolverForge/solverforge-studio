@@ -4,6 +4,12 @@
 whole problem takes too long. For a worked example with your own solver's
 output, follow [Check an exported model](case/export.md).
 
+The terminal commands `check_formulation_source` and `check_formulation_current`
+read the captured file and its last review. Use `check_formulation_review` with
+the project revision, filename, mode and a unique request ID. For a verified
+candidate, `check_formulation_save` takes the returned review and artifact:
+`link_only: true` preserves the starting plan; `false` saves a corrected copy.
+
 Choose **Formulations → Open file…** and select an LP or MPS. Studio records
 its directory snapshot with companion files. Use **Refresh** after changes. Put `model.lp.sol` beside `model.lp` to [check a
 saved assignment](case/export.md#check-a-saved-solution). Set **Seconds** for
