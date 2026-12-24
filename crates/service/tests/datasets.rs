@@ -961,8 +961,13 @@ fn renaming_retagging_and_deleting_a_dataset_takes_its_runs() {
         wb.refused("workbench.run", json!({"run": run["id"]})),
         "unknown_run"
     );
-    // The child keeps its plan and only loses the link.
-    assert_eq!(wb.dataset(&child["id"], false)["parent_id"], Value::Null);
+    // Removing the library link does not erase the exact source.
+    let retained = wb.dataset(&child["id"], false);
+    assert_eq!(retained["parent_id"], Value::Null);
+    let source = &retained["revisions"][0];
+    assert_eq!(source["source_dataset"], dataset["id"]);
+    assert_eq!(source["parent_label"], before["name"]);
+    assert_eq!(source["parent_revision"], before["revisions"][0]["id"]);
     assert_eq!(
         wb.refused("workbench.dataset", json!({"dataset": dataset["id"]})),
         "unknown_dataset"

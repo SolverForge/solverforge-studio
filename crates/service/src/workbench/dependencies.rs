@@ -132,9 +132,8 @@ impl Service {
              UNION SELECT 'Variant: '||model FROM wb_builds WHERE ?1='model' AND parent_model=?2
              UNION SELECT 'Run: '||id FROM affected WHERE ?1='profile' OR status IN ('queued','solving') OR (status IN ('completed','incomplete')
                 AND judge_config IS NOT NULL AND score IS NOT NULL AND judged_score IS NULL AND judge_error IS NULL)
-             UNION SELECT 'Derived dataset: '||d.name FROM wb_datasets d,json_each(d.patch) p
-                WHERE p.value->>'from_run' IN (SELECT id FROM affected)
-                   OR (?1='dataset' AND d.id=?2 AND p.value->>'op'='formulation')
+             UNION SELECT 'Derived dataset: '||d.name FROM wb_datasets d JOIN dataset_revision v ON v.dataset=d.id
+                WHERE v.source_run IN (SELECT id FROM affected)
              ORDER BY 1",
         )?;
         Ok(query

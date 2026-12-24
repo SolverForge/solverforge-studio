@@ -665,6 +665,18 @@ impl Service {
                 ));
             }
         }
+        if in_place
+            && self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM experiment_input WHERE dataset=?1)",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Err(ServiceError::new(
+                "in_use",
+                "An experiment selected this input. Save changes as a new dataset.",
+            ));
+        }
         let check_source = |digest: Option<&str>| {
             if (in_place || args.get("expected_revision").is_some())
                 && !matches!((args["expected_revision"].as_str(),digest),
@@ -963,7 +975,7 @@ impl Service {
 
                 view["deletion_token"] = json!(self.deletion_token(&dataset)?);
                 view["protected_by"] = json!(self.dependent_records("dataset", id)?);
-                let mut history = self.conn.prepare("SELECT v.id,v.ordinal,v.digest,v.origin,v.parent,v.source_dataset,v.source_run,c.binding,i.filename,i.original,q.request,q.operation,q.created,q.problem,q.problem_revision,p.digest,m.plan,m.network
+                let mut history = self.conn.prepare("SELECT v.id,v.ordinal,v.digest,v.origin,v.parent,v.source_dataset,v.source_run,c.binding,i.filename,i.original,q.request,q.operation,q.created,q.problem,q.problem_revision,p.digest,m.plan,m.network,p.label
                     FROM dataset_revision v LEFT JOIN revision_check c ON c.revision=v.id
                     LEFT JOIN revision_import i ON i.revision=v.id LEFT JOIN revision_request q ON q.revision=v.id
                     LEFT JOIN measured_input m ON m.revision=v.id LEFT JOIN dataset_revision p ON p.id=v.parent WHERE v.dataset=?1 ORDER BY v.ordinal DESC LIMIT 100")?;
@@ -973,7 +985,7 @@ impl Service {
                     "source_dataset":r.get::<_,Option<String>>(5)?,"source_run":r.get::<_,Option<String>>(6)?,
                     "check":parse(r.get(7)?, Value::Null),"filename":r.get::<_,Option<String>>(8)?,"original":r.get::<_,Option<String>>(9)?,
                     "request":r.get::<_,Option<String>>(10)?,"operation":r.get::<_,Option<String>>(11)?,"created":r.get::<_,Option<String>>(12)?,
-                    "problem":r.get::<_,Option<String>>(13)?,"problem_revision":r.get::<_,Option<i64>>(14)?,"parent_digest":r.get::<_,Option<String>>(15)?,"measured":r.get::<_,Option<String>>(16)?,"travel":parse(r.get(17)?,Value::Null)
+                    "problem":r.get::<_,Option<String>>(13)?,"problem_revision":r.get::<_,Option<i64>>(14)?,"parent_digest":r.get::<_,Option<String>>(15)?,"measured":r.get::<_,Option<String>>(16)?,"travel":parse(r.get(17)?,Value::Null),"parent_label":r.get::<_,Option<String>>(18)?
                 })))?.collect::<rusqlite::Result<Vec<_>>>()?;
                 view["revisions"] = json!(revisions);
                 Ok(json!({"ok": true, "dataset": view}))

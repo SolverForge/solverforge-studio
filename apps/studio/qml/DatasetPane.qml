@@ -217,6 +217,7 @@ ColumnLayout {
                pane.headRevision?.digest?.slice(0, 12), pane.headRevision?.check?.file,
                pane.headRevision?.source_run, ...(pane.dataset?.protected_by ?? [])].filter(Boolean).join("  ·  ")
     }
+    readonly property var firstRevision: dataset?.revisions?.find(v => v.number === 1) ?? null
     // Size, origin, tags.
     Flow {
         Layout.fillWidth: true
@@ -224,8 +225,18 @@ ColumnLayout {
         spacing: Theme.space(3)
         Caption { text: pane.sizeText(pane.dataset?.size) }
         Caption {
-            text: pane.dataset ? (pane.dataset.parent_id ? qsTr("Made as %1 %2").arg(pane.madeFrom(pane.dataset)).arg(pane.dataset.parent_name ?? qsTr("its parent"))
-                                                       : qsTr("Made from %1").arg(pane.madeFrom(pane.dataset))) : ""
+            width: Math.min(implicitWidth, parent.width)
+            wrapMode: Text.WrapAnywhere
+            elide: Text.ElideNone
+            text: {
+                const d = pane.dataset
+                if (!d) return ""
+                if (d.parent_id) return qsTr("Made as %1 %2").arg(pane.madeFrom(d)).arg(d.parent_name ?? d.parent_id)
+                if (pane.firstRevision?.source_dataset)
+                    return qsTr("Source removed · %1").arg(pane.firstRevision.parent_label || pane.firstRevision.source_dataset)
+                if (["patch", "copy", "run", "fill", "input"].includes(d.origin)) return qsTr("Earlier source unavailable")
+                return qsTr("Made from %1").arg(pane.madeFrom(d))
+            }
         }
         Meta { text: Theme.when(pane.dataset?.created_at) }
         Repeater {

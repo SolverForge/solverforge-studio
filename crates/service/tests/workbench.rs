@@ -449,6 +449,12 @@ fn held_out_datasets_run_only_in_the_final_run() {
             )
         );
     }
+    let edit = f.service.dispatch(&cmd(
+        "edit-reserved",
+        "workbench.dataset_patch",
+        json!({"dataset":id,"in_place":true}),
+    ));
+    assert_eq!(edit["code"], "in_use", "{edit}");
     let version = &before["experiment"]["versions"][0];
     assert_eq!(version["model"], "employee-scheduling");
     assert_eq!(version["profile"], "employee-scheduling-standard");
