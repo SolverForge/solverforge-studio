@@ -2003,6 +2003,26 @@ impl Service {
         ]))
     }
 
+    fn input_identity(&self, dataset: &str) -> Result<Value, ServiceError> {
+        Ok(self.conn.query_row("SELECT a.revision,a.source,a.plan,c.binding,d.held_out FROM active_input a JOIN wb_datasets d ON d.id=a.dataset LEFT JOIN revision_check c ON c.revision=a.revision WHERE a.dataset=?1",[dataset],|r|Ok(json!({
+            "dataset":dataset,"revision":r.get::<_,String>(0)?,"source":r.get::<_,Option<String>>(1)?,"plan":r.get::<_,Option<String>>(2)?,
+            "association":datasets::parse(r.get(3)?,Value::Null),"held_out":r.get::<_,bool>(4)?
+        })))?)
+    }
+
+    fn verify_preview(args: &Value, token: &Value) -> Result<(), ServiceError> {
+        if args
+            .get("preview_token")
+            .is_some_and(|expected| expected != token || !expected.is_string())
+        {
+            return Err(ServiceError::new(
+                "stale_preview",
+                "Inputs, settings or build changed. Review the selection again.",
+            ));
+        }
+        Ok(())
+    }
+
     /// The settings a solve of `dataset` would use, and where each field
     /// came from, without starting it.
     fn effective_settings(&mut self, args: &Value) -> Result<Value, ServiceError> {
@@ -2014,8 +2034,12 @@ impl Service {
         let profile =
             self.submitted_profile(args, &model, args["profile"].as_str().unwrap_or_default())?;
         let (config, sources) = self.layered(dataset, &profile.settings, &overrides, &own)?;
-        Ok(json!({"ok": true, "settings": config, "sources": sources,
-                  "profile": profile.id, "profile_name": profile.name, "profile_revision": profile.revision}))
+        let mut preview = json!({"ok":true,"settings":config,"sources":sources,"model":model,
+            "input":self.input_identity(dataset)?,"build":engine_digest(&engine_for(&self.conn,&model)?)?,
+            "problem":args["problem"],"problem_revision":args["problem_revision"],"network_block":road_network_block(&self.conn)?,
+            "profile":profile.id,"profile_name":profile.name,"profile_revision":profile.revision});
+        preview["preview_token"] = json!(hex_digest(preview.to_string().as_bytes()));
+        Ok(preview)
     }
 
     fn require_current_build(&self, model: &str) -> Result<(), ServiceError> {
@@ -2064,7 +2088,14 @@ impl Service {
         let described = described(self, &model)?;
         let travels = described["roads"] == true;
         let profile = self.submitted_profile(&cmd.args, &model, profile)?;
-        let (mut config, _) = self.layered(dataset, &profile.settings, &overrides, &own)?;
+        let (mut config, sources) = self.layered(dataset, &profile.settings, &overrides, &own)?;
+        config["sources"] = sources;
+        if optimizer.is_none() {
+            let preview = self.effective_settings(&cmd.args)?;
+            Self::verify_preview(&cmd.args, &preview["preview_token"])?;
+            config["expected_build"] = preview["build"].clone();
+            config["preview_token"] = preview["preview_token"].clone();
+        }
         config["profile_revision"] = json!(profile.revision);
         settings::check_weight_names(&described, &config["weights"])?;
         settings::check_params(&described, &config["params"])?;

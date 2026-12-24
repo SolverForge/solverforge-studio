@@ -287,6 +287,9 @@ tracks wall, CPU, memory and disk limits and exports the report.
 `workbench.dataset` exposes the most recent 100 revisions, newest first.
 `workbench.run` distinguishes the submitted `dataset_revision` and `source_digest`,
 configured `prepared_digest` and result `plan_digest`. Unknown links are null.
+`workbench.settings` (`run_preview` in the terminal) and `experiment_plan`
+return `preview_token` for submission. A changed input, build or effective
+configuration rejects a supplied token with `stale_preview` before admission.
 Unfiltered `workbench.runs` returns `executions` separately from dataset runs
 (100 per page, `execution_offset`, `more_executions`). `workbench.run` with an
 execution ID returns its verified `execution.result` without reopening the folder.

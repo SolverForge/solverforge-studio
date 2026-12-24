@@ -12,10 +12,13 @@ fn catalog() -> &'static [Value] {
     TOOLS.get_or_init(|| {
         let mut tools:Vec<Value>=serde_json::from_str(include_str!("commands.json")).expect("command schemas");
         for tool in &mut tools {
-            if matches!(tool["name"].as_str(),Some("solve"|"evaluate"|"experiment_create"|"model_register"|"dataset_patch"|"dataset_create")){
+            if matches!(tool["name"].as_str(),Some("solve"|"evaluate"|"run_preview"|"experiment_plan"|"experiment_create"|"model_register"|"dataset_patch"|"dataset_create")){
                 let props=&mut tool["inputSchema"]["properties"];
                 props["problem"]=json!({"type":"string","description":"Optional Problem ID. Supply problem_revision with it."});
                 props["problem_revision"]=json!({"type":"integer","minimum":1});
+            }
+            if matches!(tool["name"].as_str(),Some("solve"|"evaluate"|"experiment_create")) {
+                tool["inputSchema"]["properties"]["preview_token"]=json!({"type":"string","description":"Token returned by run_preview or experiment_plan. Reject changes since preview."});
             }
         }
         tools

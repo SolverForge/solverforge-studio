@@ -998,6 +998,30 @@ fn report_lists_every_run_and_the_budget() {
     std::fs::remove_file(path).unwrap();
 }
 #[test]
+fn submission_rejects_a_changed_preview_before_creating_a_run() {
+    let mut f = fixture("preview-change");
+    let dataset = f.first_demo_dataset("employee-scheduling");
+    let mut args = json!({"dataset":dataset,"overrides":{"solve":{"seconds":3}}});
+    let preview = f.call("preview", "workbench.settings", args.clone());
+    args["preview_token"] = preview["preview_token"].clone();
+    args["overrides"]["solve"]["seconds"] = json!(4);
+    for op in ["workbench.solve", "workbench.evaluate"] {
+        assert_eq!(
+            f.service.dispatch(&cmd(op, op, args.clone()))["code"],
+            "stale_preview"
+        );
+    }
+    assert_eq!(
+        f.call("empty", "workbench.runs", json!({}))["runs"],
+        json!([])
+    );
+    args["overrides"]["solve"]["seconds"] = json!(3);
+    let run = f.call("submit", "workbench.evaluate", args);
+    assert_eq!(run["run"]["dataset_revision"], preview["input"]["revision"]);
+    assert_eq!(run["run"]["build_digest"], preview["build"]);
+}
+
+#[test]
 fn plan_reports_cost_before_start() {
     let mut f = fixture("preview-budget");
     f.service.set_parallel_solves(1);
@@ -1010,6 +1034,14 @@ fn plan_reports_cost_before_start() {
     assert_eq!(plan["runs"], 3);
     assert_eq!(plan["cpu_s"], 21);
     assert_eq!(plan["estimated_wall_s"], 21);
+    let mut changed = args.clone();
+    changed["preview_token"] = plan["preview_token"].clone();
+    changed["repeats"] = json!(2);
+    assert_eq!(
+        f.service
+            .dispatch(&cmd("changed", "workbench.experiment_create", changed))["code"],
+        "stale_preview"
+    );
     assert_eq!(plan["fits"], true);
     for key in ["budget_cpu_s", "budget_wall_s"] {
         args[key] = json!(20);

@@ -29,7 +29,10 @@ Item {
     /// The page is about to show another record: Back returns here.
     signal leaving()
     onOriginChanged: loadPreference()
-    onCardChanged: if (card) loadPreference()
+    onCardChanged: if (card) {
+        loadPreference()
+        if (draft) { preview = null; latestRead.preview = ++readSequence; previewDelay.restart() }
+    }
     function loadPreference() {
         preference = null
         if (origin.problem && modelId) call("preference", "problem.targets", {problem: origin.problem, kind: "model"})
@@ -76,7 +79,19 @@ Item {
     property var card: null
     property string datasetId: ""
     property var roads: null
-    readonly property bool canMeasure: !!roads && (!roads.due || !roads.blocked)
+    property var preview: null
+    readonly property bool canMeasure: !!preview && !!roads && (!roads.due || !roads.blocked)
+    readonly property string draft: !datasetId || !card ? "" : JSON.stringify(runArguments())
+    onDraftChanged: {
+        preview = null
+        latestRead.preview = ++readSequence
+        if (draft) previewDelay.restart()
+    }
+    Timer {
+        id: previewDelay
+        interval: 180
+        onTriggered: if (view.draft) view.call("preview", "workbench.settings", JSON.parse(view.draft))
+    }
     onVisibleChanged: {
         if (!visible) experimentTarget = null
         else if (datasetId) openDataset(datasetId)
@@ -181,7 +196,7 @@ Item {
     property var latestRead: ({})
     function call(tag: string, op: string, args: var) {
         if (tag === "allRuns") args.execution_offset = executionOffset
-        if (["models", "model", "run", "runs", "allRuns", "execution", "explained", "preference", "roads", "trends"].includes(tag)) {
+        if (["models", "model", "run", "runs", "allRuns", "execution", "preview", "explained", "preference", "roads", "trends"].includes(tag)) {
             latestRead[tag] = ++readSequence
             tag = tag + "#" + readSequence
         }
@@ -322,26 +337,29 @@ Item {
         priority.value = 5
         profileChoice.currentIndex = 0
     }
-    function start(solving: bool) {
-        notice = ""
-        const args = {dataset: datasetId}
+    function runArguments(): var {
+        const args = Object.assign({dataset: datasetId}, origin)
         if (freeze.visible && freeze.text.trim()) {
             const until = freeze.text.trim().replace(/^[0-9]{4}-[0-9]{2}-[0-9]{2}[tT ]([0-9]{2}):?([0-9]{2})$/, (all, hour, minute) => all.slice(0, 10) + "T" + hour + ":" + minute)
             args.overrides = {solve: {freeze_before: until}}
         }
-        if (solving) {
-            if ((limit.text && !limit.acceptableInput) || (idleLimit.text && !idleLimit.acceptableInput)) {
-                notice = qsTr("Enter positive whole seconds or leave the limit blank.")
-                return
-            }
-            const solve = args.overrides?.solve ?? {}
-            if (limit.text) solve.seconds = Number(limit.text)
-            if (idleLimit.text) solve.unimproved_seconds = Number(idleLimit.text)
-            args.overrides = {solve: solve}
-            args.priority = priority.value
-            if (profileChoice.currentIndex > 0)
-                args.profile = card.profiles[profileChoice.currentIndex - 1].id
+        const solve = args.overrides?.solve ?? {}
+        if (limit.text && limit.acceptableInput) solve.seconds = Number(limit.text)
+        if (idleLimit.text && idleLimit.acceptableInput) solve.unimproved_seconds = Number(idleLimit.text)
+        args.overrides = {solve: solve}
+        if (profileChoice.currentIndex > 0) args.profile = card.profiles[profileChoice.currentIndex - 1]?.id
+        return args
+    }
+    function start(solving: bool) {
+        if (!canMeasure) return
+        notice = ""
+        if ((limit.text && !limit.acceptableInput) || (idleLimit.text && !idleLimit.acceptableInput)) {
+            notice = qsTr("Enter positive whole seconds or leave the limit blank.")
+            return
         }
+        const args = JSON.parse(draft)
+        args.preview_token = preview.preview_token
+        if (solving) args.priority = priority.value
         call("started", solving ? "workbench.solve" : "workbench.evaluate", args)
     }
     // The catalog and the run arrive independently. A later selection must
@@ -415,6 +433,7 @@ Item {
             const reply = JSON.parse(text)
             if (reply.ok !== true) {
                 view.fail(reply)
+                if (reply.code === "stale_preview") { view.preview = null; view.reloadModel() }
                 return
             }
             switch (tag) {
@@ -438,6 +457,9 @@ Item {
                 if (reply.model.id !== view.modelId) return
                 view.card = reply.model
                 view.showExperimentPlan()
+                break
+            case "preview":
+                if (reply.input.dataset === view.datasetId && reply.model === view.modelId) view.preview = reply
                 break
             case "roads": if (reply.roads.dataset === view.datasetId) view.roads = reply.roads; break
             case "execution":
@@ -1479,6 +1501,13 @@ Item {
                             kind: "quiet"
                             text: qsTr("Clear input")
                             onClicked: view.showDataset("")
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            visible: !!view.preview && !!view.datasetId
+                            wrapMode: Text.WrapAnywhere
+                            elide: Text.ElideNone
+                            text: qsTr("%1 v%2 · %3 s · input %4").arg(view.preview?.profile_name ?? "").arg(view.preview?.profile_revision ?? "").arg(view.preview?.settings?.solve?.seconds ?? "").arg(view.preview?.input?.source?.slice(0,12) ?? "")
                         }
                         Meta { visible: !!view.datasetId; text: qsTr("Next solve only · blank limits use the profile") }
                         ComboBox {

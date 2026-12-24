@@ -201,9 +201,13 @@ impl Service {
                 ))
             }
         };
-        if let Some(judge) = args["judge"].as_str().filter(|s| !s.is_empty()) {
-            resolve(&model, judge)?;
-        }
+        let judge = resolve(
+            &model,
+            args["judge"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Standard"),
+        )?;
         let mut versions = Vec::new();
         for mut version in references {
             if version.model != model && !self.conn.query_row(
@@ -314,6 +318,33 @@ impl Service {
             }
         }
         let elapsed = slots.into_iter().max().unwrap_or(0);
+        let inputs = args["datasets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|id| self.input_identity(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let token = hex_digest(
+            json!([
+                inputs,
+                versions,
+                judge,
+                build,
+                overrides,
+                repeats,
+                cpu,
+                wall,
+                disk,
+                memory,
+                args["priority"],
+                args["problem"],
+                args["problem_revision"],
+                road_network_block(&self.conn)?
+            ])
+            .to_string()
+            .as_bytes(),
+        );
         let versions: Vec<_> = versions.into_iter().map(|(version, _)| version).collect();
         let mut warning = None;
         for version in &versions {
@@ -342,7 +373,7 @@ impl Service {
         Ok(MatrixPlan {
             engines,
             judge_build: build,
-            response: json!({"ok":true,"plan":{"correctness_warning":warning,"versions":versions,"held_out_count":held_count,"disk_mb":disk,"memory_mb_per_run":memory,"matrix":matrix,"runs":count,"cpu_s":total,"estimated_wall_s":elapsed,"fits":total<=cpu && elapsed<=wall}}),
+            response: json!({"ok":true,"plan":{"inputs":inputs,"preview_token":token,"correctness_warning":warning,"versions":versions,"held_out_count":held_count,"disk_mb":disk,"memory_mb_per_run":memory,"matrix":matrix,"runs":count,"cpu_s":total,"estimated_wall_s":elapsed,"fits":total<=cpu && elapsed<=wall}}),
             versions,
         })
     }
@@ -358,6 +389,7 @@ impl Service {
             .ok_or_else(|| ServiceError::new("invalid_priority", "Choose priority 0–10"))?;
         let plan = self.matrix_plan(args, &datasets, held.len())?;
         let preview = &plan.response;
+        Service::verify_preview(args, &preview["plan"]["preview_token"])?;
         let versions = &plan.versions;
         let model = self.wb_dataset(&datasets[0])?.0;
         let standard = format!("{model}-standard");

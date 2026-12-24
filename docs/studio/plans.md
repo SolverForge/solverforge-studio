@@ -15,7 +15,9 @@ field service routing, and pick-up and delivery routing. Open **Models** to
 read the rules. No input is selected. Choose a dataset under **Inputs**, or
 use **New dataset**. The dataset shows its origin and input revision. Change
 inputs by selecting another row. **Clear input** returns to the definition.
-**Solve** uses the selected input and the profile shown beside the limits.
+The preview identifies the profile version, time limit and input hash.
+**Solve** and **Evaluate** use the displayed profile. If the selection changes
+between preview and submission, review the refreshed settings before retrying.
 
 Open a finished run and read **Search** below the score history. Each row
 shows how often a move selector tried a change, how often the solver accepted

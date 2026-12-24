@@ -73,7 +73,7 @@ ColumnLayout {
         return status === "mismatch" ? qsTr("Correctness check failed") : qsTr("Correctness not checked")
     }
     readonly property string proposal: !card || report || !datasets.length || !versions.length || total > 200 || judge.currentIndex < 0 || !card.profiles[judge.currentIndex] ? "" : JSON.stringify({
-        datasets, versions: versions.map(key => JSON.parse(key)), judge: card.profiles[judge.currentIndex].id, repeats: repeatCount.value,
+        ...originProblem, datasets, versions: versions.map(key => JSON.parse(key)), judge: card.profiles[judge.currentIndex].id, repeats: repeatCount.value,
         priority: priority.value, overrides: {solve: {seconds: solveSeconds.value}},
         budget_wall_s: wall.value, budget_cpu_s: cpu.value, memory_mb_per_run: memory.value, disk_mb: disk.value
     })
@@ -149,7 +149,11 @@ ColumnLayout {
             if (tag !== pane.pending) return
             pane.pending = ""
             const reply = JSON.parse(text)
-            if (!reply.ok) { pane.error = reply.error; return }
+            if (!reply.ok) {
+                pane.error = reply.error
+                if (reply.code === "stale_preview") { pane.preview = null; planTimer.restart() }
+                return
+            }
             if (reply.finding_id) {
                 claim.clear()
                 conditions.clear()
@@ -390,7 +394,7 @@ ColumnLayout {
                     kind: "primary"
                     text: pane.total > 200 ? qsTr("Limit: 200 solves") : pane.total === 1 ? qsTr("Queue 1 run") : qsTr("Queue %1 runs").arg(pane.total)
                     enabled: !pane.pending && !!pane.preview && !!pane.proposal
-                    onClicked: pane.request("experiment_create", Object.assign(JSON.parse(pane.proposal), {name: name.text}))
+                    onClicked: pane.request("experiment_create", Object.assign(JSON.parse(pane.proposal), {name: name.text, preview_token: pane.preview.preview_token}))
                 }
             }
         }

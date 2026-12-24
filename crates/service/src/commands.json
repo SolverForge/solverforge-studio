@@ -812,6 +812,11 @@
   }
  },
  {
+  "name":"run_preview","op":"workbench.settings",
+  "description":"Resolve the input revision, build and settings before a solve or evaluation. Pass preview_token with the same choices to submit.",
+  "inputSchema":{"type":"object","properties":{"dataset":{"type":"string"},"profile":{"type":"string"},"overrides":{"type":"object"}},"required":["dataset"],"additionalProperties":false}
+ },
+ {
   "name": "solve",
   "op": "workbench.solve",
   "description": "Queue a solve of a dataset and return at once with the run id. The solve runs in the background; follow it with run. Settings apply in this order, later winning: model defaults, parent dataset, profile (default profile if omitted), overrides, the dataset's own settings.",
