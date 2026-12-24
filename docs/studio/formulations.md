@@ -14,6 +14,13 @@ Open **Check** to choose a source directory when none is active. For a mapped
 assignment, select the model and dataset explicitly. To check a solver result,
 select the solve too. A saved check identifies its own target.
 
+After a feasible check, **Link check without changing the starting plan**
+attaches the reviewed source and mapping to that exact input revision. **Save
+checked edits as new dataset** instead creates a child with the corrected
+assignment. A different check cannot silently replace an existing link.
+Review the named checks before queueing an experiment. A changed fact or
+executable requires another check, even if the decision IDs still match.
+
 **Runs** also lists formulation results. Open a row to see the file revision,
 mode, status, objective, bound and domain verdict. **Open stored version** reads
 the saved source; **Verified report** opens the report artifact. A later review

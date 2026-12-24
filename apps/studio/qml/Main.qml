@@ -216,6 +216,7 @@ ApplicationWindow {
             navigate("home")
             return
         }
+        space.mathView.originProblem = problem ?? null
         focused = space
         navigate("formulation")
         if (problem) controller.workbench("file-link:" + space.projectId, "formulation.link", JSON.stringify({problem:problem.id, directory:space.projectId, file:file}))

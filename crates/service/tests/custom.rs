@@ -338,6 +338,20 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
         )
     };
     set_review(&corrected, false);
+    let mut link = save(&corrected);
+    link["link_only"] = json!(true);
+    let count = || {
+        db.query_row("SELECT count(*) FROM wb_datasets", [], |r| {
+            r.get::<_, usize>(0)
+        })
+        .unwrap()
+    };
+    let before = count();
+    let linked = dispatch("link", op, link.clone());
+    assert!(linked["linked_revision"].is_string(), "{linked}");
+    assert_eq!(linked["linked_revision"], target["dataset_revision"]);
+    assert_eq!(dispatch("link", op, link), linked);
+    assert_eq!(count(), before);
     assert_eq!(dispatch("keep-inline", op, save(&corrected))["ok"], true);
     set_review(&save(&corrected), true);
     assert_eq!(

@@ -236,7 +236,16 @@ impl Service {
                 {
                     return Err(stale());
                 }
-                let child = self.save_projection(&checked, artifact)?;
+                let link_only = match cmd.args.get("link_only") {
+                    None => false,
+                    Some(v) => v.as_bool().ok_or_else(invalid)?,
+                };
+                let child = self.save_projection(&checked, artifact, link_only)?;
+                if link_only {
+                    return Ok(
+                        json!({"ok":true,"file":name,"artifact":artifact,"linked_revision":child}),
+                    );
+                }
                 return Ok(
                     json!({"ok":true,"file":name,"artifact":artifact,"child_dataset":child}),
                 );

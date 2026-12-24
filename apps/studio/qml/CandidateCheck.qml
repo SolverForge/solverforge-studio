@@ -36,7 +36,7 @@ ColumnLayout {
     }
     readonly property var selected: datasets[dataset.currentIndex]
     readonly property var targetModel: selected ? ({model:selected.model, dataset:selected.dataset,
-        version:selected.version, plan_digest:selected.plan_digest, mapping_digest:record?.mapping_digest}) : null
+        version:selected.version, dataset_revision:selected.dataset_revision, plan_digest:selected.plan_digest, mapping_digest:record?.mapping_digest}) : null
     readonly property var runs: selected?.runs ?? []
     readonly property var result: record?.candidate
     readonly property var evaluation: result?.evaluation

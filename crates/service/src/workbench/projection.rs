@@ -150,7 +150,27 @@ impl Service {
         let mut target = checked["candidate"].clone();
         target["dataset"] = json!(row.id);
         target["plan_digest"] = json!(row.plan_digest);
+        target["dataset_revision"] = self.input_identity(dataset)?["revision"].clone();
         let (_, variable) = self.projection_model(&target)?;
+        let domain = |mut plan: Value| -> Result<Value, ServiceError> {
+            plan["score"] = Value::Null;
+            for entity in plan[&variable.entity.plural]
+                .as_array_mut()
+                .ok_or_else(mismatch)?
+            {
+                *entity.get_mut(&variable.field).ok_or_else(mismatch)? = Value::Null;
+            }
+            Ok(plan)
+        };
+        if domain(self.dataset_plan(row.plan_digest.as_deref())?)?
+            != domain(target["plan"].clone())?
+            || target["engine_digest"] != engine_digest(&engine_for(&self.conn, &row.model)?)?
+        {
+            return Err(ServiceError::new(
+                "stale_preview",
+                "The domain facts or executable changed. Check this input again.",
+            ));
+        }
         let mut frozen = binding.clone();
         frozen["variable"] = json!(variable);
         Ok(Some(frozen))
@@ -160,6 +180,7 @@ impl Service {
         &mut self,
         checked: &Value,
         artifact: &str,
+        link_only: bool,
     ) -> Result<Value, ServiceError> {
         let candidate = &checked["candidate"];
         if checked["report"]["status"] != "feasible"
@@ -187,6 +208,26 @@ impl Service {
         let size = datasets::size_of(&described(self, &parent.model)?, plan);
         let history = json!([{"op":"formulation","artifact":artifact,"file":checked["file"],
             "revision":checked["revision"],"source":checked["digest"],"mapping":checked["mapping_digest"]}]);
+        if link_only {
+            let identity = self.input_identity(&parent.id)?;
+            if candidate["dataset_revision"] != identity["revision"] {
+                return Err(ServiceError::new(
+                    "stale_preview",
+                    "Check this dataset revision before linking it",
+                ));
+            }
+            if !identity["association"].is_null() && identity["association"] != history[0] {
+                return Err(ServiceError::new(
+                    "in_use",
+                    "This revision already has a different check. Save a separate dataset instead.",
+                ));
+            }
+            self.conn.execute(
+                "INSERT OR IGNORE INTO revision_check(revision,binding) VALUES(?1,?2)",
+                params![identity["revision"].as_str(), history[0].to_string()],
+            )?;
+            return Ok(identity["revision"].clone());
+        }
         let name = format!("{} (corrected)", parent.name);
         let id = self.add_dataset(
             &parent.model,
@@ -204,8 +245,8 @@ impl Service {
     }
 
     pub(crate) fn candidate_targets(&self) -> Result<Value, ServiceError> {
-        let mut stmt = self.conn.prepare("SELECT d.id,d.name,d.model,d.plan_digest,m.version FROM wb_datasets d JOIN wb_models m ON m.id=d.model WHERE d.plan_digest IS NOT NULL ORDER BY d.rowid DESC")?;
-        let rows = stmt.query_map([],|r| Ok(json!({"dataset":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"model":r.get::<_,String>(2)?,"plan_digest":r.get::<_,String>(3)?,"version":r.get::<_,String>(4)?})))?;
+        let mut stmt = self.conn.prepare("SELECT d.id,d.name,d.model,d.plan_digest,m.version,h.id FROM wb_datasets d JOIN dataset_head h ON h.dataset=d.id JOIN wb_models m ON m.id=d.model WHERE d.plan_digest IS NOT NULL ORDER BY d.rowid DESC")?;
+        let rows = stmt.query_map([],|r| Ok(json!({"dataset":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"model":r.get::<_,String>(2)?,"plan_digest":r.get::<_,String>(3)?,"version":r.get::<_,String>(4)?,"dataset_revision":r.get::<_,String>(5)?})))?;
         let mut targets = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut solves = self.conn.prepare(
             "SELECT id,plan_digest,score FROM wb_runs
@@ -237,7 +278,11 @@ impl Service {
             .optional()?
             .ok_or_else(mismatch)?;
         let root = Path::new(&source);
-        if target["model"] != *model
+        let identity = self.input_identity(&dataset.id)?;
+        if target
+            .get("dataset_revision")
+            .is_some_and(|id| id != &identity["revision"])
+            || target["model"] != *model
             || target["version"] != version
             || target["plan_digest"].as_str() != dataset.plan_digest.as_deref()
             || custom::custom_version(root)? != version
@@ -398,7 +443,7 @@ impl Service {
         // owning the scalar variable identifies a decision in this mapping.
         let links = json!({"type":var.entity.type_name,"locations":locations});
         Ok((
-            json!({"model":model,"version":version,"engine_digest":engine_digest,"dataset":dataset.id,"plan_digest":dataset.plan_digest,"entity":var.entity.plural,"variable":var.field,"range":range.plural,"bindings":bindings,"evaluation":answer,"plan":plan}),
+            json!({"model":model,"version":version,"engine_digest":engine_digest,"dataset_revision":self.input_identity(&dataset.id)?["revision"],"dataset":dataset.id,"plan_digest":dataset.plan_digest,"entity":var.entity.plural,"variable":var.field,"range":range.plural,"bindings":bindings,"evaluation":answer,"plan":plan}),
             links,
         ))
     }

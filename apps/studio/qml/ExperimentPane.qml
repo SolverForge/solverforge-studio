@@ -68,6 +68,8 @@ ColumnLayout {
     readonly property int total: (card?.datasets ?? []).filter(d => datasets.includes(d.id) && !d.held_out).length * versions.length * repeatCount.value
     property var preview: null
     property string previewTag: ""
+    readonly property var checks: (preview?.inputs ?? []).filter(i => i.association)
+    onPreviewChanged: acceptChecks.checked = false
     readonly property var budget: report?.budget ?? null
     function checkWarning(status: string): string {
         return status === "mismatch" ? qsTr("Correctness check failed") : qsTr("Correctness not checked")
@@ -389,11 +391,26 @@ ColumnLayout {
                     color: Theme.amber
                     text: pane.checkWarning(pane.preview?.correctness_warning ?? "")
                 }
+                Repeater {
+                    model: pane.checks
+                    delegate: Caption {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        wrapMode: Text.WrapAnywhere
+                        elide: Text.ElideNone
+                        text: qsTr("%1 · %2 · mapping %3").arg(pane.card?.datasets.find(d => d.id === modelData.dataset)?.name ?? modelData.dataset).arg(modelData.association.file).arg(modelData.association.mapping.slice(0, 12))
+                    }
+                }
+                CheckBox {
+                    id: acceptChecks
+                    visible: pane.checks.length > 0
+                    text: qsTr("Use these formulation checks")
+                }
                 StudioButton {
                     Layout.fillWidth: true
                     kind: "primary"
                     text: pane.total > 200 ? qsTr("Limit: 200 solves") : pane.total === 1 ? qsTr("Queue 1 run") : qsTr("Queue %1 runs").arg(pane.total)
-                    enabled: !pane.pending && !!pane.preview && !!pane.proposal
+                    enabled: !pane.pending && !!pane.preview && !!pane.proposal && (!pane.checks.length || acceptChecks.checked)
                     onClicked: pane.request("experiment_create", Object.assign(JSON.parse(pane.proposal), {name: name.text, preview_token: pane.preview.preview_token}))
                 }
             }

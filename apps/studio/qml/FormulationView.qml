@@ -17,6 +17,7 @@ Rectangle {
     required property AppController app
     signal openCandidate(string modelId, string datasetId)
     property var record: null
+    property var originProblem: null
     property var pins: ({})
     property var choices: []
     readonly property var mapping: record?.mapping
@@ -170,6 +171,9 @@ Rectangle {
                     view.revealInspector()
                     tab.currentIndex = 3
                     view.resumePoint = null
+                } else if (result.linked_revision) {
+                    if (result.artifact === view.record?.artifact)
+                        view.record = Object.assign({}, view.record, {linked_revision: result.linked_revision})
                 } else if (result.child_dataset) {
                     if (result.artifact === view.record?.artifact)
                         view.record = Object.assign({}, view.record, {child_dataset: result.child_dataset})
@@ -211,7 +215,7 @@ Rectangle {
                 enabled: !view.app.inspecting
                 Accessible.name: qsTr("Snapshot file")
                 model: JSON.parse(view.app.formulations || "[]")
-                onActivated: { view.record = null; matrix.column = 0; view.pins = {}; view.choices = []; tab.currentIndex = 0; claim.clear(); timeCap.clear(); workCap.clear(); relaxationCap.clear(); disablePresolve.checked = false; view.failure = ""; view.initial() }
+                onActivated: { view.originProblem = null; view.record = null; matrix.column = 0; view.pins = {}; view.choices = []; tab.currentIndex = 0; claim.clear(); timeCap.clear(); workCap.clear(); relaxationCap.clear(); disablePresolve.checked = false; view.failure = ""; view.initial() }
             }
             StudioButton { text: qsTr("Solve original"); kind: "primary"; enabled: view.originalReady; onClicked: view.run("original") }
             StudioButton { text: qsTr("Relax integers"); kind: "quiet"; enabled: view.ready && view.hasIntegers && (!relaxationCap.text || relaxationCap.acceptableInput); onClicked: view.run("relaxation") }
@@ -972,6 +976,18 @@ Rectangle {
     }
     StudioButton {
         Layout.fillWidth: true
+        visible: saveCopy.visible
+        enabled: saveCopy.enabled && !view.record?.linked_revision
+        text: view.record?.linked_revision ? qsTr("Check linked to this input revision") : qsTr("Link check without changing the starting plan")
+        onClicked: {
+            view.failure = ""
+            view.app.investigate("formulation.save_candidate", JSON.stringify({file: source.currentText,
+                artifact: view.record.artifact, review: view.record.review, link_only: true}))
+        }
+    }
+    StudioButton {
+        id: saveCopy
+        Layout.fillWidth: true
         visible: tab.currentIndex === -1 && outputTab.currentIndex === 5 && !!view.record?.review
             && view.report?.status === "feasible" && view.report?.domain_verdict !== "fail"
             && view.record?.candidate?.evaluation?.feasible === true
@@ -985,7 +1001,8 @@ Rectangle {
             else {
                 view.failure = ""
                 view.app.investigate("formulation.save_candidate", JSON.stringify({file: source.currentText,
-                    artifact: view.record.artifact, review: view.record.review}))
+                    artifact: view.record.artifact, review: view.record.review,
+                    problem: view.originProblem?.id, problem_revision: view.originProblem?.revision}))
             }
         }
     }
