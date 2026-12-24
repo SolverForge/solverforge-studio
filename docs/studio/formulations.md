@@ -14,6 +14,11 @@ Open **Check** to choose a source directory when none is active. For a mapped
 assignment, select the model and dataset explicitly. To check a solver result,
 select the solve too. A saved check identifies its own target.
 
+**Runs** also lists formulation results. Open a row to see the file revision,
+mode, status, objective, bound and domain verdict. **Open stored version** reads
+the saved source; **Verified report** opens the report artifact. A later review
+of the same file does not replace these entries. An inspection alone is not a run.
+
 ## How SolverForge and HiGHS work together
 
 Suppose your dispatch model minimizes delay. You want to try a faster way

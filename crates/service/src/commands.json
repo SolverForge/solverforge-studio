@@ -987,10 +987,11 @@
  {
   "name": "runs",
   "op": "workbench.runs",
-  "description": "List runs, newest first; filter by dataset, model, status, Problem or only unfiled runs.",
+  "description": "List runs and a separate page of formulation executions (unfiltered only). Pass either ID to run; filter by dataset, model, status, Problem or only unfiled runs.",
   "inputSchema": {
    "type": "object",
    "properties": {
+    "execution_offset": {"type":"integer","minimum":0},
     "problem": {
      "type": "string"
     },

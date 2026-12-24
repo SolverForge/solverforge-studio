@@ -2358,6 +2358,29 @@ impl Service {
                 let id = args["run"]
                     .as_str()
                     .ok_or_else(|| invalid_argument("a run id"))?;
+                if id.starts_with("execution-") {
+                    let (artifact, revision, file): (String, String, String) = self
+                        .conn
+                        .query_row(
+                            "SELECT artifact,revision,file FROM formulation_execution WHERE id=?1",
+                            [id],
+                            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                        )
+                        .optional()?
+                        .ok_or_else(|| {
+                            ServiceError::new("unknown_run", "No such formulation execution")
+                        })?;
+                    let result = self.artifact_json(&artifact)?;
+                    if result["revision"] != revision || result["file"] != file {
+                        return Err(ServiceError::new(
+                            "invalid_artifact",
+                            "Report does not belong to this formulation revision",
+                        ));
+                    }
+                    return Ok(
+                        json!({"ok":true,"execution":{"id":id,"artifact":artifact,"result":result}}),
+                    );
+                }
                 let max_matches = match &args["max_matches"] {
                     Value::Null => 3,
                     value => value.as_u64().filter(|max| *max <= 50).ok_or_else(|| {
@@ -2395,7 +2418,23 @@ impl Service {
                 for id in rows {
                     runs.push(brief(self, &id?)?);
                 }
-                Ok(json!({"ok": true, "runs": runs}))
+                let mut executions = Vec::new();
+                if ["dataset", "model", "problem", "status"]
+                    .iter()
+                    .all(|key| args[*key].as_str().unwrap_or_default().is_empty())
+                    && args["unfiled"] != true
+                {
+                    let mut query=self.conn.prepare("SELECT e.id,e.revision,e.file,e.artifact,e.mode,e.status,e.objective,e.created,p.name,p.id,e.source,e.mapping
+                        FROM formulation_execution e JOIN revisions r ON r.id=e.revision JOIN projects p ON p.id=r.project_id ORDER BY e.rowid DESC LIMIT 101 OFFSET ?1")?;
+                    executions=query.query_map([args["execution_offset"].as_u64().unwrap_or_default()],|row|Ok(json!({
+                        "id":row.get::<_,String>(0)?,"revision":row.get::<_,String>(1)?,"file":row.get::<_,String>(2)?,"artifact":row.get::<_,String>(3)?,
+                        "kind":row.get::<_,Option<String>>(4)?,"status":row.get::<_,Option<String>>(5)?,"score":row.get::<_,Option<String>>(6)?,"created_at":row.get::<_,String>(7)?,
+                        "project_name":row.get::<_,String>(8)?,"directory":row.get::<_,String>(9)?,"source":row.get::<_,Option<String>>(10)?,"mapping":row.get::<_,Option<String>>(11)?
+                    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                }
+                let more = executions.len() > 100;
+                executions.truncate(100);
+                Ok(json!({"ok": true, "runs": runs,"executions":executions,"more_executions":more}))
             }
             "workbench.run_update" => {
                 let id = args["run"]

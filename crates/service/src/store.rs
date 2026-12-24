@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 52;
+pub const SCHEMA_VERSION: u32 = 53;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -548,6 +548,7 @@ pub fn migrations() -> &'static [&'static str] {
          );
          CREATE VIEW active_input AS SELECT h.dataset,h.id AS revision,h.digest AS source,
              coalesce(m.plan,h.digest) AS plan FROM dataset_head h LEFT JOIN measured_input m ON m.revision=h.id;",
+        include_str!("formulation_history.sql"),
     ]
 }
 

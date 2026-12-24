@@ -796,6 +796,9 @@ impl Service {
                 result["review"] = json!(cmd.id);
             }
             if result["report"]["mode"] != "inspect" {
+                self.conn.execute("INSERT INTO formulation_execution(revision,file,artifact,mode,status,objective,source,mapping,created)
+                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![rev,name,artifact,result["report"]["mode"].as_str(),result["report"]["status"].as_str(),
+                    result["report"]["objective"].as_f64(),key,result["mapping_digest"].as_str(),now()])?;
                 self.conn.execute(
                     "INSERT INTO formulation_results(revision,file,artifact) VALUES (?1,?2,?3)
                      ON CONFLICT(revision,file) DO UPDATE SET artifact=excluded.artifact",

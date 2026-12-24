@@ -402,6 +402,14 @@ fn reopening_restores_the_last_result_only_for_the_exact_revision_and_file() {
         json!({"file":"load.lp","mode":"relaxation"}),
     );
     assert_eq!(current(&mut f)["artifact"], next["artifact"]);
+    let history = f.call("history", "workbench.runs", json!({}));
+    assert_eq!(history["executions"].as_array().unwrap().len(), 2);
+    let first = &history["executions"][1];
+    assert_eq!(first["kind"], "original");
+    assert_eq!(first["artifact"], solved["artifact"]);
+    assert!(first.get("dataset").is_none());
+    let stored = f.call("stored", "workbench.run", json!({"run":first["id"]}));
+    assert_eq!(stored["execution"]["result"]["report"], solved["report"]);
     let opened = f.service.dispatch(&cmd("new", "project.open", None,
         json!({"path":f.dir.join("src"),"files":{"load.lp":String::from_utf8_lossy(LP),"other.lp":String::from_utf8_lossy(LP)}})));
     f.revision = opened["revision"]["id"].as_str().unwrap().into();
