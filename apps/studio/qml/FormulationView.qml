@@ -477,6 +477,7 @@ Rectangle {
             }
     CandidateCheck {
         id: candidateCheck
+        app: view.app
         completionReady: view.originalReady
         Layout.fillWidth: true
         visible: outputTab.currentIndex === 5

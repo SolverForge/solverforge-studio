@@ -7,6 +7,37 @@ import ai.solverforge.studio
 ColumnLayout {
     id: pane
     required property var record
+    required property AppController app
+    property int lookup: 0
+    property var older: null
+    property string notice: ""
+    onSelectedChanged: {
+        ++lookup
+        older = null
+        notice = ""
+        exact.clear()
+    }
+    function findSolve() {
+        if (!selected || !exact.text.trim()) return
+        notice = ""
+        app.workbench("candidate-solve:" + (++lookup), "workbench.run", JSON.stringify({run: exact.text.trim()}))
+    }
+    Connections {
+        target: pane.app
+        function onWorkbenchReply(tag: string, text: string) {
+            if (tag !== "candidate-solve:" + pane.lookup) return
+            const result = JSON.parse(text)
+            const run = result.run
+            if (!run || run.dataset !== pane.selected?.dataset || run.model !== pane.selected?.model
+                || run.kind !== "solve" || !run.plan_digest || !run.score
+                || !["completed", "incomplete"].includes(run.status)) {
+                pane.notice = result.error ?? qsTr("Choose a finished solve for this model and dataset.")
+                return
+            }
+            pane.older = {id: run.id, score: run.score, plan_digest: run.plan_digest}
+            pane.chosenRun = run.id
+        }
+    }
     required property bool completionReady
     readonly property bool needsCompletion: (record?.mapping?.auxiliaries.length ?? 0) > 0
     readonly property bool partial: (record?.mapping?.unmapped.length ?? 0) > 0
@@ -37,7 +68,7 @@ ColumnLayout {
     readonly property var selected: datasets[dataset.currentIndex]
     readonly property var targetModel: selected ? ({model:selected.model, dataset:selected.dataset,
         version:selected.version, dataset_revision:selected.dataset_revision, plan_digest:selected.plan_digest, mapping_digest:record?.mapping_digest}) : null
-    readonly property var runs: selected?.runs ?? []
+    readonly property var runs: older ? [older].concat((selected?.runs ?? []).filter(r => r.id !== older.id)) : selected?.runs ?? []
     readonly property var result: record?.candidate
     readonly property var evaluation: result?.evaluation
     readonly property bool complete: !!record?.report?.values && !!record?.mapping?.decisions.every(d => d.round_trip)
@@ -94,6 +125,21 @@ ColumnLayout {
             enabled: pane.complete && !!pane.selected && !pane.partial && !pane.record?.index_error
             onClicked: pane.submit(null)
         }
+    }
+    RowLayout {
+        visible: !!pane.selected
+        Layout.fillWidth: true
+        TextField {
+            id: exact
+            Layout.fillWidth: true
+            Layout.maximumWidth: 420
+            placeholderText: qsTr("Find an older solve by run ID")
+            Accessible.name: placeholderText
+            onAccepted: pane.findSolve()
+            onTextEdited: { ++pane.lookup; pane.notice = "" }
+        }
+        StudioButton { text: qsTr("Find solve"); enabled: !!exact.text.trim(); onClicked: pane.findSolve() }
+        Caption { Layout.fillWidth: true; color: Theme.amber; wrapMode: Text.Wrap; text: pane.notice }
     }
     Caption {
         Layout.fillWidth: true

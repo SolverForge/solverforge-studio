@@ -9,6 +9,17 @@ fn mismatch() -> ServiceError {
     )
 }
 
+fn domain(mut plan: Value, variable: &custom::Variable) -> Result<Value, ServiceError> {
+    plan["score"] = Value::Null;
+    for entity in plan[&variable.entity.plural]
+        .as_array_mut()
+        .ok_or_else(mismatch)?
+    {
+        *entity.get_mut(&variable.field).ok_or_else(mismatch)? = Value::Null;
+    }
+    Ok(plan)
+}
+
 fn positions<'a>(
     plan: &'a Value,
     record: &custom::Record,
@@ -152,18 +163,8 @@ impl Service {
         target["plan_digest"] = json!(row.plan_digest);
         target["dataset_revision"] = self.input_identity(dataset)?["revision"].clone();
         let (_, variable) = self.projection_model(&target)?;
-        let domain = |mut plan: Value| -> Result<Value, ServiceError> {
-            plan["score"] = Value::Null;
-            for entity in plan[&variable.entity.plural]
-                .as_array_mut()
-                .ok_or_else(mismatch)?
-            {
-                *entity.get_mut(&variable.field).ok_or_else(mismatch)? = Value::Null;
-            }
-            Ok(plan)
-        };
-        if domain(self.dataset_plan(row.plan_digest.as_deref())?)?
-            != domain(target["plan"].clone())?
+        if domain(self.dataset_plan(row.plan_digest.as_deref())?, &variable)?
+            != domain(target["plan"].clone(), &variable)?
             || target["engine_digest"] != engine_digest(&engine_for(&self.conn, &row.model)?)?
         {
             return Err(ServiceError::new(
@@ -317,6 +318,8 @@ impl Service {
             || run["model"] != dataset.model
             || run["kind"] != "solve"
             || engine != Some(json!(engine_for(&self.conn, &dataset.model)?))
+            || run["config"]["build_digest"]
+                != engine_digest(&engine_for(&self.conn, &dataset.model)?)?
             || !matches!(run["status"].as_str(), Some("completed" | "incomplete"))
             || selected["plan_digest"] != digest
             || !run["score"].is_string()
@@ -327,6 +330,22 @@ impl Service {
             ));
         }
         let plan = self.artifact_json(digest)?;
+        // Compare inputs, not solver output: serialization can add default
+        // fields to an otherwise unchanged assignment.
+        let prepared = run["prepared_digest"].as_str().ok_or_else(|| {
+            ServiceError::new(
+                "missing_evidence",
+                "This solve has no retained starting plan",
+            )
+        })?;
+        if domain(self.artifact_json(prepared)?, &var)?
+            != domain(self.dataset_plan(dataset.plan_digest.as_deref())?, &var)?
+        {
+            return Err(ServiceError::new(
+                "incompatible_input",
+                "This solve uses different facts from the selected input revision",
+            ));
+        }
         let decisions = Self::scalar_decisions(&plan, &var)?;
         let entries = table["decisions"].as_array().ok_or_else(mismatch)?;
         let range = positions(&plan, var.target.as_ref().ok_or_else(mismatch)?)?;
