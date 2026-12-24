@@ -2206,6 +2206,11 @@ impl Service {
     /// Starts queued solves into free slots once the command that queued
     /// them commits. A rolled-back command started nothing.
     pub(crate) fn workbench_committed(&mut self, committed: bool) {
+        if let Some(directory) = self.removed_engine.take()
+            && committed
+        {
+            let _ = std::fs::remove_dir_all(directory);
+        }
         if let Some(db_path) = self.wb_kick.take()
             && committed
         {
@@ -2290,6 +2295,7 @@ impl Service {
 
     pub(super) fn workbench_op(&mut self, op: &str, args: &Value) -> Result<Value, ServiceError> {
         match op {
+            "workbench.impact" => self.impact(args),
             "workbench.related" => self.related(args),
             "workbench.watch" => watch::poll(&self.conn, args),
             "workbench.trends" => self.trends(args),

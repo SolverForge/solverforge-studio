@@ -12,6 +12,9 @@ fn catalog() -> &'static [Value] {
     TOOLS.get_or_init(|| {
         let mut tools:Vec<Value>=serde_json::from_str(include_str!("commands.json")).expect("command schemas");
         for tool in &mut tools {
+            if matches!(tool["op"].as_str(),Some("workbench.dataset_delete"|"workbench.model_remove"|"workbench.profile_delete"|"workbench.experiment_delete"|"problem.delete")) {
+                tool["inputSchema"]["properties"]["impact_token"]=json!({"type":"string","description":"Token returned by impact for the reviewed record."});
+            }
             if matches!(tool["name"].as_str(),Some("solve"|"evaluate"|"run_preview"|"experiment_plan"|"experiment_create"|"model_register"|"dataset_patch"|"dataset_create"|"move_apply"|"fill_apply")){
                 let props=&mut tool["inputSchema"]["properties"];
                 props["problem"]=json!({"type":"string","description":"Optional Problem ID. Supply problem_revision with it."});

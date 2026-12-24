@@ -998,6 +998,7 @@ impl Service {
                         "cancel the dataset's queued or running solve before deleting it",
                     ));
                 }
+                self.verify_impact(args, "dataset", id)?;
                 self.require_disposable("dataset", id)?;
                 // Its runs go with it; its children keep their plans and
                 // lose only the link to it.

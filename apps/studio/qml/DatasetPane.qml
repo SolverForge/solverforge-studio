@@ -176,6 +176,7 @@ ColumnLayout {
         StudioButton { text: qsTr("Keep my draft"); onClicked: { pane.editingToken = pane.dataset.edit_token; pane.conflict = false; pane.notice = "" } }
     }
     // Deleting takes the dataset's runs with it: asked once more.
+    RemovalImpact { id: datasetImpact; app: pane.app; kind: "dataset"; subject: pane.confirming ? pane.datasetId : "" }
     Rectangle {
         Layout.fillWidth: true
         visible: pane.confirming
@@ -198,7 +199,7 @@ ColumnLayout {
                      : qsTr("Delete the dataset “%2” and its %1 runs?").arg(pane.runCount)).arg(pane.dataset?.name ?? "")
                      + (pane.dataset?.children?.length ? " " + qsTr("Child datasets will lose their parent link: %1.").arg(pane.dataset.lineage.children.map(c => c.name).join(", ")) : "")
             }
-            StudioButton { visible: !pane.dataset?.protected_by?.length; text: qsTr("Delete"); onClicked: pane.call("deleted", "workbench.dataset_delete", {dataset: pane.datasetId, confirmed: true, expected_runs: pane.runCount, expected_deletion: pane.dataset.deletion_token}) }
+            StudioButton { visible: !pane.dataset?.protected_by?.length; enabled: datasetImpact.allowed; text: qsTr("Delete"); onClicked: pane.call("deleted", "workbench.dataset_delete", {dataset: pane.datasetId, confirmed: true, impact_token: datasetImpact.token, expected_runs: pane.runCount, expected_deletion: pane.dataset.deletion_token}) }
             StudioButton { kind: "quiet"; text: qsTr("Keep it"); onClicked: pane.confirming = false }
         }
     }

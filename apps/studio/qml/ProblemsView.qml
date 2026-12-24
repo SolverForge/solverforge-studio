@@ -200,10 +200,10 @@ ColumnLayout {
         }
         StudioButton {
             visible: !!view.record && !view.editing && !view.source
-            enabled: !view.pending
+            enabled: !view.pending && (!view.confirming || archiveImpact.allowed)
             text: view.confirming ? qsTr("Archive Problem") : qsTr("Archive…")
             kind: "quiet"
-            onClicked: if (view.confirming) view.request("problem.delete", {problem: view.record.id, problem_revision: view.record.revision}); else view.confirming = true
+            onClicked: if (view.confirming) view.request("problem.delete", {problem: view.record.id, problem_revision: view.record.revision, impact_token: archiveImpact.token}); else view.confirming = true
         }
         StudioButton {
             visible: view.editing || view.confirming
@@ -219,6 +219,7 @@ ColumnLayout {
             onClicked: view.save()
         }
     }
+    RemovalImpact { id: archiveImpact; app: view.app; kind: "problem"; subject: view.confirming ? view.record?.id ?? "" : "" }
     ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true

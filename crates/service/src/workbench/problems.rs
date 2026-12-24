@@ -89,6 +89,7 @@ impl Service {
             }
             "problem.delete" => {
                 let (id, _) = self.checked_problem(a)?;
+                self.verify_impact(a, "problem", id)?;
                 for k in SHARED {
                     self.conn
                         .execute(&format!("DELETE FROM problem_{k} WHERE problem=?"), [id])?;

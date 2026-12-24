@@ -212,8 +212,9 @@ ColumnLayout {
         StudioButton { visible: !!pane.report; enabled: !pane.pending; text: qsTr("Refresh"); onClicked: pane.request("experiment", {experiment:pane.report.id}) }
         StudioButton { visible: pane.active; enabled: !pane.pending; text: qsTr("Stop"); onClicked: pane.request("experiment_cancel", {experiment:pane.report.id}) }
         StudioButton { visible: !!pane.report && !pane.active; enabled: !pane.pending; text: pane.removing ? qsTr("Keep") : qsTr("Delete…"); onClicked: pane.removing = !pane.removing }
-        StudioButton { visible: pane.removing; enabled: !pane.pending; text: qsTr("Delete experiment and runs"); onClicked: pane.request("experiment_delete", {experiment:pane.report.id,confirmed:true}) }
+        StudioButton { visible: pane.removing; enabled: !pane.pending && matrixImpact.allowed; text: qsTr("Delete experiment and runs"); onClicked: pane.request("experiment_delete", {experiment:pane.report.id,confirmed:true,impact_token:matrixImpact.token}) }
     }
+    RemovalImpact { id: matrixImpact; app: pane.app; kind: "experiment"; subject: pane.removing ? pane.report?.id ?? "" : "" }
     Caption { visible: !!pane.error; text: pane.error; color: Theme.coral; Layout.fillWidth: true; wrapMode: Text.Wrap }
     FolderDialog {
         id: chooseReport

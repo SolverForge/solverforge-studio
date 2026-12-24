@@ -69,6 +69,7 @@ fn main() {
                 "qml/FieldEditor.qml",
                 "qml/DataEditor.qml",
                 "qml/DatasetPane.qml",
+                "qml/RemovalImpact.qml",
                 "qml/ProfilesPane.qml",
                 "qml/RegisterPopup.qml",
                 "qml/BuildIdentity.qml",

@@ -1172,6 +1172,9 @@ fn experiments_admit_atomically_cancel_and_require_confirmation() {
     let id = &receipt["experiment"]["id"];
     let delete = "workbench.experiment_delete";
     let confirmed = json!({"experiment":id,"confirmed":true});
+    let impact_args = json!({"kind":"experiment","id":id});
+    let initial = f.call("impact", "workbench.impact", impact_args.clone());
+    assert_eq!(initial["counts"]["run"], 3);
     assert_eq!(
         f.service
             .dispatch(&cmd("no", delete, json!({"experiment":id})))["code"],
@@ -1201,7 +1204,17 @@ fn experiments_admit_atomically_cancel_and_require_confirmation() {
         assert!(start.elapsed().as_secs() < 30, "{report}");
         std::thread::sleep(Duration::from_millis(100));
     }
-    f.call("delete", delete, confirmed);
+    let mut stale = confirmed.clone();
+    stale["impact_token"] = initial["impact_token"].clone();
+    assert_eq!(
+        code(&f.service.dispatch(&cmd("changed", delete, stale))),
+        "stale"
+    );
+    let fresh = f.call("impact", "workbench.impact", impact_args);
+    assert_ne!(fresh["impact_token"], initial["impact_token"]);
+    let mut reviewed = confirmed;
+    reviewed["impact_token"] = fresh["impact_token"].clone();
+    f.call("delete", delete, reviewed);
     assert_eq!(
         f.call("runs", "workbench.runs", json!({}))["runs"],
         json!([])

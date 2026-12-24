@@ -199,7 +199,8 @@ ColumnLayout {
         visible: pane.confirming && !!pane.profile
         Layout.fillWidth: true
         Caption { Layout.fillWidth: true; color: Theme.coral; textFormat: Text.PlainText; text: qsTr("Delete the profile “%1”?").arg(pane.profile?.name ?? "") }
-        StudioButton { text: qsTr("Delete profile"); onClicked: pane.call("deleted", "workbench.profile_delete", {model: pane.card.id, profile: pane.selected, confirmed: true}) }
+        RemovalImpact { id: profileImpact; app: pane.app; kind: "profile"; subject: pane.confirming ? pane.selected : "" }
+        StudioButton { text: qsTr("Delete profile"); enabled: profileImpact.allowed; onClicked: pane.call("deleted", "workbench.profile_delete", {model: pane.card.id, profile: pane.selected, confirmed: true, impact_token: profileImpact.token}) }
         StudioButton { kind: "quiet"; text: qsTr("Keep it"); onClicked: pane.confirming = false }
     }
     Caption { id: done; visible: text !== ""; color: Theme.mint }

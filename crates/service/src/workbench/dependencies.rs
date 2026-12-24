@@ -1,6 +1,71 @@
 use super::*;
 
 impl Service {
+    pub(super) fn impact(&self, args: &Value) -> Result<Value, ServiceError> {
+        let kind = args["kind"]
+            .as_str()
+            .filter(|k| {
+                matches!(
+                    *k,
+                    "dataset" | "model" | "experiment" | "problem" | "profile"
+                )
+            })
+            .ok_or_else(|| invalid_argument("a removable record kind"))?;
+        let id = args["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| invalid_argument("a record id"))?;
+        let mut stmt = self.conn.prepare_cached(include_str!("impact.sql"))?;
+        let rows = stmt
+            .query_map([kind, id], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut counts = std::collections::BTreeMap::new();
+        for row in &rows {
+            let item: Value =
+                serde_json::from_str(row).map_err(|_| invalid_argument("invalid dependency"))?;
+            *counts
+                .entry(item[0].as_str().unwrap_or_default().to_owned())
+                .or_insert(0usize) += 1;
+        }
+        if !counts.contains_key(kind) {
+            return Err(ServiceError::new(
+                "unknown_record",
+                "Record no longer available",
+            ));
+        }
+        let action = if kind == "problem" {
+            "archive"
+        } else {
+            "delete"
+        };
+        let blockers = self.dependent_records(kind, id)?;
+        let token = hex_digest(
+            json!([action, kind, id, rows, blockers])
+                .to_string()
+                .as_bytes(),
+        );
+        Ok(
+            json!({"ok":true,"action":action,"counts":counts,"protected_by":blockers,"impact_token":token}),
+        )
+    }
+
+    pub(super) fn verify_impact(
+        &self,
+        args: &Value,
+        kind: &str,
+        id: &str,
+    ) -> Result<(), ServiceError> {
+        if let Some(expected) = args.get("impact_token")
+            && *expected != self.impact(&json!({"kind":kind,"id":id}))?["impact_token"]
+        {
+            return Err(ServiceError::new(
+                "stale",
+                "Affected records changed. Review the impact again.",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn related(&self, args: &Value) -> Result<Value, ServiceError> {
         let kind = args["kind"]
             .as_str()
@@ -52,12 +117,18 @@ impl Service {
                 OR (?1='profile' AND (e.judge=?2 OR EXISTS(SELECT 1 FROM json_each(e.versions) v WHERE v.value->>'profile'=?2)))
                 OR (?1!='experiment' AND e.id IN (SELECT experiment FROM affected))
              UNION SELECT 'Problem: '||problem FROM problem_dataset WHERE ?1='dataset' AND target=?2
+             UNION SELECT 'Problem: '||problem FROM problem_dataset WHERE ?1='model' AND target IN (SELECT id FROM wb_datasets WHERE model=?2)
+             UNION SELECT 'Problem: '||problem FROM problem_builds WHERE ?1='model' AND build IN (SELECT id FROM wb_builds WHERE model=?2)
+             UNION SELECT 'Problem: '||problem FROM problem_profile WHERE ?1='profile' AND profile=?2
+             UNION SELECT 'Build: '||id FROM wb_builds WHERE ?1='model' AND model=?2 AND status IN ('queued','building')
+             UNION SELECT 'Checked input: '||d.name FROM revision_check c JOIN dataset_revision v ON v.id=c.revision JOIN wb_datasets d ON d.id=v.dataset
+                WHERE (?1='model' AND d.model=?2) OR (?1='dataset' AND d.id=?2)
              UNION SELECT 'Problem: '||problem FROM problem_model WHERE ?1='model' AND target=?2
              UNION SELECT 'Problem: '||problem FROM problem_profile WHERE ?1='model' AND model=?2
              UNION SELECT 'Filed run: '||run FROM run_owner WHERE ?1!='experiment' AND run IN (SELECT id FROM affected)
              UNION SELECT 'Finding: '||claim FROM wb_findings WHERE ?1='experiment' AND experiment=?2
              UNION SELECT 'Variant: '||model FROM wb_builds WHERE ?1='model' AND parent_model=?2
-             UNION SELECT 'Run: '||id FROM affected WHERE ?1='profile' OR (status IN ('completed','incomplete')
+             UNION SELECT 'Run: '||id FROM affected WHERE ?1='profile' OR status IN ('queued','solving') OR (status IN ('completed','incomplete')
                 AND judge_config IS NOT NULL AND score IS NOT NULL AND judged_score IS NULL AND judge_error IS NULL)
              UNION SELECT 'Derived dataset: '||d.name FROM wb_datasets d,json_each(d.patch) p
                 WHERE p.value->>'from_run' IN (SELECT id FROM affected)

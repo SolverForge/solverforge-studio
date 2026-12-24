@@ -1420,7 +1420,8 @@ Item {
                                 spacing: Theme.space(2)
                                 visible: view.removing
                                 Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.coral; text: qsTr("Remove the model with its datasets, runs and profiles? The project stays.") }
-                                StudioButton { text: qsTr("Remove"); onClicked: view.call("removed", "workbench.model_remove", {model: view.modelId, confirmed: true}) }
+                                RemovalImpact { id: modelImpact; app: view.app; kind: "model"; subject: view.removing ? view.modelId : "" }
+                                StudioButton { text: qsTr("Remove"); enabled: modelImpact.allowed; onClicked: view.call("removed", "workbench.model_remove", {model: view.modelId, confirmed: true, impact_token: modelImpact.token}) }
                                 StudioButton { kind: "quiet"; text: qsTr("Keep"); onClicked: view.removing = false }
                             }
                         }

@@ -289,6 +289,10 @@ tracks wall, CPU, memory and disk limits and exports the report.
 from a model, run, artifact, profile, experiment or Problem. Pass `kind`, `id`,
 optional revision and `next` as `offset`. Null revision means no proven pin.
 Opening an artifact verifies its bytes; a library link opens the current record.
+`workbench.impact` takes `kind` and `id` for a dataset, experiment, profile,
+custom model or Problem. The desktop submits its `impact_token` with deletion
+or archive. The service rechecks the affected set in the write transaction.
+Dependency guards also apply to clients that omit the optional token.
 `workbench.run` distinguishes the submitted `dataset_revision` and `source_digest`,
 configured `prepared_digest` and result `plan_digest`. Unknown links are null.
 `problem.targets` separates `linked` from historical `used` for models and

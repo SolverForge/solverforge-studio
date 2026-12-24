@@ -73,6 +73,7 @@ pub struct Service {
     /// Set when a command queued Workbench solves: the queue is kicked
     /// once it commits.
     pub(crate) map_start: Option<Box<dyn FnOnce() + Send>>,
+    pub(crate) removed_engine: Option<std::path::PathBuf>,
     pub(crate) wb_kick: Option<std::path::PathBuf>,
     /// Custom model builds a command queued: started once it commits.
     pub(crate) wb_builds: Vec<(String, String)>,
@@ -94,6 +95,7 @@ impl Service {
             wb_describes: std::sync::Mutex::new(std::collections::HashMap::new()),
             queue: crate::workbench::Queue::new(0),
             map_start: None,
+            removed_engine: None,
             wb_kick: None,
             wb_builds: Vec::new(),
         })
@@ -158,7 +160,9 @@ impl Service {
         // Poll a consistent WAL snapshot without competing with workers for
         // the writer slot. Mutations reserve it before checking receipts.
         let begin = match cmd.op.as_str() {
-            "workbench.experiment"
+            "workbench.impact"
+            | "workbench.related"
+            | "workbench.experiment"
             | "workbench.experiment_plan"
             | "workbench.experiments"
             | "workbench.run"
@@ -273,6 +277,7 @@ impl Service {
             | "workbench.experiment_plan"
             | "workbench.roads"
             | "workbench.datasets"
+            | "workbench.impact"
             | "workbench.related"
             | "workbench.dataset"
             | "workbench.dataset_check"

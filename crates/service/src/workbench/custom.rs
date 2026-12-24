@@ -1783,6 +1783,7 @@ impl Service {
                         format!("{model} has {busy} solve(s) queued or running; cancel them first"),
                     ));
                 }
+                self.verify_impact(args, "model", model)?;
                 self.require_disposable("model", model)?;
                 self.conn.execute(
                     "DELETE FROM wb_run_points WHERE run IN (SELECT id FROM wb_runs WHERE model=?1)",
@@ -1804,7 +1805,7 @@ impl Service {
                     .execute("DELETE FROM wb_models WHERE id=?1", params![model])?;
                 // The project itself is left as it is; only Studio's engine goes.
                 if let Some(db) = self.conn.path() {
-                    let _ = std::fs::remove_dir_all(custom_dir(Path::new(db)).join(model));
+                    self.removed_engine = Some(custom_dir(Path::new(db)).join(model));
                 }
                 Ok(json!({"ok": true, "removed": model}))
             }

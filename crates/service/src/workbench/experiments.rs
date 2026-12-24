@@ -650,7 +650,8 @@ impl Service {
                     "Confirm removal of this experiment and its runs",
                 ));
             }
-            if self.conn.query_row("SELECT EXISTS(SELECT 1 FROM wb_runs WHERE experiment=?1 AND (status='solving' OR (status IN ('completed','incomplete') AND score IS NOT NULL AND judged_score IS NULL AND judge_config IS NOT NULL AND judge_error IS NULL)))",[id],|r|r.get::<_,bool>(0))?{return Err(ServiceError::new("busy","Cancel active solves and wait for evaluation before deleting"));}
+            if self.conn.query_row("SELECT EXISTS(SELECT 1 FROM wb_runs WHERE experiment=?1 AND (status IN ('queued','solving') OR (status IN ('completed','incomplete') AND score IS NOT NULL AND judged_score IS NULL AND judge_config IS NOT NULL AND judge_error IS NULL)))",[id],|r|r.get::<_,bool>(0))?{return Err(ServiceError::new("busy","Cancel active solves and wait for evaluation before deleting"));}
+            self.verify_impact(args, "experiment", id)?;
             self.require_disposable("experiment", id)?;
             self.conn.execute("DELETE FROM wb_run_points WHERE run IN (SELECT id FROM wb_runs WHERE experiment=?1)",[id])?;
             self.conn

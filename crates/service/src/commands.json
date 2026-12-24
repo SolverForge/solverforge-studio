@@ -424,6 +424,20 @@
   }
  },
  {
+  "name": "impact",
+  "op": "workbench.impact",
+  "description": "Review counts and blockers before deletion or Problem archive. Send impact_token with the mutation to reject changes.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "kind": {"enum": ["dataset", "model", "experiment", "problem", "profile"], "type": "string"},
+    "id": {"type": "string"}
+   },
+   "required": ["kind", "id"],
+   "additionalProperties": false
+  }
+ },
+ {
   "name": "related",
   "op": "workbench.related",
   "description": "Dataset relationships in either direction. Follow next as offset until null; unavailable evidence has no live target.",
