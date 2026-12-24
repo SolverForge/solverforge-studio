@@ -182,7 +182,7 @@ fn observations(group: &mut [Value], runs: &[Value], repeats: u64) {
             .filter(|r| cell["run_ids"].as_array().unwrap().contains(&r["id"]));
         samples.push(rows.enumerate().map(|(i, r)| {
             let judged = evaluated(r);
-            json!({"run_id":r["id"],"status":r["status"],"repeat":(cell["runs"] == repeats).then_some(i+1),
+            json!({"run_id":r["id"],"status":r["status"],"repeat":r["repetition"].as_u64().or_else(|| (cell["runs"] == repeats).then_some(i as u64+1)),
                 "elapsed_ms":r["telemetry"]["elapsed_ms"].as_u64(),
                 "seconds":r["config"]["solve"]["seconds"],"cores":r["config"]["solve"]["cores"].as_u64().unwrap_or(1),
                 "unassigned":r["unassigned"],"checked_plan_ms":r["checked_plan_ms"],
@@ -209,11 +209,12 @@ fn observations(group: &mut [Value], runs: &[Value], repeats: u64) {
     }
     for (profile, cell) in group.iter_mut().enumerate() {
         let mut rows = samples[profile].clone();
-        for (i, row) in rows.iter_mut().enumerate() {
+        for row in &mut rows {
             if profile != 0
                 && row["repeat"].is_number()
-                && let Some(base) = samples[0].get(i)
-                && base["repeat"] == row["repeat"]
+                && let Some(base) = samples[0]
+                    .iter()
+                    .find(|base| base["repeat"] == row["repeat"])
             {
                 row["baseline_run"] = base["run_id"].clone();
                 row["matched_budget"] = json!(

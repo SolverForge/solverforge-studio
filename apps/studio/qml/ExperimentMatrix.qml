@@ -73,6 +73,7 @@ Flickable {
                     id: tile
                     required property int index
                     readonly property var cell: dataset.records.find(c => c.column === index)
+                    readonly property bool missing: !!grid.report?.evidence_gaps?.some(g => g.dataset === dataset.modelData.id && g.column === index)
                     readonly property var samples: cell?.samples ?? []
                     readonly property var eligible: grid.frontierOnly ? samples.filter(s => s.frontier === true) : samples
                     readonly property var current: eligible.find(s => s.run_id === grid.selectedRun)
@@ -84,7 +85,7 @@ Flickable {
                     height: grid.rowHeight - 8
                     hoverEnabled: true
                     enabled: !grid.report || !!pick
-                    opacity: enabled ? 1 : 0.35
+                    opacity: enabled || missing ? 1 : 0.35
                     focusPolicy: grid.report ? Qt.StrongFocus : Qt.NoFocus
                     Accessible.role: grid.report ? Accessible.Button : Accessible.StaticText
                     Accessible.name: grid.report ? qsTr("Show search for %1, version %2").arg(dataset.modelData.name).arg(index + 1)
@@ -161,6 +162,7 @@ Flickable {
                             Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.bottomMargin: 8
                             font.family: "JetBrains Mono"
                             text: !grid.report ? qsTr("%1 CPU s per core").arg(grid.repeats * grid.seconds)
+                                : tile.missing ? qsTr("Missing run evidence")
                                 : grid.frontierOnly ? qsTr("%1/%2 on frontier").arg(tile.eligible.length).arg(tile.samples.length)
                                 : tile.pair ? qsTr("Δ %1 … %2 · %3/%4").arg(tile.pair.minimum ?? "—").arg(tile.pair.maximum ?? "—").arg(tile.pair.matched).arg(tile.pair.planned)
                                 : qsTr("Baseline · %1/%2 feasible").arg(tile.cell?.feasible ?? 0).arg(tile.samples.length)

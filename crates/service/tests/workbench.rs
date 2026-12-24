@@ -494,6 +494,8 @@ fn held_out_datasets_run_only_in_the_final_run() {
     assert_eq!(e["cells"], before["experiment"]["cells"]);
     assert_eq!(e["final"]["cells"][0]["dataset_id"], *id);
     assert_eq!(e["final"]["cells"][0]["finished"], 1);
+    assert_eq!(e["members"][1]["held"], true);
+    assert_eq!(e["members"][1]["verified"], true);
     assert_eq!(e["budget"]["spent_cpu_s"], 2);
     f.service = Service::open(&f.dir).unwrap();
     assert_eq!(
@@ -1177,6 +1179,13 @@ fn experiments_admit_atomically_cancel_and_require_confirmation() {
     let args = json!({"budget_wall_s":300,"budget_cpu_s":300,"datasets":[a],"profiles":["Standard"],"repeats":3,"overrides":{"solve":{"seconds":30}}});
     let receipt = f.call("create", op, args.clone());
     assert_eq!(receipt, f.call("create", op, args));
+    let members = receipt["experiment"]["members"].as_array().unwrap();
+    assert_eq!(members.len(), 3);
+    for (index, member) in members.iter().enumerate() {
+        assert_eq!(member["repeat"], index + 1);
+        assert_eq!(member["verified"], true);
+        assert!(member["revision"].is_string());
+    }
     let id = &receipt["experiment"]["id"];
     let delete = "workbench.experiment_delete";
     let confirmed = json!({"experiment":id,"confirmed":true});
@@ -1212,6 +1221,23 @@ fn experiments_admit_atomically_cancel_and_require_confirmation() {
         assert!(start.elapsed().as_secs() < 30, "{report}");
         std::thread::sleep(Duration::from_millis(100));
     }
+    // A replacement row with identical dimensions must not pass a count-only check.
+    let db = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
+    let expected = members[1]["run"].as_str().unwrap();
+    db.execute(
+        "UPDATE experiment_cell SET actual_run=NULL WHERE expected_run=?",
+        [expected],
+    )
+    .unwrap();
+    let damaged = f.call("damage", "workbench.experiment", json!({"experiment":id}));
+    assert_eq!(damaged["experiment"]["status"], "missing_evidence");
+    assert_eq!(damaged["experiment"]["evidence_gaps"][0]["repeat"], 2);
+    assert_eq!(damaged["experiment"]["ranking"], json!([]));
+    db.execute(
+        "UPDATE experiment_cell SET actual_run=expected_run WHERE expected_run=?",
+        [expected],
+    )
+    .unwrap();
     let mut stale = confirmed.clone();
     stale["impact_token"] = initial["impact_token"].clone();
     assert_eq!(

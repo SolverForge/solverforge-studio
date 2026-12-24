@@ -88,6 +88,7 @@ struct MatrixPlan {
 }
 
 struct MatrixColumns<'a> {
+    repetition: u64,
     plan: &'a MatrixPlan,
     overrides: &'a Value,
     priority: i64,
@@ -466,13 +467,14 @@ impl Service {
         }
         // The enclosing command transaction makes admission all-or-nothing. Workers
         // only start after commit, even if a later combination fails validation.
-        for _ in 0..repeats {
+        for repetition in 1..=repeats {
             self.queue_matrix(
                 cmd,
                 &id,
                 &datasets,
                 &judge,
                 MatrixColumns {
+                    repetition,
                     plan: &plan,
                     overrides: &overrides,
                     priority,
@@ -528,6 +530,7 @@ impl Service {
         columns: MatrixColumns<'_>,
     ) -> Result<(), ServiceError> {
         let MatrixColumns {
+            repetition,
             plan,
             overrides,
             priority,
@@ -556,6 +559,9 @@ impl Service {
                         '$.build_record',(SELECT b.id FROM wb_builds b WHERE b.model=wb_runs.model AND b.build_digest=?4 AND b.status='done' ORDER BY b.rowid DESC LIMIT 1)) WHERE id=?3",
                     params![id, frozen.to_string(), receipt["run"]["id"].as_str(), version.build, plan.engines[&version.build].to_string_lossy(),column],
                 )?;
+                self.conn.execute("INSERT INTO experiment_cell SELECT experiment,dataset,?2,?3,model,
+                    config->>'expected_build',profile,config->>'profile_revision',id,id FROM wb_runs WHERE id=?1",
+                    params![receipt["run"]["id"].as_str(),column,repetition])?;
             }
         }
         Ok(())
@@ -635,6 +641,7 @@ impl Service {
             &held,
             &judge,
             MatrixColumns {
+                repetition: 1,
                 plan: &plan,
                 overrides: &report["overrides"],
                 priority: 3,
@@ -646,7 +653,10 @@ impl Service {
         let id = args["experiment"]
             .as_str()
             .ok_or_else(|| invalid_argument("experiment"))?;
-        let mut report=self.conn.query_row("SELECT e.name,e.model,e.datasets,e.versions,e.judge,e.repeats,e.overrides,e.created_at,p.name,e.held_out_datasets,e.final_run_at,e.correctness_warning FROM wb_experiments e LEFT JOIN wb_profiles p ON p.id=e.judge WHERE e.id=?1",[id],|r|{
+        let mut report=self.conn.query_row("SELECT e.name,e.model,
+            (SELECT json_group_array(dataset ORDER BY position) FROM experiment_input WHERE experiment=e.id AND held=0),
+            e.versions,e.judge,e.repeats,e.overrides,e.created_at,p.name,
+            (SELECT json_group_array(dataset ORDER BY position) FROM experiment_input WHERE experiment=e.id AND held=1),e.final_run_at,e.correctness_warning FROM wb_experiments e LEFT JOIN wb_profiles p ON p.id=e.judge WHERE e.id=?1",[id],|r|{
             let parse=|i:usize| ->rusqlite::Result<Value>{let raw:String=r.get(i)?;serde_json::from_str(&raw).map_err(|e|rusqlite::Error::FromSqlConversionFailure(i,rusqlite::types::Type::Text,Box::new(e)))};
             let versions = parse(3)?;
             let profiles: Vec<_> = versions.as_array().into_iter().flatten().map(|v| &v["profile"]).collect();
@@ -655,6 +665,15 @@ impl Service {
         if let Some((problem,revision,name))=self.conn.query_row("SELECT o.problem,o.revision,coalesce((SELECT name FROM problem_revisions pr WHERE pr.problem=o.problem AND pr.revision=o.revision),(SELECT name FROM problem_revisions pr WHERE pr.problem=o.problem ORDER BY pr.revision DESC LIMIT 1)) FROM experiment_owner o WHERE o.experiment=?",[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,String>(2)?))).optional()?{
             report["problem"]=json!(problem); report["problem_revision"]=json!(revision);report["problem_name"]=json!(name);
         }
+        let mut members = self.conn.prepare("SELECT dataset,revision,held,version_index,repetition,model,build,profile,profile_revision,expected_run,verified
+            FROM experiment_members WHERE experiment=?1 ORDER BY held,position,version_index,repetition")?;
+        let expected = members.query_map([id], |r| Ok(json!({
+            "dataset":r.get::<_,String>(0)?,"revision":r.get::<_,Option<String>>(1)?,"held":r.get::<_,bool>(2)?,
+            "column":r.get::<_,usize>(3)?,"repeat":r.get::<_,usize>(4)?,"model":r.get::<_,String>(5)?,
+            "build":r.get::<_,String>(6)?,"profile":r.get::<_,String>(7)?,"profile_revision":r.get::<_,i64>(8)?,
+            "run":r.get::<_,String>(9)?,"verified":r.get::<_,bool>(10)?
+        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(members);
         let ids = self
             .conn
             .prepare("SELECT id FROM wb_runs WHERE experiment=?1 ORDER BY rowid DESC")?
@@ -685,6 +704,9 @@ impl Service {
             {
                 self.workbench_op("workbench.cancel", &json!({"run":run}))?;
                 record = run_record(self, &run)?;
+            }
+            if let Some(member) = expected.iter().find(|m| m["run"] == run) {
+                record["repetition"] = member["repeat"].clone();
             }
             runs.push(record);
         }
@@ -735,6 +757,16 @@ impl Service {
             }
             report["final"] = section;
         }
+        if !expected.is_empty() {
+            let gaps = report["evidence_gaps"].as_array_mut().unwrap();
+            gaps.extend(expected.iter().filter(|m| m["verified"] != true).cloned());
+            for run in &runs {
+                if !expected.iter().any(|m| m["run"] == run["id"]) {
+                    gaps.push(json!({"dataset":run["dataset"],"column":run["config"]["column"],"unexpected":run["id"]}));
+                }
+            }
+        }
+        report["members"] = Value::Array(expected);
         let missing = report["evidence_gaps"] != json!([]);
         if missing {
             report["done"] = json!(false);
