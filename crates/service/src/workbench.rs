@@ -2043,20 +2043,33 @@ impl Service {
     /// The settings a solve of `dataset` would use, and where each field
     /// came from, without starting it.
     fn effective_settings(&mut self, args: &Value) -> Result<Value, ServiceError> {
+        self.resolve_run(args).map(|(preview, _)| preview)
+    }
+
+    fn resolve_run(&self, args: &Value) -> Result<(Value, PathBuf), ServiceError> {
         let dataset = args["dataset"]
             .as_str()
             .ok_or_else(|| invalid_argument("a dataset id"))?;
-        let (model, _demo, own, _digest) = self.wb_dataset(dataset)?;
+        let (owner, _, own, _) = self.wb_dataset(dataset)?;
+        let current = engine_digest(&engine_for(&self.conn, &owner)?)?;
+        let (model, build) = match (args.get("model"), args.get("build")) {
+            (None, None) => (owner.as_str(), current.as_str()),
+            (Some(Value::String(model)), Some(Value::String(build))) => {
+                (model.as_str(), build.as_str())
+            }
+            _ => return Err(invalid_argument("model and build together")),
+        };
+        let engine = self.compatible_engine(&owner, &current, model, build)?;
         let overrides = settings::check(Some(&args["overrides"]).filter(|o| !o.is_null()))?;
         let profile =
-            self.submitted_profile(args, &model, args["profile"].as_str().unwrap_or_default())?;
+            self.submitted_profile(args, model, args["profile"].as_str().unwrap_or_default())?;
         let (config, sources) = self.layered(dataset, &profile.settings, &overrides, &own)?;
         let mut preview = json!({"ok":true,"settings":config,"sources":sources,"model":model,
-            "input":self.input_identity(dataset)?,"build":engine_digest(&engine_for(&self.conn,&model)?)?,
+            "input":self.input_identity(dataset)?,"input_model":owner,"build":build,
             "problem":args["problem"],"problem_revision":args["problem_revision"],"network_block":road_network_block(&self.conn)?,
             "profile":profile.id,"profile_name":profile.name,"profile_revision":profile.revision});
         preview["preview_token"] = json!(hex_digest(preview.to_string().as_bytes()));
-        Ok(preview)
+        Ok((preview, engine))
     }
 
     fn require_current_build(&self, model: &str) -> Result<(), ServiceError> {
@@ -2091,8 +2104,21 @@ impl Service {
         (optimizer, profile): (Option<&str>, &str),
         priority: i64,
     ) -> Result<Value, ServiceError> {
-        let (owner, _demo, own, _) = self.wb_dataset(dataset)?;
-        let model = optimizer.map(str::to_owned).unwrap_or(owner);
+        let (_, _, own, _) = self.wb_dataset(dataset)?;
+        let (model, engine, preview) = if let Some(model) = optimizer {
+            (model.to_owned(), engine_for(&self.conn, model)?, None)
+        } else {
+            let (preview, engine) = self.resolve_run(&cmd.args)?;
+            Self::verify_preview(&cmd.args, &preview["preview_token"])?;
+            (
+                preview["model"]
+                    .as_str()
+                    .ok_or_else(|| invalid_argument("model"))?
+                    .to_owned(),
+                engine,
+                Some(preview),
+            )
+        };
         // Matrix runs were checked together before any cells were queued.
         if solving && optimizer.is_none() {
             self.require_current_build(&model)?;
@@ -2107,9 +2133,8 @@ impl Service {
         let profile = self.submitted_profile(&cmd.args, &model, profile)?;
         let (mut config, sources) = self.layered(dataset, &profile.settings, &overrides, &own)?;
         config["sources"] = sources;
-        if optimizer.is_none() {
-            let preview = self.effective_settings(&cmd.args)?;
-            Self::verify_preview(&cmd.args, &preview["preview_token"])?;
+        if let Some(preview) = preview {
+            config["input_model"] = preview["input_model"].clone();
             config["expected_build"] = preview["build"].clone();
             config["preview_token"] = preview["preview_token"].clone();
         }
@@ -2141,7 +2166,7 @@ impl Service {
             .ok_or_else(|| ServiceError::new("storage", "no service database"))?;
         // The run keeps the engine it was started with: a custom model
         // registered again later builds a new one.
-        config["engine"] = json!(engine_for(&self.conn, &model)?);
+        config["engine"] = json!(engine);
         let run_id = studio_project::RunId::generate().0;
         self.conn.execute(
             "INSERT INTO wb_runs (id, dataset, model, kind, profile, config, overrides, priority,

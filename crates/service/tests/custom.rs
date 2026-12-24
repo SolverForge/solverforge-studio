@@ -738,6 +738,18 @@ fn variants_of_one_parent_compare_on_the_same_datasets() {
     let versions = [&child, &parent]
         .map(|b| json!({"model":b["model_id"],"build":b["build_digest"],"profile":"Standard"}));
     let args = json!({"datasets":[dataset["dataset"]["id"]],"versions":versions,"budget_cpu_s":60,"budget_wall_s":90,"overrides":{"solve":{"seconds":3}}});
+    let mut single = versions[0].clone();
+    single["dataset"] = dataset["dataset"]["id"].clone();
+    let draft = wb.call("workbench.settings", single.clone());
+    assert_eq!(draft["input_model"], "crew-tasks");
+    assert_eq!(draft["model"], "double");
+    single["preview_token"] = draft["preview_token"].clone();
+    let measured = wb.call("workbench.evaluate", single);
+    assert_eq!(measured["run"]["build_digest"], child["build_digest"]);
+    assert_eq!(
+        measured["run"]["dataset_revision"],
+        draft["input"]["revision"]
+    );
     let variant_source = std::fs::read(path.join(file)).unwrap();
     std::fs::write(path.join(file), [variant_source.as_slice(), b"\n"].concat()).unwrap();
     assert_eq!(

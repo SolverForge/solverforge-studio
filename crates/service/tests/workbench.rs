@@ -1032,6 +1032,14 @@ fn submission_rejects_a_changed_preview_before_creating_a_run() {
         json!([])
     );
     args["overrides"]["solve"]["seconds"] = json!(3);
+    args["build"] = preview["build"].clone();
+    args["model"] = json!("task-scheduling");
+    assert_eq!(
+        f.service
+            .dispatch(&cmd("wrong-reader", "workbench.evaluate", args.clone()))["code"],
+        "incompatible_versions"
+    );
+    args["model"] = preview["model"].clone();
     let run = f.call("submit", "workbench.evaluate", args);
     assert_eq!(run["run"]["dataset_revision"], preview["input"]["revision"]);
     assert_eq!(run["run"]["build_digest"], preview["build"]);

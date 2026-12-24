@@ -15,6 +15,9 @@ field service routing, and pick-up and delivery routing. Open **Models** to
 read the rules. No input is selected. Choose a dataset under **Inputs**, or
 use **New dataset**. The dataset shows its origin and input revision. Change
 inputs by selecting another row. **Clear input** returns to the definition.
+When compatible builds exist, **Optimizer · build · profile** lets you run
+another build or variant on the same input without making a copy. The choice
+applies to the next execution. The dataset keeps its original model.
 The preview identifies the profile version, time limit and input hash.
 **Solve** and **Evaluate** use the displayed profile. If the selection changes
 between preview and submission, review the refreshed settings before retrying.

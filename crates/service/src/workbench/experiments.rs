@@ -93,6 +93,42 @@ struct MatrixColumns<'a> {
     priority: i64,
 }
 impl Service {
+    pub(super) fn compatible_engine(
+        &self,
+        model: &str,
+        build: &str,
+        selected: &str,
+        digest: &str,
+    ) -> Result<PathBuf, ServiceError> {
+        if selected != model && !self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM wb_builds child JOIN wb_builds parent
+                 ON child.parent_model=parent.model AND child.domain_digest=parent.domain_digest
+                 WHERE child.model=?1 AND child.build_digest=?2 AND parent.model=?3 AND parent.build_digest=?4
+                 AND child.status='done' AND parent.status='done')",
+                params![selected,digest,model,build], |row| row.get::<_,bool>(0),
+            )? {
+                return Err(ServiceError::new("incompatible_versions", "Select a build of this model or a variant with the same data schema"));
+            }
+        if digest == build && model == selected {
+            return engine_for(&self.conn, model);
+        }
+        let unavailable = || {
+            ServiceError::new(
+                "incompatible_versions",
+                "The selected build is unavailable or has changed",
+            )
+        };
+        let path: String = self.conn.query_row(
+                    "SELECT engine FROM wb_builds WHERE model=?1 AND build_digest=?2 AND status='done' AND engine IS NOT NULL ORDER BY rowid DESC LIMIT 1",
+                    params![selected,digest], |r| r.get(0),
+                ).optional()?.ok_or_else(unavailable)?;
+        let path = PathBuf::from(path);
+        if engine_digest(&path).map_err(|_| unavailable())? != digest {
+            return Err(unavailable());
+        }
+        Ok(path)
+    }
+
     pub(super) fn version_choices(&self, model: &str) -> Result<Value, ServiceError> {
         let current = engine_digest(&engine_for(&self.conn, model)?)?;
         let mut builds = vec![(model.to_owned(), current.clone())];
@@ -183,7 +219,7 @@ impl Service {
                 self.require_current_build(&version.model)?;
             }
         }
-        let resolve = |model: &str, name: &str| -> Result<(String, Value), ServiceError> {
+        let resolve = |model: &str, name: &str| -> Result<(String, Value, i64), ServiceError> {
             let stored = self.profiles_of(model)?;
             let standard = format!("{model}-standard");
             if let Some(record) = stored
@@ -191,9 +227,9 @@ impl Service {
                 .find(|p| p.id == name)
                 .or_else(|| stored.iter().find(|p| p.name == name))
             {
-                Ok((record.id.clone(), record.settings.clone()))
+                Ok((record.id.clone(), record.settings.clone(), record.revision))
             } else if name == "Standard" || name == standard {
-                Ok((standard.clone(), settings::standard()))
+                Ok((standard.clone(), settings::standard(), 1))
             } else {
                 Err(ServiceError::new(
                     "unknown_profile",
@@ -210,36 +246,15 @@ impl Service {
         )?;
         let mut versions = Vec::new();
         for mut version in references {
-            if version.model != model && !self.conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM wb_builds child JOIN wb_builds parent
-                 ON child.parent_model=parent.model AND child.domain_digest=parent.domain_digest
-                 WHERE child.model=?1 AND child.build_digest=?2 AND parent.model=?3 AND parent.build_digest=?4
-                 AND child.status='done' AND parent.status='done')",
-                params![version.model,version.build,model,build], |row| row.get::<_,bool>(0),
-            )? {
-                return Err(ServiceError::new("incompatible_versions", "Select a build of this model or a variant with the same data schema"));
-            }
-            if !engines.contains_key(&version.build) {
-                let unavailable = || {
-                    ServiceError::new(
-                        "incompatible_versions",
-                        "The selected build is unavailable or has changed",
-                    )
-                };
-                let path: String = self.conn.query_row(
-                    "SELECT engine FROM wb_builds WHERE model=?1 AND build_digest=?2 AND status='done' AND engine IS NOT NULL ORDER BY rowid DESC LIMIT 1",
-                    params![version.model,version.build], |r| r.get(0),
-                ).optional()?.ok_or_else(unavailable)?;
-                let path = PathBuf::from(path);
-                if engine_digest(&path).map_err(|_| unavailable())? != version.build {
-                    return Err(unavailable());
-                }
+            if version.model != model || !engines.contains_key(&version.build) {
+                let path =
+                    self.compatible_engine(&model, &build, &version.model, &version.build)?;
                 engines.insert(version.build.clone(), path);
             }
-            let (id, settings) = resolve(&version.model, &version.profile)?;
+            let (id, settings, revision) = resolve(&version.model, &version.profile)?;
             version.profile = id;
-            if !versions.iter().any(|(v, _)| v == &version) {
-                versions.push((version, settings));
+            if !versions.iter().any(|(v, _, _)| v == &version) {
+                versions.push((version, settings, revision));
             }
         }
         let count = datasets.len() * versions.len() * repeats as usize;
@@ -280,7 +295,7 @@ impl Service {
                     "Use datasets from one model",
                 ));
             }
-            for (version, settings) in &versions {
+            for (version, settings, _) in &versions {
                 let (config, _) = self.layered(dataset, settings, &overrides, &own)?;
                 let solve = &config["solve"];
                 let seconds = solve["seconds"]
@@ -345,7 +360,10 @@ impl Service {
             .to_string()
             .as_bytes(),
         );
-        let versions: Vec<_> = versions.into_iter().map(|(version, _)| version).collect();
+        let versions: Vec<_> = versions
+            .into_iter()
+            .map(|(version, _, _)| version)
+            .collect();
         let mut warning = None;
         for version in &versions {
             let row = self

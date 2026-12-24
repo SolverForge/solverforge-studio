@@ -12,6 +12,11 @@ fn catalog() -> &'static [Value] {
     TOOLS.get_or_init(|| {
         let mut tools:Vec<Value>=serde_json::from_str(include_str!("commands.json")).expect("command schemas");
         for tool in &mut tools {
+            if matches!(tool["name"].as_str(),Some("solve"|"evaluate"|"run_preview")) {
+                tool["inputSchema"]["properties"]["model"]=json!({"type":"string","description":"Optimizer model from version_choices; supply build too."});
+                tool["inputSchema"]["properties"]["build"]=json!({"type":"string","description":"Exact compatible build digest for the selected optimizer."});
+            }
+            if tool["name"]=="model" {tool["inputSchema"]["properties"]["include_versions"]=json!({"type":"boolean"});}
             if matches!(tool["op"].as_str(),Some("workbench.dataset_delete"|"workbench.model_remove"|"workbench.profile_delete"|"workbench.experiment_delete"|"problem.delete")) {
                 tool["inputSchema"]["properties"]["impact_token"]=json!({"type":"string","description":"Token returned by impact for the reviewed record."});
             }

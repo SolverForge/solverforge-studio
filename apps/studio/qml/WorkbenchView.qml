@@ -38,7 +38,7 @@ Item {
         if (origin.problem && modelId) call("preference", "problem.targets", {problem: origin.problem, kind: "model"})
     }
     function snapshot(): var {
-        return {problem, chosen, modelId, runId, datasetId, pane, profile: profileEditor.selected, models: modelSearch.text, records: recordSearch.text, tag: selectedTag, inputs: datasetSearch.text, runs: runSearch.text, query: allRunSearch.text, owner: runOwner.value, y: allRunList.contentY}
+        return {problem, chosen, modelId, runId, datasetId, pane, optimizerKey, profile: profileEditor.selected, models: modelSearch.text, records: recordSearch.text, tag: selectedTag, inputs: datasetSearch.text, runs: runSearch.text, query: allRunSearch.text, owner: runOwner.value, y: allRunList.contentY}
     }
     function restore(was: var) {
         arrive()
@@ -58,6 +58,7 @@ Item {
         if (was.profile) profileEditor.selected = was.profile
         if (was.runId) openRun(was.runId)
         else if (was.datasetId) showDataset(was.datasetId)
+        optimizerKey = was.optimizerKey ?? ""
         if (was.pane) pane = was.pane
     }
     function registerModel() {
@@ -81,7 +82,10 @@ Item {
     property var roads: null
     property var preview: null
     readonly property bool canMeasure: !!preview && !!roads && (!roads.due || !roads.blocked)
-    readonly property string draft: !datasetId || !card ? "" : JSON.stringify(runArguments())
+    property string optimizerKey: ""
+    readonly property var alternatives: (card?.version_choices ?? []).filter(c => !c.current)
+    readonly property var optimizer: alternatives.find(c => JSON.stringify(c.version) === optimizerKey)?.version ?? null
+    readonly property string draft: !datasetId || !card || (optimizerKey && !optimizer) ? "" : JSON.stringify(runArguments())
     onDraftChanged: {
         preview = null
         latestRead.preview = ++readSequence
@@ -238,7 +242,7 @@ Item {
         explained = null
         if (place === "profiles")
             pane = "profiles"
-        call("model", "workbench.model", {model: id})
+        call("model", "workbench.model", {model: id, include_versions: true})
         call("runs", "workbench.runs", {model: id, problem: problem?.id})
     }
     function openDataset(id: string) {
@@ -258,7 +262,7 @@ Item {
         pane = ""
         openDataset(id)
     }
-    function reloadModel() { call("model", "workbench.model", {model: modelId}) }
+    function reloadModel() { call("model", "workbench.model", {model: modelId, include_versions: true}) }
     function refreshCatalog() {
         call("models", "workbench.models", listing ? {list: place} : {})
         if (everyRun) call("allRuns", "workbench.runs", {})
@@ -332,6 +336,7 @@ Item {
 
     function profileChoice0() { profileChoice.currentIndex = 0 }
     function resetLimits() {
+        optimizerKey = ""
         freeze.clear()
         limit.clear()
         idleLimit.clear()
@@ -348,7 +353,8 @@ Item {
         if (limit.text && limit.acceptableInput) solve.seconds = Number(limit.text)
         if (idleLimit.text && idleLimit.acceptableInput) solve.unimproved_seconds = Number(idleLimit.text)
         args.overrides = {solve: solve}
-        if (profileChoice.currentIndex > 0) args.profile = card.profiles[profileChoice.currentIndex - 1]?.id
+        if (optimizer) Object.assign(args, optimizer)
+        else if (profileChoice.currentIndex > 0) args.profile = card.profiles[profileChoice.currentIndex - 1]?.id
         return args
     }
     function start(solving: bool) {
@@ -460,7 +466,7 @@ Item {
                 view.showExperimentPlan()
                 break
             case "preview":
-                if (reply.input.dataset === view.datasetId && reply.model === view.modelId) view.preview = reply
+                if (reply.input.dataset === view.datasetId && reply.model === (view.optimizer?.model ?? view.modelId)) view.preview = reply
                 break
             case "roads": if (reply.roads.dataset === view.datasetId) view.roads = reply.roads; break
             case "execution":
@@ -1511,17 +1517,27 @@ Item {
                             elide: Text.ElideNone
                             text: qsTr("%1 v%2 · %3 s · input %4").arg(view.preview?.profile_name ?? "").arg(view.preview?.profile_revision ?? "").arg(view.preview?.settings?.solve?.seconds ?? "").arg(view.preview?.input?.source?.slice(0,12) ?? "")
                         }
+                        Meta { visible: !!view.datasetId && (view.alternatives.length > 0 || !!view.optimizerKey); text: qsTr("Optimizer · build · profile") }
+                        ComboBox {
+                            Layout.fillWidth: true
+                            visible: !!view.datasetId && (view.alternatives.length > 0 || !!view.optimizerKey)
+                            Accessible.name: qsTr("Optimizer build and profile")
+                            model: [qsTr("%1 · current build").arg(view.modelId)].concat(view.alternatives.map(c => c.version.model + " · " + c.version.build.slice(0, 10) + " · " + c.name))
+                            currentIndex: !view.optimizerKey ? 0 : view.optimizer ? 1 + view.alternatives.findIndex(c => JSON.stringify(c.version) === view.optimizerKey) : -1
+                            displayText: currentIndex < 0 ? qsTr("Build unavailable · choose again") : currentText
+                            onActivated: index => view.optimizerKey = index ? JSON.stringify(view.alternatives[index - 1].version) : ""
+                        }
                         Meta { visible: !!view.datasetId; text: qsTr("Next solve only · blank limits use the profile") }
                         ComboBox {
                             id: profileChoice
                             Layout.fillWidth: true
-                            visible: !!view.datasetId
+                            visible: !!view.datasetId && !view.optimizerKey
                             Accessible.name: qsTr("Run profile")
                             model: [view.preference ? qsTr("%1 · %2 v%3").arg((view.problem ?? view.chosen)?.name ?? "").arg(view.preference.profile_name).arg(view.preference.profile_revision)
                                     : qsTr("Model default · %1").arg(view.card?.profiles?.find(p => p.id === view.card.default_profile)?.name ?? "Standard")].concat((view.card?.profiles ?? []).map(p => p.name))
                         }
                         StudioButton {
-                            visible: !!view.datasetId && !!view.origin.problem && (profileChoice.currentIndex > 0 || !!view.preference)
+                            visible: !!view.datasetId && !view.optimizerKey && !!view.origin.problem && (profileChoice.currentIndex > 0 || !!view.preference)
                             Layout.maximumWidth: parent.width
                             kind: "quiet"
                             text: profileChoice.currentIndex > 0 ? qsTr("Prefer for %1").arg((view.problem ?? view.chosen)?.name ?? "") : qsTr("Use the model default instead")
@@ -1929,7 +1945,7 @@ Item {
                             Meta { text: qsTr("Model") }
                             RowLayout {
                                 Layout.fillWidth: true
-                                Caption { color: Theme.text; text: view.card?.name ?? "" }
+                                Caption { color: Theme.text; text: view.run?.model === view.modelId ? view.card?.name ?? view.modelId : view.run?.model ?? "" }
                                 Digest { prefix: qsTr("build"); digest: view.run?.build_digest ?? "" }
                                 Caption { visible: !!view.run && !view.run.build_digest; text: qsTr("build not recorded") }
                                 Item { Layout.fillWidth: true }

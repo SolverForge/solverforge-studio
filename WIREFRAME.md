@@ -297,6 +297,10 @@ Dependency guards also apply to clients that omit the optional token.
 configured `prepared_digest` and result `plan_digest`. Unknown links are null.
 `problem.targets` separates `linked` from historical `used` for models and
 datasets. Fill and Move take the same optional Problem revision as dataset edits.
+`workbench.model` with `include_versions` exposes compatible `version_choices`.
+Pass the chosen `model`, `build` and `profile` alongside `dataset` to preview,
+solve or evaluate. A dataset alone resolves its original reader. Standalone
+runs and experiment columns use the same parent-domain and executable checks.
 `workbench.settings` (`run_preview` in the terminal) and `experiment_plan`
 return `preview_token` for submission. A changed input, build or effective
 configuration rejects a supplied token with `stale_preview` before admission.
