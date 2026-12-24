@@ -776,7 +776,13 @@ fn every_catalog_tool_answers_through_the_adapter() {
         "profile_import",
         json!({"path":"profile.json","name":"Imported","request_id":"pimp"}),
     );
-    let eval = call("evaluate", json!({"dataset":dataset,"request_id":"eval"}));
+    let draft = call("run_preview", json!({"dataset":dataset}));
+    let eval = call(
+        "evaluate",
+        json!({"dataset":dataset,"preview_token":draft["preview_token"],"request_id":"eval"}),
+    );
+    let inputs = call("related", json!({"kind":"run","id":eval["run"]["id"]}));
+    assert_eq!(inputs["items"][0]["revision"], draft["input"]["revision"]);
     call(
         "problem_file",
         json!({"problem":problem,"kind":"run","target":eval["run"]["id"],"request_id":"file-p"}),
@@ -961,6 +967,38 @@ fn every_catalog_tool_answers_through_the_adapter() {
         "experiment_cancel",
         json!({"experiment":experiment,"request_id":"cancel-matrix"}),
     );
+    let impact = call("impact", json!({"kind":"experiment","id":experiment}));
+    assert!(
+        impact["protected_by"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b == "Finding: The final run completed")
+    );
+    let protected = cli.call(
+        "experiment_delete",
+        json!({"experiment":experiment,"confirmed":true,"request_id":"keep-evidence"}),
+    );
+    assert_eq!(protected["code"], "in_use");
+    assert_eq!(
+        call(
+            "experiment",
+            json!({"experiment":experiment,"include_report":true})
+        )["experiment"]["findings"][0]["id"],
+        saved["finding_id"]
+    );
+
+    // Exercise successful deletion separately, on a matrix with no cited results.
+    let disposable = call(
+        "experiment_create",
+        json!({"budget_wall_s":300,"budget_cpu_s":300,"datasets":[dataset],"profiles":["Standard"],"overrides":{"solve":{"seconds":1}},"request_id":"disposable"}),
+    );
+    let experiment = &disposable["experiment"]["id"];
+    let begin = std::time::Instant::now();
+    while call("experiment", json!({"experiment":experiment}))["experiment"]["done"] != true {
+        assert!(begin.elapsed().as_secs() < 60);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     assert_eq!(
         call(
             "experiment_delete",
