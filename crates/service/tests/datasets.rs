@@ -534,7 +534,8 @@ fn a_dataset_comes_from_exactly_one_source_and_a_file_past_the_limit_is_refused(
     let made = wb.demo(json!({}));
     let plan = wb.dataset(&made["id"], true)["plan"].clone();
     let file = wb.files().join("week.json");
-    std::fs::write(&file, plan.to_string()).unwrap();
+    let raw = format!("  {plan}\n");
+    std::fs::write(&file, &raw).unwrap();
     let from_file = wb.call(
         "workbench.dataset_create",
         json!({"model": "toy", "path": file.to_str().unwrap(), "name": "From a file"}),
@@ -543,6 +544,24 @@ fn a_dataset_comes_from_exactly_one_source_and_a_file_past_the_limit_is_refused(
     assert_eq!(
         (from_file["origin"].clone(), from_file["name"].clone()),
         (json!("upload"), json!("From a file"))
+    );
+    let history = wb.dataset(&from_file["id"], false);
+    let source = &history["revisions"][0];
+    assert_eq!(source["operation"], "workbench.dataset_create");
+    assert_eq!(source["filename"], "week.json");
+    assert_ne!(source["original"], source["digest"]);
+    assert!(source["original"].is_string());
+    let preview = wb.call(
+        "workbench.dataset_check",
+        json!({"model":"toy","path":file}),
+    );
+    std::fs::write(&file, plan.to_string()).unwrap();
+    assert_eq!(
+        wb.refused(
+            "workbench.dataset_create",
+            json!({"model":"toy","path":file,"check_digest":preview["check_digest"]})
+        ),
+        "stale_preview"
     );
     // Exactly the limit is read; one byte past it is refused unread.
     let limit = 200 * 1024 * 1024;

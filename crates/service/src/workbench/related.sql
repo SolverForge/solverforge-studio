@@ -2,6 +2,8 @@
 WITH edges(dataset, revision, kind, target, role, label, owner, available) AS (
     SELECT v.dataset,v.id,'artifact',v.digest,'Source',v.label,NULL,a.sha256 IS NOT NULL
       FROM dataset_revision v LEFT JOIN artifacts a ON a.sha256=v.digest
+    UNION ALL SELECT v.dataset,v.id,'artifact',i.original,CASE WHEN i.filename IS NULL THEN 'Inline JSON' ELSE 'Imported file' END,coalesce(i.filename,v.label),q.problem,a.sha256 IS NOT NULL
+      FROM revision_import i JOIN dataset_revision v ON v.id=i.revision LEFT JOIN artifacts a ON a.sha256=i.original LEFT JOIN revision_request q ON q.revision=i.revision
     UNION ALL SELECT v.dataset,v.id,'artifact',p.digest,'Parent revision',p.label,NULL,a.sha256 IS NOT NULL
       FROM dataset_revision v JOIN dataset_revision p ON p.id=v.parent LEFT JOIN artifacts a ON a.sha256=p.digest
     UNION ALL SELECT v.dataset,v.id,'artifact',c.binding->>'artifact','Check',c.binding->>'file',NULL,a.sha256 IS NOT NULL

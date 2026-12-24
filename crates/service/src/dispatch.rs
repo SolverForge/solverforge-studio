@@ -338,8 +338,17 @@ impl Service {
             ));
         }
 
+        // The write transaction owns every revision appended since this watermark,
+        // including branches created indirectly by an operation.
+        let watermark: i64 = self.conn.query_row(
+            "SELECT coalesce(max(rowid),0) FROM dataset_revision",
+            [],
+            |r| r.get(0),
+        )?;
         let response = self.run(cmd, stage)?;
         self.associate_output(cmd, &response)?;
+        self.conn.execute("INSERT INTO revision_request SELECT id,?1,?2,?3,?4,?5 FROM dataset_revision WHERE rowid>?6",
+            rusqlite::params![cmd.id,cmd.op,now(),cmd.args["problem"].as_str(),cmd.args["problem_revision"].as_i64(),watermark])?;
         if matches!(stage, Review::Pending { .. }) {
             // No effect yet: never persist an admission as a completed review.
             return Ok(response);

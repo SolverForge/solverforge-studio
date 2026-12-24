@@ -8,6 +8,12 @@ cost the most. To use your own model, see [Projects](projects.md).
   <img src="../../assets/screens/models.webp" alt="The Models view listing pick-up and delivery routing, field service routing, task scheduling and employee scheduling, with constraint counts by level" width="800">
 </p>
 
+In **Datasets → History and uses**, **Imported file** opens the bytes Studio
+read, including the original formatting. **Source** opens the working JSON for
+that revision. Inline JSON has no filename. Older imports without retained
+bytes show only the working copy. A file change after preview requires a new
+check, even when it only changes whitespace.
+
 ## Solve a scheduling or routing problem
 
 Studio comes with four ready models: employee scheduling, task scheduling,

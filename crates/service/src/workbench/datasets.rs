@@ -253,9 +253,13 @@ impl Service {
     pub(super) fn put_plan(&self, plan: &Value) -> Result<String, ServiceError> {
         let bytes =
             serde_json::to_vec(plan).map_err(|e| ServiceError::new("storage", e.to_string()))?;
+        self.put_input_bytes(&bytes)
+    }
+
+    fn put_input_bytes(&self, bytes: &[u8]) -> Result<String, ServiceError> {
         let digest = self
             .artifacts
-            .put(&bytes)
+            .put(bytes)
             .map_err(|e| ServiceError::new("storage", e.to_string()))?;
         self.conn.execute(
             "INSERT OR IGNORE INTO artifacts VALUES (?1, ?2, ?3)",
@@ -414,6 +418,10 @@ impl Service {
 
     /// A JSON file the user pointed at, guarded and size-limited.
     pub(super) fn read_json(&self, path: &str) -> Result<Value, ServiceError> {
+        Ok(self.read_import(path)?.0)
+    }
+
+    fn read_import(&self, path: &str) -> Result<(Value, Vec<u8>), ServiceError> {
         let real = guards::read(path, self.service_dir().as_deref())?;
         let bytes = std::fs::metadata(&real).map(|m| m.len()).unwrap_or(0);
         if bytes > MAX_DATASET_BYTES {
@@ -428,12 +436,14 @@ impl Service {
         }
         let text =
             std::fs::read(&real).map_err(|e| ServiceError::new("not_found", e.to_string()))?;
-        serde_json::from_slice(&text).map_err(|e| {
-            ServiceError::new(
-                "invalid_json",
-                format!("{} is not valid JSON: {e}", real.display()),
-            )
-        })
+        serde_json::from_slice(&text)
+            .map(|value| (value, text))
+            .map_err(|e| {
+                ServiceError::new(
+                    "invalid_json",
+                    format!("{} is not valid JSON: {e}", real.display()),
+                )
+            })
     }
 
     /// Writes `value` as indented JSON to a guarded path.
@@ -494,10 +504,15 @@ impl Service {
 
     // Bind the reviewed data and the model's verdict. The file may change
     // while the user is reading the report, even without a score change.
-    fn preview_plan(&mut self, model: &str, plan: &Value) -> Result<Value, ServiceError> {
+    fn preview_plan(
+        &mut self,
+        model: &str,
+        plan: &Value,
+        source: Option<&[u8]>,
+    ) -> Result<Value, ServiceError> {
         let mut report = self.check_plan(model, plan)?;
         if report["valid"] == true {
-            let bytes = serde_json::to_vec(&(model, plan, &report))
+            let bytes = serde_json::to_vec(&(model, plan, &report, source.map(hex_digest)))
                 .map_err(|e| ServiceError::new("invalid_plan", e.to_string()))?;
             report["check_digest"] = json!(hex_digest(&bytes));
         }
@@ -787,9 +802,12 @@ impl Service {
                     }
                     self.dataset_from_demo(&reader, args["demo"].as_str(), name, &tags, &config)?
                 } else {
-                    let plan = match args["path"].as_str() {
-                        Some(path) => self.read_json(path)?,
-                        None => args["plan"].clone(),
+                    let (plan, original) = match args["path"].as_str() {
+                        Some(path) => {
+                            let (plan, bytes) = self.read_import(path)?;
+                            (plan, Some(bytes))
+                        }
+                        None => (args["plan"].clone(), None),
                     };
                     if !plan.is_object() {
                         return Err(ServiceError::new(
@@ -798,7 +816,7 @@ impl Service {
                         ));
                     }
                     if let Some(expected) = args.get("check_digest") {
-                        let report = self.preview_plan(model, &plan)?;
+                        let report = self.preview_plan(model, &plan, original.as_deref())?;
                         if !expected.is_string() || report["check_digest"] != *expected {
                             return Err(ServiceError::new(
                                 "stale_preview",
@@ -808,9 +826,19 @@ impl Service {
                     }
                     let size = size_of(&reader, &plan);
                     let name = if name.is_empty() { "Dataset" } else { name };
-                    self.add_dataset(
+                    let id = self.add_dataset(
                         model, name, &plan, "upload", &tags, None, &config, None, &size, None,
-                    )?
+                    )?;
+                    let digest = original
+                        .as_deref()
+                        .map(|bytes| self.put_input_bytes(bytes))
+                        .transpose()?;
+                    let filename = args["path"]
+                        .as_str()
+                        .and_then(|path| path.rsplit(['/', '\\']).next())
+                        .map(|name| name.replace(char::is_control, " "));
+                    self.conn.execute("INSERT INTO revision_import SELECT id,?2,coalesce(?3,digest) FROM dataset_head WHERE dataset=?1",params![id,filename,digest])?;
+                    id
                 };
                 let record = self.dataset_record(&id)?;
                 Ok(json!({"ok": true, "dataset": self.dataset_view(&record, false)?}))
@@ -827,11 +855,14 @@ impl Service {
                         "give exactly one of plan or path",
                     ));
                 }
-                let plan = match args["path"].as_str() {
-                    Some(path) => self.read_json(path)?,
-                    None => args["plan"].clone(),
+                let (plan, original) = match args["path"].as_str() {
+                    Some(path) => {
+                        let (plan, bytes) = self.read_import(path)?;
+                        (plan, Some(bytes))
+                    }
+                    None => (args["plan"].clone(), None),
                 };
-                let mut checked = self.preview_plan(model, &plan)?;
+                let mut checked = self.preview_plan(model, &plan, original.as_deref())?;
                 checked["ok"] = json!(true);
                 Ok(checked)
             }
@@ -918,12 +949,17 @@ impl Service {
 
                 view["deletion_token"] = json!(self.deletion_token(&dataset)?);
                 view["protected_by"] = json!(self.dependent_records("dataset", id)?);
-                let mut history = self.conn.prepare("SELECT v.id,v.ordinal,v.digest,v.origin,v.parent,v.source_dataset,v.source_run,c.binding FROM dataset_revision v LEFT JOIN revision_check c ON c.revision=v.id WHERE v.dataset=?1 ORDER BY v.ordinal DESC LIMIT 100")?;
+                let mut history = self.conn.prepare("SELECT v.id,v.ordinal,v.digest,v.origin,v.parent,v.source_dataset,v.source_run,c.binding,i.filename,i.original,q.request,q.operation,q.created,q.problem,q.problem_revision,p.digest
+                    FROM dataset_revision v LEFT JOIN revision_check c ON c.revision=v.id
+                    LEFT JOIN revision_import i ON i.revision=v.id LEFT JOIN revision_request q ON q.revision=v.id
+                    LEFT JOIN dataset_revision p ON p.id=v.parent WHERE v.dataset=?1 ORDER BY v.ordinal DESC LIMIT 100")?;
                 let revisions = history.query_map([id], |r| Ok(json!({
                     "id":r.get::<_,String>(0)?,"number":r.get::<_,i64>(1)?,"digest":r.get::<_,Option<String>>(2)?,
                     "origin":r.get::<_,String>(3)?,"parent_revision":r.get::<_,Option<String>>(4)?,
                     "source_dataset":r.get::<_,Option<String>>(5)?,"source_run":r.get::<_,Option<String>>(6)?,
-                    "check":parse(r.get(7)?, Value::Null)
+                    "check":parse(r.get(7)?, Value::Null),"filename":r.get::<_,Option<String>>(8)?,"original":r.get::<_,Option<String>>(9)?,
+                    "request":r.get::<_,Option<String>>(10)?,"operation":r.get::<_,Option<String>>(11)?,"created":r.get::<_,Option<String>>(12)?,
+                    "problem":r.get::<_,Option<String>>(13)?,"problem_revision":r.get::<_,Option<i64>>(14)?,"parent_digest":r.get::<_,Option<String>>(15)?
                 })))?.collect::<rusqlite::Result<Vec<_>>>()?;
                 view["revisions"] = json!(revisions);
                 Ok(json!({"ok": true, "dataset": view}))

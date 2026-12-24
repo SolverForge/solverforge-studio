@@ -60,7 +60,10 @@ ColumnLayout {
     function madeFrom(d: var): string {
         switch (d.origin) {
         case "demo": return qsTr("the model's demo")
-        case "upload": return qsTr("an imported file")
+        case "upload": {
+            const first = d.revisions?.find(v => v.number === 1)
+            return first?.filename || (first?.original ? qsTr("inline JSON") : qsTr("an earlier import"))
+        }
         case "patch": return qsTr("an edit of")
         case "copy": return qsTr("a copy of")
         case "run": return qsTr("a replan of a run of")
