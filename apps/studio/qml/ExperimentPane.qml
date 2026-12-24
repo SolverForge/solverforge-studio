@@ -73,7 +73,7 @@ ColumnLayout {
         return status === "mismatch" ? qsTr("Correctness check failed") : qsTr("Correctness not checked")
     }
     readonly property string proposal: !card || report || !datasets.length || !versions.length || total > 200 || judge.currentIndex < 0 || !card.profiles[judge.currentIndex] ? "" : JSON.stringify({
-        ...originProblem, datasets, versions: versions.map(key => JSON.parse(key)), judge: card.profiles[judge.currentIndex].id, repeats: repeatCount.value,
+        problem: originProblem.problem, problem_revision: originProblem.problem_revision, datasets, versions: versions.map(key => JSON.parse(key)), judge: card.profiles[judge.currentIndex].id, repeats: repeatCount.value,
         priority: priority.value, overrides: {solve: {seconds: solveSeconds.value}},
         budget_wall_s: wall.value, budget_cpu_s: cpu.value, memory_mb_per_run: memory.value, disk_mb: disk.value
     })
