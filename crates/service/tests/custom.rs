@@ -376,7 +376,19 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
     );
     assert_eq!(stored["dataset"]["plan"], plan);
 
-    let comparison = wb.call("workbench.experiment_create",json!({"datasets":[child["dataset"]["id"]],"profiles":["Standard"],"budget_cpu_s":60,"budget_wall_s":90,"overrides":{"solve":{"seconds":2}}}));
+    let mut proposal = json!({"datasets":[child["dataset"]["id"]],"profiles":["Standard"],"budget_cpu_s":60,"budget_wall_s":90,"overrides":{"solve":{"seconds":2}}});
+    let preview = wb.call("workbench.experiment_plan", proposal.clone());
+    assert_eq!(
+        preview["plan"]["inputs"][0]["association"]["artifact"],
+        corrected["artifact"]
+    );
+    proposal["preview_token"] = preview["plan"]["preview_token"].clone();
+    assert_eq!(
+        wb.refused("workbench.experiment_create", proposal.clone()),
+        "confirmation_required"
+    );
+    proposal["accept_checks"] = json!(true);
+    let comparison = wb.call("workbench.experiment_create", proposal);
     let deadline = Instant::now() + Duration::from_secs(90);
     let best = loop {
         let response = wb.call(

@@ -2038,9 +2038,15 @@ impl Service {
     }
 
     fn input_identity(&self, dataset: &str) -> Result<Value, ServiceError> {
-        Ok(self.conn.query_row("SELECT a.revision,a.source,a.plan,c.binding,d.held_out FROM active_input a JOIN wb_datasets d ON d.id=a.dataset LEFT JOIN revision_check c ON c.revision=a.revision WHERE a.dataset=?1",[dataset],|r|Ok(json!({
+        Ok(self.conn.query_row("SELECT a.revision,a.source,a.plan,c.binding,d.held_out,o.problem,
+            (SELECT name FROM problem_revisions p WHERE p.problem=o.problem ORDER BY revision DESC LIMIT 1)
+            FROM active_input a JOIN wb_datasets d ON d.id=a.dataset LEFT JOIN revision_check c ON c.revision=a.revision
+            LEFT JOIN revisions rev ON rev.id=c.binding->>'revision'
+            LEFT JOIN formulations f ON f.directory=rev.project_id AND f.file=c.binding->>'file'
+            LEFT JOIN formulation_owner o ON o.formulation=f.id WHERE a.dataset=?1",[dataset],|r|Ok(json!({
             "dataset":dataset,"revision":r.get::<_,String>(0)?,"source":r.get::<_,Option<String>>(1)?,"plan":r.get::<_,Option<String>>(2)?,
-            "association":datasets::parse(r.get(3)?,Value::Null),"held_out":r.get::<_,bool>(4)?
+            "association":datasets::parse(r.get(3)?,Value::Null),"held_out":r.get::<_,bool>(4)?,
+            "check_owner":r.get::<_,Option<String>>(5)?,"check_owner_name":r.get::<_,Option<String>>(6)?
         })))?)
     }
 

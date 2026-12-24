@@ -408,6 +408,18 @@ impl Service {
         let plan = self.matrix_plan(args, &datasets, held.len())?;
         let preview = &plan.response;
         Service::verify_preview(args, &preview["plan"]["preview_token"])?;
+        if preview["plan"]["inputs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|i| !i["association"].is_null())
+            && (args["accept_checks"] != true || !args["preview_token"].is_string())
+        {
+            return Err(ServiceError::new(
+                "confirmation_required",
+                "Review the linked formulation checks and their owners in experiment_plan before accepting them",
+            ));
+        }
         let versions = &plan.versions;
         let model = self.wb_dataset(&datasets[0])?.0;
         let standard = format!("{model}-standard");

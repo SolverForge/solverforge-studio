@@ -8,6 +8,11 @@ In the SolverForge check, choose the model and dataset. If a solve is no longer
 in the recent list, enter its run ID and choose **Find solve**. Studio verifies
 the saved plan digest, executable and input facts before checking the decisions.
 
+Standalone runs use model scoring. To judge a matrix against the linked
+formulation, review its file, owner and mapping in **Experiments** and select
+**Use these formulation checks**. Terminal clients pass `accept_checks: true`
+and the matching `experiment_plan` preview token to `experiment_create`.
+
 The terminal commands `check_formulation_source` and `check_formulation_current`
 read the captured file and its last review. Use `check_formulation_review` with
 the project revision, filename, mode and a unique request ID. For a verified

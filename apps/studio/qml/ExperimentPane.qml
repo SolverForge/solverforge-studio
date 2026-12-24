@@ -400,6 +400,7 @@ ColumnLayout {
                         wrapMode: Text.WrapAnywhere
                         elide: Text.ElideNone
                         text: qsTr("%1 · %2 · mapping %3").arg(pane.card?.datasets.find(d => d.id === modelData.dataset)?.name ?? modelData.dataset).arg(modelData.association.file).arg(modelData.association.mapping.slice(0, 12))
+                            + " · " + (modelData.check_owner_name ?? qsTr("Unfiled check"))
                     }
                 }
                 CheckBox {
@@ -412,7 +413,7 @@ ColumnLayout {
                     kind: "primary"
                     text: pane.total > 200 ? qsTr("Limit: 200 solves") : pane.total === 1 ? qsTr("Queue 1 run") : qsTr("Queue %1 runs").arg(pane.total)
                     enabled: !pane.pending && !!pane.preview && !!pane.proposal && (!pane.checks.length || acceptChecks.checked)
-                    onClicked: pane.request("experiment_create", Object.assign(JSON.parse(pane.proposal), {name: name.text, preview_token: pane.preview.preview_token}))
+                    onClicked: pane.request("experiment_create", Object.assign(JSON.parse(pane.proposal), {name: name.text, preview_token: pane.preview.preview_token, accept_checks: acceptChecks.checked}))
                 }
             }
         }
@@ -423,7 +424,8 @@ ColumnLayout {
         wrapMode: Text.WrapAnywhere
         elide: Text.ElideNone
         color: Theme.amber
-        text: qsTr("Missing run evidence · No ranking · %1").arg((pane.report?.evidence_gaps ?? []).map(g => {
+        text: qsTr("Missing run evidence · No ranking · %1").arg((pane.report?.evidence_gaps ?? []).filter((g, index, all) =>
+            g.run || g.unexpected || !all.some(m => m.run && m.dataset === g.dataset && m.column === g.column)).map(g => {
             const name = pane.report.dataset_names[g.dataset] ?? g.dataset
             if (g.unexpected) return qsTr("%1 · unexpected run %2").arg(name).arg(g.unexpected)
             if (g.run) return qsTr("%1 · version %2, repeat %3 · %4").arg(name).arg(g.column + 1).arg(g.repeat).arg(g.run)
