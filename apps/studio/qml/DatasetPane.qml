@@ -365,6 +365,7 @@ ColumnLayout {
     Rule { visible: !!pane.dataset }
     Meta { visible: !!pane.dataset; text: qsTr("Data") }
     DataEditor {
+        Layout.minimumWidth: 0
         originProblem: pane.originProblem
         Layout.fillWidth: true
         visible: !!pane.dataset

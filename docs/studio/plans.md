@@ -12,6 +12,9 @@ cost the most. To use your own model, see [Projects](projects.md).
 When inputs or scoring differ, Studio shows separate points. Select a point
 with the arrow keys and press Enter to inspect its run.
 
+In **Datasets**, use the scrollbar above wide tables or focus a row and
+press Left or Right to scroll the columns. Press Enter to open the row.
+
 In **Datasets → History and uses**, **Imported file** opens the bytes Studio
 read, including the original formatting. **Source** opens the working JSON for
 that revision. Inline JSON has no filename. Older imports without retained

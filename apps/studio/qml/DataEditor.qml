@@ -177,14 +177,20 @@ ColumnLayout {
                 Accessible.name: modelData.label
                 Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: tabItem.current }
                 HoverHandler { id: tabHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler {
-                    onTapped: {
-                        editor.tab = tabItem.modelData.id
-                        editor.query = ""
-                        editor.open = ""
-                        editor.load()
-                    }
+                activeFocusOnTab: true
+                border.width: activeFocus ? 1 : 0
+                border.color: Theme.mint
+                function selectTable() {
+                    editor.tab = modelData.id
+                    editor.query = ""
+                    editor.open = ""
+                    grid.contentX = 0
+                    editor.load()
                 }
+                Keys.onReturnPressed: selectTable()
+                Keys.onSpacePressed: selectTable()
+                Accessible.onPressAction: selectTable()
+                TapHandler { onTapped: tabItem.selectTable() }
                 Text {
                     id: tabText
                     anchors.centerIn: parent
@@ -320,66 +326,96 @@ ColumnLayout {
     }
 
     // The grid: each row's name, its parent, and the next five columns.
-    ColumnLayout {
+    ScrollBar {
+        id: columns
         Layout.fillWidth: true
+        visible: grid.visible && size < 1
+        orientation: Qt.Horizontal
+        policy: ScrollBar.AlwaysOn
+        Accessible.name: qsTr("Scroll data columns")
+        size: grid.visibleArea.widthRatio
+        position: grid.visibleArea.xPosition
+        onPositionChanged: if (pressed) grid.contentX = position * grid.contentWidth
+    }
+    Flickable {
+        id: grid
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
         visible: !!editor.table && !editor.table.single
-        spacing: 0
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 28
-            spacing: Theme.space(3)
-            Meta { Layout.preferredWidth: 200; leftPadding: Theme.space(2); text: editor.table?.title_label ?? "" }
-            Meta { Layout.preferredWidth: 140; visible: !!editor.table?.parent_label; text: qsTr("Of") }
-            Repeater {
-                model: editor.table?.shown ?? []
-                delegate: Meta { required property string modelData; Layout.preferredWidth: 150; text: modelData }
-            }
-            Item { Layout.fillWidth: true }
-        }
-        Rule {}
-        Caption { visible: editor.rows.length === 0; Layout.margins: Theme.space(2); text: qsTr("No %1.").arg((editor.table?.label ?? "").toLowerCase()) }
-        Repeater {
-            model: editor.rows
-            delegate: Rectangle {
-                id: line
-                required property var modelData
-                readonly property bool isOpen: editor.open === modelData.address
-                readonly property bool touched: editor.changes.some(c => c.path.startsWith(modelData.address + "/"))
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.HorizontalFlick
+        implicitHeight: records.implicitHeight
+        contentHeight: records.implicitHeight
+        contentWidth: Math.max(width, records.implicitWidth)
+        Keys.onLeftPressed: contentX = Math.max(0, contentX - 150)
+        Keys.onRightPressed: contentX = Math.min(contentWidth - width, contentX + 150)
+        ColumnLayout {
+            id: records
+            width: grid.contentWidth
+            spacing: 0
+            RowLayout {
                 Layout.fillWidth: true
-                implicitHeight: 32
-                color: isOpen ? Theme.raised : lineHover.hovered ? Theme.hover : "transparent"
-                Accessible.role: Accessible.Button
-                Accessible.name: modelData.title
-                Rectangle { width: 2; height: parent.height; color: Theme.mint; visible: line.isOpen }
-                Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.separator }
-                HoverHandler { id: lineHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: editor.open = line.isOpen ? "" : line.modelData.address }
-                RowLayout {
-                    anchors.fill: parent
-                    spacing: Theme.space(3)
-                    Text {
-                        Layout.preferredWidth: 200
-                        leftPadding: Theme.space(2)
-                        color: Theme.text
-                        font.pixelSize: Theme.sizeUi
-                        font.weight: line.isOpen ? Font.DemiBold : Font.Normal
-                        elide: Text.ElideRight
-                        textFormat: Text.PlainText
-                        text: line.modelData.title + (line.touched ? "  •" : "")
+                Layout.preferredHeight: 28
+                spacing: Theme.space(3)
+                Meta { Layout.preferredWidth: 200; leftPadding: Theme.space(2); text: editor.table?.title_label ?? "" }
+                Meta { Layout.preferredWidth: 140; visible: !!editor.table?.parent_label; text: qsTr("Of") }
+                Repeater {
+                    model: editor.table?.shown ?? []
+                    delegate: Meta { required property string modelData; Layout.preferredWidth: 150; text: modelData }
+                }
+                Item { Layout.fillWidth: true }
+            }
+            Rule {}
+            Caption { visible: editor.rows.length === 0; Layout.margins: Theme.space(2); text: qsTr("No %1.").arg((editor.table?.label ?? "").toLowerCase()) }
+            Repeater {
+                model: editor.rows
+                delegate: Rectangle {
+                    id: line
+                    required property var modelData
+                    readonly property bool isOpen: editor.open === modelData.address
+                    readonly property bool touched: editor.changes.some(c => c.path.startsWith(modelData.address + "/"))
+                    Layout.fillWidth: true
+                    implicitHeight: 32
+                    color: isOpen ? Theme.raised : activeFocus || lineHover.hovered ? Theme.hover : "transparent"
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.title
+                    Rectangle { width: 2; height: parent.height; color: Theme.mint; visible: line.isOpen }
+                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.separator }
+                    HoverHandler { id: lineHover; cursorShape: Qt.PointingHandCursor }
+                    function toggle() { editor.open = isOpen ? "" : modelData.address }
+                    activeFocusOnTab: true
+                    Keys.onReturnPressed: toggle()
+                    Keys.onSpacePressed: toggle()
+                    Accessible.onPressAction: toggle()
+                    TapHandler { onTapped: line.toggle() }
+                    RowLayout {
+                        anchors.fill: parent
+                        spacing: Theme.space(3)
+                        Text {
+                            Layout.preferredWidth: 200
+                            leftPadding: Theme.space(2)
+                            color: Theme.text
+                            font.pixelSize: Theme.sizeUi
+                            font.weight: line.isOpen ? Font.DemiBold : Font.Normal
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                            text: line.modelData.title + (line.touched ? "  •" : "")
+                        }
+                        Caption { Layout.preferredWidth: 140; visible: !!editor.table?.parent_label; text: line.modelData.parent ?? "" }
+                        Repeater {
+                            model: line.modelData.cells
+                            delegate: Caption { required property string modelData; Layout.preferredWidth: 150; text: modelData }
+                        }
+                        Item { Layout.fillWidth: true }
                     }
-                    Caption { Layout.preferredWidth: 140; visible: !!editor.table?.parent_label; text: line.modelData.parent ?? "" }
-                    Repeater {
-                        model: line.modelData.cells
-                        delegate: Caption { required property string modelData; Layout.preferredWidth: 150; text: modelData }
-                    }
-                    Item { Layout.fillWidth: true }
                 }
             }
-        }
-        Meta {
-            visible: editor.total > editor.rows.length
-            Layout.topMargin: Theme.space(1)
-            text: qsTr("%1 of %2 rows").arg(editor.rows.length).arg(editor.total)
+            Meta {
+                visible: editor.total > editor.rows.length
+                Layout.topMargin: Theme.space(1)
+                text: qsTr("%1 of %2 rows").arg(editor.rows.length).arg(editor.total)
+            }
         }
     }
 }

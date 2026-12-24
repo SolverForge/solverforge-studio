@@ -1723,6 +1723,7 @@ Item {
                         }
                     }
                     DatasetPane {
+                        Layout.minimumWidth: 0
                         originProblem: view.origin
                         Layout.fillWidth: true
                         Layout.leftMargin: Theme.space(6)
