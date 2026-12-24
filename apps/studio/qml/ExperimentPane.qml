@@ -423,7 +423,12 @@ ColumnLayout {
         wrapMode: Text.WrapAnywhere
         elide: Text.ElideNone
         color: Theme.amber
-        text: qsTr("Missing run evidence · No ranking · %1").arg((pane.report?.evidence_gaps ?? []).map(g => (pane.report.dataset_names[g.dataset] ?? g.dataset) + " (" + g.found + "/" + g.expected + ")").join(", "))
+        text: qsTr("Missing run evidence · No ranking · %1").arg((pane.report?.evidence_gaps ?? []).map(g => {
+            const name = pane.report.dataset_names[g.dataset] ?? g.dataset
+            if (g.unexpected) return qsTr("%1 · unexpected run %2").arg(name).arg(g.unexpected)
+            if (g.run) return qsTr("%1 · version %2, repeat %3 · %4").arg(name).arg(g.column + 1).arg(g.repeat).arg(g.run)
+            return qsTr("%1 (%2/%3)").arg(name).arg(g.found).arg(g.expected)
+        }).join(", "))
     }
     Caption {
         visible: !!pane.report?.correctness_warning && !pane.reviewing
@@ -592,7 +597,7 @@ ColumnLayout {
                 && !!pane.report?.held_out_datasets?.includes(pane.focusCell.dataset_id))
             height: visible ? 24 : 0
             color: Theme.muted
-            text: !pane.focusCell ? qsTr("No matching run") : qsTr("Held out · %1 · Unranked").arg(new Date(Number(pane.report?.final_run_at ?? 0)*1000).toLocaleString(Qt.locale(), Locale.ShortFormat))
+            text: !pane.focusCell ? (pane.report?.status === "missing_evidence" ? qsTr("The original run is unavailable. Its score cannot be recovered from the selection.") : qsTr("No matching run")) : qsTr("Held out · %1 · Unranked").arg(new Date(Number(pane.report?.final_run_at ?? 0)*1000).toLocaleString(Qt.locale(), Locale.ShortFormat))
         }
         delegate: ColumnLayout {
             id: cell

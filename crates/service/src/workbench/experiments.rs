@@ -674,6 +674,13 @@ impl Service {
             "run":r.get::<_,String>(9)?,"verified":r.get::<_,bool>(10)?
         })))?.collect::<rusqlite::Result<Vec<_>>>()?;
         drop(members);
+        let recorded = self.conn.prepare("SELECT c.dataset,c.label,c.version_index,c.repetition,c.expected_run,r.id IS NOT NULL
+            FROM experiment_receipt c LEFT JOIN wb_runs r ON r.id=c.expected_run AND r.experiment=c.experiment
+              AND r.dataset=c.dataset AND r.config->>'column'=c.version_index
+            WHERE c.experiment=?1 ORDER BY c.dataset,c.version_index,c.repetition")?
+            .query_map([id], |r| Ok(json!({"dataset":r.get::<_,String>(0)?,"name":r.get::<_,Option<String>>(1)?,
+                "column":r.get::<_,usize>(2)?,"repeat":r.get::<_,usize>(3)?,"run":r.get::<_,String>(4)?,"present":r.get::<_,bool>(5)?})))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         let ids = self
             .conn
             .prepare("SELECT id FROM wb_runs WHERE experiment=?1 ORDER BY rowid DESC")?
@@ -705,7 +712,7 @@ impl Service {
                 self.workbench_op("workbench.cancel", &json!({"run":run}))?;
                 record = run_record(self, &run)?;
             }
-            if let Some(member) = expected.iter().find(|m| m["run"] == run) {
+            if let Some(member) = expected.iter().chain(&recorded).find(|m| m["run"] == run) {
                 record["repetition"] = member["repeat"].clone();
             }
             runs.push(record);
@@ -757,11 +764,26 @@ impl Service {
             }
             report["final"] = section;
         }
+        for member in &recorded {
+            let dataset = member["dataset"].as_str().unwrap();
+            if member["name"].is_string() && report["dataset_names"][dataset].is_null() {
+                report["dataset_names"][dataset] = member["name"].clone();
+            }
+            if member["present"] != true {
+                report["evidence_gaps"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(member.clone());
+            }
+        }
+        report["recorded_members"] = Value::Array(recorded);
         if !expected.is_empty() {
             let gaps = report["evidence_gaps"].as_array_mut().unwrap();
             gaps.extend(expected.iter().filter(|m| m["verified"] != true).cloned());
             for run in &runs {
-                if !expected.iter().any(|m| m["run"] == run["id"]) {
+                if expected.iter().any(|m| m["dataset"] == run["dataset"])
+                    && !expected.iter().any(|m| m["run"] == run["id"])
+                {
                     gaps.push(json!({"dataset":run["dataset"],"column":run["config"]["column"],"unexpected":run["id"]}));
                 }
             }

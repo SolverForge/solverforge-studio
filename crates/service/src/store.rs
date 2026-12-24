@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 55;
+pub const SCHEMA_VERSION: u32 = 56;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -561,6 +561,7 @@ pub fn migrations() -> &'static [&'static str] {
             FOREIGN KEY(problem,problem_revision) REFERENCES problem_revisions(problem,revision)
          );",
         include_str!("experiment_cells.sql"),
+        include_str!("experiment_receipts.sql"),
     ]
 }
 
@@ -663,6 +664,34 @@ fn migrate(conn: &Connection) -> Result<(), ServiceError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lost_run_recovers_only_the_identity_recorded_in_the_receipt() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL); INSERT INTO meta VALUES('schema_version','55');").unwrap();
+        for sql in &migrations()[..55] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(r#"INSERT INTO wb_experiments(id,model,name,datasets,versions,repeats,created_at)
+            VALUES ('exp','reader','Study','["gone"]','[{"model":"reader"}]',2,'1');
+            INSERT INTO receipts(project_id,actor,key,body_hash,response,created_at) VALUES
+            ('','ui','key','hash','{"experiment":{"id":"exp","dataset_names":{"gone":"Week"},"cells":[{"dataset_id":"gone","column":0,"samples":[{"repeat":1,"run_id":"first"},{"repeat":null,"run_id":"unknown"}]}]}}','1');"#).unwrap();
+        migrate(&conn).unwrap();
+        migrate(&conn).unwrap();
+        let row: (usize, String, String) = conn
+            .query_row(
+                "SELECT count(*),label,expected_run FROM experiment_receipt",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (1, "Week".into(), "first".into()));
+        assert_eq!(
+            conn.query_row("SELECT count(*) FROM wb_runs", [], |r| r.get::<_, usize>(0))
+                .unwrap(),
+            0
+        );
+    }
 
     #[test]
     fn archive_upgrade_preserves_existing_exports_and_retries_safely() {
