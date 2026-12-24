@@ -2088,6 +2088,19 @@ fn compare_reads_two_runs_and_runs_filter() {
         ));
         assert_eq!(code(&mixed), "mixed_models");
     }
+    // A legacy run without retained input is still readable, never a baseline.
+    let db = rusqlite::Connection::open(f.dir.join("service.db")).unwrap();
+    db.execute(
+        "UPDATE execution_input SET prepared=NULL WHERE run=?1",
+        [&ids[1]],
+    )
+    .unwrap();
+    let side = f.call("legacy-compare", "workbench.compare", json!({"runs":ids}));
+    assert_eq!(side["side_by_side"], true);
+    assert!(side["baseline_run"].is_null() && side["judged_by"].is_null());
+    assert_eq!(side["score_deltas"], json!([]));
+    assert_eq!(side["constraints"][0]["deltas"], json!([]));
+    assert_eq!(side["kpis"][0]["deltas"], json!([]));
     // runs filters by dataset and status.
     let runs = f.call(
         "r",

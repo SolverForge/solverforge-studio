@@ -2181,8 +2181,8 @@ Item {
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             elide: Text.ElideNone
-                            visible: !!view.comparison?.judged_by
-                            text: qsTr("Scored with the first run’s weights")
+                            visible: !!view.comparison?.judged_by || !!view.comparison?.side_by_side
+                            text: view.comparison?.side_by_side ? qsTr("Side by side only. A common input, build and scoring basis could not be verified.") : qsTr("Scored with the first run’s weights")
                         }
                         component CompareRow: RowLayout {
                             id: line

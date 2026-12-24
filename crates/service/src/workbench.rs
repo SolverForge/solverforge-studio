@@ -1879,9 +1879,25 @@ impl Service {
             ));
         }
         let judge = runs[0]["config"]["weights"].clone();
-        let rejudged = runs.iter().any(|r| r["config"]["weights"] != judge);
-        if rejudged {
-            let exe = engine_for(&self.conn, &model)?;
+        let build = &runs[0]["config"]["build_digest"];
+        let same_basis = build.is_string()
+            && runs[0]["prepared_digest"].is_string()
+            && runs.iter().all(|run| {
+                run["config"]["build_digest"] == *build
+                    && run["prepared_digest"] == runs[0]["prepared_digest"]
+                    && run["formulation_digest"] == runs[0]["formulation_digest"]
+            });
+        let different_weights = runs.iter().any(|r| r["config"]["weights"] != judge);
+        let engine = if same_basis && different_weights {
+            engine_for(&self.conn, &model)
+                .ok()
+                .filter(|exe| engine_digest(exe).ok().as_deref() == build.as_str())
+        } else {
+            None
+        };
+        let rejudged = engine.is_some();
+        let comparable = same_basis && (!different_weights || rejudged);
+        if let Some(exe) = engine {
             for run in &mut runs {
                 let plan = self.dataset_plan(run["plan_digest"].as_str())?;
                 let request = json!({
@@ -1920,7 +1936,7 @@ impl Service {
                     .iter()
                     .map(|run| value_in(run, "analysis", "name", name, "score"))
                     .collect::<Vec<_>>();
-                json!({"name": name, "scores": scores, "deltas": ranking::score_deltas(&scores)})
+                json!({"name": name, "scores": scores, "deltas": if comparable { ranking::score_deltas(&scores) } else { vec![] }})
             })
             .collect();
         let kpis: Vec<Value> = kpi_ids
@@ -1953,7 +1969,7 @@ impl Service {
                 json!({
                     "id": kpi,
                     "values": values,
-                    "deltas": deltas,
+                    "deltas": if comparable { deltas } else { vec![] },
                     "label": first("label", kpi.clone()),
                     "unit": unit,
                 })
@@ -1967,8 +1983,9 @@ impl Service {
         Ok(json!({
             "ok": true,
             "runs": briefs,
-            "baseline_run": runs[0]["id"],
-            "score_deltas": ranking::score_deltas(&scores),
+            "side_by_side": !comparable,
+            "baseline_run": comparable.then_some(&runs[0]["id"]),
+            "score_deltas": if comparable { ranking::score_deltas(&scores) } else { vec![] },
             "constraints": constraints,
             "kpis": kpis,
             "judged_by": if rejudged { runs[0]["id"].clone() } else { Value::Null },
