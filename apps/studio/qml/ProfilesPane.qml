@@ -39,9 +39,12 @@ ColumnLayout {
         notice = ""
         trace()
     }
+    property int traceGeneration: 0
     function trace() {
+        effective = null
+        ++traceGeneration
         if (datasetId !== "" && selected !== "")
-            call("effective", "workbench.settings", {dataset: datasetId, profile: selected})
+            call("effective:" + traceGeneration, "workbench.settings", {dataset: datasetId, profile: selected})
     }
     function set(section: string, key: string, value: var) {
         const next = Object.assign({}, pane[section])
@@ -72,13 +75,14 @@ ColumnLayout {
         function onWorkbenchReply(tag: string, text: string) {
             if (!tag.startsWith("profiles:"))
                 return
+            if (tag.startsWith("profiles:effective:") && tag !== "profiles:effective:" + pane.traceGeneration) return
             const reply = JSON.parse(text)
             if (reply.ok !== true) {
                 pane.notice = reply.error ?? qsTr("The service did not answer")
                 return
             }
             switch (tag) {
-            case "profiles:effective": pane.effective = reply; break
+            case "profiles:effective:" + pane.traceGeneration: pane.effective = reply; break
             case "profiles:saved":
                 pane.selected = reply.profile.id
                 pane.changed()

@@ -11,8 +11,11 @@ cost the most. To use your own model, see [Projects](projects.md).
 ## Solve a scheduling or routing problem
 
 Studio comes with four ready models: employee scheduling, task scheduling,
-field service routing, and pick-up and delivery routing. Each one carries demo
-datasets, so you can pick a model, choose a dataset and press Solve.
+field service routing, and pick-up and delivery routing. Open **Models** to
+read the rules. No input is selected. Choose a dataset under **Inputs**, or
+use **New dataset**. The dataset shows its origin and input revision. Change
+inputs by selecting another row. **Clear input** returns to the definition.
+**Solve** uses the selected input and the profile shown beside the limits.
 
 Open a finished run and read **Search** below the score history. Each row
 shows how often a move selector tried a change, how often the solver accepted
@@ -93,8 +96,8 @@ Studio withholds the ranking, final stage and new findings.
 
 1. In **Datasets**, select **Hold out for final runs** on any dataset you
    want to save for later. You can still open it and see how often it ran.
-2. In **Experiments**, choose the datasets and versions. Each version pairs
-   a build with a profile. Put the baseline first. Under **Compare under**,
+2. In **Experiments**, choose a model, then select datasets and versions. Each version pairs
+   a build with a profile. Put the baseline first. Under **Scoring profile**,
    choose the common profile for checking plans against the original model.
    If the dataset has a linked formulation and mapping, the judge checks it.
 3. Set repeats and seconds per solve. Check the run count and estimated cost

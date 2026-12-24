@@ -27,6 +27,8 @@ ColumnLayout {
     property string chosenDataset: ""
     property string chosenRun: ""
     onRecordChanged: {
+        chosenDataset = ""
+        chosenRun = ""
         if (record?.candidate) {
             chosenDataset = record.candidate.dataset
             chosenRun = record.candidate_run?.id ?? ""
@@ -64,7 +66,8 @@ ColumnLayout {
             Layout.maximumWidth: 420
             Accessible.name: qsTr("SolverForge model and dataset")
             model: pane.datasets.map(d => d.model + "   ·   " + d.name + "   ·   " + d.dataset.slice(-8))
-            currentIndex: Math.max(0, pane.datasets.findIndex(d => d.dataset === pane.chosenDataset))
+            displayText: currentIndex < 0 ? qsTr("Choose a model and dataset") : currentText
+            currentIndex: pane.datasets.findIndex(d => d.dataset === pane.chosenDataset)
             onActivated: index => {
                 pane.chosenDataset = pane.datasets[index].dataset
                 pane.chosenRun = ""
@@ -76,9 +79,9 @@ ColumnLayout {
             Layout.maximumWidth: 320
             Accessible.name: qsTr("Recent SolverForge solves")
             model: pane.runs.map(r => r.score + "   ·   " + r.id.slice(-8))
-            displayText: count ? currentText : qsTr("No finished solves")
+            displayText: !count ? qsTr("No finished solves") : currentIndex < 0 ? qsTr("Choose a solve") : currentText
             enabled: count > 0
-            currentIndex: Math.max(0, pane.runs.findIndex(r => r.id === pane.chosenRun))
+            currentIndex: pane.runs.findIndex(r => r.id === pane.chosenRun)
             onActivated: index => pane.chosenRun = pane.runs[index].id
         }
         StudioButton {

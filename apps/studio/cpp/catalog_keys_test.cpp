@@ -328,6 +328,17 @@ void exerciseSizes(QQuickWindow *window) {
     QMetaObject::invokeMethod(restart, "click");
 }
 
+void chooseInput(QQuickItem *view) {
+    auto datasets = [view]() { return view->property("card").value<QJSValue>().property("datasets"); };
+    if (!QTest::qWaitFor([&] { return datasets().property("length").toInt() > 0; }, 15000))
+        qFatal("Expected a model with available inputs");
+    if (!view->property("datasetId").toString().isEmpty() || view->property("canMeasure").toBool())
+        qFatal("Opening a model selected a dataset");
+    const auto id = datasets().property(0).property("id").toString();
+    QMetaObject::invokeMethod(view, "showDataset", Q_ARG(QString, id));
+    if (id.isEmpty() || view->property("datasetId").toString() != id) qFatal("Explicit input did not open");
+}
+
 // T reaches the run's recorded inputs, Return opens one, and Alt+Left returns
 // to the same run; from another section it returns to the page left behind.
 void exerciseBack(QQuickWindow *window) {
@@ -339,6 +350,7 @@ void exerciseBack(QQuickWindow *window) {
         }, 15000)) qFatal("Stock models did not load");
     const auto first = view->property("shownModels").value<QJSValue>().property(0).property("id").toString();
     QMetaObject::invokeMethod(view, "openModel", Q_ARG(QString, first));
+    chooseInput(view);
     if (!QTest::qWaitFor([&] { return view->property("canMeasure").toBool(); }, 15000)) qFatal("No dataset to evaluate");
     QMetaObject::invokeMethod(view, "start", Q_ARG(bool, false));
     auto run = [&] { return view->property("runId").toString(); };
@@ -373,6 +385,7 @@ void exerciseFinishedPlan(QQuickWindow *window) {
         }, 15000)) qFatal("Stock models did not load");
     const auto model = QStringLiteral("employee-scheduling");
     QMetaObject::invokeMethod(view, "openModel", Q_ARG(QString, model));
+    chooseInput(view);
     if (!QTest::qWaitFor([&] { return view->property("canMeasure").toBool(); }, 15000))
         qFatal("No roster to solve");
     const QVariantMap solve{{"seconds", 3}};

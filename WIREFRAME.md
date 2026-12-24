@@ -278,6 +278,9 @@ bindings open the same destinations. `WorkbenchView.qml` requests indexes and
 opens a specific model, dataset, profile or run. `AppController::workbench`
 returns tagged replies off the GUI thread. `RecordHistory.qml` owns the
 experiment and artifact lists. `SettingsView.qml` owns user preferences.
+`WorkbenchView.qml` opens the model definition without selecting a dataset or
+run. Only an explicit input enables inspection and execution. Fresh experiment
+and candidate selectors start empty. **Check** can open the directory picker.
 `DatasetPane.qml` marks held-out inputs. `ExperimentPane.qml` previews cost,
 tracks wall, CPU, memory and disk limits and exports the report.
 `ExperimentMatrix.qml` separates held-out columns and opens individual repeats.

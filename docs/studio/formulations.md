@@ -10,6 +10,10 @@ saved assignment](case/export.md#check-a-saved-solution). Set **Seconds** for
 an original or warm-start solve: blank uses one second, `0.250` gives 250 ms,
 `60` gives one minute and `3600` is the maximum. A limit is a budget, not proof
 of optimality. Check the bound and termination status.
+Open **Check** to choose a source directory when none is active. For a mapped
+assignment, select the model and dataset explicitly. To check a solver result,
+select the solve too. A saved check identifies its own target.
+
 ## How SolverForge and HiGHS work together
 
 Suppose your dispatch model minimizes delay. You want to try a faster way

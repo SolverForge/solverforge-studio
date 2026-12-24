@@ -148,6 +148,10 @@ For `master`, [build from source](#build-from-source).
 | `linux` | [Verify the archive](docs/studio/installation.md#install), extract it and run `bin/studio` or `./install.sh`. Needs Qt 6.9 or newer. |
 | `windows` | [Verify the downloads](docs/studio/installation.md#windows), then run the MSI or open `studio.exe` from the portable ZIP. |
 
+A model defines rules. A dataset supplies one starting plan. Opening a model
+shows its rules without choosing an input. A run records the selected revision,
+profile and result. Experiments compare versions on explicitly selected inputs.
+
 No agent or account needed for a first look. Open **Datasets → A month of
 shifts**, set a time limit and press **Solve**. Then **Inspect plan → Hold view**
 lets you study one shift while the search keeps going.

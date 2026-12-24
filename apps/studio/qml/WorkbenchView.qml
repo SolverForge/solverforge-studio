@@ -35,18 +35,24 @@ Item {
         if (origin.problem && modelId) call("preference", "problem.targets", {problem: origin.problem, kind: "model"})
     }
     function snapshot(): var {
-        return {problem, chosen, modelId, runId, datasetId, pane, query: allRunSearch.text, owner: runOwner.value, y: allRunList.contentY}
+        return {problem, chosen, modelId, runId, datasetId, pane, profile: profileEditor.selected, models: modelSearch.text, records: recordSearch.text, tag: selectedTag, inputs: datasetSearch.text, runs: runSearch.text, query: allRunSearch.text, owner: runOwner.value, y: allRunList.contentY}
     }
     function restore(was: var) {
         arrive()
         problem = was.problem
         chosen = was.chosen
+        modelSearch.text = was.models ?? ""
+        recordSearch.text = was.records ?? ""
+        selectedTag = was.tag ?? ""
         allRunSearch.text = was.query
         runOwner.value = was.owner
         allRunList.forceLayout()
         allRunList.contentY = was.y
         if (!was.modelId) return
         openModel(was.modelId)
+        datasetSearch.text = was.inputs ?? ""
+        runSearch.text = was.runs ?? ""
+        if (was.profile) profileEditor.selected = was.profile
         if (was.runId) openRun(was.runId)
         else if (was.datasetId) showDataset(was.datasetId)
         if (was.pane) pane = was.pane
@@ -166,7 +172,7 @@ Item {
     property int readSequence: 0
     property var latestRead: ({})
     function call(tag: string, op: string, args: var) {
-        if (["models", "model", "run", "runs", "allRuns", "explained", "preference"].includes(tag)) {
+        if (["models", "model", "run", "runs", "allRuns", "explained", "preference", "roads", "trends"].includes(tag)) {
             latestRead[tag] = ++readSequence
             tag = tag + "#" + readSequence
         }
@@ -189,6 +195,9 @@ Item {
             call("run", "workbench.run", {run: runId, max_matches: 3})
     }
     function openModel(id: string) {
+        datasetSearch.text = ""
+        runSearch.text = ""
+        resetLimits()
         tools.leave()
         runs = []
         profileEditor.selected = Qt.binding(() => view.card?.default_profile ?? "")
@@ -210,6 +219,7 @@ Item {
     }
     function openDataset(id: string) {
         if (datasetId !== id) resetLimits()
+        latestRead.roads = ++readSequence
         datasetId = id
         roads = null
         if (id !== "")
@@ -236,6 +246,7 @@ Item {
     // A destination always opens its index, including a second click from a detail.
     function arrive() {
         tools.leave()
+        latestRead = ({})
         answered = ""
         if (modelId) resetLimits()
         modelId = ""
@@ -416,8 +427,6 @@ Item {
                 if (reply.model.id !== view.modelId) return
                 view.card = reply.model
                 view.showExperimentPlan()
-                if (view.datasetId === "" && reply.model.datasets.length > 0)
-                    view.openDataset(reply.model.datasets[0].id)
                 break
             case "roads": if (reply.roads.dataset === view.datasetId) view.roads = reply.roads; break
             case "allRuns":
@@ -434,8 +443,6 @@ Item {
                 if (view.pane === "trends" && reply.runs.some(r => (r.status === "completed" || r.status === "incomplete") && !view.runs.some(old => old.id === r.id && old.status === r.status)))
                     view.call("trends", "workbench.trends", {model: view.modelId})
                 view.runs = reply.runs
-                if (view.place === "runs" && !view.pane && view.runId === "" && reply.runs.length > 0 && !view.comparison)
-                    view.openRun(reply.runs[0].id)
                 break
             case "run":
                 if (reply.run.id === view.runId) {
@@ -974,8 +981,16 @@ Item {
                 elide: Text.ElideRight
                 text: view.card?.name ?? ""
                 visible: view.modelId !== ""
-                current: view.runId === "" && !view.comparison
-                onClicked: view.showDataset(view.datasetId)
+                current: !view.datasetId && !view.pane && !view.runId && !view.comparison
+                onClicked: { view.leaving(); view.showDataset("") }
+            }
+            Meta { text: "›"; visible: !!view.datasetId && !view.runId && !view.comparison }
+            Crumb {
+                Layout.minimumWidth: 0
+                elide: Text.ElideRight
+                visible: !!view.datasetId && !view.runId && !view.comparison
+                text: view.card?.datasets?.find(d => d.id === view.datasetId)?.name ?? view.datasetId
+                current: true
             }
             Meta { text: "›"; visible: view.runId !== "" || !!view.comparison }
             Crumb {
@@ -1341,7 +1356,7 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: Theme.space(2)
-                            Meta { Layout.fillWidth: true; text: qsTr("Datasets") }
+                            Meta { Layout.fillWidth: true; text: qsTr("Inputs") }
                             StudioButton { kind: "quiet"; text: qsTr("Profiles"); onClicked: { view.runId = ""; view.run = null; view.comparison = null; view.pane = "profiles" } }
                             StudioButton { kind: "quiet"; text: qsTr("New dataset…"); onClicked: uploadDialog.open() }
                         }
@@ -1364,7 +1379,7 @@ Item {
                                 selected: view.datasetId === modelData.id && view.runId === "" && view.pane === "" && !view.comparison
                                 title: modelData.name
                                 detail: (modelData.size ?? []).map(s => s.count + " " + (s.count === 1 && s.one ? s.one : s.label)).join("  ·  ")
-                                onClicked: view.showDataset(modelData.id)
+                                onClicked: { view.leaving(); view.showDataset(modelData.id) }
                             }
                         }
                         // Road access is disclosed before anything is fetched.
@@ -1410,6 +1425,12 @@ Item {
                                     onClicked: view.networkSettings()
                                 }
                             }
+                        }
+                        StudioButton {
+                            visible: !!view.datasetId
+                            kind: "quiet"
+                            text: qsTr("Clear input")
+                            onClicked: view.showDataset("")
                         }
                         Meta { visible: !!view.datasetId; text: qsTr("Next solve only · blank limits use the profile") }
                         ComboBox {
@@ -1511,6 +1532,7 @@ Item {
                         }
                         Caption { visible: view.runs.length === 0; text: qsTr("No runs yet.") }
                         ListSearch {
+                            id: runSearch
                             visible: view.runs.length > 0
                             noun: qsTr("run")
                             nouns: qsTr("runs")
@@ -1552,10 +1574,37 @@ Item {
                     width: runScroll.contentWidth
                     spacing: Theme.space(3)
                     Item { Layout.preferredHeight: Theme.space(1) }
-                    Caption {
-                        Layout.margins: Theme.space(4)
-                        visible: !view.run && !view.comparison && view.pane === "" && view.datasetId === ""
-                        text: qsTr("No run selected")
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.margins: Theme.space(5)
+                        visible: !!view.card && !view.runId && !view.comparison && !view.pane && !view.datasetId
+                        spacing: Theme.space(3)
+                        Heading { text: qsTr("Model definition") }
+                        Caption {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WrapAnywhere
+                            elide: Text.ElideNone
+                            text: [view.card?.id, view.card?.version, view.card?.build, view.card?.source].filter(Boolean).join("  ·  ")
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            elide: Text.ElideNone
+                            text: qsTr("No input selected. Choose a dataset or create one to evaluate a plan or start a solve.")
+                        }
+                        StudioButton { text: qsTr("Choose dataset (%1)").arg(view.card?.datasets?.length ?? 0); visible: !!view.card?.datasets?.length; onClicked: datasetSearch.grab() }
+                        Heading { text: qsTr("Rules (%1)").arg(view.card?.constraints?.length ?? 0) }
+                        Repeater {
+                            model: view.card?.constraints ?? []
+                            delegate: ColumnLayout {
+                                id: ruleRow
+                                required property var modelData
+                                Layout.fillWidth: true
+                                Rule {}
+                                Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone; color: Theme.text; text: ruleRow.modelData.name + "  ·  " + ruleRow.modelData.level }
+                                Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone; visible: !!ruleRow.modelData.description; text: ruleRow.modelData.description ?? "" }
+                            }
+                        }
                     }
                     DatasetPane {
                         originProblem: view.origin

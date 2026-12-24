@@ -240,9 +240,8 @@ ApplicationWindow {
         records.problem = null
         if (workbench.item) (workbench.item as WorkbenchView).problem = null
         if (place === "dispatch" && !focused.dispatchCase) {
-            const mapped = workspaces.find(w => w.dispatchCase)
-            if (mapped) focused = mapped
-            else { findProjects(); return }
+            findProjects()
+            return
         }
         globalPages.leave()
         if (chatMode === "full" || chatMode === "beside") chatMode = "pill"
@@ -1309,8 +1308,8 @@ ApplicationWindow {
                            place("projects", qsTr("Directories"), "hard-drive")]
             for (const problem of root.problems)
                 entries.push({title:problem.name, group:qsTr("Problems"), icon:"folder", detail:problem.id, action:{kind:"problem", id:problem.id}})
+            entries.push(place("dispatch", qsTr("Check"), "box"))
             if (root.focused.dispatchCase) {
-                entries.push(place("dispatch", qsTr("Check"), "box"))
                 if (root.currentSpace?.analysis?.trail.length)
                     entries.push(command("loadBack", qsTr("Back to previous load selection"), "box", root.keys("nav.back")[0]))
             }
@@ -1524,7 +1523,6 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             collapsed: rail.collapsed
                             iconName: "box"
-                            visible: root.focused.dispatchCase
                             selected: !globalPages.current && root.chatMode !== "full" && root.section === "dispatch"
                             text: qsTr("Check")
                             onClicked: root.navigate("dispatch")
@@ -1584,7 +1582,7 @@ ApplicationWindow {
                             onClicked: root.showSessions()
                         }
                         Repeater {
-                            model: rail.collapsed ? [] : root.sessions.slice(0, Math.min(3, Math.max(0, Math.floor((rail.height - (root.focused.dispatchCase ? 535 : 500)) / 34))))
+                            model: rail.collapsed ? [] : root.sessions.slice(0, Math.min(3, Math.max(0, Math.floor((rail.height - 535) / 34))))
                             delegate: NavItem {
                                 id: recent
                                 RunningBorder { running: !!recent.live?.busy; reduced: controller.reduceMotion }

@@ -210,7 +210,8 @@ WorkPage {
                 textRole: "name"
                 valueRole: "id"
                 Accessible.name: qsTr("Parent dataset")
-                displayText: count ? currentText : qsTr("No working datasets")
+                onModelChanged: currentIndex = -1
+                displayText: !count ? qsTr("No working datasets") : currentIndex < 0 ? qsTr("Choose a parent dataset") : currentText
             }
             Repeater {
                 model: [qsTr("Fixed plan"), qsTr("Search")]
@@ -226,7 +227,7 @@ WorkPage {
                 }
             }
             StudioButton {
-                enabled: !editor.busy && dataset.count > 0 && !editor.changed.length
+                enabled: !editor.busy && dataset.currentIndex >= 0 && !editor.changed.length
                 text: editor.checking ? qsTr("Checking…") : qsTr("Check against %1").arg(editor.parentModel)
                 onClicked: editor.send("variant_check", {model: editor.original, datasets: [dataset.currentValue]})
             }

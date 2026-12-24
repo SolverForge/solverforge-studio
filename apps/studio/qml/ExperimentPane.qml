@@ -110,6 +110,8 @@ ColumnLayout {
         report = null
         card = null
         removing = false
+        datasets = []
+        versions = []
         models = []
         name.clear()
         if (id) request("experiment", {experiment:id})
@@ -162,12 +164,11 @@ ColumnLayout {
             if (reply.deleted) { pane.closed(); return }
             if (reply.models) {
                 pane.models = reply.models
-                if (pane.models.length) { modelChoice.currentIndex = 0; pane.choose(pane.models[0].id) }
+                modelChoice.currentIndex = -1
             } else if (reply.model) {
+                if (reply.model.id !== pane.models[modelChoice.currentIndex]?.id) return
                 pane.card = reply.model
-                pane.datasets = reply.model.datasets.filter(d => !d.held_out).slice(0,1).map(d => d.id)
-                pane.versions = reply.model.version_choices.filter(v => v.selected).map(v => JSON.stringify(v.version))
-                judge.currentIndex = Math.max(0, reply.model.profiles.findIndex(p => p.read_only))
+                judge.currentIndex = -1
             } else if (reply.experiment) {
                 pane.report = reply.experiment
                 pane.selectResult()
@@ -259,6 +260,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     model: pane.models
                     textRole: "name"
+                    displayText: currentIndex < 0 ? qsTr("Choose a model") : currentText
                     Accessible.name: qsTr("Model")
                     onActivated: index => pane.choose(pane.models[index].id)
                 }
@@ -340,7 +342,7 @@ ColumnLayout {
                         width: limits.availableWidth - 10
                         spacing: Theme.space(3)
                         Meta { text: qsTr("Scoring profile") }
-                        ComboBox { id: judge; model: pane.card?.profiles ?? []; textRole: "name"; Accessible.name: qsTr("Comparison profile"); Layout.fillWidth: true }
+                        ComboBox { id: judge; displayText: currentIndex < 0 ? qsTr("Choose a scoring profile") : currentText; model: pane.card?.profiles ?? []; textRole: "name"; Accessible.name: qsTr("Comparison profile"); Layout.fillWidth: true }
                         GridLayout {
                             Layout.fillWidth: true
                             columns: 2
