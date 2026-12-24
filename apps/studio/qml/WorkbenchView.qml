@@ -1692,6 +1692,16 @@ Item {
                         visible: view.runId === "" && !view.comparison && view.pane === "" && view.datasetId !== ""
                         app: view.app
                         datasetId: visible ? view.datasetId : ""
+                        onFollow: link => {
+                            switch (link.kind) {
+                            case "artifact": view.openSource(link.id, ""); break
+                            case "problem": view.openProblem(link.id, "dataset"); break
+                            case "experiment": view.openExperiment(link.id, ""); break
+                            case "run": view.leaving(); view.openRun(link.id); break
+                            case "model": view.leaving(); view.openModel(link.id); break
+                            case "profile": view.leaving(); profileEditor.selected = link.id; view.pane = "profiles"; break
+                            }
+                        }
                         onOpened: id => {
                             if (!id) {
                                 const deleted = new Set((dataset?.runs ?? []).map(r => r.id))
@@ -1911,6 +1921,10 @@ Item {
                             }
                             Meta { text: qsTr("Dataset") }
                             Input { id: datasetInput; text: (view.run?.dataset_name || view.run?.dataset || "—") + (view.run?.revision_number ? " · r" + view.run.revision_number : qsTr(" · revision unknown")); onClicked: { view.leaving(); view.showDataset(view.run.dataset) } }
+                            Meta { text: qsTr("Source input") }
+                            Input { text: view.run?.source_digest ?? qsTr("Not recorded"); opens: !!view.run?.source_digest; onClicked: view.openSource(view.run.source_digest, "") }
+                            Meta { text: qsTr("Prepared input") }
+                            Input { text: view.run?.prepared_digest ?? qsTr("Not recorded"); opens: !!view.run?.prepared_digest; onClicked: view.openSource(view.run.prepared_digest, "") }
                             Meta { text: qsTr("Model") }
                             RowLayout {
                                 Layout.fillWidth: true

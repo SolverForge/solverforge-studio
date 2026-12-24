@@ -2040,6 +2040,25 @@ fn compare_reads_two_runs_and_runs_filter() {
         ));
         assert_eq!(code(&refused), expected, "{overrides}");
     }
+    let links = f.call(
+        "related",
+        "workbench.related",
+        json!({"kind":"dataset","id":dataset}),
+    );
+    let edge = links["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == ids[0])
+        .unwrap();
+    assert!(edge["revision"].is_string());
+    let back = f.call(
+        "related",
+        "workbench.related",
+        json!({"kind":"run","id":ids[0]}),
+    );
+    assert_eq!(back["items"][0]["id"], dataset);
+    assert_eq!(back["items"][0]["revision"], edge["revision"]);
     let compared = f.call("c", "workbench.compare", json!({"runs": ids}));
     assert_eq!(compared["runs"].as_array().unwrap().len(), 2);
     // Different weights do not compare raw: both plans were judged again

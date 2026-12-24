@@ -15,6 +15,15 @@ ColumnLayout {
     required property string datasetId
     /// The dataset changed, or another one should open: its id ("" when deleted).
     signal opened(string id)
+    signal follow(var link)
+    property var links: null
+    property int offset: 0
+    property int pageRequest: 0
+    function related(start: int) {
+        offset = start
+        links = null
+        call("related:" + (++pageRequest), "workbench.related", {kind: "dataset", id: datasetId, offset: start})
+    }
 
     property var dataset: null
     property bool renaming
@@ -40,7 +49,11 @@ ColumnLayout {
         conflict = false
         renaming = true
     }
-    function load() { if (datasetId) call("loaded:" + datasetId, "workbench.dataset", {dataset: datasetId}) }
+    function load() {
+        ++generation
+        links = null
+        if (datasetId) call("loaded:" + datasetId, "workbench.dataset", {dataset: datasetId})
+    }
     function sizeText(size: var): string {
         return (size ?? []).map(s => s.count + " " + (s.count === 1 && s.one ? s.one : s.label)).join("  ·  ")
     }
@@ -58,7 +71,7 @@ ColumnLayout {
         return d.origin
     }
 
-    onDatasetIdChanged: { ++generation; dataset = null; renaming = false; conflict = false; confirming = false; notice = ""; load() }
+    onDatasetIdChanged: { dataset = null; renaming = false; conflict = false; confirming = false; notice = ""; load() }
     Component.onCompleted: load()
 
     Connections {
@@ -75,7 +88,8 @@ ColumnLayout {
             }
             switch (tag) {
             case "loaded:" + pane.datasetId: pane.dataset = reply.dataset; break
-            case "holdout": pane.dataset = reply.dataset; pane.notice = ""; pane.opened(pane.datasetId); break
+            case "related:" + pane.pageRequest: pane.links = reply; break
+            case "holdout": pane.load(); pane.notice = ""; pane.opened(pane.datasetId); break
             case "renamed": pane.renaming = false; pane.notice = ""; pane.load(); pane.opened(pane.datasetId); break
             case "copied": pane.opened(reply.dataset.id); break
             case "deleted": pane.opened(""); break
@@ -243,13 +257,40 @@ ColumnLayout {
     component Crumb: Text {
         id: crumb
         signal clicked
-        color: crumbHover.hovered ? Theme.mint : Theme.muted
+        activeFocusOnTab: enabled
+        Keys.onReturnPressed: clicked()
+        Keys.onSpacePressed: clicked()
+        Accessible.onPressAction: clicked()
+        color: activeFocus || crumbHover.hovered ? Theme.mint : Theme.muted
         font.pixelSize: Theme.sizeUi
         textFormat: Text.PlainText
         Accessible.role: Accessible.Link
         Accessible.name: text
         HoverHandler { id: crumbHover; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: crumb.clicked() }
+    }
+
+    RowLayout {
+        visible: !!pane.dataset
+        StudioButton {
+            text: pane.links ? qsTr("Hide history") : qsTr("History and uses")
+            onClicked: if (pane.links) pane.links = null; else pane.related(0)
+        }
+        StudioButton { visible: !!pane.links && pane.offset > 0; text: qsTr("Previous"); onClicked: pane.related(pane.offset - 12) }
+        StudioButton { visible: pane.links?.next != null; text: qsTr("Next"); onClicked: pane.related(pane.links.next) }
+    }
+    Repeater {
+        model: pane.links?.items ?? []
+        delegate: Crumb {
+            required property var modelData
+            Layout.fillWidth: true
+            wrapMode: Text.WrapAnywhere
+            enabled: !!modelData.available
+            text: [modelData.number ? "r" + modelData.number : "", modelData.role, modelData.kind,
+                   modelData.name, modelData.kind === "artifact" ? modelData.id?.slice(0, 12) : "",
+                   enabled ? "›" : qsTr("Unavailable")].filter(Boolean).join("  ·  ")
+            onClicked: pane.follow(modelData)
+        }
     }
 
     // The model's own changes that made it, in words.
@@ -275,6 +316,6 @@ ColumnLayout {
         datasetId: pane.datasetId
         datasetName: pane.dataset?.name ?? ""
         hasRuns: (pane.dataset?.runs?.length ?? 0) > 0
-        onSaved: id => pane.opened(id)
+        onSaved: id => { if (id === pane.datasetId) pane.load(); pane.opened(id) }
     }
 }

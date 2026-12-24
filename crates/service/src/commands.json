@@ -424,6 +424,22 @@
   }
  },
  {
+  "name": "related",
+  "op": "workbench.related",
+  "description": "Dataset relationships in either direction. Follow next as offset until null; unavailable evidence has no live target.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "kind": {"enum": ["dataset", "model", "artifact", "experiment", "problem", "profile", "run"], "type": "string"},
+    "id": {"type": "string"},
+    "revision": {"type": "string"},
+    "offset": {"type": "integer", "minimum": 0}
+   },
+   "required": ["kind", "id"],
+   "additionalProperties": false
+  }
+ },
+ {
   "name": "dataset",
   "op": "workbench.dataset",
   "description": "One dataset: size, settings, lineage (parent, children) and all its runs. include_plan returns the full problem JSON.",

@@ -273,6 +273,7 @@ impl Service {
             | "workbench.experiment_plan"
             | "workbench.roads"
             | "workbench.datasets"
+            | "workbench.related"
             | "workbench.dataset"
             | "workbench.dataset_check"
             | "workbench.model_build"

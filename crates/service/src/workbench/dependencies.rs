@@ -1,6 +1,38 @@
 use super::*;
 
 impl Service {
+    pub(super) fn related(&self, args: &Value) -> Result<Value, ServiceError> {
+        let kind = args["kind"]
+            .as_str()
+            .filter(|k| {
+                matches!(
+                    *k,
+                    "dataset" | "model" | "artifact" | "experiment" | "problem" | "profile" | "run"
+                )
+            })
+            .ok_or_else(|| invalid_argument("a record kind"))?;
+        let id = args["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| invalid_argument("a record id"))?;
+        let offset = match args.get("offset") {
+            None => 0,
+            Some(n) => n
+                .as_u64()
+                .filter(|n| *n <= i64::MAX as u64)
+                .ok_or_else(|| invalid_argument("a nonnegative offset"))?,
+        };
+        let mut stmt = self.conn.prepare_cached(include_str!("related.sql"))?;
+        let mut items = stmt.query_map(params![kind,id,args["revision"].as_str(),offset], |r| Ok(json!({
+            "kind":r.get::<_,String>(0)?,"id":r.get::<_,Option<String>>(1)?,"revision":r.get::<_,Option<String>>(2)?,
+            "number":r.get::<_,Option<i64>>(3)?,"role":r.get::<_,String>(4)?,"name":r.get::<_,Option<String>>(5)?,
+            "owner":r.get::<_,Option<String>>(6)?,"available":r.get::<_,bool>(7)?
+        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let more = items.len() > 12;
+        items.truncate(12);
+        Ok(json!({"ok":true,"items":items,"next":more.then_some(offset+12)}))
+    }
+
     /// A held-out input has no run until the final stage. Check the selection
     /// as well as actual executions, including variant and judge references.
     pub(super) fn dependent_records(

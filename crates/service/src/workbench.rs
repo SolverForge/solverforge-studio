@@ -2290,6 +2290,7 @@ impl Service {
 
     pub(super) fn workbench_op(&mut self, op: &str, args: &Value) -> Result<Value, ServiceError> {
         match op {
+            "workbench.related" => self.related(args),
             "workbench.watch" => watch::poll(&self.conn, args),
             "workbench.trends" => self.trends(args),
             "workbench.experiment_plan" => self.experiment_plan(args),

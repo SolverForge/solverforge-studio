@@ -285,6 +285,10 @@ and candidate selectors start empty. **Check** can open the directory picker.
 tracks wall, CPU, memory and disk limits and exports the report.
 `ExperimentMatrix.qml` separates held-out columns and opens individual repeats.
 `workbench.dataset` exposes the most recent 100 revisions, newest first.
+`workbench.related` reads 12 links at a time from a dataset, or back to datasets
+from a model, run, artifact, profile, experiment or Problem. Pass `kind`, `id`,
+optional revision and `next` as `offset`. Null revision means no proven pin.
+Opening an artifact verifies its bytes; a library link opens the current record.
 `workbench.run` distinguishes the submitted `dataset_revision` and `source_digest`,
 configured `prepared_digest` and result `plan_digest`. Unknown links are null.
 `problem.targets` separates `linked` from historical `used` for models and
