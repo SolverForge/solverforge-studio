@@ -145,7 +145,10 @@ downloads SolverForge's copy of the Milan network once (15.4 MiB, checked agains
 a pinned SHA-256) instead of asking the public Overpass service. Any other area
 is fetched from Overpass and kept in the cache `solverforge-maps` keeps on disk,
 and any cached area that covers the route will do, so you download a city once.
-Cars and bicycles each get their own network.
+Cars and bicycles each get their own network. Measuring travel keeps a separate
+plan for that input revision. Viewing a map does not edit the source. Dataset
+export includes measured travel when available; the run keeps the exact plan
+it evaluated, including parameter overrides.
 
 With downloads off and nothing cached for the area, Studio says
 `roads_unavailable` and leaves the network alone. **Open network settings**

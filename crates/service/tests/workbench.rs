@@ -1553,6 +1553,7 @@ fn every_stock_model_runs_the_full_matrix() {
             );
         }
 
+        let original = f.call("original", "workbench.dataset", json!({"dataset": dataset}))["dataset"]["revision"].clone();
         // evaluate: the untouched plan scores without solving.
         let run = f.call("e", "workbench.evaluate", json!({"dataset": dataset}))["run"]["id"]
             .as_str()
@@ -1565,6 +1566,12 @@ fn every_stock_model_runs_the_full_matrix() {
         assert!(finished["score"].as_str().is_some());
         assert!(finished["plan_digest"].as_str().is_some(), "{finished}");
         if card["roads"] == true {
+            let after = f.call("after", "workbench.dataset", json!({"dataset": dataset}));
+            assert_eq!(after["dataset"]["revision"], original);
+            assert_eq!(after["dataset"]["revisions"].as_array().unwrap().len(), 1);
+            assert_eq!(finished["source_digest"], original);
+            assert_eq!(finished["prepared_digest"], finished["input_digest"]);
+            assert_ne!(finished["prepared_digest"], original);
             copy_networks(&f.dir.join("roads"), &map_cache());
             let problem = f.exports().join("problem.json");
             std::fs::create_dir_all(problem.parent().unwrap()).unwrap();

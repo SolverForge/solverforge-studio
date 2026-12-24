@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 51;
+pub const SCHEMA_VERSION: u32 = 52;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -541,6 +541,13 @@ pub fn migrations() -> &'static [&'static str] {
             PRIMARY KEY (revision,file)
          );",
         include_str!("input_history.sql"),
+        // v52: road preparation never changes the editable input.
+        "CREATE TABLE measured_input(
+            revision TEXT PRIMARY KEY REFERENCES dataset_revision(id),
+            plan TEXT NOT NULL REFERENCES artifacts(sha256), network TEXT NOT NULL
+         );
+         CREATE VIEW active_input AS SELECT h.dataset,h.id AS revision,h.digest AS source,
+             coalesce(m.plan,h.digest) AS plan FROM dataset_head h LEFT JOIN measured_input m ON m.revision=h.id;",
     ]
 }
 

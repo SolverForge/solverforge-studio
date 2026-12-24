@@ -986,8 +986,7 @@ struct RunWork {
     run_id: String,
     exe: PathBuf,
     request: Value,
-    /// The dataset whose stored plan the run reads, and its digest.
-    dataset: String,
+    /// Digest of the plan supplied to evaluation.
     plan_digest: Option<String>,
     solving: bool,
     roads: Option<PathBuf>,
@@ -998,17 +997,16 @@ struct RunWork {
 
 impl RunWork {
     fn load(store: &RunStore, run_id: &str) -> Result<Self, ServiceError> {
-        let (dataset, model, kind, config): (String, String, String, String) =
-            store.conn.query_row(
-                "SELECT dataset, model, kind, config FROM wb_runs WHERE id=?1",
-                params![run_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )?;
+        let (model, kind, config): (String, String, String) = store.conn.query_row(
+            "SELECT model,kind,config FROM wb_runs WHERE id=?1",
+            [run_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
         let config: Value = serde_json::from_str(&config).unwrap_or_else(|_| json!({}));
         let plan_digest: Option<String> = store
             .conn
             .query_row(
-                "SELECT v.digest FROM execution_input i JOIN dataset_revision v ON v.id=i.revision WHERE i.run=?1",
+                "SELECT coalesce(json_extract(r.config,'$.roads.measured'),v.digest) FROM execution_input i JOIN dataset_revision v ON v.id=i.revision JOIN wb_runs r ON r.id=i.run WHERE i.run=?1",
                 params![run_id],
                 |r| r.get(0),
             )
@@ -1052,7 +1050,6 @@ impl RunWork {
                 None => engine_for(store.conn, &model)?,
             },
             request,
-            dataset,
             plan_digest,
             solving,
             roads,
@@ -1346,13 +1343,9 @@ fn drive_run(
             budget::charge(store.conn, run_id, measured.to_string().len() as u64)
                 .map_err(|e| ("failed", e))?;
             let plan = measured["plan"].take();
-            // Measured once and kept with the dataset, so later solves read
-            // travel instead of the road network.
             work.plan_digest = Some(store.put_plan(&plan).map_err(|e| ("failed", e))?);
-            let _ = store.conn.execute(
-                "UPDATE wb_datasets SET plan_digest=?1 WHERE id=?2",
-                params![work.plan_digest, work.dataset],
-            );
+            // Never reuse a profile's parameter overrides as a dataset default.
+            store.conn.execute("INSERT OR IGNORE INTO measured_input SELECT i.revision,?1,coalesce(json_extract(r.config,'$.roads.pinned'),'local') FROM execution_input i JOIN wb_runs r ON r.id=i.run WHERE i.run=?2 AND NOT EXISTS(SELECT 1 FROM json_each(r.config,'$.params'))",params![work.plan_digest,run_id]).map_err(|e| ("failed",e.into()))?;
             work.request["plan"] = plan;
         }
     }
@@ -1818,7 +1811,7 @@ impl Service {
         let row: Option<(String, Option<String>, String, Option<String>)> = self
             .conn
             .query_row(
-                "SELECT model, demo, settings, plan_digest FROM wb_datasets WHERE id=?1",
+                "SELECT d.model,d.demo,d.settings,a.plan FROM wb_datasets d JOIN active_input a ON a.dataset=d.id WHERE d.id=?1",
                 params![id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
@@ -2079,7 +2072,15 @@ impl Service {
             let cache = self
                 .roads_cache()
                 .ok_or_else(|| ServiceError::new("storage", "no service database"))?;
-            config["roads"] = json!({"cache_dir":cache});
+            let measured: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT plan FROM active_input WHERE dataset=?1 AND source IS NOT plan",
+                    [dataset],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            config["roads"] = json!({"cache_dir":cache,"measured":measured});
             let plan = self.dataset_plan(self.wb_dataset(dataset)?.3.as_deref())?;
             if let Some(pinned) = Self::pinned_roads(&cache, &described, &plan) {
                 config["roads"]["pinned"] = json!(pinned.name);
@@ -2634,9 +2635,8 @@ impl Service {
                     }
                     self.artifact_json(&digest)?
                 } else {
-                    let dataset =
-                        self.dataset_record(args["dataset"].as_str().unwrap_or_default())?;
-                    self.dataset_plan(dataset.plan_digest.as_deref())?
+                    let dataset = args["dataset"].as_str().unwrap_or_default();
+                    self.dataset_plan(self.wb_dataset(dataset)?.3.as_deref())?
                 };
                 Ok(json!({"ok": true, "path": self.write_json(path, &payload)?}))
             }

@@ -119,7 +119,7 @@ impl Service {
             let source = demo_roads::named(&file.name).map(|p| p.source());
             areas.push(json!({"name":file.name,"bbox":bbox,"mode":mode,"bytes":file.size,"kept":file.kept,"modified":(file.modified/1_000_000) as u64,"source":source,"datasets":[]}));
         }
-        let rows=self.conn.prepare("SELECT id,name,model,plan_digest FROM wb_datasets WHERE plan_digest IS NOT NULL ORDER BY name,id")?.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let rows=self.conn.prepare("SELECT d.id,d.name,d.model,a.plan FROM wb_datasets d JOIN active_input a ON a.dataset=d.id WHERE a.plan IS NOT NULL ORDER BY d.name,d.id")?.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut datasets = vec![];
         for (id, name, model, digest) in rows {
             let Ok(card) = described(self, &model) else {

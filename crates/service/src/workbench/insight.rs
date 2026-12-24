@@ -284,7 +284,7 @@ impl Service {
             }
             (None, Some(id)) => {
                 let dataset = self.dataset_record(id)?;
-                let plan = self.dataset_plan(dataset.plan_digest.as_deref())?;
+                let plan = self.dataset_plan(self.wb_dataset(id)?.3.as_deref())?;
                 let digest = dataset.plan_digest.as_deref().unwrap_or_default().into();
                 Ok(Source {
                     dataset,
@@ -320,7 +320,7 @@ impl Service {
             mut plan,
             run_config,
             what,
-            mut digest,
+            digest,
         } = self.source_plan(args)?;
         let move_action = match command {
             "workbench.move_preview" => Some(false),
@@ -379,17 +379,8 @@ impl Service {
                     return Err(ServiceError::new("invalid_plan", "Missing measured plan"));
                 }
                 let measured = self.put_plan(&plan)?;
-                if self.conn.execute(
-                    "UPDATE wb_datasets SET plan_digest=?1 WHERE id=?2 AND plan_digest=?3",
-                    params![measured, dataset.id, digest],
-                )? != 1
-                {
-                    return Err(ServiceError::new(
-                        "stale",
-                        "Dataset changed while measuring roads. Reload it.",
-                    ));
-                }
-                digest = measured;
+                self.conn.execute("INSERT OR IGNORE INTO measured_input SELECT id,?1,?2 FROM dataset_head WHERE dataset=?3 AND digest=?4",
+                    params![measured,status["source"].to_string(),dataset.id,digest])?;
             }
         }
         if command != "edits" {

@@ -287,6 +287,8 @@ tracks wall, CPU, memory and disk limits and exports the report.
 `workbench.dataset` exposes the most recent 100 revisions, newest first.
 `workbench.run` distinguishes the submitted `dataset_revision` and `source_digest`,
 configured `prepared_digest` and result `plan_digest`. Unknown links are null.
+Road preparation is separate from the source revision. Map inventory, travel
+status and dataset export resolve the stored measurement for that revision.
 Selections protect both working and held-out inputs before execution. Missing
 run rows appear in `evidence_gaps` and block ranks, findings and final runs.
 `VariantEditor.qml` restores drafts and shows the diff before Accept, Revise
