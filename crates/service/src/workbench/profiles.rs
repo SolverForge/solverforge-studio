@@ -326,6 +326,7 @@ impl Service {
                         format!("{user} prefers this profile. Choose another one there first."),
                     ));
                 }
+                self.require_disposable("profile", &profile.id)?;
                 self.conn
                     .execute("DELETE FROM wb_profiles WHERE id=?1", params![profile.id])?;
                 Ok(json!({"ok": true, "deleted": profile.id}))

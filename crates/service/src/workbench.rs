@@ -7,6 +7,7 @@ mod budget;
 mod custom;
 mod datasets;
 mod demo_roads;
+mod dependencies;
 mod experiments;
 pub(crate) mod guards;
 mod handoff;

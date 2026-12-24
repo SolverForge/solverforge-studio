@@ -1783,6 +1783,7 @@ impl Service {
                         format!("{model} has {busy} solve(s) queued or running; cancel them first"),
                     ));
                 }
+                self.require_disposable("model", model)?;
                 self.conn.execute(
                     "DELETE FROM wb_run_points WHERE run IN (SELECT id FROM wb_runs WHERE model=?1)",
                     params![model],

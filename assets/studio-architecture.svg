@@ -105,7 +105,7 @@
   <text x="915" y="496" fill="#8FA79C" font-size="9" text-anchor="middle">idempotent writes · revision graph · proposals with expiry</text>
   <text x="915" y="512" fill="#8FA79C" font-size="9" text-anchor="middle">owner-only IPC: Unix socket / Windows named pipe</text>
   <text x="915" y="528" fill="#8FA79C" font-size="9" text-anchor="middle">map inventory · staged transfers · confirmed cleanup</text>
-  <text x="915" y="552" fill="#3DBB8A" font-size="10" text-anchor="middle">Experiments · versions × datasets × repeats</text>
+  <text x="915" y="552" fill="#3DBB8A" font-size="10" text-anchor="middle">Experiments · protected inputs × versions × repeats</text>
   <text x="915" y="568" fill="#8FA79C" font-size="9" text-anchor="middle">shared budget · parallel runs · checked plans · paired results</text>
   <text x="915" y="586" fill="#8FA79C" font-size="9" text-anchor="middle">a Problem owns its work · models, datasets and sessions are shared</text>
 

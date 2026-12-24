@@ -325,7 +325,8 @@ Item {
                         font.family: view.app.monoFamily
                         font.pixelSize: Theme.sizeUi
                         text: view.artifacts ? view.size(row.modelData.size)
-                              : row.modelData.finished + " / " + row.modelData.runs
+                              : row.modelData.expected_runs !== row.modelData.runs ? qsTr("Missing evidence")
+                              : row.modelData.finished + " / " + row.modelData.expected_runs
                     }
                 }
             }

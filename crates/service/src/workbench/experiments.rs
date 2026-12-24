@@ -614,6 +614,7 @@ impl Service {
                 ));
             }
             if self.conn.query_row("SELECT EXISTS(SELECT 1 FROM wb_runs WHERE experiment=?1 AND (status='solving' OR (status IN ('completed','incomplete') AND score IS NOT NULL AND judged_score IS NULL AND judge_config IS NOT NULL AND judge_error IS NULL)))",[id],|r|r.get::<_,bool>(0))?{return Err(ServiceError::new("busy","Cancel active solves and wait for evaluation before deleting"));}
+            self.require_disposable("experiment", id)?;
             self.conn.execute("DELETE FROM wb_run_points WHERE run IN (SELECT id FROM wb_runs WHERE experiment=?1)",[id])?;
             self.conn
                 .execute("DELETE FROM wb_runs WHERE experiment=?1", [id])?;
@@ -670,9 +671,30 @@ impl Service {
                 .collect::<Vec<_>>();
             let mut section = json!({"datasets":held,"versions":report["versions"],"profiles":report["profiles"],"repeats":1});
             super::ranking::summarize(&mut section, &finals);
+            section["ranking"] = json!([]);
+            if let Some(gaps) = section["evidence_gaps"].as_array() {
+                report["evidence_gaps"]
+                    .as_array_mut()
+                    .unwrap()
+                    .extend_from_slice(gaps);
+            }
             report["final"] = section;
         }
+        let missing = report["evidence_gaps"] != json!([]);
+        if missing {
+            report["done"] = json!(false);
+            report["ranking"] = json!([]);
+        }
         budget::attach(&self.conn, id, &mut report)?;
+        if missing {
+            report["status"] = json!("missing_evidence");
+            if op == "workbench.experiment_save_finding" {
+                return Err(ServiceError::new(
+                    "missing_evidence",
+                    "Cannot support a finding with missing runs",
+                ));
+            }
+        }
         if op == "workbench.experiment_export"
             || op == "workbench.experiment_save_finding"
             || (op == "workbench.experiment" && args["include_report"] == true)

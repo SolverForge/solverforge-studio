@@ -86,6 +86,11 @@ several and keep working.
 
 ## Compare optimizer versions
 
+An experiment protects its selected datasets, even before a held-out run.
+Delete shows which records depend on the input. If an older library has lost
+runs, open the experiment for the affected inputs and surviving observations.
+Studio withholds the ranking, final stage and new findings.
+
 1. In **Datasets**, select **Hold out for final runs** on any dataset you
    want to save for later. You can still open it and see how often it ran.
 2. In **Experiments**, choose the datasets and versions. Each version pairs

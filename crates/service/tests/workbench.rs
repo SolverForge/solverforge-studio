@@ -413,6 +413,26 @@ fn held_out_datasets_run_only_in_the_final_run() {
         }
     };
     let before = wait(&mut f);
+    for (key, dataset, count) in [("working", json!(first), 1), ("reserved", id.clone(), 0)] {
+        let blocked = f.service.dispatch(&cmd(
+            key,
+            "workbench.dataset_delete",
+            json!({"dataset":dataset,"confirmed":true,"expected_runs":count}),
+        ));
+        assert_eq!(blocked["code"], "in_use", "{blocked}");
+        let detail = f.call(
+            "dependencies",
+            "workbench.dataset",
+            json!({"dataset":dataset}),
+        );
+        assert_eq!(
+            detail["dataset"]["protected_by"][0],
+            format!(
+                "Experiment: {}",
+                before["experiment"]["name"].as_str().unwrap()
+            )
+        );
+    }
     let version = &before["experiment"]["versions"][0];
     assert_eq!(version["model"], "employee-scheduling");
     assert_eq!(version["profile"], "employee-scheduling-standard");

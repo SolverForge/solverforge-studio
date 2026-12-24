@@ -178,12 +178,13 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 wrapMode: Text.WordWrap
                 elide: Text.ElideNone
-                text: (pane.runCount === 0 ? qsTr("Delete the dataset “%1”?")
+                text: pane.dataset?.protected_by?.length ? qsTr("Cannot delete. Used by %1").arg(pane.dataset.protected_by.join(", "))
+                     : (pane.runCount === 0 ? qsTr("Delete the dataset “%1”?")
                      : pane.runCount === 1 ? qsTr("Delete the dataset “%1” and its 1 run?")
                      : qsTr("Delete the dataset “%2” and its %1 runs?").arg(pane.runCount)).arg(pane.dataset?.name ?? "")
                      + (pane.dataset?.children?.length ? " " + qsTr("Child datasets will lose their parent link: %1.").arg(pane.dataset.lineage.children.map(c => c.name).join(", ")) : "")
             }
-            StudioButton { text: qsTr("Delete"); onClicked: pane.call("deleted", "workbench.dataset_delete", {dataset: pane.datasetId, confirmed: true, expected_runs: pane.runCount, expected_deletion: pane.dataset.deletion_token}) }
+            StudioButton { visible: !pane.dataset?.protected_by?.length; text: qsTr("Delete"); onClicked: pane.call("deleted", "workbench.dataset_delete", {dataset: pane.datasetId, confirmed: true, expected_runs: pane.runCount, expected_deletion: pane.dataset.deletion_token}) }
             StudioButton { kind: "quiet"; text: qsTr("Keep it"); onClicked: pane.confirming = false }
         }
     }

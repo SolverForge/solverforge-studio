@@ -909,6 +909,7 @@ impl Service {
                     .into();
 
                 view["deletion_token"] = json!(self.deletion_token(&dataset)?);
+                view["protected_by"] = json!(self.dependent_records("dataset", id)?);
                 Ok(json!({"ok": true, "dataset": view}))
             }
             "workbench.dataset_update" => {
@@ -983,6 +984,7 @@ impl Service {
                         "cancel the dataset's queued or running solve before deleting it",
                     ));
                 }
+                self.require_disposable("dataset", id)?;
                 // Its runs go with it; its children keep their plans and
                 // lose only the link to it.
                 self.conn.execute(

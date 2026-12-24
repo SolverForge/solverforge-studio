@@ -465,7 +465,12 @@ pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
             r
         })
         .collect::<Vec<_>>();
-    let done = waiting == 0
+    let gaps: Vec<_> = cells.iter().filter(|cell| cell["runs"] != report["repeats"])
+        .map(|cell| json!({"dataset":cell["dataset_id"],"column":cell["column"],"expected":report["repeats"],"found":cell["runs"]})).collect();
+    let complete = !cells.is_empty() && gaps.is_empty() && !runs.is_empty();
+    report["evidence_gaps"] = json!(gaps);
+    let done = complete
+        && waiting == 0
         && !judge_failed
         && !statuses.contains_key("queued")
         && !statuses.contains_key("solving")
@@ -475,10 +480,24 @@ pub(super) fn summarize(report: &mut Value, runs: &[Value]) {
     report["awaiting_judge"] = json!(waiting);
     report["judge_errors"] = json!(errors);
     report["cells"] = json!(cells);
-    report["ranking"] = json!(ranking);
+    report["ranking"] = if complete { json!(ranking) } else { json!([]) };
     report["dataset_names"] = Value::Object(names);
     report["profile_names"] = Value::Object(profiles);
     report["kpis"] = json!(kpis);
+}
+
+#[test]
+fn missing_cells_never_win_even_when_every_remaining_run_finished() {
+    let mut report = json!({"datasets":["a","b"],"profiles":["base"],"repeats":1});
+    let runs = [
+        json!({"id":"r","dataset":"a","profile":"base","status":"completed","judged_score":"5soft","judged_feasible":true}),
+    ];
+    for count in 0..=1 {
+        summarize(&mut report, &runs[..count]);
+        assert_eq!(report["done"], false);
+        assert_eq!(report["ranking"], json!([]));
+        assert_eq!(report["evidence_gaps"][1 - count]["dataset"], "b");
+    }
 }
 
 #[test]

@@ -910,6 +910,7 @@ impl Service {
                     count(CASE WHEN r.status NOT IN ('queued','solving') THEN 1 END),
                     count(CASE WHEN r.status IN ('completed','incomplete') AND r.score IS NOT NULL AND r.judge_error IS NULL AND (r.judged_score IS NULL OR r.judged_feasible IS NULL) THEN 1 END)
                     ,o.problem,(SELECT name FROM problem_revisions WHERE problem=o.problem ORDER BY revision DESC LIMIT 1)
+                    ,json_array_length(e.versions)*(json_array_length(e.datasets)*e.repeats + CASE WHEN e.final_run_at IS NULL THEN 0 ELSE json_array_length(e.held_out_datasets) END)
              FROM wb_experiments e LEFT JOIN wb_runs r ON r.experiment=e.id LEFT JOIN experiment_owner o ON o.experiment=e.id
              WHERE (?1 IS NULL OR e.model=?1) AND (?2 IS NULL OR o.problem=?2) AND (NOT ?3 OR o.problem IS NULL) GROUP BY e.rowid
              ORDER BY CAST(e.created_at AS INTEGER) DESC,e.rowid DESC",
@@ -919,7 +920,8 @@ impl Service {
             "id":r.get::<_,String>(0)?, "name":r.get::<_,String>(1)?, "model":r.get::<_,String>(2)?,
             "created_at":r.get::<_,String>(3)?, "repeats":r.get::<_,i64>(4)?,
             "runs":r.get::<_,i64>(5)?, "completed":r.get::<_,i64>(6)?,"model_id":r.get::<_,String>(2)?,
-            "finished":r.get::<_,i64>(7)?,"done":r.get::<_,i64>(5)?>0 && r.get::<_,i64>(5)?==r.get::<_,i64>(7)? && r.get::<_,i64>(8)?==0
+            "expected_runs":r.get::<_,i64>(11)?,
+            "finished":r.get::<_,i64>(7)?,"done":r.get::<_,i64>(5)?>0 && r.get::<_,i64>(5)?==r.get::<_,i64>(11)? && r.get::<_,i64>(5)?==r.get::<_,i64>(7)? && r.get::<_,i64>(8)?==0
         })))?;
         let experiments = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(serde_json::json!({"ok":true,"experiments":experiments}))

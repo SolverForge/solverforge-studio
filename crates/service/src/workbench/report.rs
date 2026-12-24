@@ -228,6 +228,15 @@ pub(super) fn markdown(
         field(&b["disk_used_bytes"]),
         field(&b["disk_mb"])
     );
+    if report["status"] == "missing_evidence" {
+        out.insert_str(
+            0,
+            &format!(
+                "> Missing run evidence. No ranking. Affected inputs and columns: {}\n\n",
+                report["evidence_gaps"]
+            ),
+        );
+    }
     let mut seen = std::collections::BTreeSet::new();
     for (col, v) in report["versions"]
         .as_array()

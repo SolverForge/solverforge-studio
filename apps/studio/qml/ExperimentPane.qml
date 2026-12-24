@@ -394,6 +394,14 @@ ColumnLayout {
         }
     }
     Caption {
+        Layout.fillWidth: true
+        visible: pane.report?.status === "missing_evidence"
+        wrapMode: Text.WrapAnywhere
+        elide: Text.ElideNone
+        color: Theme.amber
+        text: qsTr("Missing run evidence · No ranking · %1").arg((pane.report?.evidence_gaps ?? []).map(g => (pane.report.dataset_names[g.dataset] ?? g.dataset) + " (" + g.found + "/" + g.expected + ")").join(", "))
+    }
+    Caption {
         visible: !!pane.report?.correctness_warning && !pane.reviewing
         color: Theme.amber
         text: pane.checkWarning(pane.report?.correctness_warning ?? "")
