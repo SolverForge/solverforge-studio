@@ -287,6 +287,8 @@ tracks wall, CPU, memory and disk limits and exports the report.
 `workbench.dataset` exposes the most recent 100 revisions, newest first.
 `workbench.run` distinguishes the submitted `dataset_revision` and `source_digest`,
 configured `prepared_digest` and result `plan_digest`. Unknown links are null.
+`problem.targets` separates `linked` from historical `used` for models and
+datasets. Fill and Move take the same optional Problem revision as dataset edits.
 `workbench.settings` (`run_preview` in the terminal) and `experiment_plan`
 return `preview_token` for submission. A changed input, build or effective
 configuration rejects a supplied token with `stale_preview` before admission.

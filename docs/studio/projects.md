@@ -16,7 +16,10 @@ appear there too. From the global pages, choose a Problem beside **Solve** or
 name a new one. Leave it **Unfiled** to try something first, then use
 **File in Problem…** on the run, experiment or formulation. Opening a file never
 creates a Problem. **Archive…** keeps the history and leaves shared models,
-datasets and sessions alone.
+datasets and sessions alone. **Linked** marks a current link. **Used in history**
+means an owned run or experiment used the record. Removing a link does not
+remove that history. Fill, Move and replan save their new datasets under the
+Problem selected in the inspector's workspace.
 
 **Formulations → Versions** lists every content Studio recorded for a file.
 Each opens from Studio's own copy, even after the file changed or moved.

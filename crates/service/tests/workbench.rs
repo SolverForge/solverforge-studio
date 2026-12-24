@@ -185,7 +185,23 @@ fn move_requires_the_reviewed_roster_and_creates_only_one_child() {
         f.service.dispatch(&cmd("old", "workbench.move_apply", old))["code"],
         "stale"
     );
+    let problem =
+        f.call("owner", "problem.create", json!({"name":"Roster"}))["problem"]["id"].clone();
+    args["problem"] = problem.clone();
+    args["problem_revision"] = json!(1);
     let result = f.call("apply", "workbench.move_apply", args.clone());
+    let targets = f.call(
+        "linked",
+        "problem.targets",
+        json!({"problem":problem,"kind":"dataset"}),
+    );
+    assert!(
+        targets["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["id"] == result["dataset"]["id"] && d["linked"] == true)
+    );
     assert_eq!(
         result,
         f.call("apply", "workbench.move_apply", args.clone())
@@ -2970,6 +2986,23 @@ fn unfiled_work_is_filed_once_and_scoped_lists_show_only_their_own() {
     assert_eq!(file(&mut f, "steal", &b, &owned)["code"], "owned");
     assert_eq!(file(&mut f, "file", &b, &loose)["ok"], true);
     assert_eq!(file(&mut f, "again", &a, &loose)["code"], "owned");
+    f.call(
+        "unlink-input",
+        "problem.unlink",
+        json!({"problem":a,"kind":"dataset","target":dataset}),
+    );
+    let targets = f.call(
+        "used",
+        "problem.targets",
+        json!({"problem":a,"kind":"dataset"}),
+    );
+    assert!(
+        targets["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["id"] == dataset && d["linked"] == false && d["used"] == true)
+    );
     let runs = |f: &mut Fixture, p: &Value| {
         f.call("list", "problem.targets", json!({"problem":p,"kind":"run"}))["items"]
             .as_array()

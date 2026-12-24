@@ -7,6 +7,7 @@ import ai.solverforge.studio
 WorkPage {
     id: inspector
     signal manageMaps()
+    property var originProblem: ({})
     required property AppController app
     required property var card
     required property var record
@@ -113,6 +114,7 @@ WorkPage {
     readonly property bool redrawing: pending.endsWith(":view")
     function request(op: string, args: var) {
         if (saving) return
+        if (["move_apply", "fill_apply", "dataset_patch"].includes(op)) args = Object.assign({}, args, originProblem)
         if (!op.startsWith("move_")) discardMove()
         failedSnapshot = -1
         failedKey = ""

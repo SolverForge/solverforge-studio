@@ -275,6 +275,15 @@ impl Service {
             .filter_map(|m| Some((m["model"].as_str()?.into(), m["name"].as_str()?.into())))
             .collect())
     }
+    fn uses_query(kind: &str) -> Option<&'static str> {
+        match kind {
+            "model" => Some("SELECT r.model FROM wb_runs r JOIN run_owner o ON o.run=r.id WHERE o.problem=?1
+                 UNION SELECT e.model FROM wb_experiments e JOIN experiment_owner o ON o.experiment=e.id WHERE o.problem=?1"),
+            "dataset" => Some("SELECT r.dataset FROM wb_runs r JOIN run_owner o ON o.run=r.id WHERE o.problem=?1
+                 UNION SELECT i.dataset FROM experiment_input i JOIN experiment_owner o ON o.experiment=i.experiment JOIN wb_datasets d ON d.id=i.dataset WHERE o.problem=?1"),
+            _=>None,
+        }
+    }
     fn counts(&self, id: &str) -> Result<Value, ServiceError> {
         let mut counts = Map::new();
         for k in SHARED.iter().chain(OWNED) {
@@ -282,11 +291,13 @@ impl Service {
                 true => format!("{k}_owner"),
                 false => format!("problem_{k}"),
             };
-            let count: i64 = self.conn.query_row(
-                &format!("SELECT count(*) FROM {table} WHERE problem=?"),
-                [id],
-                |r| r.get(0),
-            )?;
+            let query = match Self::uses_query(k) {
+                Some(used) => format!(
+                    "SELECT count(*) FROM (SELECT target FROM {table} WHERE problem=?1 UNION {used})"
+                ),
+                None => format!("SELECT count(*) FROM {table} WHERE problem=?1"),
+            };
+            let count: i64 = self.conn.query_row(&query, [id], |r| r.get(0))?;
             counts.insert((*k).into(), json!(count));
         }
         Ok(Value::Object(counts))
@@ -381,6 +392,14 @@ impl Service {
                 .query_map([id], |r| r.get::<_, String>(0))?
                 .collect::<Result<std::collections::HashSet<_>, _>>()?
         };
+        let used = if let Some(query) = Self::uses_query(k) {
+            self.conn
+                .prepare(query)?
+                .query_map([id], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?
+        } else {
+            Default::default()
+        };
         let names = match k {
             "run" | "experiment" | "dataset" => self.model_names()?,
             _ => Default::default(),
@@ -394,7 +413,7 @@ impl Service {
                 .collect::<Result<std::collections::HashMap<_, _>, _>>()?;
             catalog(self)?.iter().map(|m|{
                 let key = m["model"].as_str().unwrap_or_default();
-                let mut item = json!({"id":m["model"],"name":m["name"],"detail":m["model"],"linked":linked.contains(key)});
+                let mut item = json!({"id":m["model"],"name":m["name"],"detail":m["model"],"linked":linked.contains(key),"used":used.contains(key)});
                 if let Some(Value::Object(profile)) = preferred.get(key) {
                     item.as_object_mut().unwrap().extend(profile.clone());
                 }
@@ -407,6 +426,7 @@ impl Service {
             stmt.query_map(bound,|r|{
                 let key:String=r.get(0)?;let name:String=r.get(1)?;
                 let mut item=json!({"id":key,"name":if name.is_empty(){&key}else{&name},"detail":r.get::<_,Option<String>>(2)?,"linked":owned||linked.contains(&key)});
+                if k=="dataset" { item["used"]=json!(used.contains(&key)); }
                 if let Some(name)=item["detail"].as_str().and_then(|m|names.get(m)){item["model_name"]=json!(name);}
                 if k=="run"{item["created_at"]=json!(r.get::<_,String>(3)?);item["operation"]=json!(r.get::<_,String>(4)?);}
                 if k=="formulation"{item["directory"]=json!(r.get::<_,String>(3)?);item["revision"]=json!(r.get::<_,String>(4)?);item["digest"]=json!(r.get::<_,String>(5)?);item["version"]=json!(r.get::<_,i64>(6)?);item["problem"]=json!(r.get::<_,Option<String>>(7)?);item["problem_name"]=json!(r.get::<_,Option<String>>(8)?);}
@@ -460,13 +480,20 @@ impl Service {
     pub(crate) fn associate_output(&self, cmd: &Command, out: &Value) -> Result<(), ServiceError> {
         if !matches!(
             cmd.op.as_str(),
-            "workbench.model_register" | "workbench.dataset_create" | "workbench.dataset_patch"
+            "workbench.model_register"
+                | "workbench.dataset_create"
+                | "workbench.dataset_patch"
+                | "workbench.fill_apply"
+                | "workbench.move_apply"
+                | "formulation.save_candidate"
         ) || (cmd.args.get("problem").is_none() && cmd.args.get("problem_revision").is_none())
         {
             return Ok(());
         }
         let (id, _) = self.checked_problem(&cmd.args)?;
-        let (table, key) = if cmd.op != "workbench.model_register" {
+        let (table, key) = if cmd.op == "formulation.save_candidate" {
+            ("dataset", &out["child_dataset"]["id"])
+        } else if cmd.op != "workbench.model_register" {
             ("dataset", &out["dataset"]["id"])
         } else if out["build"].is_object() {
             ("builds", &out["build"]["id"])

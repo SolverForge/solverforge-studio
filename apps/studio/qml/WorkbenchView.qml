@@ -295,6 +295,7 @@ Item {
     PlanInspector {
         onManageMaps: view.manageMaps()
         id: inspector
+        originProblem: view.origin
         deck: tools
         searchKeys: view.keymap["page.search"] ?? []
         app: view.app

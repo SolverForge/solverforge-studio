@@ -116,6 +116,11 @@ ColumnLayout {
     function about(row: var): string {
         if (index) return row.definition.split("\n")[0]
         if (source) return row.digest.slice(0, 8)
+        if (record && ["model", "dataset"].includes(kind)) {
+            const label = row.model_name ?? row.detail
+            const profile = row.profile_name ? row.profile_name + "  v" + row.profile_revision : ""
+            return [row.linked ? qsTr("Linked") : "", row.used ? qsTr("Used in history") : "", label, profile].filter(Boolean).join("  ·  ")
+        }
         if (row.model_name) return row.model_name
         if (row.kind) return row.detail
         if (kind === "formulation") return "v" + row.version + "  ·  " + row.detail
@@ -332,7 +337,7 @@ ColumnLayout {
             activeFocusOnTab: true
             keyNavigationEnabled: true
             boundsBehavior: Flickable.StopAtBounds
-            model: view.rows.filter(r => (!view.record || !view.shared || view.source || r.linked !== view.adding) && (!view.files || view.source || owner.accepts(r))
+            model: view.rows.filter(r => (!view.record || !view.shared || view.source || r.linked !== view.adding || (!view.adding && r.used)) && (!view.files || view.source || owner.accepts(r))
                                     && (view.source || [r.name, view.about(r), r.id].join(" ").toLowerCase().includes(search.text.trim().toLowerCase())))
             Keys.onReturnPressed: if (!view.pending && currentIndex >= 0) view.openRow(model[currentIndex])
             Keys.onEnterPressed: if (!view.pending && currentIndex >= 0) view.openRow(model[currentIndex])
