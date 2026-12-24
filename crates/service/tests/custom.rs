@@ -247,6 +247,10 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
     );
     let mut edit = json!({"file":"crew-finish.lp","mode":"check","candidate":completion["candidate"],
         "base_values":[9,1,0,0,1],"decisions":[{"id":"wire","value":"ada"},{"id":"pipe","value":"ben"}]});
+    let crew_review = review(
+        "correct-crew",
+        json!({"file":"crew.lp","mode":"check","candidate":target,"base_values":[1,0,0,1],"decisions":edit["decisions"]}),
+    );
     let corrected = review("correct", edit.clone());
     assert_eq!(corrected["report"]["objective"], 9., "{corrected}");
     assert_eq!(corrected["report"]["check"]["feasible"], true);
@@ -352,6 +356,16 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
     assert_eq!(linked["linked_revision"], target["dataset_revision"]);
     assert_eq!(dispatch("link", op, link), linked);
     assert_eq!(count(), before);
+    let second = dispatch(
+        "link-crew",
+        op,
+        json!({"file":"crew.lp","review":crew_review["review"],"artifact":crew_review["artifact"],"link_only":true}),
+    );
+    assert_eq!(
+        second["linked_revision"], target["dataset_revision"],
+        "{second}"
+    );
+    assert_eq!(count(), before);
     assert_eq!(dispatch("keep-inline", op, save(&corrected))["ok"], true);
     set_review(&save(&corrected), true);
     assert_eq!(
@@ -364,6 +378,40 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
     let saved = dispatch("keep", op, save(&corrected));
     assert_eq!(saved["ok"], true, "{saved}");
     assert_eq!(dispatch("keep", op, save(&corrected)), saved);
+    let mut draft = json!({"datasets":[target["dataset"]],"profiles":["Standard"],"budget_cpu_s":60,"budget_wall_s":90,"overrides":{"solve":{"seconds":2}}});
+    let options = wb.call("workbench.experiment_plan", draft.clone());
+    let input = &options["plan"]["inputs"][0];
+    assert_eq!(input["checks"].as_array().unwrap().len(), 2);
+    assert!(input["association"].is_null());
+    assert_eq!(
+        wb.refused("workbench.experiment_create", draft.clone()),
+        "check_required"
+    );
+    let key = target["dataset"].as_str().unwrap();
+    draft["checks"][key] = json!("not-linked");
+    assert_eq!(
+        wb.refused("workbench.experiment_plan", draft.clone()),
+        "stale_preview"
+    );
+    for choice in [&crew_review, &corrected] {
+        draft["checks"][key] = choice["artifact"].clone();
+        let preview = wb.call("workbench.experiment_plan", draft.clone());
+        assert_eq!(
+            preview["plan"]["inputs"][0]["association"]["file"],
+            choice["file"]
+        );
+        draft["preview_token"] = preview["plan"]["preview_token"].clone();
+    }
+    draft["accept_checks"] = json!(true);
+    let selected = wb.call("workbench.experiment_create", draft);
+    let pinned: String = db
+        .query_row(
+            "SELECT judge_config->>'$.formulation.file' FROM wb_runs WHERE experiment=?1",
+            [selected["experiment"]["id"].as_str().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(pinned, "crew-finish.lp");
     let child = wb.call(
         "workbench.dataset",
         json!({"dataset":saved["child_dataset"]["id"],"include_plan":true}),

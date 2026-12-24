@@ -3,8 +3,8 @@
 SELECT json_array('run',id,status,plan_digest,judged_score,judge_error,label) AS item FROM wb_runs
  WHERE (?1='experiment' AND experiment=?2) OR (?1='dataset' AND dataset=?2)
     OR (?1='model' AND model=?2) OR (?1='profile' AND profile=?2)
-UNION ALL SELECT json_array('dataset',d.id,h.id,d.name,d.tags,d.held_out,c.binding)
- FROM wb_datasets d JOIN dataset_head h ON h.dataset=d.id LEFT JOIN revision_check c ON c.revision=h.id
+UNION ALL SELECT json_array('dataset',d.id,h.id,d.name,d.tags,d.held_out,(SELECT json_group_array(binding ORDER BY binding) FROM revision_check WHERE revision=h.id))
+ FROM wb_datasets d JOIN dataset_head h ON h.dataset=d.id
  WHERE (?1='model' AND d.model=?2) OR (?1='dataset' AND (d.id=?2 OR d.parent=?2))
 UNION ALL SELECT json_array('profile',id,revision,is_default,name) FROM wb_profiles
  WHERE (?1='model' AND model=?2) OR (?1='profile' AND id=?2)

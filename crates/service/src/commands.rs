@@ -16,6 +16,9 @@ fn catalog() -> &'static [Value] {
                 tool["inputSchema"]["properties"]["model"]=json!({"type":"string","description":"Optimizer model from version_choices; supply build too."});
                 tool["inputSchema"]["properties"]["build"]=json!({"type":"string","description":"Exact compatible build digest for the selected optimizer."});
             }
+            if matches!(tool["name"].as_str(),Some("experiment_plan"|"experiment_create")) {
+                tool["inputSchema"]["properties"]["checks"]=json!({"type":"object","additionalProperties":{"type":"string"},"description":"Dataset ID to review artifact from inputs[].checks[].association.artifact. Required for ambiguous inputs."});
+            }
             if tool["name"]=="experiment_create" {tool["inputSchema"]["properties"]["accept_checks"]=json!({"type":"boolean","description":"Accept the exact formulation checks and owners shown by experiment_plan. Requires its preview_token."});}
             if tool["name"]=="model" {tool["inputSchema"]["properties"]["include_versions"]=json!({"type":"boolean"});}
             if matches!(tool["op"].as_str(),Some("workbench.dataset_delete"|"workbench.model_remove"|"workbench.profile_delete"|"workbench.experiment_delete"|"problem.delete")) {

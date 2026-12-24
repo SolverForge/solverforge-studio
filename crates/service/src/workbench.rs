@@ -2076,16 +2076,55 @@ impl Service {
     }
 
     fn input_identity(&self, dataset: &str) -> Result<Value, ServiceError> {
-        Ok(self.conn.query_row("SELECT a.revision,a.source,a.plan,c.binding,d.held_out,o.problem,
+        self.input_choice(dataset, &Value::Null)
+    }
+
+    fn input_choice(&self, dataset: &str, choice: &Value) -> Result<Value, ServiceError> {
+        let mut query = self.conn.prepare("SELECT a.revision,a.source,a.plan,c.binding,d.held_out,o.problem,
             (SELECT name FROM problem_revisions p WHERE p.problem=o.problem ORDER BY revision DESC LIMIT 1)
             FROM active_input a JOIN wb_datasets d ON d.id=a.dataset LEFT JOIN revision_check c ON c.revision=a.revision
             LEFT JOIN revisions rev ON rev.id=c.binding->>'revision'
             LEFT JOIN formulations f ON f.directory=rev.project_id AND f.file=c.binding->>'file'
-            LEFT JOIN formulation_owner o ON o.formulation=f.id WHERE a.dataset=?1",[dataset],|r|Ok(json!({
-            "dataset":dataset,"revision":r.get::<_,String>(0)?,"source":r.get::<_,Option<String>>(1)?,"plan":r.get::<_,Option<String>>(2)?,
-            "association":datasets::parse(r.get(3)?,Value::Null),"held_out":r.get::<_,bool>(4)?,
-            "check_owner":r.get::<_,Option<String>>(5)?,"check_owner_name":r.get::<_,Option<String>>(6)?
-        })))?)
+            LEFT JOIN formulation_owner o ON o.formulation=f.id WHERE a.dataset=?1 ORDER BY c.binding")?;
+        let mut rows = query.query([dataset])?;
+        let mut input = Value::Null;
+        let mut options = Vec::new();
+        while let Some(r) = rows.next()? {
+            if input.is_null() {
+                input = json!({"dataset":dataset,"revision":r.get::<_,String>(0)?,"source":r.get::<_,Option<String>>(1)?,"plan":r.get::<_,Option<String>>(2)?,"held_out":r.get::<_,bool>(4)?});
+            }
+            if let Some(raw) = r.get::<_, Option<String>>(3)? {
+                let binding: Value = serde_json::from_str(&raw)
+                    .map_err(|_| ServiceError::new("invalid_check", "Unreadable check"))?;
+                options.push(json!({"association":binding,"check_owner":r.get::<_,Option<String>>(5)?,"check_owner_name":r.get::<_,Option<String>>(6)?}));
+            }
+        }
+        if input.is_null() {
+            return Err(ServiceError::new("unknown_dataset", dataset));
+        }
+        let selected = if choice.is_null() {
+            options.first().filter(|_| options.len() == 1)
+        } else {
+            Some(
+                options
+                    .iter()
+                    .find(|o| choice.is_string() && o["association"]["artifact"] == *choice)
+                    .ok_or_else(|| {
+                        ServiceError::new(
+                            "stale_preview",
+                            "Choose a check linked to this input revision",
+                        )
+                    })?,
+            )
+        };
+        if let Some(value) = selected {
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(value.as_object().unwrap().clone());
+        }
+        input["checks"] = Value::Array(options);
+        Ok(input)
     }
 
     fn verify_preview(args: &Value, token: &Value) -> Result<(), ServiceError> {

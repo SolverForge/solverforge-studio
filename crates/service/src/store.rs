@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 56;
+pub const SCHEMA_VERSION: u32 = 57;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -562,6 +562,7 @@ pub fn migrations() -> &'static [&'static str] {
          );",
         include_str!("experiment_cells.sql"),
         include_str!("experiment_receipts.sql"),
+        include_str!("check_choices.sql"),
     ]
 }
 

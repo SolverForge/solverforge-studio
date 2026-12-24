@@ -338,7 +338,7 @@ impl Service {
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .map(|id| self.input_identity(id))
+            .map(|id| self.input_choice(id, &args["checks"][id]))
             .collect::<Result<Vec<_>, _>>()?;
         let token = hex_digest(
             json!([
@@ -408,11 +408,16 @@ impl Service {
         let plan = self.matrix_plan(args, &datasets, held.len())?;
         let preview = &plan.response;
         Service::verify_preview(args, &preview["plan"]["preview_token"])?;
-        if preview["plan"]["inputs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|i| !i["association"].is_null())
+        let inputs = preview["plan"]["inputs"].as_array().unwrap();
+        if inputs.iter().any(|i| {
+            i["association"].is_null() && i["checks"].as_array().is_some_and(|c| !c.is_empty())
+        }) {
+            return Err(ServiceError::new(
+                "check_required",
+                "Choose one formulation check for each linked input",
+            ));
+        }
+        if inputs.iter().any(|i| !i["association"].is_null())
             && (args["accept_checks"] != true || !args["preview_token"].is_string())
         {
             return Err(ServiceError::new(
@@ -471,10 +476,26 @@ impl Service {
             params![preview["plan"]["correctness_warning"].as_str(), id],
         )?;
         if !held.is_empty() {
-            let digest = self.experiment_digest(&judge, versions, &held, &plan.judge_build)?;
             self.conn.execute(
-                "UPDATE wb_experiments SET held_out_datasets=?1,version_digest=?2 WHERE id=?3",
-                params![json!(held).to_string(), digest, id],
+                "UPDATE wb_experiments SET held_out_datasets=?1 WHERE id=?2",
+                params![json!(held).to_string(), id],
+            )?;
+        }
+        for input in inputs {
+            self.conn.execute(
+                "UPDATE experiment_input SET review=?1 WHERE experiment=?2 AND dataset=?3",
+                params![
+                    input["association"]["artifact"].as_str(),
+                    id,
+                    input["dataset"].as_str()
+                ],
+            )?;
+        }
+        if !held.is_empty() {
+            let digest = self.experiment_digest(&id, &judge, versions, &held, &plan.judge_build)?;
+            self.conn.execute(
+                "UPDATE wb_experiments SET version_digest=?1 WHERE id=?2",
+                params![digest, id],
             )?;
         }
         // The enclosing command transaction makes admission all-or-nothing. Workers
@@ -498,6 +519,7 @@ impl Service {
 
     fn experiment_digest(
         &self,
+        experiment: &str,
         judge: &profiles::Profile,
         versions: &[Version],
         held: &[String],
@@ -524,7 +546,12 @@ impl Service {
                     .query_row("SELECT id FROM dataset_head WHERE dataset=?1", [id], |r| {
                         r.get(0)
                     })?;
-            inputs.push((config, digest, revision, self.formulation_binding(id)?));
+            inputs.push((
+                config,
+                digest,
+                revision,
+                self.formulation_binding(id, experiment)?,
+            ));
         }
         Ok(hex_digest(
             json!([build, settings, judge.settings, inputs])
@@ -553,7 +580,7 @@ impl Service {
             frozen["engine"] = json!(plan.engines[&plan.judge_build]);
             frozen["model"] = json!(judge.model);
             frozen["expected_build"] = json!(plan.judge_build);
-            if let Some(binding) = self.formulation_binding(dataset)? {
+            if let Some(binding) = self.formulation_binding(dataset, id)? {
                 frozen["formulation"] = binding;
             }
             for (column, version) in plan.versions.iter().enumerate() {
@@ -614,7 +641,7 @@ impl Service {
             report["judge"].as_str(),
         )?;
         let build = engine_digest(&engine_for(&self.conn, &judge.model)?)?;
-        let digest = self.experiment_digest(&judge, &versions, &held, &build)?;
+        let digest = self.experiment_digest(id, &judge, &versions, &held, &build)?;
         let expected: Option<String> = self.conn.query_row(
             "SELECT version_digest FROM wb_experiments WHERE id=?1",
             [id],

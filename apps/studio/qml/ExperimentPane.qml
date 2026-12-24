@@ -68,7 +68,9 @@ ColumnLayout {
     readonly property int total: (card?.datasets ?? []).filter(d => datasets.includes(d.id) && !d.held_out).length * versions.length * repeatCount.value
     property var preview: null
     property string previewTag: ""
-    readonly property var checks: (preview?.inputs ?? []).filter(i => i.association)
+    property var reviewChoices: ({})
+    readonly property var checks: (preview?.inputs ?? []).filter(i => i.checks?.length)
+    readonly property bool checksReady: checks.every(i => !!i.association)
     onPreviewChanged: acceptChecks.checked = false
     readonly property var budget: report?.budget ?? null
     function checkWarning(status: string): string {
@@ -76,7 +78,7 @@ ColumnLayout {
     }
     readonly property string proposal: !card || report || !datasets.length || !versions.length || total > 200 || judge.currentIndex < 0 || !card.profiles[judge.currentIndex] ? "" : JSON.stringify({
         problem: originProblem.problem, problem_revision: originProblem.problem_revision, datasets, versions: versions.map(key => JSON.parse(key)), judge: card.profiles[judge.currentIndex].id, repeats: repeatCount.value,
-        priority: priority.value, overrides: {solve: {seconds: solveSeconds.value}},
+        checks: reviewChoices, priority: priority.value, overrides: {solve: {seconds: solveSeconds.value}},
         budget_wall_s: wall.value, budget_cpu_s: cpu.value, memory_mb_per_run: memory.value, disk_mb: disk.value
     })
     onProposalChanged: {
@@ -106,6 +108,7 @@ ColumnLayout {
         app.workbench(pending, "workbench." + op, JSON.stringify(args))
     }
     function begin(id: string) {
+        reviewChoices = ({})
         leaveReport()
         searchRun = ""
         frontierOnly = false
@@ -120,6 +123,7 @@ ColumnLayout {
         else request("models", {})
     }
     function choose(id: string) {
+        reviewChoices = ({})
         card = null
         datasets = []
         versions = []
@@ -384,6 +388,42 @@ ColumnLayout {
                             segments: Math.max(1, Math.min(40, Math.ceil(used / solveSeconds.value)))
                             detail: pane.preview && !pane.preview.fits ? qsTr("Partial results only") : ""
                         }
+                        Repeater {
+                            model: pane.checks
+                            delegate: ColumnLayout {
+                                id: checkRow
+                                required property var modelData
+                                Layout.fillWidth: true
+                                Caption {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WrapAnywhere
+                                    elide: Text.ElideNone
+                                    text: pane.card?.datasets.find(d => d.id === checkRow.modelData.dataset)?.name ?? checkRow.modelData.dataset
+                                }
+                                Repeater {
+                                    model: checkRow.modelData.checks
+                                    delegate: RadioButton {
+                                        id: option
+                                        required property var modelData
+                                        readonly property var review: modelData.association
+                                        Layout.fillWidth: true
+                                        checked: checkRow.modelData.association?.artifact === review.artifact
+                                        text: [review.file, option.modelData.check_owner_name ?? qsTr("Unfiled check"), qsTr("Mapping %1 · review %2").arg(review.mapping.slice(0, 12)).arg(review.artifact.slice(0, 12))].join("\n")
+                                        contentItem: Text {
+                                            leftPadding: option.indicator.width + option.spacing
+                                            text: option.text
+                                            color: Theme.text
+                                            wrapMode: Text.WrapAnywhere
+                                        }
+                                        onClicked: {
+                                            const next = Object.assign({}, pane.reviewChoices)
+                                            next[checkRow.modelData.dataset] = review.artifact
+                                            pane.reviewChoices = next
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 Caption {
@@ -392,27 +432,17 @@ ColumnLayout {
                     color: Theme.amber
                     text: pane.checkWarning(pane.preview?.correctness_warning ?? "")
                 }
-                Repeater {
-                    model: pane.checks
-                    delegate: Caption {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        wrapMode: Text.WrapAnywhere
-                        elide: Text.ElideNone
-                        text: qsTr("%1 · %2 · mapping %3").arg(pane.card?.datasets.find(d => d.id === modelData.dataset)?.name ?? modelData.dataset).arg(modelData.association.file).arg(modelData.association.mapping.slice(0, 12))
-                            + " · " + (modelData.check_owner_name ?? qsTr("Unfiled check"))
-                    }
-                }
                 CheckBox {
                     id: acceptChecks
                     visible: pane.checks.length > 0
-                    text: qsTr("Use these formulation checks")
+                    enabled: pane.checksReady
+                    text: pane.checksReady ? qsTr("Use these formulation checks") : qsTr("Choose a check for each input")
                 }
                 StudioButton {
                     Layout.fillWidth: true
                     kind: "primary"
                     text: pane.total > 200 ? qsTr("Limit: 200 solves") : pane.total === 1 ? qsTr("Queue 1 run") : qsTr("Queue %1 runs").arg(pane.total)
-                    enabled: !pane.pending && !!pane.preview && !!pane.proposal && (!pane.checks.length || acceptChecks.checked)
+                    enabled: !pane.pending && !!pane.preview && !!pane.proposal && pane.checksReady && (!pane.checks.length || acceptChecks.checked)
                     onClicked: pane.request("experiment_create", Object.assign(JSON.parse(pane.proposal), {name: name.text, preview_token: pane.preview.preview_token, accept_checks: acceptChecks.checked}))
                 }
             }

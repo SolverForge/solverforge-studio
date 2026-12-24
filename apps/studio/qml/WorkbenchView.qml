@@ -1516,7 +1516,7 @@ Item {
                             wrapMode: Text.WrapAnywhere
                             elide: Text.ElideNone
                             text: qsTr("%1 v%2 · %3 s · input %4").arg(view.preview?.profile_name ?? "").arg(view.preview?.profile_revision ?? "").arg(view.preview?.settings?.solve?.seconds ?? "").arg(view.preview?.input?.source?.slice(0,12) ?? "")
-                                + (view.preview?.input?.association ? qsTr("\nModel score only. Use an experiment to judge against %1.").arg(view.preview.input.association.file) : "")
+                                + (view.preview?.input?.checks?.length ? qsTr("\nModel score only. Choose a linked formulation check in Experiments.") : "")
                         }
                         Meta { visible: !!view.datasetId && (view.alternatives.length > 0 || !!view.optimizerKey); text: qsTr("Optimizer · build · profile") }
                         ComboBox {

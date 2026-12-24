@@ -145,9 +145,18 @@ pub(super) fn check_plan(
 impl Service {
     // The relationship belongs to the selected revision. Recheck the report
     // against this target, never a mutable ancestor or a matching filename.
-    pub(super) fn formulation_binding(&self, dataset: &str) -> Result<Option<Value>, ServiceError> {
-        let raw: Option<String> = self.conn.query_row("SELECT c.binding FROM dataset_head h JOIN revision_check c ON c.revision=h.id WHERE h.dataset=?1", [dataset], |r|r.get(0)).optional()?;
-        let Some(raw) = raw else { return Ok(None) };
+    pub(super) fn formulation_binding(
+        &self,
+        dataset: &str,
+        experiment: &str,
+    ) -> Result<Option<Value>, ServiceError> {
+        let (review,raw): (Option<String>,Option<String>) = self.conn.query_row("SELECT i.review,c.binding FROM experiment_input i JOIN dataset_head h ON h.dataset=i.dataset LEFT JOIN revision_check c ON c.revision=h.id AND c.binding->>'artifact'=i.review WHERE i.dataset=?1 AND i.experiment=?2", [dataset,experiment], |r|Ok((r.get(0)?,r.get(1)?)))?;
+        let Some(raw) = raw else {
+            if review.is_some() || self.conn.query_row("SELECT EXISTS(SELECT 1 FROM dataset_head h JOIN revision_check c ON c.revision=h.id WHERE h.dataset=?1)",[dataset],|r|r.get::<_,bool>(0))? {
+                return Err(ServiceError::new("stale_experiment", "The selected check changed"));
+            }
+            return Ok(None);
+        };
         let binding: Value = serde_json::from_str(&raw).map_err(|_| mismatch())?;
         let row = self.dataset_record(dataset)?;
         let checked = self.artifact_json(binding["artifact"].as_str().ok_or_else(mismatch)?)?;
@@ -215,12 +224,6 @@ impl Service {
                 return Err(ServiceError::new(
                     "stale_preview",
                     "Check this dataset revision before linking it",
-                ));
-            }
-            if !identity["association"].is_null() && identity["association"] != history[0] {
-                return Err(ServiceError::new(
-                    "in_use",
-                    "This revision already has a different check. Save a separate dataset instead.",
                 ));
             }
             self.conn.execute(
