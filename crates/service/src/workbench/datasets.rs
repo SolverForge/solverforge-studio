@@ -709,11 +709,23 @@ impl Service {
                 .map_err(|e| ServiceError::new("invalid_patch", e.0))?
         };
         let described = described(self, &parent.model)?;
-        let plan = self.measured_change(&described, plan)?;
+        let measured = self.measured_change(&described, &plan)?;
+        let prepared = measured.as_ref().unwrap_or(&plan);
+        let retain = |service: &Service, key: &str| -> Result<(), ServiceError> {
+            if let Some(value) = measured.as_ref() {
+                service.save_measurement(
+                    key,
+                    value,
+                    &json!({"kind":"roads","operation":"edit"}),
+                    None,
+                )?;
+            }
+            Ok(())
+        };
         if !operations.is_empty() {
             // Hand-written operations are checked by the engine before
             // anything is saved.
-            let check = self.check_plan(&parent.model, &plan)?;
+            let check = self.check_plan(&parent.model, prepared)?;
             if check["valid"] != true {
                 let first = check["issues"][0]["message"]
                     .as_str()
@@ -745,6 +757,7 @@ impl Service {
                     id
                 ],
             )?;
+            retain(self, id)?;
             let record = self.dataset_record(id)?;
             return self.dataset_view(&record, false);
         }
@@ -774,6 +787,7 @@ impl Service {
             &size,
             None,
         )?;
+        retain(self, &child)?;
         let record = self.dataset_record(&child)?;
         self.dataset_view(&record, false)
     }
@@ -949,17 +963,17 @@ impl Service {
 
                 view["deletion_token"] = json!(self.deletion_token(&dataset)?);
                 view["protected_by"] = json!(self.dependent_records("dataset", id)?);
-                let mut history = self.conn.prepare("SELECT v.id,v.ordinal,v.digest,v.origin,v.parent,v.source_dataset,v.source_run,c.binding,i.filename,i.original,q.request,q.operation,q.created,q.problem,q.problem_revision,p.digest
+                let mut history = self.conn.prepare("SELECT v.id,v.ordinal,v.digest,v.origin,v.parent,v.source_dataset,v.source_run,c.binding,i.filename,i.original,q.request,q.operation,q.created,q.problem,q.problem_revision,p.digest,m.plan,m.network
                     FROM dataset_revision v LEFT JOIN revision_check c ON c.revision=v.id
                     LEFT JOIN revision_import i ON i.revision=v.id LEFT JOIN revision_request q ON q.revision=v.id
-                    LEFT JOIN dataset_revision p ON p.id=v.parent WHERE v.dataset=?1 ORDER BY v.ordinal DESC LIMIT 100")?;
+                    LEFT JOIN measured_input m ON m.revision=v.id LEFT JOIN dataset_revision p ON p.id=v.parent WHERE v.dataset=?1 ORDER BY v.ordinal DESC LIMIT 100")?;
                 let revisions = history.query_map([id], |r| Ok(json!({
                     "id":r.get::<_,String>(0)?,"number":r.get::<_,i64>(1)?,"digest":r.get::<_,Option<String>>(2)?,
                     "origin":r.get::<_,String>(3)?,"parent_revision":r.get::<_,Option<String>>(4)?,
                     "source_dataset":r.get::<_,Option<String>>(5)?,"source_run":r.get::<_,Option<String>>(6)?,
                     "check":parse(r.get(7)?, Value::Null),"filename":r.get::<_,Option<String>>(8)?,"original":r.get::<_,Option<String>>(9)?,
                     "request":r.get::<_,Option<String>>(10)?,"operation":r.get::<_,Option<String>>(11)?,"created":r.get::<_,Option<String>>(12)?,
-                    "problem":r.get::<_,Option<String>>(13)?,"problem_revision":r.get::<_,Option<i64>>(14)?,"parent_digest":r.get::<_,Option<String>>(15)?
+                    "problem":r.get::<_,Option<String>>(13)?,"problem_revision":r.get::<_,Option<i64>>(14)?,"parent_digest":r.get::<_,Option<String>>(15)?,"measured":r.get::<_,Option<String>>(16)?,"travel":parse(r.get(17)?,Value::Null)
                 })))?.collect::<rusqlite::Result<Vec<_>>>()?;
                 view["revisions"] = json!(revisions);
                 Ok(json!({"ok": true, "dataset": view}))

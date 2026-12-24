@@ -163,7 +163,9 @@ and any cached area that covers the route will do, so you download a city once.
 Cars and bicycles each get their own network. Measuring travel keeps a separate
 plan for that input revision. Viewing a map does not edit the source. Dataset
 export includes measured travel when available; the run keeps the exact plan
-it evaluated, including parameter overrides.
+it evaluated, including parameter overrides. **History and uses** distinguishes
+the editable rows from measured travel. Editing a route saves the new rows
+separately from the matrix calculated for them.
 
 With downloads off and nothing cached for the area, Studio says
 `roads_unavailable` and leaves the network alone. **Open network settings**

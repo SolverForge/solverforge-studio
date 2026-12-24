@@ -1663,6 +1663,9 @@ fn every_stock_model_runs_the_full_matrix() {
         if card["roads"] == true {
             let after = f.call("after", "workbench.dataset", json!({"dataset": dataset}));
             assert_eq!(after["dataset"]["revision"], original);
+            let measurement = &after["dataset"]["revisions"][0];
+            assert_eq!(measurement["measured"], finished["prepared_digest"]);
+            assert!(measurement["travel"]["matrix"].is_string());
             assert_eq!(after["dataset"]["revisions"].as_array().unwrap().len(), 1);
             assert_eq!(finished["source_digest"], original);
             assert_eq!(finished["prepared_digest"], finished["input_digest"]);
@@ -1711,6 +1714,17 @@ fn every_stock_model_runs_the_full_matrix() {
                 .to_string();
             let finished = f.wait_finished(&run, Duration::from_secs(900));
             assert_eq!(finished["status"], "completed", "{finished}");
+            let edited = f.call(
+                "traffic-source",
+                "workbench.dataset",
+                json!({"dataset":child,"include_plan":true}),
+            );
+            assert_ne!(edited["dataset"]["revision"], finished["prepared_digest"]);
+            assert_eq!(
+                edited["dataset"]["revisions"][0]["measured"],
+                finished["prepared_digest"]
+            );
+            assert_eq!(edited["dataset"]["plan"]["traffic"], json!(traffic));
             let remeasured = f.exports().join("remeasured.json");
             f.call(
                 "xr",

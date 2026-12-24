@@ -887,6 +887,14 @@ fn hex_digest(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// Describe the measured content, not the current state of the map cache.
+/// The result digest includes traffic, travel modes and the actual distances.
+fn measurement(plan: &Value, source: &Value) -> Value {
+    let matrix = &plan["travelMatrix"];
+    json!({"source":source,"matrix":hex_digest(matrix.to_string().as_bytes()),
+        "modes":kept_modes(plan),"periods":matrix["periods"].as_array().map(Vec::len)})
+}
+
 /// Whether a routing plan's travel must be measured on the roads: it has
 /// none yet, its road travel was measured with other busy-period slowdowns
 /// than the plan's `traffic` has now, or for other travel modes than its
@@ -1345,9 +1353,26 @@ fn drive_run(
             budget::charge(store.conn, run_id, measured.to_string().len() as u64)
                 .map_err(|e| ("failed", e))?;
             let plan = measured["plan"].take();
+            if !plan.is_object() || roads_due(&plan) {
+                return Err((
+                    "invalid",
+                    ServiceError::new(
+                        "invalid_plan",
+                        "The engine returned incomplete road measurements",
+                    ),
+                ));
+            }
+            let provenance = measurement(
+                &plan,
+                &work
+                    .pinned
+                    .map(|p| p.source())
+                    .unwrap_or_else(|| json!({"kind":"openstreetmap"})),
+            );
             work.plan_digest = Some(store.put_plan(&plan).map_err(|e| ("failed", e))?);
             // Never reuse a profile's parameter overrides as a dataset default.
-            store.conn.execute("INSERT OR IGNORE INTO measured_input SELECT i.revision,?1,coalesce(json_extract(r.config,'$.roads.pinned'),'local') FROM execution_input i JOIN wb_runs r ON r.id=i.run WHERE i.run=?2 AND NOT EXISTS(SELECT 1 FROM json_each(r.config,'$.params'))",params![work.plan_digest,run_id]).map_err(|e| ("failed",e.into()))?;
+            store.conn.execute("INSERT OR IGNORE INTO measured_input SELECT i.revision,?1,?3 FROM execution_input i JOIN wb_runs r ON r.id=i.run WHERE i.run=?2 AND NOT EXISTS(SELECT 1 FROM json_each(r.config,'$.params'))",params![work.plan_digest,run_id,provenance.to_string()]).map_err(|e| ("failed",e.into()))?;
+            store.conn.execute("UPDATE wb_runs SET config=json_set(config,'$.roads.measurement',json(?1)) WHERE id=?2",params![provenance.to_string(),run_id]).map_err(|e| ("failed",e.into()))?;
             work.request["plan"] = plan;
         }
     }
@@ -1777,14 +1802,27 @@ impl Service {
         }))
     }
 
+    fn save_measurement(
+        &self,
+        id: &str,
+        plan: &Value,
+        source: &Value,
+        digest: Option<&str>,
+    ) -> Result<(), ServiceError> {
+        let measured = self.put_plan(plan)?;
+        self.conn.execute("INSERT OR IGNORE INTO measured_input SELECT id,?1,?2 FROM dataset_head WHERE dataset=?3 AND digest<>?1 AND (?4 IS NULL OR digest=?4)",
+            params![measured,measurement(plan, source).to_string(),id,digest])?;
+        Ok(())
+    }
+
     /// Keep edits usable offline. Defer measurement only when it needs a download.
     pub(super) fn measured_change(
         &mut self,
         described: &Value,
-        plan: Value,
-    ) -> Result<Value, ServiceError> {
-        if described["roads"] != true || !roads_due(&plan) {
-            return Ok(plan);
+        plan: &Value,
+    ) -> Result<Option<Value>, ServiceError> {
+        if described["roads"] != true || !roads_due(plan) {
+            return Ok(None);
         }
         let model = described["model"].as_str().unwrap_or_default().to_string();
         let cache = self
@@ -1792,12 +1830,12 @@ impl Service {
             .ok_or_else(|| ServiceError::new("storage", "no road cache"))?;
         let offline = road_network_block(&self.conn)?.is_some();
         if offline {
-            let (cached, missing) = road_coverage(&cache, described, &plan);
+            let (cached, missing) = road_coverage(&cache, described, plan);
             if !cached || !missing.is_empty() {
-                return Ok(plan);
+                return Ok(None);
             }
         } else {
-            self.install_pinned(&cache, described, &plan)?;
+            self.install_pinned(&cache, described, plan)?;
         }
         let exe = engine_for(&self.conn, &model)?;
         let measure = json!({
@@ -1813,10 +1851,10 @@ impl Service {
             "roads",
             ROADS_TIMEOUT,
         ) {
-            Ok(mut measured) => Ok(measured["plan"].take()),
+            Ok(mut measured) => Ok(Some(measured["plan"].take())),
             // Maps can reject a stale graph or require a wider routing margin.
             // Keep the edit unmeasured, just as for an empty offline cache.
-            Err(error) if offline && error.code == "roads_unavailable" => Ok(plan),
+            Err(error) if offline && error.code == "roads_unavailable" => Ok(None),
             Err(error) => Err(error),
         }
     }
@@ -2176,7 +2214,8 @@ impl Service {
                     |r| r.get(0),
                 )
                 .optional()?;
-            config["roads"] = json!({"cache_dir":cache,"measured":measured});
+            let version: Option<String> = self.conn.query_row("SELECT network FROM measured_input m JOIN dataset_head h ON h.id=m.revision WHERE h.dataset=?1 AND m.plan=?2",params![dataset,measured],|r|r.get(0)).optional()?;
+            config["roads"] = json!({"cache_dir":cache,"measured":measured,"measurement":datasets::parse(version,Value::Null)});
             let plan = self.dataset_plan(self.wb_dataset(dataset)?.3.as_deref())?;
             if let Some(pinned) = Self::pinned_roads(&cache, &described, &plan) {
                 config["roads"]["pinned"] = json!(pinned.name);

@@ -378,9 +378,7 @@ impl Service {
                 if !plan.is_object() {
                     return Err(ServiceError::new("invalid_plan", "Missing measured plan"));
                 }
-                let measured = self.put_plan(&plan)?;
-                self.conn.execute("INSERT OR IGNORE INTO measured_input SELECT id,?1,?2 FROM dataset_head WHERE dataset=?3 AND digest=?4",
-                    params![measured,status["source"].to_string(),dataset.id,digest])?;
+                self.save_measurement(&dataset.id, &plan, &status["source"], Some(&digest))?;
             }
         }
         if command != "edits" {
