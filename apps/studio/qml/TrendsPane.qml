@@ -20,6 +20,13 @@ ColumnLayout {
               : (pane.solves.length === 1 ? qsTr("1 solve") : qsTr("%1 solves").arg(pane.solves.length))
                 + qsTr("  ·  %1% feasible").arg((100 * pane.report.feasible_share).toFixed(1))
     }
+    Caption {
+        Layout.fillWidth: true
+        visible: pane.solves.length > 1 && !pane.report?.same_basis
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
+        text: qsTr("Side by side · Inputs, builds or scoring differ, or their history is incomplete.")
+    }
     RowLayout {
         visible: choice.count > 0
         ComboBox {
@@ -69,7 +76,7 @@ ColumnLayout {
             points.forEach((point, i) => {
                 const x = points.length === 1 ? width / 2 : 8 + (width - 16) * i / (points.length - 1)
                 const y = high === low ? height / 2 : 8 + (height - 16) * (high - point[1]) / (high - low)
-                if (i === 0) ctx.moveTo(x, y)
+                if (i === 0 || !pane.report?.same_basis) ctx.moveTo(x, y)
                 else ctx.lineTo(x, y)
                 ctx.fillStyle = i === selected ? Theme.coral : Theme.mint
                 const r = i === selected ? 5 : 2
@@ -95,7 +102,13 @@ ColumnLayout {
             width: ListView.view.width - Theme.space(4)
             height: 44
             Meta { text: Theme.when(entry.modelData.finished_at) }
-            Caption { Layout.fillWidth: true; text: entry.modelData.dataset + " · " + (entry.modelData.profile ?? "") }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                spacing: 0
+                Caption { Layout.fillWidth: true; text: entry.modelData.dataset + " · " + (entry.modelData.profile ?? "") }
+                Meta { Layout.fillWidth: true; text: qsTr("Input r%1 · Profile v%2 · Build %3").arg(entry.modelData.revision_number ?? "?").arg(entry.modelData.profile_revision ?? "?").arg(entry.modelData.build_digest?.slice(0, 10) ?? "?") }
+            }
             ScoreReadout { value: entry.modelData.score; pixelSize: Theme.sizeMeta; ink: entry.modelData.feasible ? Theme.mint : Theme.coral }
             StudioButton { text: qsTr("Inspect"); onClicked: pane.inspect(entry.modelData.run_id) }
         }

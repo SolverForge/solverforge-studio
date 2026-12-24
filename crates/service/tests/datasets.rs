@@ -1160,6 +1160,14 @@ fn a_profile_cannot_win_by_switching_off_the_rule_used_to_compare_it() {
     let trends = wb.call("workbench.trends", model.clone());
     assert_eq!(trends["solves"].as_array().unwrap().len(), 8);
     assert_eq!(trends["feasible_share"], 1.0);
+    assert_eq!(trends["same_basis"], false);
+    for item in trends["solves"].as_array().unwrap() {
+        assert_eq!(item["revision_number"], 1);
+        assert!(item["dataset_revision"].is_string());
+        assert!(item["prepared_digest"].is_string());
+        assert!(item["build_digest"].is_string());
+        assert!(item["profile_revision"].is_number());
+    }
     assert_eq!(trends["kpis"][0]["id"], "assigned");
     assert_eq!(trends["kpis"][0]["points"].as_array().unwrap().len(), 8);
     wb.call(

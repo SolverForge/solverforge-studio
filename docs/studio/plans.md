@@ -8,6 +8,10 @@ cost the most. To use your own model, see [Projects](projects.md).
   <img src="../../assets/screens/models.webp" alt="The Models view listing pick-up and delivery routing, field service routing, task scheduling and employee scheduling, with constraint counts by level" width="800">
 </p>
 
+**Trends** identifies each solve by input revision, profile version and build.
+When inputs or scoring differ, Studio shows separate points. Select a point
+with the arrow keys and press Enter to inspect its run.
+
 In **Datasets → History and uses**, **Imported file** opens the bytes Studio
 read, including the original formatting. **Source** opens the working JSON for
 that revision. Inline JSON has no filename. Older imports without retained
