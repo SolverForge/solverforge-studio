@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 50;
+pub const SCHEMA_VERSION: u32 = 51;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -540,6 +540,7 @@ pub fn migrations() -> &'static [&'static str] {
             build TEXT NOT NULL, artifact TEXT NOT NULL REFERENCES artifacts(sha256),
             PRIMARY KEY (revision,file)
          );",
+        include_str!("input_history.sql"),
     ]
 }
 
@@ -750,6 +751,29 @@ mod tests {
             .unwrap();
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_run_and_a_copy_stay_on_the_submitted_revision() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        migrate(&conn).unwrap();
+        conn.execute_batch("INSERT INTO wb_datasets(id,model,created_at,plan_digest) VALUES('a','m','1','same');
+            INSERT INTO wb_runs(id,dataset,model,status,created_at) VALUES('r','a','m','queued','1');
+            INSERT INTO wb_datasets(id,model,created_at,plan_digest,parent) VALUES('b','m','2','same','a');
+            UPDATE wb_datasets SET plan_digest='different' WHERE id='a';
+            UPDATE wb_datasets SET plan_digest='same' WHERE id='a';").unwrap();
+        migrate(&conn).unwrap();
+        let (id,number): (String,i64) = conn.query_row("SELECT i.revision,h.ordinal FROM execution_input i JOIN dataset_head b ON b.parent=i.revision JOIN dataset_head h ON h.dataset='a' WHERE b.dataset='b' AND b.id<>i.revision AND h.id<>i.revision AND i.run='r'",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+        assert!(studio_project::DatasetRevisionId::parse(&id).is_some());
+        assert_eq!(number, 3);
+        assert!(
+            !conn
+                .prepare("PRAGMA foreign_key_check")
+                .unwrap()
+                .exists([])
+                .unwrap()
+        );
     }
 
     #[test]

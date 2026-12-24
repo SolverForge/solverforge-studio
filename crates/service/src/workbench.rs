@@ -596,18 +596,18 @@ fn project_run(service: &Service, id: &str, detail: bool) -> Result<Value, Servi
             "SELECT r.id, r.dataset, r.model, r.kind, r.status, r.priority, r.profile, r.label,
                     r.plan_digest, r.initial_score, r.score, r.feasible, r.config, r.overrides,
                     r.telemetry, CASE WHEN ?2 THEN r.analysis END, CASE WHEN ?2 THEN r.kpis END, CASE WHEN ?2 THEN r.issues END, r.error, r.created_at,
-                    r.started_at, r.finished_at, d.name, p.name, r.experiment, r.judged_score, r.judged_feasible, r.judge_error,
+                    r.started_at, r.finished_at, coalesce(v.label,d.name), p.name, r.experiment, r.judged_score, r.judged_feasible, r.judge_error,
                     r.submitted_project, r.submitted_by, workspace.name, r.termination,
                     r.judge_config IS NOT NULL AND r.score IS NOT NULL AND r.status IN ('completed','incomplete') AND r.judged_score IS NULL AND r.judge_error IS NULL,
                     json_extract(r.judge_config,'$.formulation.file'),o.problem,o.revision,coalesce((SELECT name FROM problem_revisions pr WHERE pr.problem=o.problem AND pr.revision=o.revision),(SELECT name FROM problem_revisions pr WHERE pr.problem=o.problem ORDER BY pr.revision DESC LIMIT 1)),
-                    json_extract(r.judge_config,'$.formulation.source'),(SELECT name FROM wb_experiments WHERE id=r.experiment)
-             FROM wb_runs r LEFT JOIN run_owner o ON o.run=r.id LEFT JOIN wb_datasets d ON d.id = r.dataset
+                    json_extract(r.judge_config,'$.formulation.source'),(SELECT name FROM wb_experiments WHERE id=r.experiment),v.id,v.ordinal,v.digest,i.prepared,v.source_run
+             FROM wb_runs r LEFT JOIN execution_input i ON i.run=r.id LEFT JOIN dataset_revision v ON v.id=i.revision LEFT JOIN run_owner o ON o.run=r.id LEFT JOIN wb_datasets d ON d.id = r.dataset
                             LEFT JOIN wb_profiles p ON p.id = r.profile
                             LEFT JOIN projects workspace ON workspace.id = r.submitted_project
              WHERE r.id = ?1",
             params![id,detail],
             |r| {
-                Ok(json!({
+                let mut result=json!({
                     "id": r.get::<_, String>(0)?,
                     "dataset": r.get::<_, String>(1)?,
                     "model": r.get::<_, String>(2)?,
@@ -645,7 +645,13 @@ fn project_run(service: &Service, id: &str, detail: bool) -> Result<Value, Servi
                     "formulation_file": r.get::<_, Option<String>>(33)?,
                     "problem":r.get::<_,Option<String>>(34)?,"problem_revision":r.get::<_,Option<i64>>(35)?,"problem_name":r.get::<_,Option<String>>(36)?,
                     "formulation_digest":r.get::<_,Option<String>>(37)?,"experiment_name":r.get::<_,Option<String>>(38)?,
-                }))
+                });
+                result["dataset_revision"] = json!(r.get::<_,Option<String>>(39)?);
+                result["revision_number"] = json!(r.get::<_,Option<i64>>(40)?);
+                result["source_digest"] = json!(r.get::<_,Option<String>>(41)?);
+                result["prepared_digest"] = json!(r.get::<_,Option<String>>(42)?);
+                result["source_run"] = json!(r.get::<_,Option<String>>(43)?);
+                Ok(result)
             },
         )
         .optional()?
@@ -677,6 +683,11 @@ fn run_brief(record: &Value) -> Value {
         "priority",
         "profile",
         "dataset_name",
+        "dataset_revision",
+        "revision_number",
+        "source_digest",
+        "prepared_digest",
+        "source_run",
         "submitted_project",
         "submitted_by",
         "project_name",
@@ -997,15 +1008,15 @@ impl RunWork {
         let plan_digest: Option<String> = store
             .conn
             .query_row(
-                "SELECT plan_digest FROM wb_datasets WHERE id=?1",
-                params![dataset],
+                "SELECT v.digest FROM execution_input i JOIN dataset_revision v ON v.id=i.revision WHERE i.run=?1",
+                params![run_id],
                 |r| r.get(0),
             )
             .optional()?
             .ok_or_else(|| {
                 ServiceError::new(
                     "dataset_missing",
-                    "the dataset was deleted before the solve started",
+                    "The submitted input revision is unavailable",
                 )
             })?;
         let digest = plan_digest.as_deref().ok_or_else(|| {
@@ -1346,12 +1357,16 @@ fn drive_run(
         }
     }
     // Record the actual engine and the configured input after road measurement.
-    let input = hex_digest(&serde_json::to_vec(&work.request["plan"]).map_err(|e| {
-        (
-            "failed",
-            ServiceError::new("invalid_dataset", e.to_string()),
+    let input = store
+        .put_plan(&work.request["plan"])
+        .map_err(|e| ("failed", e))?;
+    store
+        .conn
+        .execute(
+            "UPDATE execution_input SET prepared=?1 WHERE run=?2",
+            params![input, run_id],
         )
-    })?);
+        .map_err(|e| ("failed", e.into()))?;
     let build = engine_digest(&work.exe).map_err(|e| ("failed", e))?;
     if work
         .expected_build

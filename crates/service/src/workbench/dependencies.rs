@@ -15,8 +15,7 @@ impl Service {
                    OR (?1='experiment' AND experiment=?2) OR (?1='profile' AND profile=?2)
              )
              SELECT 'Experiment: '||e.name FROM wb_experiments e WHERE
-                (?1='dataset' AND (?2 IN (SELECT value FROM json_each(e.datasets))
-                  OR ?2 IN (SELECT value FROM json_each(e.held_out_datasets))))
+                (?1='dataset' AND e.id IN (SELECT experiment FROM experiment_input WHERE dataset=?2))
                 OR (?1='model' AND (e.model=?2 OR EXISTS(SELECT 1 FROM json_each(e.versions) v WHERE v.value->>'model'=?2)))
                 OR (?1='profile' AND (e.judge=?2 OR EXISTS(SELECT 1 FROM json_each(e.versions) v WHERE v.value->>'profile'=?2)))
                 OR (?1!='experiment' AND e.id IN (SELECT experiment FROM affected))

@@ -1783,7 +1783,7 @@ Item {
                                 onClicked: view.openExperiment(view.run.experiment_id, view.runId)
                             }
                             Meta { text: qsTr("Dataset") }
-                            Input { id: datasetInput; text: view.run?.dataset_name || view.run?.dataset || "—"; onClicked: { view.leaving(); view.showDataset(view.run.dataset) } }
+                            Input { id: datasetInput; text: (view.run?.dataset_name || view.run?.dataset || "—") + (view.run?.revision_number ? " · r" + view.run.revision_number : qsTr(" · revision unknown")); onClicked: { view.leaving(); view.showDataset(view.run.dataset) } }
                             Meta { text: qsTr("Model") }
                             RowLayout {
                                 Layout.fillWidth: true

@@ -525,18 +525,12 @@ impl Service {
         }
         let record = run_record(self, run)?;
         let dataset = self.dataset_record(record["dataset"].as_str().unwrap_or_default())?;
-        let replan = dataset
-            .patch
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|p| p["op"] == "replan")
-            .and_then(|p| p["from_run"].as_str().map(str::to_string));
+        let replan = record["source_run"].as_str().map(str::to_owned);
         let against = match replan {
             Some(source) => match run_record(self, &source) {
                 Ok(prior) => Some(run_brief(&prior)),
                 Err(e) if e.code == "unknown_run" => {
-                    Some(previous_run(self, &record)?).filter(|v| !v.is_null())
+                    return Ok(json!({"ok":true,"against":null,"unavailable_source":source}));
                 }
                 Err(e) => return Err(e),
             },

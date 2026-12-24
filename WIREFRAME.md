@@ -281,6 +281,9 @@ experiment and artifact lists. `SettingsView.qml` owns user preferences.
 `DatasetPane.qml` marks held-out inputs. `ExperimentPane.qml` previews cost,
 tracks wall, CPU, memory and disk limits and exports the report.
 `ExperimentMatrix.qml` separates held-out columns and opens individual repeats.
+`workbench.dataset` exposes the most recent 100 revisions, newest first.
+`workbench.run` distinguishes the submitted `dataset_revision` and `source_digest`,
+configured `prepared_digest` and result `plan_digest`. Unknown links are null.
 Selections protect both working and held-out inputs before execution. Missing
 run rows appear in `evidence_gaps` and block ranks, findings and final runs.
 `VariantEditor.qml` restores drafts and shows the diff before Accept, Revise

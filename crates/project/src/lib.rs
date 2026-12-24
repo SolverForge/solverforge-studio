@@ -12,7 +12,7 @@ pub use candidate::{
     Verdict, Violation,
 };
 pub use id::{
-    BuildId, CandidateId, DatasetId, IdKind, IdKindLabel, JobId, ProfileId, ProjectId, RequestId,
-    RevisionId, RunId,
+    BuildId, CandidateId, DatasetId, DatasetRevisionId, IdKind, IdKindLabel, JobId, ProfileId,
+    ProjectId, RequestId, RevisionId, RunId,
 };
 pub use revision::{Change, Part, Revision, RevisionDigest, RevisionGraph};

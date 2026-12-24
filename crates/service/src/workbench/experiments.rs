@@ -456,7 +456,12 @@ impl Service {
                     "The held-out selection changed",
                 ));
             }
-            inputs.push((config, digest));
+            let revision: String =
+                self.conn
+                    .query_row("SELECT id FROM dataset_head WHERE dataset=?1", [id], |r| {
+                        r.get(0)
+                    })?;
+            inputs.push((config, digest, revision, self.formulation_binding(id)?));
         }
         Ok(hex_digest(
             json!([build, settings, judge.settings, inputs])

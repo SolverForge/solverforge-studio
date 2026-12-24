@@ -189,6 +189,16 @@ ColumnLayout {
         }
     }
 
+    readonly property var headRevision: dataset?.revisions?.[0] ?? null
+    Caption {
+        Layout.fillWidth: true
+        visible: !!pane.headRevision
+        wrapMode: Text.WrapAnywhere
+        elide: Text.ElideNone
+        text: [pane.dataset?.model_id, qsTr("Input r%1").arg(pane.headRevision?.number ?? ""),
+               pane.headRevision?.digest?.slice(0, 12), pane.headRevision?.check?.file,
+               pane.headRevision?.source_run, ...(pane.dataset?.protected_by ?? [])].filter(Boolean).join("  ·  ")
+    }
     // Size, origin, tags.
     Flow {
         Layout.fillWidth: true

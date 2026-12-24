@@ -68,6 +68,12 @@ An explicit `QSG_RHI_BACKEND` setting always wins.
 
 ## Back up and roll back on Linux
 
+Schema 51 keeps input revisions. On upgrade each surviving dataset starts at
+revision 1. An old run with no provable link keeps its recorded input hash;
+its source revision is unknown. A historical copy may identify the parent
+without identifying which revision it used. Retain the pre-upgrade backup and
+matching application together. Restore to a separate directory after new writes.
+
 Before an upgrade, back up the entire Studio data folder. On Linux the
 default is `$XDG_DATA_HOME/solverforge-studio` or, if `XDG_DATA_HOME` is
 unset, `~/.local/share/solverforge-studio`. Wait for jobs to finish and

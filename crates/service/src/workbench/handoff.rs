@@ -158,7 +158,13 @@ impl Service {
                     .flatten();
                 card["build_identity"] = datasets::parse(identity, Value::Null);
             }
-            let mut plan = self.dataset_plan(dataset.plan_digest.as_deref())?;
+            let pinned = run["prepared_digest"].as_str().ok_or_else(|| {
+                ServiceError::new(
+                    "missing_evidence",
+                    "The original prepared input was not retained",
+                )
+            })?;
+            let mut plan = self.dataset_plan(Some(pinned))?;
             settings::with_params(&mut plan, &config["params"]);
             let mut request = json!({"model":model,"command":"solve","plan":plan,"weights":config["weights"],"max_matches":100});
             settings::apply_solve(&mut request, &config["solve"], true);

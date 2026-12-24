@@ -132,42 +132,28 @@ pub(super) fn check_plan(
 }
 
 impl Service {
-    // Copies and replans inherit the nearest saved Check, never a filename match.
+    // The relationship belongs to the selected revision. Recheck the report
+    // against this target, never a mutable ancestor or a matching filename.
     pub(super) fn formulation_binding(&self, dataset: &str) -> Result<Option<Value>, ServiceError> {
-        let mut next = Some(dataset.to_owned());
-        let mut seen = std::collections::HashSet::new();
-        while let Some(id) = next {
-            let row = self.dataset_record(&id)?;
-            if !seen.insert(id) {
-                return Err(mismatch());
-            }
-            if let Some(binding) = row
-                .patch
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|p| p["op"] == "formulation")
-            {
-                let checked =
-                    self.artifact_json(binding["artifact"].as_str().ok_or_else(mismatch)?)?;
-                if checked["digest"] != binding["source"]
-                    || checked["mapping_digest"] != binding["mapping"]
-                    || checked["file"] != binding["file"]
-                    || checked["candidate"]["model"] != row.model
-                {
-                    return Err(mismatch());
-                }
-                let mut target = checked["candidate"].clone();
-                target["dataset"] = json!(row.id);
-                target["plan_digest"] = json!(row.plan_digest);
-                let (_, variable) = self.projection_model(&target)?;
-                let mut frozen = binding.clone();
-                frozen["variable"] = json!(variable);
-                return Ok(Some(frozen));
-            }
-            next = row.parent;
+        let raw: Option<String> = self.conn.query_row("SELECT c.binding FROM dataset_head h JOIN revision_check c ON c.revision=h.id WHERE h.dataset=?1", [dataset], |r|r.get(0)).optional()?;
+        let Some(raw) = raw else { return Ok(None) };
+        let binding: Value = serde_json::from_str(&raw).map_err(|_| mismatch())?;
+        let row = self.dataset_record(dataset)?;
+        let checked = self.artifact_json(binding["artifact"].as_str().ok_or_else(mismatch)?)?;
+        if checked["digest"] != binding["source"]
+            || checked["mapping_digest"] != binding["mapping"]
+            || checked["file"] != binding["file"]
+            || checked["candidate"]["model"] != row.model
+        {
+            return Err(mismatch());
         }
-        Ok(None)
+        let mut target = checked["candidate"].clone();
+        target["dataset"] = json!(row.id);
+        target["plan_digest"] = json!(row.plan_digest);
+        let (_, variable) = self.projection_model(&target)?;
+        let mut frozen = binding.clone();
+        frozen["variable"] = json!(variable);
+        Ok(Some(frozen))
     }
 
     pub(crate) fn save_projection(

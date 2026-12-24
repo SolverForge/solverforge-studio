@@ -75,6 +75,7 @@ define_id!(JobId, JobKind, "job");
 define_id!(CandidateId, CandidateKind, "cnd");
 define_id!(RequestId, RequestKind, "req");
 define_id!(DatasetId, DatasetKind, "wb-ds");
+define_id!(DatasetRevisionId, DatasetRevisionKind, "wb-rev");
 define_id!(ProfileId, ProfileKind, "wb-pf");
 define_id!(BuildId, BuildKind, "wb-build");
 

@@ -217,16 +217,22 @@ impl Service {
     fn deletion_token(&self, dataset: &Dataset) -> Result<String, ServiceError> {
         // A count cannot distinguish two different sets of affected records.
         let mut stmt = self.conn.prepare(
-            "SELECT 'run:' || id FROM wb_runs WHERE dataset=?1
-             UNION ALL SELECT 'child:' || id FROM wb_datasets WHERE parent=?1 ORDER BY 1",
+            "SELECT json_array('run',id,status,judged_score,judge_error,plan_digest) FROM wb_runs WHERE dataset=?1
+             UNION ALL SELECT json_array('child',id,plan_digest) FROM wb_datasets WHERE parent=?1
+             UNION ALL SELECT json_array('selection',experiment,held,revision) FROM experiment_input WHERE dataset=?1 ORDER BY 1",
         )?;
         let affected = stmt
             .query_map([&dataset.id], |r| r.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(hex_digest(
-            json!([dataset.edit_token(), affected])
-                .to_string()
-                .as_bytes(),
+            json!([
+                "delete",
+                dataset.edit_token(),
+                affected,
+                self.dependent_records("dataset", &dataset.id)?
+            ])
+            .to_string()
+            .as_bytes(),
         ))
     }
 
@@ -910,6 +916,14 @@ impl Service {
 
                 view["deletion_token"] = json!(self.deletion_token(&dataset)?);
                 view["protected_by"] = json!(self.dependent_records("dataset", id)?);
+                let mut history = self.conn.prepare("SELECT v.id,v.ordinal,v.digest,v.origin,v.parent,v.source_dataset,v.source_run,c.binding FROM dataset_revision v LEFT JOIN revision_check c ON c.revision=v.id WHERE v.dataset=?1 ORDER BY v.ordinal DESC LIMIT 100")?;
+                let revisions = history.query_map([id], |r| Ok(json!({
+                    "id":r.get::<_,String>(0)?,"number":r.get::<_,i64>(1)?,"digest":r.get::<_,Option<String>>(2)?,
+                    "origin":r.get::<_,String>(3)?,"parent_revision":r.get::<_,Option<String>>(4)?,
+                    "source_dataset":r.get::<_,Option<String>>(5)?,"source_run":r.get::<_,Option<String>>(6)?,
+                    "check":parse(r.get(7)?, Value::Null)
+                })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                view["revisions"] = json!(revisions);
                 Ok(json!({"ok": true, "dataset": view}))
             }
             "workbench.dataset_update" => {
