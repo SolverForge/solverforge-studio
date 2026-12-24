@@ -1793,6 +1793,22 @@ impl Service {
                 }
                 self.verify_impact(args, "model", model)?;
                 self.require_disposable("model", model)?;
+                let keep = match args.get("keep_data") {
+                    None => false,
+                    Some(value) => value
+                        .as_bool()
+                        .ok_or_else(|| invalid_argument("a boolean keep_data"))?,
+                };
+                if keep {
+                    // As with an imported definition, the manifest and all evidence
+                    // remain readable until the project is built again.
+                    self.conn
+                        .execute("UPDATE wb_models SET engine='' WHERE id=?1", [model])?;
+                    if let Some(db) = self.conn.path() {
+                        self.removed_engine = Some(custom_dir(Path::new(db)).join(model));
+                    }
+                    return Ok(json!({"ok":true,"removed_engine":model,"retained":true}));
+                }
                 self.conn.execute(
                     "DELETE FROM wb_run_points WHERE run IN (SELECT id FROM wb_runs WHERE model=?1)",
                     params![model],

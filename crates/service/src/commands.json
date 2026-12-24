@@ -263,10 +263,13 @@
  {
   "name": "model_remove",
   "op": "workbench.model_remove",
-  "description": "Forget a custom model with all its datasets, runs, profiles and experiments, and delete its built engine. The project itself is left untouched.",
+  "description": "Remove an unused custom engine. Set keep_data to retain the model definition, inputs, profiles and runs. Without it these records are deleted. Protected dependencies block removal. Project files stay.",
   "inputSchema": {
    "type": "object",
    "properties": {
+    "keep_data": {
+     "type": "boolean"
+    },
     "model": {
      "type": "string"
     },

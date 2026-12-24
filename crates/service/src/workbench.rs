@@ -2525,7 +2525,11 @@ impl Service {
                 card["datasets"] = Value::Array(datasets);
                 card["profiles"] = Value::Array(profiles);
                 if args["include_versions"] == true {
-                    card["version_choices"] = self.version_choices(&model)?;
+                    card["version_choices"] = if card["build"] == "" {
+                        json!([])
+                    } else {
+                        self.version_choices(&model)?
+                    };
                 }
                 card["default_profile"] = json!(default_profile);
                 card["latest_run"] = latest_solve(self, &model)?;

@@ -1420,15 +1420,35 @@ Item {
                                     text: qsTr("Build again")
                                     onClicked: { registerPopup.path = view.card.source; registerPopup.modelId = view.modelId; registerPopup.open() }
                                 }
-                                StudioButton { kind: "quiet"; text: qsTr("Remove…"); onClicked: view.removing = true }
+                                StudioButton { kind: "quiet"; text: qsTr("Remove…"); onClicked: { purge.checked = !view.card?.build; view.removing = true } }
                             }
-                            RowLayout {
+                            Caption {
+                                visible: view.card?.build === ""
+                                text: qsTr("Engine unavailable. Build again to run this model.")
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
                                 spacing: Theme.space(2)
                                 visible: view.removing
-                                Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.coral; text: qsTr("Remove the model with its datasets, runs and profiles? The project stays.") }
+                                CheckBox {
+                                    id: purge
+                                    enabled: !!view.card?.build
+                                    text: qsTr("Also delete the model and its data")
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    elide: Text.ElideNone
+                                    color: purge.checked ? Theme.coral : Theme.text
+                                    text: purge.checked ? qsTr("Delete the definition, datasets, runs and profiles? Project files stay.") : qsTr("Remove only the engine? Keep the definition, datasets, runs and profiles.")
+                                }
                                 RemovalImpact { id: modelImpact; app: view.app; kind: "model"; subject: view.removing ? view.modelId : "" }
-                                StudioButton { text: qsTr("Remove"); enabled: modelImpact.allowed; onClicked: view.call("removed", "workbench.model_remove", {model: view.modelId, confirmed: true, impact_token: modelImpact.token}) }
-                                StudioButton { kind: "quiet"; text: qsTr("Keep"); onClicked: view.removing = false }
+                                RowLayout {
+                                    StudioButton { text: purge.checked ? qsTr("Delete model and data") : qsTr("Remove engine"); enabled: modelImpact.allowed; onClicked: view.call("removed", "workbench.model_remove", {model: view.modelId, keep_data: !purge.checked, confirmed: true, impact_token: modelImpact.token}) }
+                                    StudioButton { kind: "quiet"; text: qsTr("Cancel"); onClicked: view.removing = false }
+                                }
                             }
                         }
                         RowLayout {

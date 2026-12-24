@@ -9,7 +9,7 @@ UNION ALL SELECT json_array('dataset',d.id,h.id,d.name,d.tags,d.held_out,(SELECT
 UNION ALL SELECT json_array('profile',id,revision,is_default,name) FROM wb_profiles
  WHERE (?1='model' AND model=?2) OR (?1='profile' AND id=?2)
 UNION ALL SELECT json_array('build',id,build_digest,status) FROM wb_builds WHERE ?1='model' AND model=?2
-UNION ALL SELECT json_array('model',id,version) FROM wb_models WHERE ?1='model' AND id=?2
+UNION ALL SELECT json_array('model',id,version,engine) FROM wb_models WHERE ?1='model' AND id=?2
 UNION ALL SELECT json_array('experiment',id,name,version_digest,final_run_at) FROM wb_experiments WHERE ?1='experiment' AND id=?2
 UNION ALL SELECT json_array('selection',experiment,dataset,revision,held) FROM experiment_input
  WHERE (?1='experiment' AND experiment=?2) OR (?1='dataset' AND dataset=?2)

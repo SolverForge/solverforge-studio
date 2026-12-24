@@ -21,6 +21,12 @@ means an owned run or experiment used the record. Removing a link does not
 remove that history. Fill, Move and replan save their new datasets under the
 Problem selected in the inspector's workspace.
 
+For an unused custom model, **Remove… → Remove engine** keeps the definition,
+datasets, profiles and runs. **Build again** restores execution from the project.
+The equivalent `model_remove` argument is `keep_data: true`. Selecting **Also
+delete the model and its data** permanently removes those records, but leaves
+project files alone. Existing dependencies can block removal.
+
 **Formulations → Versions** lists every content Studio recorded for a file.
 Each opens from Studio's own copy, even after the file changed or moved.
 

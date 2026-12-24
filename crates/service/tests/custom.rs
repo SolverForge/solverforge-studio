@@ -1500,7 +1500,44 @@ fn a_list_project_solves_its_rounds_without_weights() {
     counts.sort_unstable();
     assert_eq!(counts, [3, 3, 4]);
 
-    // Removing it drops its data and engine but not the project.
+    // Removing only the engine leaves both source and finished evidence readable.
+    let built = wb.dir.join("custom").join("route-visits");
+    assert!(built.is_dir());
+    let impact = wb.call(
+        "workbench.impact",
+        json!({"kind":"model","id":"route-visits"}),
+    );
+    wb.call("workbench.model_remove", json!({"model":"route-visits","confirmed":true,"keep_data":true,"impact_token":impact["impact_token"]}));
+    assert!(!built.exists());
+    assert_eq!(
+        wb.call(
+            "workbench.model",
+            json!({"model":"route-visits","include_versions":true})
+        )["model"]["version_choices"],
+        json!([])
+    );
+    assert_eq!(
+        wb.call(
+            "workbench.dataset",
+            json!({"dataset":source,"include_plan":true})
+        )["dataset"]["plan"],
+        after["dataset"]["plan"]
+    );
+    assert_eq!(
+        wb.call("workbench.run", json!({"run":run["id"]}))["run"]["score"],
+        run["score"]
+    );
+    assert_eq!(
+        wb.refused(
+            "workbench.model_remove",
+            json!({"model":"route-visits","confirmed":true,"impact_token":impact["impact_token"]})
+        ),
+        "stale"
+    );
+    let (_, rebuilt) = wb.register(json!({"path": root.to_str().unwrap()}));
+    assert_eq!(rebuilt["status"], "done", "{rebuilt}");
+    assert!(built.is_dir());
+    // Permanent removal still drops the model and its data but not the project.
     assert_eq!(
         wb.refused(
             "workbench.model_remove",
@@ -1508,8 +1545,6 @@ fn a_list_project_solves_its_rounds_without_weights() {
         ),
         "stock_model"
     );
-    let built = wb.dir.join("custom").join("route-visits");
-    assert!(built.is_dir());
     assert_eq!(
         wb.refused("workbench.model_remove", json!({"model":"route-visits"})),
         "confirm_required"
