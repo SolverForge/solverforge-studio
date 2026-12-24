@@ -24,7 +24,9 @@ WITH edges(dataset, revision, kind, target, role, label, owner, available) AS (
 SELECT DISTINCT CASE WHEN ?1='dataset' THEN e.kind ELSE 'dataset' END AS kind,
        CASE WHEN ?1='dataset' THEN e.target ELSE e.dataset END AS target,
        e.revision,v.ordinal,e.role,CASE WHEN ?1='dataset' THEN e.label ELSE coalesce(d.name,v.label,e.dataset) END AS name,
-       e.owner,CASE WHEN ?1='dataset' THEN e.available ELSE d.id IS NOT NULL END AS available
+       e.owner,CASE WHEN ?1='dataset' THEN e.available ELSE d.id IS NOT NULL END AS available,
+       r.created_at,r.status,r.model,(SELECT name FROM problem_revisions WHERE problem=e.owner ORDER BY revision DESC LIMIT 1)
 FROM edges e LEFT JOIN dataset_revision v ON v.id=e.revision LEFT JOIN wb_datasets d ON d.id=e.dataset
+LEFT JOIN wb_runs r ON e.kind='run' AND r.id=e.target
 WHERE ((?1='dataset' AND e.dataset=?2) OR (e.kind=?1 AND e.target=?2)) AND (?3 IS NULL OR e.revision=?3)
-ORDER BY 4 DESC,5,1,2,3,7,6,8 LIMIT 13 OFFSET ?4
+ORDER BY 4 DESC,9 DESC,5,1,2,3,7,6,8 LIMIT 13 OFFSET ?4

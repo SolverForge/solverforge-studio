@@ -280,17 +280,58 @@ ColumnLayout {
         StudioButton { visible: !!pane.links && pane.offset > 0; text: qsTr("Previous"); onClicked: pane.related(pane.offset - 12) }
         StudioButton { visible: pane.links?.next != null; text: qsTr("Next"); onClicked: pane.related(pane.links.next) }
     }
-    Repeater {
-        model: pane.links?.items ?? []
-        delegate: Crumb {
-            required property var modelData
-            Layout.fillWidth: true
-            wrapMode: Text.WrapAnywhere
-            enabled: !!modelData.available
-            text: [modelData.number ? "r" + modelData.number : "", modelData.role, modelData.kind,
-                   modelData.name, modelData.kind === "artifact" ? modelData.id?.slice(0, 12) : "",
-                   enabled ? "›" : qsTr("Unavailable")].filter(Boolean).join("  ·  ")
-            onClicked: pane.follow(modelData)
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: !!pane.links
+        spacing: 0
+        Repeater {
+            model: pane.links?.items ?? []
+            delegate: AbstractButton {
+                id: link
+                required property var modelData
+                readonly property bool run: modelData.kind === "run"
+                readonly property string title: run && modelData.name === modelData.id
+                    ? [modelData.optimizer, Theme.when(modelData.created_at), modelData.status].filter(Boolean).join(" · ") || modelData.id
+                    : modelData.name ?? modelData.id ?? ""
+                readonly property string revision: modelData.number ? "r" + modelData.number
+                    : modelData.kind === "problem" ? qsTr("Current link") : qsTr("Revision unknown")
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                enabled: !!modelData.available
+                Accessible.name: [revision, modelData.role, title, modelData.owner_name].filter(Boolean).join(", ")
+                hoverEnabled: true
+                padding: Theme.space(2)
+                background: Rectangle {
+                    color: link.hovered || link.activeFocus ? Theme.hover : Theme.surface
+                    border.color: link.activeFocus ? Theme.mint : "transparent"
+                    Rectangle { width: parent.width; height: 1; color: Theme.separator }
+                }
+                contentItem: RowLayout {
+                    spacing: Theme.space(3)
+                    Caption {
+                        Layout.preferredWidth: Math.min(140, link.width * 0.26)
+                        wrapMode: Text.WrapAnywhere
+                        elide: Text.ElideNone
+                        color: link.modelData.role === "Held out" ? Theme.heldOut : Theme.muted
+                        text: link.modelData.role === "evaluate" ? qsTr("Evaluation") : link.modelData.role === "solve" ? qsTr("Solve") : link.modelData.role
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: 0
+                        Caption { Layout.fillWidth: true; color: Theme.text; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone; text: link.title }
+                        Meta {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WrapAnywhere
+                            elide: Text.ElideNone
+                            text: [link.revision, link.modelData.owner_name ?? (link.run ? qsTr("Unfiled") : ""),
+                                   link.run ? link.modelData.id.slice(-8) : link.modelData.kind === "artifact" ? link.modelData.id?.slice(0, 12) : ""].filter(Boolean).join(" · ")
+                        }
+                    }
+                    Caption { color: link.enabled ? Theme.mint : Theme.muted; text: link.enabled ? qsTr("Open %1 ›").arg(link.modelData.kind) : qsTr("Unavailable") }
+                }
+                onClicked: pane.follow(modelData)
+            }
         }
     }
 
