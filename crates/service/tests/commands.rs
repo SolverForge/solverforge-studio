@@ -541,6 +541,10 @@ fn catalog_uses_project_relative_paths_and_shared_file_checks() {
         "check_discard",
         "check_apply",
         "check_capture",
+        "check_formulation_current",
+        "check_formulation_source",
+        "check_formulation_review",
+        "check_formulation_save",
     ]);
     expected.sort_unstable();
     let mut advertised = names.clone();
