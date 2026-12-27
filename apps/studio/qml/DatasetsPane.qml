@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 import ai.solverforge.studio
 
 // Every dataset in one table, the selected one drawn below it. A held-out
