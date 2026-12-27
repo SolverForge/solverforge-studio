@@ -325,6 +325,8 @@ ScrollView {
                     wrapMode: Text.Wrap
                     color: kit.failure ? Theme.amber : Theme.mint
                     text: kit.failure || qsTr("Source exported to %1. Follow MODEL.md there to build and verify it.").arg(kit.result)
+                    Accessible.role: Accessible.AlertMessage
+                    Accessible.name: text
                 }
                 RowLayout {
                     Item { Layout.fillWidth: true }
@@ -391,6 +393,8 @@ ScrollView {
                         text: view.record.import_error ?? (view.record.import_violations?.length
                             ? qsTr("Plan rejected") + "\n" + view.record.import_violations.map(issue => view.describe(issue)).join("\n")
                             : qsTr("Plan not imported · feasibility unknown"))
+                        Accessible.role: Accessible.AlertMessage
+                        Accessible.name: text
                     }
                     Digest { visible: !!view.imported && !view.record.import_error && !view.record.import_violations; prefix: qsTr("Imported · objective %1").arg(view.imported?.objective ?? ""); digest: view.imported?.digest ?? "" }
                 }
@@ -527,6 +531,8 @@ ScrollView {
                         wrapMode: Text.Wrap
                         color: Theme.amber
                         text: qsTr("Unknown · %1").arg(view.record.comparison_error ?? "")
+                        Accessible.role: Accessible.AlertMessage
+                        Accessible.name: text
                     }
                     GridLayout {
                         Layout.fillWidth: true

@@ -68,6 +68,8 @@ ColumnLayout {
         wrapMode: Text.Wrap
         elide: Text.ElideNone
         text: facts.run?.error ? facts.run.error.code + ": " + facts.run.error.message : ""
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: text
     }
     // Exactly what produced this result.
     GridLayout {

@@ -84,6 +84,8 @@ WorkPage {
             wrapMode: Text.Wrap
             color: Theme.coral
             font.pixelSize: Theme.sizeMeta
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
         }
         RowLayout {
             Layout.alignment: Qt.AlignRight

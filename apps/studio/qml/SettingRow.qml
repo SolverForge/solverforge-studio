@@ -67,6 +67,8 @@ Item {
             textFormat: Text.PlainText
             visible: text !== ""
             wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
         }
 
         RowLayout {

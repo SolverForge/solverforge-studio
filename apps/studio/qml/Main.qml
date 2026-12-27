@@ -908,6 +908,8 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 text: controller.checkingModel ? qsTr("Checking modeling tools…") : controller.modelError || qsTr("Opens as a draft for %1.").arg(root.harnessName(root.preferPi))
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
             }
             RowLayout {
                 visible: naming.creatingModel && !!controller.modelError

@@ -221,6 +221,8 @@ Item {
             text: settings.notice
             visible: text !== ""
             wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
         }
 
         RowLayout {

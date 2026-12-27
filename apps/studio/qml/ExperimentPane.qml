@@ -548,6 +548,8 @@ ColumnLayout {
         Layout.fillWidth: true
         color: Theme.coral
         text: pane.report?.judge_errors?.[0]?.error?.error ?? ""
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: text
     }
     ExperimentMatrix {
         Layout.fillWidth: true
@@ -831,6 +833,8 @@ ColumnLayout {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         text: pane.traceError || (pane.traceTag ? qsTr("Loading…") : qsTr("Score history not measured"))
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
                     }
                     SearchTrace {
                         Layout.fillWidth: true

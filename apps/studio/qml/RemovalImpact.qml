@@ -48,6 +48,8 @@ ColumnLayout {
         text: !impact.preview ? qsTr("Checking affected records…") : !impact.preview.ok ? impact.preview.error
             : impact.blockers.length ? qsTr("In use")
             : qsTr("Affected: %1").arg(Object.entries(impact.preview.counts).map(([role, count]) => role + " × " + count).join(" · "))
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
     }
     Flow {
         Layout.fillWidth: true

@@ -362,6 +362,8 @@ Rectangle {
                         color: !view.mapping ? Theme.muted : reach.open.length ? Theme.amber : Theme.mint
                         text: view.record?.mapping_error ? qsTr("Mapping rejected") : !view.mapping ? qsTr("No mapping")
                             : qsTr("%1 of %2 variables mapped").arg(view.columns.length - reach.open.length - reach.helpers).arg(view.columns.length)
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
                     }
                     Caption { visible: reach.helpers > 0; text: qsTr("%1 auxiliary").arg(reach.helpers) }
                     Caption {
@@ -634,6 +636,8 @@ Rectangle {
         Layout.fillWidth: true
         color: Theme.amber
         text: view.record?.export_error ? qsTr("Export declaration rejected. See Provenance.") : qsTr("An export input differs from this snapshot. See Provenance.")
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: text
     }
     ColumnLayout {
         visible: outputTab.currentIndex === 3 && !!view.report

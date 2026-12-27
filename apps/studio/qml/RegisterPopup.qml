@@ -200,13 +200,15 @@ WorkPage {
                 elide: Text.ElideNone
                 color: Theme.coral
                 text: popup.build?.error?.message ?? ""
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
             }
         }
         Repeater {
             model: popup.warnings
-            delegate: Caption { required property string modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.amber; text: modelData }
+            delegate: Caption { required property string modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.amber; text: modelData; Accessible.role: Accessible.AlertMessage; Accessible.name: text }
         }
-        Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.coral; visible: popup.notice !== ""; text: popup.notice }
+        Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.coral; visible: popup.notice !== ""; text: popup.notice; Accessible.role: Accessible.AlertMessage; Accessible.name: text }
 
         RowLayout {
             Layout.alignment: Qt.AlignRight

@@ -567,6 +567,8 @@ Item {
                       !uploadDialog.report ? "" :
                        !uploadDialog.report.valid ? qsTr("Invalid") :
                        uploadDialog.report.score ? [uploadDialog.report.model_name, uploadDialog.report.profile, uploadDialog.report.feasible ? qsTr("Feasible") : qsTr("Infeasible"), uploadDialog.report.score].filter(Boolean).join(" · ") : qsTr("Readable dataset · not scored"))
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
             }
             // Every model that reads the file, then why the others do not.
             Repeater {
@@ -588,6 +590,8 @@ Item {
                     wrapMode: Text.WordWrap
                     elide: Text.ElideNone
                     text: modelData.model_name + "  ·  " + (modelData.issues?.[0]?.message ?? modelData.issues?.[0]?.code ?? "")
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
                 }
             }
             ListView {
@@ -605,6 +609,8 @@ Item {
                     required property string modelData
                     width: findings.width - Theme.space(4)
                     text: modelData
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
                     wrapMode: Text.Wrap
                     elide: Text.ElideNone
                 }
@@ -755,6 +761,8 @@ Item {
                 textFormat: Text.PlainText
                 color: handoff.problem ? Theme.coral : Theme.mint
                 text: handoff.problem || qsTr("Exported to %1. See MODEL.md for build and replay instructions.").arg(handoff.result)
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
             }
             RowLayout {
                 Item { Layout.fillWidth: true }
@@ -1175,6 +1183,8 @@ Item {
                         elide: Text.ElideNone
                         color: Theme.coral
                         text: view.notice
+                        Accessible.role: Accessible.AlertMessage
+                        Accessible.name: text
                     }
                     ResultFacts {
                         id: trace

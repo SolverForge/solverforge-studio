@@ -33,6 +33,8 @@ Rectangle {
             text: notice.roads?.blocked ? (notice.roads?.due ? qsTr("Road downloads are off in Settings → Network")
                 : qsTr("Solving uses the stored matrix. Drawing routes needs downloads in Settings → Network."))
                 : notice.roads?.due ? qsTr("Travel times need local road data. Missing roads download automatically.") : qsTr("Drawing routes may download roads. Solving uses the stored matrix.")
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
         }
         Meta {
             Layout.fillWidth: true
