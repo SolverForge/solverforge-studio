@@ -565,8 +565,10 @@ void exercise() {
     key(Qt::Key_Escape);
     if (!view->property("modelQuery").toString().isEmpty() || shown() != 4) qFatal("Escape did not restore the catalog");
     key(Qt::Key_Tab);
-    auto *table = window->activeFocusItem();
-    if (!table || table->objectName() != "recordTable") qFatal("Tab did not focus the models: %s", table ? table->metaObject()->className() : "no focus");
+    // Focus rests on the current row; the table around it has the keyboard.
+    auto *table = visibleNamed(window->contentItem(), "recordTable");
+    auto *focused = window->activeFocusItem();
+    if (!table || !table->hasActiveFocus()) qFatal("Tab did not focus the models: %s", focused ? focused->metaObject()->className() : "no focus");
     // Arrows move the selection and the opening key takes the selected row.
     auto selected = [&] { return table->parentItem()->property("selected").toString(); };
     const auto first = view->property("shownModels").value<QJSValue>().property(0).property("id").toString();
