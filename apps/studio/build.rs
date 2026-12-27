@@ -57,6 +57,8 @@ fn main() {
                 "qml/ProfileTable.qml",
                 "qml/ModelTable.qml",
                 "qml/RuleRow.qml",
+                "qml/ResultPane.qml",
+                "qml/ResultFacts.qml",
                 "qml/RoadNotice.qml",
                 "qml/DraftSettings.qml",
                 "qml/RecordTable.qml",

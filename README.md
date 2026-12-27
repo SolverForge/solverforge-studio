@@ -123,7 +123,7 @@ found a feasible roster.*
 ## Take the optimizer with you
 
 If your colleague needs today's plan, export JSON. If they need tomorrow's,
-choose **Export optimizer** on a finished run. You get the source and a Cargo
+choose **Export… → Optimizer…** on a finished run. You get the source and a Cargo
 lockfile. Your data stays out unless you add it.
 [What you can export, and how to replay it](docs/studio/projects.md#give-another-engineer-the-optimizer).
 

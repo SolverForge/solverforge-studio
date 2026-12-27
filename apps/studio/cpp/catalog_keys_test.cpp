@@ -507,6 +507,12 @@ void exerciseFinishedPlan(QQuickWindow *window) {
         qFatal("No finished roster: %s %s", qPrintable(run().property("status").toString()),
                qPrintable(view->property("notice").toString()));
     const auto id = run().property("id").toString();
+    // The run's own page draws the plan it left.
+    if (!QTest::qWaitFor([&] {
+            for (auto *child : view->findChildren<QObject *>())
+                if (child->property("replayed").isValid() && child->property("subject").toString() == id) return true;
+            return false;
+        }, 20000)) qFatal("The run page did not draw its plan");
     auto *inspect = button(window->contentItem(), "Inspect plan");
     if (id.isEmpty() || !inspect || !inspect->isEnabled()) qFatal("No Inspect plan action");
     auto *app = view->property("app").value<QObject *>();

@@ -318,7 +318,6 @@ Item {
     onRunIdChanged: {
         experimentTarget = null
         label.resetName()
-        identity.expanded = false
     }
     function pick(id: string) {
         picked = picked.includes(id) ? picked.filter(p => p !== id) : picked.concat([id])
@@ -863,11 +862,6 @@ Item {
         }
     }
 
-    function tone(status: string): color {
-        return status === "completed" ? Theme.mint
-             : status === "solving" || status === "queued" ? Theme.amber
-             : status === "incomplete" ? Theme.blue : Theme.coral
-    }
     function count(n: int, one: string, many: string): string { return n + " " + (n === 1 ? one : many) }
     function seconds(ms: var): string { return ms === null || ms === undefined ? "" : (ms / 1000).toFixed(1) + " s" }
 
@@ -1151,6 +1145,36 @@ Item {
                     spacing: Theme.space(2)
                     Item { Layout.preferredHeight: Theme.space(2) }
                     Caption {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.space(4)
+                        Layout.rightMargin: Theme.space(4)
+                        visible: view.notice !== "" && !!view.runId
+                        wrapMode: Text.WordWrap
+                        elide: Text.ElideNone
+                        color: Theme.coral
+                        text: view.notice
+                    }
+                    ResultFacts {
+                        id: trace
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.space(4)
+                        Layout.rightMargin: Theme.space(4)
+                        visible: !!view.run && !!view.runId && !view.comparison
+                        app: view.app
+                        run: view.run
+                        card: view.card
+                        explained: view.explained
+                        problems: view.problems
+                        onExplain: args => view.explain(args)
+                        onLocate: ids => resultPane.locate(ids)
+                        onUnexplain: { view.latestRead.explained = ++view.readSequence; view.explained = null }
+                        onFiled: view.refresh()
+                        onOpenProblem: id => view.openProblem(id, "")
+                        onOpenExperiment: id => view.openExperiment(id, view.runId)
+                        onOpenDataset: id => { view.leaving(); view.showDataset(id) }
+                        onOpenSource: (digest, name) => view.openSource(digest, name)
+                    }
+                    Caption {
                         Layout.margins: Theme.space(4)
                         visible: !view.card
                         text: view.modelId === "" ? qsTr("Choose a model.") : qsTr("Describing the model…")
@@ -1159,7 +1183,7 @@ Item {
                         Layout.fillWidth: true
                         Layout.leftMargin: Theme.space(6)
                         Layout.rightMargin: Theme.space(6)
-                        visible: !!view.card
+                        visible: !!view.card && (!view.runId || !!view.comparison)
                         spacing: Theme.space(2)
                         Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; text: view.card?.summary ?? "" }
                         // A custom model: its project, whether it changed, what to fix.
@@ -1327,623 +1351,291 @@ Item {
                     }
                 }
             }
-            primary: ScrollView {
-                id: runScroll
-                rightPadding: Theme.space(3)
-                bottomPadding: Theme.space(3)
-                contentWidth: view.comparison ? Math.max(availableWidth, 300 + comparing.column * comparing.runs.length + Theme.space(12)) : availableWidth
-                clip: true
+            primary: Item {
                 ColumnLayout {
-                    width: runScroll.contentWidth
-                    spacing: Theme.space(3)
-                    Item { Layout.preferredHeight: Theme.space(1) }
-                    ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: Theme.space(3)
+                    visible: !!view.runId && !view.comparison
+                    spacing: Theme.space(2)
+                    RowLayout {
                         Layout.fillWidth: true
-                        Layout.margins: Theme.space(5)
-                        visible: !!view.card && !view.runId && !view.comparison && !view.pane && !view.datasetId
                         spacing: Theme.space(3)
-                        Caption {
+                        Octagon { visible: !!view.run; status: view.run?.status ?? ""; feasible: view.run?.feasible ?? null }
+                        ScoreReadout { visible: !!value; value: view.run?.score ?? "" }
+                        Meta { visible: text !== "" && parent.width > 700; font.family: view.app.monoFamily; text: view.seconds(view.run?.elapsed_ms) }
+                        TextField {
+                            id: label
+                            property string pending: ""
+                            property string original: ""
+                            property bool editing: false
+                            readonly property string saved: view.run?.label ?? ""
+                            readonly property bool conflict: editing && original !== saved
+                            function resetName() {
+                                pending = ""
+                                editing = false
+                                text = saved
+                            }
+                            enabled: !pending
+                            onSavedChanged: if (!editing) text = saved
+                            onTextEdited: {
+                                if (!editing) original = saved
+                                editing = true
+                            }
                             Layout.fillWidth: true
-                            wrapMode: Text.WrapAnywhere
-                            elide: Text.ElideNone
-                            text: [view.card?.id, view.card?.version, view.card?.build, view.card?.source].filter(Boolean).join("  ·  ")
+                            Layout.minimumWidth: 120
+                            Layout.maximumWidth: 280
+                            placeholderText: qsTr("Name this run")
+                            Accessible.name: qsTr("Run name")
+                            onAccepted: if (renameRun.enabled) renameRun.clicked()
                         }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 0
-                            Repeater {
-                                model: view.card?.constraints ?? []
-                                delegate: RuleRow { Layout.fillWidth: true }
-                            }
-                        }
-                    }
-                    DatasetPane {
-                        Layout.minimumWidth: 0
-                        originProblem: view.origin
-                        Layout.fillWidth: true
-                        Layout.leftMargin: Theme.space(6)
-                        Layout.rightMargin: Theme.space(6)
-                        visible: view.runId === "" && !view.comparison && view.pane === "" && view.datasetId !== ""
-                        app: view.app
-                        datasetId: visible ? view.datasetId : ""
-                        onFollow: link => {
-                            switch (link.kind) {
-                            case "artifact": view.openSource(link.id, ""); break
-                            case "problem": view.openProblem(link.id, "dataset"); break
-                            case "experiment": view.openExperiment(link.id, ""); break
-                            case "run": view.leaving(); view.openRun(link.id); break
-                            case "model": view.leaving(); view.openModel(link.id); break
-                            case "profile": view.leaving(); profileEditor.selected = link.id; view.pane = "profiles"; break
+                        StudioButton {
+                            id: renameRun
+                            visible: label.editing
+                            text: qsTr("Rename")
+                            enabled: label.editing && !label.pending && !label.conflict
+                            onClicked: {
+                                label.pending = "rename:" + (++view.readSequence)
+                                view.call(label.pending, "workbench.run_update", {run: view.runId, label: label.text, expected_label: label.original})
                             }
                         }
-                        onOpened: id => {
-                            if (!id) {
-                                const deleted = new Set((dataset?.runs ?? []).map(r => r.id))
-                                view.picked = view.picked.filter(r => !deleted.has(r))
-                                view.refreshCatalog()
-                            } else {
-                                view.reloadModel()
-                            }
-                            view.showDataset(id)
+                        Item { Layout.fillWidth: true }
+                        StudioButton {
+                            visible: view.run?.status === "queued" || view.run?.status === "solving"
+                            text: qsTr("Cancel")
+                            onClicked: view.call("changed", "workbench.cancel", {run: view.runId})
                         }
-                    }
-                    TrendsPane {
-                        Layout.fillWidth: true
-                        Layout.leftMargin: Theme.space(6)
-                        Layout.rightMargin: Theme.space(6)
-                        visible: view.pane === "trends" && !view.runId && !view.comparison
-                        report: view.trends
-                        onInspect: id => view.openRun(id)
-                    }
-                    ProfilesPane {
-                        id: profileEditor
-                        Layout.fillWidth: true
-                        Layout.leftMargin: Theme.space(6)
-                        Layout.rightMargin: Theme.space(6)
-                        visible: view.pane === "profiles" && view.runId === "" && !view.comparison
-                        app: view.app
-                        card: view.card
-                        datasetId: view.datasetId
-                        onChanged: view.reloadModel()
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.leftMargin: Theme.space(6)
-                        Layout.rightMargin: Theme.space(6)
-                        visible: !!view.run && !view.comparison
-                        spacing: Theme.space(3)
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Heading { text: view.run ? (view.run.kind === "solve" ? qsTr("Solve") : qsTr("Evaluate")) : "" }
-                            Text { color: view.tone(view.run?.status ?? ""); font.pixelSize: Theme.sizeUi; text: view.run?.status ?? "" }
-                            Item { Layout.fillWidth: true }
-                            StudioButton {
-                                visible: view.run?.status === "queued" || view.run?.status === "solving"
-                                text: qsTr("Cancel")
-                                onClicked: view.call("changed", "workbench.cancel", {run: view.runId})
-                            }
-                            StudioButton {
-                                visible: !!view.run?.plan_digest && view.run?.status === "completed"
-                                enabled: view.run?.id === view.runId
-                                text: qsTr("Export optimizer…")
-                                onClicked: {
-                                    handoff.saved = view.run
-                                    handoff.customModel = view.card?.kind === "custom"
-                                    handoff.review = null
-                                    shareSource.checked = false
-                                    handoff.result = ""
-                                    handoff.problem = ""
-                                    sharePlan.checked = false
-                                    kitPath.clear()
-                                    handoff.open()
-                                    if (handoff.customModel) {
-                                        handoff.busy = true
-                                        view.call("kit:preview", "workbench.optimizer_preview", {run: handoff.saved.id})
-                                    }
-                                }
-                            }
-                            StudioButton {
-                                visible: !!view.run?.plan_digest && view.run?.status !== "solving"
-                                text: qsTr("Export plan…")
-                                onClicked: exportDialog.open()
-                            }
-                        }
-                        RowLayout {
-                            spacing: Theme.space(2)
-                            TextField {
-                                id: label
-                                property string pending: ""
-                                property string original: ""
-                                property bool editing: false
-                                readonly property string saved: view.run?.label ?? ""
-                                readonly property bool conflict: editing && original !== saved
-                                function resetName() {
-                                    pending = ""
-                                    editing = false
-                                    text = saved
-                                }
-                                enabled: !pending
-                                onSavedChanged: if (!editing) text = saved
-                                onTextEdited: {
-                                    if (!editing) original = saved
-                                    editing = true
-                                }
-                                Layout.preferredWidth: 280
-                                placeholderText: qsTr("Name this run")
-                                Accessible.name: qsTr("Run name")
-                                onAccepted: if (renameRun.enabled) renameRun.clicked()
-                            }
-                            StudioButton {
-                                id: renameRun
-                                text: qsTr("Rename")
-                                enabled: label.editing && !label.pending && !label.conflict
-                                onClicked: {
-                                    label.pending = "rename:" + (++view.readSequence)
-                                    view.call(label.pending, "workbench.run_update", {run: view.runId, label: label.text, expected_label: label.original})
-                                }
-                            }
-                        }
-                        RowLayout {
-                            visible: label.conflict && !label.pending
-                            Layout.fillWidth: true
-                            Caption {
-                                Layout.fillWidth: true
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                elide: Text.ElideNone
-                                text: qsTr("Saved name: %1").arg(label.saved || qsTr("unnamed"))
-                            }
-                            StudioButton { text: qsTr("Use saved name"); onClicked: { label.resetName(); view.notice = "" } }
-                            StudioButton { text: qsTr("Keep my draft"); onClicked: { label.original = label.saved; view.notice = "" } }
-                        }
-                        GridLayout {
-                            columns: 2
-                            columnSpacing: Theme.space(6)
-                            rowSpacing: Theme.space(1)
-                            Meta { text: qsTr("Score") }
-                            ScoreReadout { value: view.run?.score ?? "—" }
-                            Meta { text: qsTr("Starting score") }
-                            ScoreReadout { value: view.run?.initial_score ?? "—" }
-                            Meta { text: qsTr("Feasible") }
-                            Caption { text: view.run?.feasible === true ? qsTr("yes") : view.run?.feasible === false ? qsTr("no") : "—" }
-                            Meta { visible: checkResult.visible; text: view.run?.formulation_file ? qsTr("Formulation objective") : qsTr("Scored by the original model") }
-                            Caption {
-                                id: checkResult
-                                visible: !!view.run?.check_pending || !!view.run?.judged_score || !!view.run?.judge_error
-                                readonly property bool mismatch: !!view.run?.judged_score && !view.run.experiment_id
-                                    && (view.run.score !== view.run.judged_score || view.run.feasible !== view.run.judged_feasible)
-                                color: mismatch || view.run?.judge_error ? Theme.coral : Theme.muted
-                                text: {
-                                    const result = view.run
-                                    if (result?.check_pending) return qsTr("Checking…")
-                                    if (result?.judge_error) return qsTr("Unknown · %1").arg(result.judge_error.error)
-                                    if (!result?.judged_score) return ""
-                                    const check = result.config?.formulation_check
-                                    if (check) return qsTr("%1 · %2 %3 · Original: %4 · Domain: %5").arg(check.file).arg(check.sense).arg(result.judged_score).arg(check.original_feasibility).arg(check.domain_feasibility)
-                                    const verdict = result.judged_feasible ? qsTr("Feasible") : qsTr("Infeasible")
-                                    return (mismatch ? qsTr("Score mismatch · ") : "") + verdict
-                                }
-                                // The judged score itself reads as levels beside the verdict.
-                                ScoreReadout {
-                                    x: checkResult.contentWidth + Theme.space(3)
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    visible: !!view.run?.judged_score && !view.run?.config?.formulation_check && !view.run?.check_pending && !view.run?.judge_error
-                                    value: view.run?.judged_score ?? ""
-                                }
-                                Layout.maximumWidth: 420
-                                wrapMode: Text.Wrap
-                                elide: Text.ElideNone
-                            }
-                            Meta { text: qsTr("Elapsed") }
-                            Caption { text: view.seconds(view.run?.elapsed_ms) || "—" }
-                            Meta { text: qsTr("Previous solve") }
-                            ScoreReadout { value: view.run?.previous?.score ?? "—" }
-                            Meta { text: qsTr("Reason"); visible: !!view.run?.error }
-                            Caption { visible: !!view.run?.error; color: Theme.coral; Layout.maximumWidth: 520; wrapMode: Text.WordWrap; elide: Text.ElideNone; text: view.run?.error ? view.run.error.code + ": " + view.run.error.message : "" }
-                        }
-                        Heading { text: qsTr("Trace") }
-                        // Exactly what produced this result; every recorded input opens.
-                        GridLayout {
-                            id: trace
-                            columns: 2
-                            columnSpacing: Theme.space(6)
-                            rowSpacing: Theme.space(2)
-                            Layout.fillWidth: true
-                            readonly property var changes: {
-                                const found = []
-                                for (const [part, fields] of Object.entries(view.run?.overrides ?? {}))
-                                    for (const [key, value] of Object.entries(fields ?? {})) found.push(key.replace(/_/g, " ") + " " + JSON.stringify(value))
-                                return found
-                            }
-                            component Input: Crumb {
-                                property bool opens: true
-                                current: false
-                                enabled: opens
-                                color: !opens ? Theme.muted : activeFocus || inputHover.hovered ? Theme.mint : Theme.text
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                elide: Text.ElideRight
-                                HoverHandler { id: inputHover }
-                            }
-                            function start() { (ownerInput.visible ? ownerInput : experimentInput.visible ? experimentInput : datasetInput).forceActiveFocus() }
-                            Meta { text: qsTr("Problem") }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Input {
-                                    id: ownerInput
-                                    visible: !!view.run?.problem
-                                    text: (view.run?.problem_name ?? "") + "  ·  " + (view.run?.problem_revision ? "r" + view.run.problem_revision : qsTr("filed later"))
-                                    onClicked: view.openProblem(view.run.problem, "")
-                                }
-                                ProblemPicker {
-                                    visible: !!view.run && !view.run.problem && !view.run.experiment_id
-                                    Layout.fillWidth: false
-                                    Layout.preferredWidth: 240
-                                    app: view.app
-                                    problems: view.problems
-                                    filing: ({op: "problem.file", args: {kind: "run", target: view.runId}})
-                                    onChosen: view.refresh()
-                                }
-                                Caption { visible: !!view.run?.experiment_id && !view.run?.problem; text: qsTr("Unfiled") }
-                            }
-                            Meta { visible: experimentInput.visible; text: qsTr("Experiment") }
-                            Input {
-                                id: experimentInput
-                                visible: !!view.run?.experiment_id
-                                text: view.run?.experiment_name ?? qsTr("Open experiment")
-                                onClicked: view.openExperiment(view.run.experiment_id, view.runId)
-                            }
-                            Meta { text: qsTr("Dataset") }
-                            Input { id: datasetInput; text: (view.run?.dataset_name || view.run?.dataset || "—") + (view.run?.revision_number ? " · r" + view.run.revision_number : qsTr(" · revision unknown")); onClicked: { view.leaving(); view.showDataset(view.run.dataset) } }
-                            Meta { text: qsTr("Source input") }
-                            Input { text: view.run?.source_digest ?? qsTr("Not recorded"); opens: !!view.run?.source_digest; onClicked: view.openSource(view.run.source_digest, "") }
-                            Meta { text: qsTr("Prepared input") }
-                            Input { text: view.run?.prepared_digest ?? qsTr("Not recorded"); opens: !!view.run?.prepared_digest; onClicked: view.openSource(view.run.prepared_digest, "") }
-                            Meta { text: qsTr("Model") }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Caption { color: Theme.text; text: view.run?.model === view.modelId ? view.card?.name ?? view.modelId : view.run?.model ?? "" }
-                                Digest { prefix: qsTr("build"); digest: view.run?.build_digest ?? "" }
-                                Caption { visible: !!view.run && !view.run.build_digest; text: qsTr("build not recorded") }
-                                Item { Layout.fillWidth: true }
-                            }
-                            Meta { text: qsTr("Profile") }
-                            Caption {
-                                Layout.fillWidth: true
-                                color: Theme.text
-                                wrapMode: Text.Wrap
-                                elide: Text.ElideNone
-                                text: [(view.run?.profile_name ?? qsTr("Deleted profile")) + (view.run?.config?.profile_revision ? "  v" + view.run.config.profile_revision : ""),
-                                       ...trace.changes].join("  ·  ")
-                            }
-                            Meta { visible: sourceInput.visible; text: qsTr("Formulation") }
-                            Input {
-                                id: sourceInput
-                                visible: !!view.run?.formulation_file
-                                opens: !!view.run?.formulation_digest
-                                text: (view.run?.formulation_file ?? "") + "  ·  " + (view.run?.formulation_digest ? view.run.formulation_digest.slice(0, 8) : qsTr("version not recorded"))
-                                onClicked: view.openSource(view.run.formulation_digest, view.run.formulation_file)
-                            }
-                        }
-                        Flow {
-                            Layout.fillWidth: true
-                            spacing: Theme.space(3)
-                            StudioButton {
-                                id: identity
-                                property bool expanded: false
-                                text: expanded ? qsTr("Hide identifiers") : qsTr("Run identifiers")
-                                onClicked: expanded = !expanded
-                            }
-                            Digest { prefix: qsTr("Run"); digest: view.run?.id ?? "" }
-                            Digest { prefix: qsTr("Input"); digest: view.run?.input_digest ?? "" }
-                            Digest { prefix: qsTr("Build"); digest: view.run?.build_digest ?? "" }
-                            Digest { prefix: qsTr("Plan"); digest: view.run?.plan_digest ?? "" }
-                        }
-                        TextEdit {
-                            Layout.fillWidth: true
-                            visible: identity.expanded
-                            readOnly: true
-                            selectByMouse: true
-                            activeFocusOnTab: true
-                            Accessible.name: qsTr("Run identifiers and SHA-256 digests")
-                            color: Theme.text
-                            font.family: view.app.monoFamily
-                            font.pixelSize: Theme.sizeMeta
-                            textFormat: TextEdit.PlainText
-                            wrapMode: TextEdit.WrapAnywhere
-                            text: [qsTr("Run: %1").arg(view.run?.id ?? "—"),
-                                   qsTr("Input: %1").arg(view.run?.input_digest ?? "—"),
-                                   qsTr("Build: %1").arg(view.run?.build_digest ?? "—"),
-                                   qsTr("Plan: %1").arg(view.run?.plan_digest ?? "—")].join("\n")
-                        }
-                        SearchTrace {
-                            Layout.fillWidth: true
-                            visible: points.length > 0
-                            points: view.run?.points ?? []
-                            monoFamily: view.app.monoFamily
-                            interactive: planButton.enabled && planButton.visible
-                            onInspect: point => {
-                                view.inspect("view")
-                                inspector.replay(point)
-                            }
-                        }
-
-                        ColumnLayout {
-                            id: searchStats
-                            Layout.fillWidth: true
-                            visible: !!view.run
-                            readonly property var dataRecord: view.run?.telemetry ?? null
-                            function count(n: var): string {
-                                return typeof n === "number" ? n.toLocaleString(Qt.locale(), "f", 0) : "—"
-                            }
-                            Heading { text: qsTr("Search") }
-                            Caption { visible: !searchStats.dataRecord; text: qsTr("Search statistics not measured") }
-                            component MoveRow: RowLayout {
-                                id: moveRow
-                                required property string label
-                                required property var counts
-                                property bool header: false
-                                Layout.fillWidth: true
-                                Caption {
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: 180
-                                    color: moveRow.header ? Theme.muted : Theme.text
-                                    text: moveRow.label
-                                    wrapMode: Text.WrapAnywhere
-                                    elide: Text.ElideNone
-                                }
-                                Repeater {
-                                    model: [qsTr("Tried"), qsTr("Accepted"), qsTr("Not doable"), qsTr("Rejected"), qsTr("Ignored")]
-                                    delegate: Caption {
-                                        required property int index
-                                        required property string modelData
-                                        readonly property string field: ["moves_evaluated", "moves_accepted", "moves_not_doable", "moves_acceptor_rejected", "moves_forager_ignored"][index]
-                                        Layout.preferredWidth: 96
-                                        Layout.fillWidth: true
-                                        horizontalAlignment: Text.AlignRight
-                                        elide: Text.ElideNone
-                                        wrapMode: Text.Wrap
-                                        readonly property var value: moveRow.counts?.[field]
-                                        font.family: moveRow.header ? view.app.bodyFamily : view.app.monoFamily
-                                        color: moveRow.header ? Theme.muted : typeof value === "number" ? Theme.text : Theme.faint
-                                        text: moveRow.header ? modelData : searchStats.count(value)
-                                    }
-                                }
-                            }
-                            MoveRow { visible: !!searchStats.dataRecord; label: qsTr("Move selector"); counts: null; header: true }
-                            Repeater {
-                                model: searchStats.dataRecord?.selectors ?? []
-                                delegate: MoveRow {
-                                    required property var modelData
-                                    label: modelData.label
-                                    counts: modelData
-                                }
-                            }
-                            Caption { visible: !!searchStats.dataRecord && !(searchStats.dataRecord.selectors?.length); text: qsTr("Move selectors not measured") }
-                            Rule { visible: !!searchStats.dataRecord }
-                            MoveRow { visible: !!searchStats.dataRecord; label: qsTr("Total"); counts: searchStats.dataRecord }
-                            Caption {
-                                Layout.fillWidth: true
-                                visible: !!searchStats.dataRecord
-                                wrapMode: Text.Wrap
-                                elide: Text.ElideNone
-                                text: qsTr("Generated: %1    Applied: %2    Moves/s: %3")
-                                    .arg(searchStats.count(searchStats.dataRecord?.moves_generated))
-                                    .arg(searchStats.count(searchStats.dataRecord?.moves_applied))
-                                    .arg(searchStats.count(searchStats.dataRecord?.moves_per_second))
-                            }
-                            Meta { visible: !!searchStats.dataRecord; text: qsTr("Search phases") }
-                            Caption { visible: !!searchStats.dataRecord && !searchStats.dataRecord.phases?.length; text: qsTr("Phase times not measured") }
-                            Repeater {
-                                model: searchStats.dataRecord?.phases ?? []
-                                delegate: Caption {
-                                    required property var modelData
-                                    Layout.fillWidth: true
-                                    elide: Text.ElideNone
-                                    wrapMode: Text.Wrap
-                                    text: qsTr("%1 · %2 steps · %3 ms").arg(modelData.phase_type)
-                                        .arg(searchStats.count(modelData.steps)).arg(searchStats.count(modelData.elapsed_ms))
-                                }
-                            }
-                        }
-                        Rule {}
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Meta { Layout.fillWidth: true; text: qsTr("Plan costs") }
-                            TextField {
-                                id: entity
-                                Layout.preferredWidth: 240
-                                placeholderText: qsTr("Explain a shift, person, visit…")
-                                Accessible.name: qsTr("Explain an entity")
-                                onAccepted: if (text.trim() !== "") view.explain({entity: text.trim()})
-                            }
-                        }
-                        Repeater {
-                            model: view.explained ? [] : (view.run?.analysis ?? []).filter(c => c.score && !/^(-?0(\.0)?[a-z]*\/?)+$/.test(c.score))
-                            delegate: Rectangle {
-                                id: cost
-                                required property var modelData
-
-                                Layout.fillWidth: true
-                                implicitHeight: 30
-                                color: costHover.hovered ? Theme.hover : "transparent"
-                                Accessible.role: Accessible.Button
-                                Accessible.name: qsTr("Explain %1").arg(modelData.name)
-                                HoverHandler { id: costHover; cursorShape: Qt.PointingHandCursor }
-                                TapHandler { onTapped: view.explain({constraint: cost.modelData.name}) }
-
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: Theme.space(2)
-                                    anchors.rightMargin: Theme.space(2)
-                                    Caption { Layout.fillWidth: true; text: cost.modelData.name }
-                                    Meta { text: cost.modelData.match_count !== undefined ? view.count(cost.modelData.match_count, qsTr("match"), qsTr("matches")) : "" }
-                                    ScoreReadout { value: cost.modelData.score; pixelSize: Theme.sizeMeta }
-                                }
-                            }
-                        }
-                        // Why: the engine's own matches for one constraint or one entity.
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            visible: !!view.explained
-                            spacing: Theme.space(1)
-                            Rule {}
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Meta {
-                                    Layout.fillWidth: true
-                                    text: view.explained?.entity ? qsTr("Recorded matches for “%1”").arg(view.explained.entity)
-                                                                 : qsTr("Why it costs")
-                                }
-                                StudioButton {
-                                    text: qsTr("All costs")
-                                    onClicked: {
-                                        view.latestRead.explained = ++view.readSequence
-                                        view.explained = null
-                                        entity.clear()
-                                    }
-                                }
-                            }
-                            Caption { visible: !!view.explained?.partial; text: qsTr("Some rules saved only a sample. Other matches may exist.") }
-                            Caption { visible: (view.explained?.constraints?.length ?? 0) === 0; text: qsTr("No recorded match found.") }
-                            Repeater {
-                                model: view.explained?.constraints ?? []
-                                delegate: ColumnLayout {
-                                    id: why
-                                    required property var modelData
-                                    Layout.fillWidth: true
-                                    spacing: 0
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        Layout.topMargin: Theme.space(2)
-                                        Text { Layout.fillWidth: true; color: Theme.text; font.pixelSize: Theme.sizeUi; font.weight: Font.DemiBold; elide: Text.ElideRight; textFormat: Text.PlainText; text: why.modelData.name }
-                                        Meta { text: qsTr("Rule total") }
-                                        ScoreReadout { value: why.modelData.score ?? ""; pixelSize: Theme.sizeMeta }
-                                    }
-                                    Meta {
-                                        readonly property int shown: why.modelData.matches?.length ?? 0
-                                        text: view.explained?.entity
-                                            ? qsTr("Showing %1 of %2 recorded matches for this search").arg(shown).arg(why.modelData.matching_count)
-                                            : qsTr("Showing %1 · %2 recorded · %3 total").arg(shown).arg(why.modelData.recorded_count).arg(why.modelData.match_count ?? qsTr("unknown"))
-                                    }
-                                    Repeater {
-                                        model: why.modelData.matches ?? []
-                                        delegate: RowLayout {
-                                            id: hit
-                                            required property var modelData
-                                            Layout.fillWidth: true
-                                            Layout.preferredHeight: 26
-                                            Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: Theme.separator }
-                                            Caption {
-                                                Layout.fillWidth: true
-                                                leftPadding: Theme.space(2)
-                                                text: (hit.modelData.entities ?? []).map(e => e.label && e.id != null && e.label !== String(e.id) ? e.label + " (" + e.id + ")" : e.label ?? e.id).join("  ·  ")
-                                            }
-                                            ScoreReadout { value: hit.modelData.score ?? ""; pixelSize: Theme.sizeMeta }
+                        StudioButton {
+                            visible: !!view.run?.plan_digest && view.run?.status !== "solving"
+                            enabled: view.run?.id === view.runId
+                            text: qsTr("Export…")
+                            onClicked: exports.popup(this, 0, height)
+                            Menu {
+                                id: exports
+                                MenuItem { text: qsTr("Plan…"); onTriggered: exportDialog.open() }
+                                MenuItem {
+                                    text: qsTr("Optimizer…")
+                                    enabled: view.run?.status === "completed"
+                                    onTriggered: {
+                                        handoff.saved = view.run
+                                        handoff.customModel = view.card?.kind === "custom"
+                                        handoff.review = null
+                                        shareSource.checked = false
+                                        handoff.result = ""
+                                        handoff.problem = ""
+                                        sharePlan.checked = false
+                                        kitPath.clear()
+                                        handoff.open()
+                                        if (handoff.customModel) {
+                                            handoff.busy = true
+                                            view.call("kit:preview", "workbench.optimizer_preview", {run: handoff.saved.id})
                                         }
                                     }
-
                                 }
                             }
                         }
-                        Item { Layout.preferredHeight: Theme.space(4) }
                     }
-
-                    // Runs side by side: the service judges every plan by the
-                    // first run's weights so the scores compare.
-                    ColumnLayout {
-                        id: comparing
-                        readonly property var runs: view.comparison?.runs ?? []
-                        readonly property int column: 240
+                    RowLayout {
+                        visible: label.conflict && !label.pending
                         Layout.fillWidth: true
-                        Layout.leftMargin: Theme.space(6)
-                        Layout.rightMargin: Theme.space(6)
-                        visible: !!view.comparison
-                        spacing: Theme.space(1)
-                        RowLayout {
+                        Caption {
                             Layout.fillWidth: true
-                            Heading { Layout.fillWidth: true; text: qsTr("Comparison") }
-                            StudioButton { text: qsTr("Close"); onClicked: view.comparison = null }
-                        }
-                        Meta {
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
                             elide: Text.ElideNone
-                            visible: !!view.comparison?.judged_by || !!view.comparison?.side_by_side
-                            text: view.comparison?.side_by_side ? qsTr("Side by side only. A common input, build and scoring basis could not be verified.") : qsTr("Scored with the first run’s weights")
+                            text: qsTr("Saved name: %1").arg(label.saved || qsTr("unnamed"))
                         }
-                        component CompareRow: RowLayout {
-                            id: line
-                            property string name
-                            property var values: []
-                            property var deltas: []
-                            property bool strong
+                        StudioButton { text: qsTr("Use saved name"); onClicked: { label.resetName(); view.notice = "" } }
+                        StudioButton { text: qsTr("Keep my draft"); onClicked: { label.original = label.saved; view.notice = "" } }
+                    }
+                    ResultPane {
+                        id: resultPane
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        app: view.app
+                        run: view.run
+                        active: view.visible && !!view.runId && !view.comparison && !tools.current
+                        searchKeys: view.keymap["page.search"] ?? []
+                        onNetworkSettings: view.networkSettings()
+                        onManageMaps: view.manageMaps()
+                    }
+                }
+                ScrollView {
+                    id: runScroll
+                    anchors.fill: parent
+                    visible: !view.runId || !!view.comparison
+                    rightPadding: Theme.space(3)
+                    bottomPadding: Theme.space(3)
+                    contentWidth: view.comparison ? Math.max(availableWidth, 300 + comparing.column * comparing.runs.length + Theme.space(12)) : availableWidth
+                    clip: true
+                    ColumnLayout {
+                        width: runScroll.contentWidth
+                        spacing: Theme.space(3)
+                        Item { Layout.preferredHeight: Theme.space(1) }
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: deltas.length ? 48 : 28
-                            spacing: 0
-                            Text { Layout.preferredWidth: 300; color: line.strong ? Theme.text : Theme.muted; font.pixelSize: Theme.sizeUi; elide: Text.ElideRight; textFormat: Text.PlainText; text: line.name }
-                            Repeater {
-                                model: line.values
-                                delegate: Text {
-                                    required property var modelData
-                                    required property int index
-                                    Layout.preferredWidth: comparing.column
-                                    rightPadding: Theme.space(3)
-                                    color: line.strong ? Theme.text : index > 0 && modelData !== line.values[0] ? Theme.amber : Theme.muted
-                                    font.family: view.app.monoFamily
-                                    font.pixelSize: Theme.sizeMeta
-                                    elide: Text.ElideRight
-                                    textFormat: Text.PlainText
-                                    HoverHandler { id: cellHover }
-                                    ToolTip.visible: truncated && cellHover.hovered
-                                    ToolTip.text: text
-                                    readonly property var change: line.deltas[index]
-                                    text: {
-                                        const value = modelData ?? "—"
-                                        if (!line.deltas.length) return String(value)
-                                        if (index === 0) return value + "\n" + qsTr("Baseline")
-                                        const sign = typeof change === "number" && change > 0 ? "+" : ""
-                                        return value + "\nΔ " + sign + (change ?? "—")
+                            Layout.margins: Theme.space(5)
+                            visible: !!view.card && !view.runId && !view.comparison && !view.pane && !view.datasetId
+                            spacing: Theme.space(3)
+                            Caption {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WrapAnywhere
+                                elide: Text.ElideNone
+                                text: [view.card?.id, view.card?.version, view.card?.build, view.card?.source].filter(Boolean).join("  ·  ")
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Repeater {
+                                    model: view.card?.constraints ?? []
+                                    delegate: RuleRow { Layout.fillWidth: true }
+                                }
+                            }
+                        }
+                        DatasetPane {
+                            Layout.minimumWidth: 0
+                            originProblem: view.origin
+                            Layout.fillWidth: true
+                            Layout.leftMargin: Theme.space(6)
+                            Layout.rightMargin: Theme.space(6)
+                            visible: view.runId === "" && !view.comparison && view.pane === "" && view.datasetId !== ""
+                            app: view.app
+                            datasetId: visible ? view.datasetId : ""
+                            onFollow: link => {
+                                switch (link.kind) {
+                                case "artifact": view.openSource(link.id, ""); break
+                                case "problem": view.openProblem(link.id, "dataset"); break
+                                case "experiment": view.openExperiment(link.id, ""); break
+                                case "run": view.leaving(); view.openRun(link.id); break
+                                case "model": view.leaving(); view.openModel(link.id); break
+                                case "profile": view.leaving(); profileEditor.selected = link.id; view.pane = "profiles"; break
+                                }
+                            }
+                            onOpened: id => {
+                                if (!id) {
+                                    const deleted = new Set((dataset?.runs ?? []).map(r => r.id))
+                                    view.picked = view.picked.filter(r => !deleted.has(r))
+                                    view.refreshCatalog()
+                                } else {
+                                    view.reloadModel()
+                                }
+                                view.showDataset(id)
+                            }
+                        }
+                        TrendsPane {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: Theme.space(6)
+                            Layout.rightMargin: Theme.space(6)
+                            visible: view.pane === "trends" && !view.runId && !view.comparison
+                            report: view.trends
+                            onInspect: id => view.openRun(id)
+                        }
+                        ProfilesPane {
+                            id: profileEditor
+                            Layout.fillWidth: true
+                            Layout.leftMargin: Theme.space(6)
+                            Layout.rightMargin: Theme.space(6)
+                            visible: view.pane === "profiles" && view.runId === "" && !view.comparison
+                            app: view.app
+                            card: view.card
+                            datasetId: view.datasetId
+                            onChanged: view.reloadModel()
+                        }
+                        // Runs side by side: the service judges every plan by the
+                        // first run's weights so the scores compare.
+                        ColumnLayout {
+                            id: comparing
+                            readonly property var runs: view.comparison?.runs ?? []
+                            readonly property int column: 240
+                            Layout.fillWidth: true
+                            Layout.leftMargin: Theme.space(6)
+                            Layout.rightMargin: Theme.space(6)
+                            visible: !!view.comparison
+                            spacing: Theme.space(1)
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Heading { Layout.fillWidth: true; text: qsTr("Comparison") }
+                                StudioButton { text: qsTr("Close"); onClicked: view.comparison = null }
+                            }
+                            Meta {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                elide: Text.ElideNone
+                                visible: !!view.comparison?.judged_by || !!view.comparison?.side_by_side
+                                text: view.comparison?.side_by_side ? qsTr("Side by side only. A common input, build and scoring basis could not be verified.") : qsTr("Scored with the first run’s weights")
+                            }
+                            component CompareRow: RowLayout {
+                                id: line
+                                property string name
+                                property var values: []
+                                property var deltas: []
+                                property bool strong
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: deltas.length ? 48 : 28
+                                spacing: 0
+                                Text { Layout.preferredWidth: 300; color: line.strong ? Theme.text : Theme.muted; font.pixelSize: Theme.sizeUi; elide: Text.ElideRight; textFormat: Text.PlainText; text: line.name }
+                                Repeater {
+                                    model: line.values
+                                    delegate: Text {
+                                        required property var modelData
+                                        required property int index
+                                        Layout.preferredWidth: comparing.column
+                                        rightPadding: Theme.space(3)
+                                        color: line.strong ? Theme.text : index > 0 && modelData !== line.values[0] ? Theme.amber : Theme.muted
+                                        font.family: view.app.monoFamily
+                                        font.pixelSize: Theme.sizeMeta
+                                        elide: Text.ElideRight
+                                        textFormat: Text.PlainText
+                                        HoverHandler { id: cellHover }
+                                        ToolTip.visible: truncated && cellHover.hovered
+                                        ToolTip.text: text
+                                        readonly property var change: line.deltas[index]
+                                        text: {
+                                            const value = modelData ?? "—"
+                                            if (!line.deltas.length) return String(value)
+                                            if (index === 0) return value + "\n" + qsTr("Baseline")
+                                            const sign = typeof change === "number" && change > 0 ? "+" : ""
+                                            return value + "\nΔ " + sign + (change ?? "—")
+                                        }
                                     }
                                 }
                             }
-                        }
-                        CompareRow {
-                            strong: true
-                            name: qsTr("Run")
-                            values: comparing.runs.map(r => r.label ?? ((r.kind === "solve" ? qsTr("Solve") : qsTr("Evaluate")) + " " + Theme.when(r.created_at)))
-                        }
-                        CompareRow { name: qsTr("Run ID"); values: comparing.runs.map(r => r.id) }
-                        CompareRow { name: qsTr("Dataset"); values: comparing.runs.map(r => r.dataset_name ?? r.dataset) }
-                        CompareRow { name: qsTr("Submitted from"); values: comparing.runs.map(r => view.runOrigin(r) || qsTr("Unknown")) }
-                        CompareRow { name: qsTr("Profile"); values: comparing.runs.map(r => r.profile_name ?? r.profile) }
-                        CompareRow { name: qsTr("Status"); values: comparing.runs.map(r => r.status) }
-                        CompareRow { strong: true; name: qsTr("Feasibility"); values: comparing.runs.map(r => r.feasible === true ? qsTr("Feasible") : r.feasible === false ? qsTr("Infeasible") : qsTr("Unknown")) }
-                        CompareRow { name: qsTr("Solve time"); values: comparing.runs.map(r => view.seconds(r.elapsed_ms) || null) }
-                        CompareRow { strong: true; name: qsTr("Score"); values: comparing.runs.map(r => r.score); deltas: view.comparison?.score_deltas ?? [] }
-                        Rule {}
-                        Meta { text: qsTr("Indicators") }
-                        Repeater {
-                            model: view.comparison?.kpis ?? []
-                            delegate: CompareRow {
-                                required property var modelData
-                                name: modelData.label + (modelData.unit ? "  (" + modelData.unit + ")" : "")
-                                values: modelData.values
-                                deltas: modelData.deltas
+                            CompareRow {
+                                strong: true
+                                name: qsTr("Run")
+                                values: comparing.runs.map(r => r.label ?? ((r.kind === "solve" ? qsTr("Solve") : qsTr("Evaluate")) + " " + Theme.when(r.created_at)))
                             }
-                        }
-                        Rule {}
-                        Meta { text: qsTr("Constraints") }
-                        Repeater {
-                            model: (view.comparison?.constraints ?? []).filter(c => c.scores.some(s => s && !/^(-?0(\.0)?[a-z]*\/?)+$/.test(s)))
-                            delegate: CompareRow {
-                                required property var modelData
-                                name: modelData.name
-                                values: modelData.scores
-                                deltas: modelData.deltas
+                            CompareRow { name: qsTr("Run ID"); values: comparing.runs.map(r => r.id) }
+                            CompareRow { name: qsTr("Dataset"); values: comparing.runs.map(r => r.dataset_name ?? r.dataset) }
+                            CompareRow { name: qsTr("Submitted from"); values: comparing.runs.map(r => view.runOrigin(r) || qsTr("Unknown")) }
+                            CompareRow { name: qsTr("Profile"); values: comparing.runs.map(r => r.profile_name ?? r.profile) }
+                            CompareRow { name: qsTr("Status"); values: comparing.runs.map(r => r.status) }
+                            CompareRow { strong: true; name: qsTr("Feasibility"); values: comparing.runs.map(r => r.feasible === true ? qsTr("Feasible") : r.feasible === false ? qsTr("Infeasible") : qsTr("Unknown")) }
+                            CompareRow { name: qsTr("Solve time"); values: comparing.runs.map(r => view.seconds(r.elapsed_ms) || null) }
+                            CompareRow { strong: true; name: qsTr("Score"); values: comparing.runs.map(r => r.score); deltas: view.comparison?.score_deltas ?? [] }
+                            Rule {}
+                            Meta { text: qsTr("Indicators") }
+                            Repeater {
+                                model: view.comparison?.kpis ?? []
+                                delegate: CompareRow {
+                                    required property var modelData
+                                    name: modelData.label + (modelData.unit ? "  (" + modelData.unit + ")" : "")
+                                    values: modelData.values
+                                    deltas: modelData.deltas
+                                }
                             }
+                            Rule {}
+                            Meta { text: qsTr("Constraints") }
+                            Repeater {
+                                model: (view.comparison?.constraints ?? []).filter(c => c.scores.some(s => s && !/^(-?0(\.0)?[a-z]*\/?)+$/.test(s)))
+                                delegate: CompareRow {
+                                    required property var modelData
+                                    name: modelData.name
+                                    values: modelData.scores
+                                    deltas: modelData.deltas
+                                }
+                            }
+                            Item { Layout.preferredHeight: Theme.space(4) }
                         }
-                        Item { Layout.preferredHeight: Theme.space(4) }
                     }
                 }
             }

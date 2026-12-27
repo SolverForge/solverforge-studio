@@ -48,10 +48,15 @@ marks what keeps the run from starting. Press **Solve** or Ctrl+Enter.
 If the plan needs roads that are not on this computer, Studio shows their source
 and size before you solve. Selecting a row never downloads anything.
 
-Open a finished run and read **Search** below the score history. Each row
-shows how often a move selector tried a change, how often the solver accepted
-it and which changes it could not use. The phase times separate construction
-from local search. **Not measured** means the run did not record that number.
+Open a finished run to see its search history and plan together. The panel beside
+them starts with what produced the run: input revision, optimizer build, profile
+version and one-run settings. The costs follow, worst broken rule first. Select a
+cost to list its matches, then a match to find it on the plan.
+
+**Details** holds the full identifiers and the search statistics: how often each
+move selector tried a change, how often the solver accepted it, which changes it
+could not use, and the time spent in each phase. A number the run did not record
+is left out.
 
 ## Replay a roster
 
