@@ -827,6 +827,10 @@ fn restart_releases_unstarted_reservations() {
     }
     let list = f.call("list", "workbench.experiments", json!({}));
     assert_eq!(list["experiments"][0]["done"], true);
+    assert_eq!(list["experiments"][0]["inputs"], 1);
+    assert_eq!(list["experiments"][0]["versions"], 1);
+    // The worker that was solving when the service crashed.
+    assert_eq!(list["experiments"][0]["failed"], 1);
     f.call(
         "delete",
         "workbench.experiment_delete",

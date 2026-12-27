@@ -543,7 +543,7 @@ ColumnLayout {
     }
     ExperimentMatrix {
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(contentHeight, pane.height * (details.checked || pane.reviewing ? 0.39 : 0.56))
+        Layout.preferredHeight: Math.min(contentHeight, pane.height * (details.checked ? 0.39 : 0.56))
         visible: !!pane.report && (!pane.reviewing || !sourceMode.checked)
         report: pane.report
         versions: (pane.report?.versions ?? []).map(v => Object.assign({},v,{label:pane.report.profile_names[v.profile] ?? v.profile}))
@@ -562,7 +562,6 @@ ColumnLayout {
         visible: pane.reviewing && !sourceMode.checked
         enabled: !pane.pending
         Layout.fillWidth: true
-        Heading { text: qsTr("Findings (%1)").arg(pane.report?.findings?.length ?? 0) }
         TextField {
             id: claim
             Layout.fillWidth: true
@@ -636,7 +635,7 @@ ColumnLayout {
     }
     VersionTraces {
         objectName: "versionTraces"
-        visible: !!pane.focusCell && !pane.reviewing && !details.checked
+        visible: !!pane.focusCell && !sourceMode.checked && !details.checked
         Layout.fillWidth: true
         Layout.fillHeight: true
         app: pane.app
@@ -647,7 +646,7 @@ ColumnLayout {
     }
     ListView {
         id: results
-        visible: !!pane.report && !sourceMode.checked && (details.checked || pane.reviewing || !pane.focusCell)
+        visible: !!pane.report && !sourceMode.checked && (details.checked || !pane.focusCell)
         Layout.fillWidth: true
         Layout.fillHeight: true
         model: pane.focusCell ? [pane.focusCell] : []

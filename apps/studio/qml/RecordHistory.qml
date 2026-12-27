@@ -21,13 +21,14 @@ Item {
     signal openProblem(string id, string tab)
     signal leaving()
     function snapshot(): var {
-        return {problem, chosen, detail, title, digest, experiment: experiment.report?.id ?? "", setup: experiment.report ? null : experiment.setup(), run: experiment.searchRun, query: filter.text, owner: ownerFilter.value, y: history.contentY}
+        return {problem, chosen, detail, title, digest, experiment: experiment.report?.id ?? "", setup: experiment.report ? null : experiment.setup(), run: experiment.searchRun, query: filter.text, owner: ownerFilter.value, selected: trials.selected, y: artifacts ? history.contentY : trials.contentY}
     }
     function restore(was: var) {
         problem = was.problem
         filter.text = was.query
         ownerFilter.value = was.owner
         resting = was.y
+        trials.selected = was.selected ?? ""
         if (was.detail) {
             openExperiment(was.experiment, was.run, was.setup)
             chosen = was.chosen
@@ -35,7 +36,7 @@ Item {
     }
     property real resting: 0
     required property AppController app
-    readonly property bool vacant: !experiment.visible && !digest && history.count === 0
+    readonly property bool vacant: !experiment.visible && !digest && records.length === 0
                                    && !error && !pending && !filter.text && !ownerFilter.value
     required property bool artifacts
     property var records: []
@@ -93,8 +94,10 @@ Item {
         }
         records = reply.artifacts ?? reply.experiments ?? []
         more = !!reply.more
-        history.forceLayout()
-        history.contentY = Math.max(0, Math.min(resting, history.contentHeight - history.height))
+        if (artifacts) {
+            history.forceLayout()
+            history.contentY = Math.max(0, Math.min(resting, history.contentHeight - history.height))
+        } else trials.place(resting)
         resting = 0
     }
     function arrive() {
@@ -196,7 +199,7 @@ Item {
         }
         // Keep loading and filter feedback distinct from an empty collection.
         Caption {
-            visible: !experiment.visible && !view.digest && history.count === 0 && !view.vacant
+            visible: !experiment.visible && !view.digest && (view.artifacts ? history.count : trials.rows.length) === 0 && !view.vacant
             text: view.error || (view.pending ? qsTr("Loading…") : qsTr("No matches"))
         }
         Vacancy {
@@ -234,30 +237,65 @@ Item {
                 text: view.preview?.preview ?? ""
             }
         }
+        RecordTable {
+            id: trials
+            visible: !view.artifacts && !experiment.visible && rows.length > 0
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.leftMargin: -Theme.space(6)
+            Layout.rightMargin: -Theme.space(6)
+            Layout.bottomMargin: -Theme.space(6)
+            name: qsTr("Experiments")
+            settled: !view.pending
+            columns: [
+                {key: "name", title: qsTr("Experiment"), width: 200, fill: true},
+                {key: "model", title: qsTr("Model"), width: 180, quiet: true},
+                {key: "inputs", title: qsTr("Inputs"), width: 80, end: true, mono: true},
+                {key: "versions", title: qsTr("Versions"), width: 90, end: true, mono: true},
+                {key: "repeats", title: qsTr("Repeats"), width: 90, end: true, mono: true},
+                {key: "progress", title: qsTr("Finished"), width: 100, end: true, mono: true, sort: r => r.finished / Math.max(1, r.expected_runs)},
+                {key: "trouble", title: qsTr("Failed"), width: 120, end: true, sort: r => r.failed + Math.max(0, r.expected_runs - r.runs)},
+                {key: "problem_name", title: qsTr("Problem"), width: 170, quiet: true, above: 1060},
+                {key: "created", title: qsTr("Created"), width: 130, end: true, quiet: true, sort: r => Number(r.created_at ?? 0)}
+            ]
+            order: "created"
+            rows: {
+                if (view.artifacts) return []
+                const owned = view.records.filter(r => ownerFilter.accepts(r))
+                const found = !filter.text.trim() ? owned
+                    : JSON.parse(view.app.search(filter.text, JSON.stringify(owned.map(r => ({title: r.name, group: r.model, detail: r.id, record: r}))))).map(hit => hit.item.record)
+                return found.map(r => Object.assign({}, r, {
+                    progress: r.finished + " / " + r.expected_runs,
+                    trouble: [r.failed || "", r.runs < r.expected_runs ? qsTr("%1 missing").arg(r.expected_runs - r.runs) : ""].filter(Boolean).join("  ·  "),
+                    created: Theme.when(r.created_at),
+                    inks: {trouble: Theme.coral}
+                }))
+            }
+            onActivated: record => { view.leaving(); view.openExperiment(record.id, "", null) }
+            onMenuRequested: menu.popup()
+            Menu {
+                id: menu
+                MenuItem { text: qsTr("Open"); onTriggered: trials.activated(trials.row) }
+                MenuItem { text: qsTr("Open Problem"); visible: !!trials.row?.problem; height: visible ? implicitHeight : 0; onTriggered: view.openProblem(trials.row.problem, "") }
+            }
+        }
         ListView {
             id: history
-            visible: !experiment.visible && !view.digest
+            visible: view.artifacts && !view.digest
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             spacing: Theme.space(2)
-            model: {
-                const records = view.artifacts ? view.records : view.records.filter(r => ownerFilter.accepts(r))
-                if (view.artifacts || !filter.text.trim()) return records
-                const items = records.map(r => ({title:r.name, group:r.model, detail:r.id, record:r}))
-                return JSON.parse(view.app.search(filter.text, JSON.stringify(items))).map(hit => hit.item.record)
-            }
+            model: view.artifacts ? view.records : []
             ScrollBar.vertical: ScrollBar {}
-            // One row is one record on the plate; the row itself opens it.
             delegate: AbstractButton {
                 id: row
                 required property var modelData
                 width: ListView.view.width - Theme.space(4)
-                implicitHeight: view.artifacts ? 44 : 52
+                implicitHeight: 44
                 hoverEnabled: true
-                Accessible.name: view.artifacts ? qsTr("Inspect %1, %2").arg(modelData.sha256).arg(view.size(modelData.size))
-                                                : qsTr("Open %1").arg(modelData.name)
-                onClicked: if (view.artifacts) view.inspectArtifact(row.modelData.sha256); else { view.leaving(); view.openExperiment(row.modelData.id, "", null) }
+                Accessible.name: qsTr("Inspect %1, %2").arg(modelData.sha256).arg(view.size(modelData.size))
+                onClicked: view.inspectArtifact(row.modelData.sha256)
                 Keys.onReturnPressed: click()
                 background: Rectangle {
                     color: row.hovered ? Theme.hover : Theme.surface
@@ -265,68 +303,20 @@ Item {
                 }
                 contentItem: RowLayout {
                     spacing: Theme.space(4)
-                    // Identity first, then what it is about; time is a fact after them.
                     Digest {
                         Layout.leftMargin: Theme.space(3)
-                        visible: view.artifacts
                         digest: row.modelData.sha256 ?? ""
                         color: Theme.text
                         pixelSize: Theme.sizeUi
                     }
-                    Column {
-                        visible: !view.artifacts
-                        Layout.leftMargin: Theme.space(3)
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        spacing: 2
-                        Text {
-                            width: parent.width
-                            color: Theme.text
-                            font.pixelSize: Theme.sizeUi
-                            font.weight: Font.Medium
-                            text: row.modelData.name ?? ""
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
-                        }
-                        Meta {
-                            width: parent.width
-                            text: [row.modelData.model, Theme.when(row.modelData.created_at)].filter(Boolean).join("  ·  ")
-                        }
-                    }
-                    StudioButton {
-                        visible: !!row.modelData.problem
-                        kind: "quiet"
-                        text: row.modelData.problem_name ?? ""
-                        onClicked: view.openProblem(row.modelData.problem, "")
-                    }
-                    Item { visible: view.artifacts; Layout.fillWidth: true }
-                    Meta { visible: view.artifacts; text: Theme.when(row.modelData.created_at) }
-                    Row {
-                        visible: !view.artifacts
-                        spacing: 3
-                        Repeater {
-                            model: view.artifacts ? 0 : Math.min(24, row.modelData.runs)
-                            delegate: Rectangle {
-                                id: progressTick
-                                required property int index
-                                width: 9; height: 12
-                                color: Theme.separator
-                                Rectangle {
-                                    height: parent.height
-                                    width: parent.width * Math.min(1, Math.max(0, row.modelData.finished * Math.min(24, row.modelData.runs) / Math.max(1,row.modelData.runs) - progressTick.index))
-                                    color: Theme.mint
-                                }
-                            }
-                        }
-                    }
+                    Item { Layout.fillWidth: true }
+                    Meta { text: Theme.when(row.modelData.created_at) }
                     Text {
                         Layout.rightMargin: Theme.space(3)
                         color: Theme.muted
                         font.family: view.app.monoFamily
                         font.pixelSize: Theme.sizeUi
-                        text: view.artifacts ? view.size(row.modelData.size)
-                              : row.modelData.expected_runs !== row.modelData.runs ? qsTr("Missing evidence")
-                              : row.modelData.finished + " / " + row.modelData.expected_runs
+                        text: view.size(row.modelData.size)
                     }
                 }
             }
