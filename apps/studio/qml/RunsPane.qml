@@ -618,6 +618,8 @@ FocusScope {
                         Octagon {
                             id: state
                             x: 11
+                            // Qt's software renderer draws a shape wholly outside a clip.
+                            visible: line.y + y + height > table.contentY && line.y + y < table.contentY + table.height
                             anchors.verticalCenter: parent.verticalCenter
                             status: line.modelData.execution ? "completed" : line.modelData.status
                             feasible: line.modelData.feasible ?? null

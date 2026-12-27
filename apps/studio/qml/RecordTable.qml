@@ -172,6 +172,8 @@ Rectangle {
                     readonly property var place: table.at[modelData.key] ?? null
                     readonly property var record: item.modelData
                     readonly property bool first: index === 0
+                    /// Qt's software renderer draws a shape wholly outside a clip.
+                    readonly property bool seen: item.y + 6 + 22 > list.contentY && item.y + 6 < list.contentY + list.height
                     active: !!place
                     x: place?.x ?? 0
                     width: place?.w ?? 0
@@ -186,6 +188,7 @@ Rectangle {
         readonly property var column: (parent as Loader)?.modelData ?? null // qmllint disable missing-property
         readonly property var record: (parent as Loader)?.record ?? null // qmllint disable missing-property
         readonly property var value: column && record ? record[column.key] : null
+        readonly property bool seen: (parent as Loader)?.seen ?? true // qmllint disable missing-property
     }
     Component {
         id: text
@@ -240,7 +243,7 @@ Rectangle {
     }
     Component {
         id: mark
-        Slot { id: marked; Octagon { visible: !!marked.value; x: 11; anchors.verticalCenter: parent.verticalCenter; status: marked.value ?? ""; feasible: marked.record?.feasible ?? null } }
+        Slot { id: marked; Octagon { visible: !!marked.value && marked.seen; x: 11; anchors.verticalCenter: parent.verticalCenter; status: marked.value ?? ""; feasible: marked.record?.feasible ?? null } }
     }
     Component {
         id: digest
