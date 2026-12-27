@@ -294,6 +294,7 @@ the first input decides the model. `CellEditor.qml` lists the choices for both.
 `workbench.related` reads 12 links at a time from a dataset, or back to datasets
 from a model, run, artifact, profile, experiment or Problem. Pass `kind`, `id`,
 optional revision and `next` as `offset`. Null revision means no proven pin.
+A run also carries its status, score, feasibility and profile version.
 Opening an artifact verifies its bytes; a library link opens the current record.
 `workbench.impact` takes `kind` and `id` for a dataset, experiment, profile,
 custom model or Problem. The desktop submits its `impact_token` with deletion

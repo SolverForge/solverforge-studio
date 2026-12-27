@@ -31,7 +31,7 @@ Popup {
     property int serial: 0
     readonly property var matches: {
         const kept = !query.text.trim() ? choices
-            : JSON.parse(app.search(query.text, JSON.stringify(choices.map((c, i) => ({title: c.name, group: c.detail ?? "", detail: c.id ?? "", i: i}))))).map(hit => choices[hit.item.i])
+            : JSON.parse(app.search(query.text, JSON.stringify(choices.map((c, i) => ({title: c.name, group: [c.detail, c.from].filter(Boolean).join(" "), detail: c.id ?? "", i: i}))))).map(hit => choices[hit.item.i])
         return kept.filter(c => !c.refused).concat(kept.filter(c => c.refused))
     }
 
@@ -39,7 +39,8 @@ Popup {
         app.workbench("cell:" + kind + ":" + serial, op, JSON.stringify(args))
     }
     function listDatasets() {
-        choices = datasets.map(d => ({id: d.id, name: d.name, detail: d.model_name, time: d.time, current: d.id === draft?.dataset,
+        choices = datasets.map(d => ({id: d.id, name: d.name, detail: d.model_name, time: d.time, from: d.filename || d.parent_name || "",
+                                      facts: (d.size ?? []).map(s => s.count + " " + (s.count === 1 && s.one ? s.one : s.label)).join("  ·  "), current: d.id === draft?.dataset,
                                       refused: domain ? d.model_id !== domain : !!fits && !fits.includes(d.id), args: {dataset: d.id}}))
     }
     onDomainChanged: if (visible && column === "input") listDatasets()
@@ -142,7 +143,7 @@ Popup {
         }
     }
 
-    width: number ? cellWidth : Math.max(cellWidth, column === "input" || column === "version" ? 460 : 320)
+    width: number ? cellWidth : Math.max(cellWidth, column === "input" ? 700 : column === "version" ? 460 : 320)
     padding: 0
     margins: Theme.space(2)
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -187,7 +188,7 @@ Popup {
                 color: ListView.isCurrentItem ? Theme.hover : "transparent"
                 opacity: modelData.refused ? 0.45 : 1
                 Accessible.role: Accessible.ListItem
-                Accessible.name: [modelData.name, modelData.detail].filter(Boolean).join(", ")
+                Accessible.name: [modelData.name, modelData.from, modelData.facts, modelData.detail].filter(Boolean).join(", ")
                 Accessible.selected: chosen
                 HoverHandler { onHoveredChanged: if (hovered) list.currentIndex = choice.index }
                 TapHandler { onTapped: editor.commit(choice.modelData) }
@@ -198,6 +199,8 @@ Popup {
                     anchors.rightMargin: Theme.space(4)
                     spacing: Theme.space(3)
                     Caption { Layout.fillWidth: true; Layout.minimumWidth: 0; color: Theme.text; text: choice.modelData.name }
+                    Meta { visible: !!text; Layout.maximumWidth: 130; elide: Text.ElideRight; color: Theme.faint; text: choice.modelData.from ?? "" }
+                    Meta { visible: !!text; text: choice.modelData.facts ?? "" }
                     Digest { digest: choice.modelData.build ?? "" }
                     Meta { visible: !!text; text: choice.modelData.detail ?? "" }
                     Meta { visible: !!choice.modelData.time; font.family: "JetBrains Mono"; text: Theme.when(choice.modelData.time) }

@@ -117,8 +117,8 @@ constraint costs below. Press `Ctrl+D` to repeat the selected run. A new row
 appears with the same input, optimizer build, profile version, limit and
 Problem, and every cell can change:
 
-1. Click **Input**, or press Enter, and type part of a dataset's name. Data the
-   optimizer cannot read is dimmed.
+1. Click **Input**, or press Enter, and type part of a dataset's name. Each
+   shows its origin and contents. Data the optimizer cannot read is dimmed.
 2. Press Enter to choose it. An amber edge marks what differs from the original.
 3. Press `Ctrl+Enter` to start.
 
