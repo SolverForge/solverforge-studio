@@ -31,6 +31,7 @@ fn main() {
                 "qml/TrendsPane.qml",
                 "qml/ExperimentPane.qml",
                 "qml/ExperimentMatrix.qml",
+                "qml/VersionTraces.qml",
                 "qml/CheckView.qml",
                 "qml/PageViewport.qml",
                 "qml/LoadCheck.qml",

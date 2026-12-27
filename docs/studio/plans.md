@@ -174,7 +174,10 @@ Studio withholds the ranking, final stage and new findings.
    other runs. With one available CPU, single-core runs proceed one at a time.
    **Stop** keeps results already recorded. Studio refuses to
    launch unbounded runs if the operating system cannot enforce the limits.
-5. Select a cell and use **Next repeat** to inspect individual runs. Compare
+5. Select a repeat's octagon to see how every version searched that input, one
+   strip each over the same seconds. Each strip keeps its own scale, because a
+   search is scored by its own profile. Click a strip to open the plan saved
+   there. **Details** shows the budget, averages, phase times and moves. Compare
    the same repeat on the same dataset against the baseline. Repeat numbers
    do not imply matching random seeds. Failed attempts count toward the total.
 6. Choose **Run held-out datasets** when you're ready. The results stay

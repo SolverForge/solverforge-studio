@@ -222,6 +222,7 @@ Each one is a QML file in `apps/studio/qml/`. They replace stock controls and ad
 3. **Experiments** (`plate-experiment`)
    - Composing is the matrix itself: versions × datasets × repeats, one octagon per run. Inputs and versions are added at its edges, in either order, with no model to choose first.
    - No version is ranked until every run is in and checked.
+   - Searches sit below the matrix, one strip per version over shared seconds, never on one score axis: each is scored by its own profile.
    - Held‑out datasets use a violet header tick, neutral titles and an explicit use count.
    - The budget is steppers plus two meters (CPU, wall). The primary action carries the count ("Queue 20 runs").
    - Results reuse the matrix: each cell fills with its distribution strip and the paired difference in mono. Clicking a point opens its plan.

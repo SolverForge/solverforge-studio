@@ -292,6 +292,8 @@ ColumnLayout {
             onToggled: pane.frontierOnly = checked
         }
         Item { Layout.fillWidth: true }
+        StudioButton { visible: !!pane.focusCell && !pane.removing && !details.checked; text: qsTr("Open run"); onClicked: pane.inspect(pane.focusCell.version.model, pane.searchRun, null) }
+        StudioButton { id: details; visible: !pane.removing; checkable: true; text: qsTr("Details") }
         StudioButton {
             visible: !pane.active && !pane.removing
             enabled: !pane.pending
@@ -507,7 +509,7 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth: true
-        visible: !!pane.budget && !pane.reviewing
+        visible: !!pane.budget && !pane.reviewing && (pane.active || details.checked || pane.report?.status === "budget_spent")
         spacing: Theme.space(6)
         Meter {
             Layout.fillWidth: true; Layout.preferredWidth: 1
@@ -541,7 +543,7 @@ ColumnLayout {
     }
     ExperimentMatrix {
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(contentHeight, pane.height * 0.39)
+        Layout.preferredHeight: Math.min(contentHeight, pane.height * (details.checked || pane.reviewing ? 0.39 : 0.56))
         visible: !!pane.report && (!pane.reviewing || !sourceMode.checked)
         report: pane.report
         versions: (pane.report?.versions ?? []).map(v => Object.assign({},v,{label:pane.report.profile_names[v.profile] ?? v.profile}))
@@ -632,9 +634,20 @@ ColumnLayout {
             text: sourceMode.checked ? pane.markdown : ""
         }
     }
+    VersionTraces {
+        objectName: "versionTraces"
+        visible: !!pane.focusCell && !pane.reviewing && !details.checked
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        app: pane.app
+        report: pane.report
+        selectedRun: pane.searchRun
+        onSelectRun: run => pane.searchRun = run
+        onInspect: (model, run, point) => pane.inspect(model, run, point)
+    }
     ListView {
         id: results
-        visible: !!pane.report && !sourceMode.checked
+        visible: !!pane.report && !sourceMode.checked && (details.checked || pane.reviewing || !pane.focusCell)
         Layout.fillWidth: true
         Layout.fillHeight: true
         model: pane.focusCell ? [pane.focusCell] : []
