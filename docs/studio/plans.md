@@ -36,12 +36,16 @@ field service routing, and pick-up and delivery routing. Open **Models** to
 read the rules. No input is selected. Choose a dataset under **Inputs**, or
 use **New dataset**. The dataset shows its origin and input revision. Change
 inputs by selecting another row. **Clear input** returns to the definition.
-When compatible builds exist, **Optimizer · build · profile** lets you run
-another build or variant on the same input without making a copy. The choice
-applies to the next execution. The dataset keeps its original model.
-The preview identifies the profile version, time limit and input hash.
-**Solve** and **Evaluate** use the displayed profile. If the selection changes
-between preview and submission, review the refreshed settings before retrying.
+
+**New run** adds a row to **Runs** with what you have open. Choose its input,
+optimizer build, profile, time limit and Problem in the row. Beside the plan,
+set the no-improvement limit, queue priority and freeze time, or choose
+**Evaluate only**. These apply to this run alone; the shared profile does not
+change. An amber edge marks what differs from the run you repeated. A coral edge
+marks what keeps the run from starting. Press **Solve** or Ctrl+Enter.
+
+If the plan needs roads that are not on this computer, Studio shows their source
+and size before you solve. Selecting a row never downloads anything.
 
 Open a finished run and read **Search** below the score history. Each row
 shows how often a move selector tried a change, how often the solver accepted
@@ -50,7 +54,8 @@ from local search. **Not measured** means the run did not record that number.
 
 ## Replay a roster
 
-Open **Datasets → A month of shifts**, set a time limit and press **Solve**.
+In **Datasets**, select **A month of shifts** and choose **New run**. Set a time
+limit and press **Solve**, then open the run.
 Choose **Inspect plan** while the solver runs. Collapse the right inspector to
 make room for more days, or drag its divider to resize it.
 

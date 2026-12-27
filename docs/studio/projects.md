@@ -30,8 +30,8 @@ project files alone. Existing dependencies can block removal.
 **Formulations → Versions** lists every content Studio recorded for a file.
 Each opens from Studio's own copy, even after the file changed or moved.
 
-A Problem can prefer one of a model's profiles: pick it beside the dataset and
-choose **Prefer for …**. It keeps that exact version when the shared profile is
+A Problem can prefer one of a model's profiles: in **Runs**, choose the profile
+and Problem in a new run's row, then **Prefer … for …** beside the plan. It keeps that exact version when the shared profile is
 edited, until you choose **Use v2** under the Problem's **Models**.
 
 **Trace** on a run names its Problem and definition revision, experiment,

@@ -89,7 +89,7 @@ pub const ACTIONS: [Action; 25] = [
     },
     Action {
         id: "page.solve",
-        title: "Solve the dataset",
+        title: "Run the open dataset",
         group: "Models, datasets and runs",
         defaults: &["S"],
     },

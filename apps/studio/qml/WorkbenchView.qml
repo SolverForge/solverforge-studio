@@ -21,24 +21,13 @@ Item {
     }
     /// The breadcrumb names the open run's owner, however it was reached.
     readonly property var owner: problem ?? (runId && run?.problem ? {id: run.problem, name: run.problem_name} : null)
-    /// The profile version the Problem uses for this model, if it chose one.
-    property var preference: null
     signal openProblem(string id, string tab)
     signal openExperiment(string id, string run)
     signal openSource(string digest, string name)
     /// The page is about to show another record: Back returns here.
     signal leaving()
-    onOriginChanged: loadPreference()
-    onCardChanged: if (card) {
-        loadPreference()
-        if (draft) { preview = null; latestRead.preview = ++readSequence; previewDelay.restart() }
-    }
-    function loadPreference() {
-        preference = null
-        if (origin.problem && modelId) call("preference", "problem.targets", {problem: origin.problem, kind: "model"})
-    }
     function snapshot(): var {
-        return {problem, chosen, modelId, runId, datasetId, pane, optimizerKey, profile: profileEditor.selected, models: modelSearch.text, records: recordSearch.text, tag: selectedTag, inputs: datasetSearch.text, runs: runSearch.text, table: runTable.snapshot()}
+        return {problem, chosen, modelId, runId, datasetId, pane, profile: profileEditor.selected, models: modelSearch.text, records: recordSearch.text, tag: selectedTag, inputs: datasetSearch.text, runs: runSearch.text, table: runTable.snapshot()}
     }
     function restore(was: var) {
         arrive()
@@ -55,7 +44,6 @@ Item {
         if (was.profile) profileEditor.selected = was.profile
         if (was.runId) openRun(was.runId)
         else if (was.datasetId) showDataset(was.datasetId)
-        optimizerKey = was.optimizerKey ?? ""
         if (was.pane) pane = was.pane
     }
     function registerModel() {
@@ -77,22 +65,6 @@ Item {
     property var card: null
     property string datasetId: ""
     property var roads: null
-    property var preview: null
-    readonly property bool canMeasure: !!preview && !!roads && (!roads.due || !roads.blocked)
-    property string optimizerKey: ""
-    readonly property var alternatives: (card?.version_choices ?? []).filter(c => !c.current)
-    readonly property var optimizer: alternatives.find(c => JSON.stringify(c.version) === optimizerKey)?.version ?? null
-    readonly property string draft: !datasetId || !card || (optimizerKey && !optimizer) ? "" : JSON.stringify(runArguments())
-    onDraftChanged: {
-        preview = null
-        latestRead.preview = ++readSequence
-        if (draft) previewDelay.restart()
-    }
-    Timer {
-        id: previewDelay
-        interval: 180
-        onTriggered: if (view.draft) view.call("preview", "workbench.settings", JSON.parse(view.draft))
-    }
     onVisibleChanged: {
         if (!visible) experimentTarget = null
         else if (datasetId) openDataset(datasetId)
@@ -185,11 +157,10 @@ Item {
     property int readSequence: 0
     property var latestRead: ({})
     function call(tag: string, op: string, args: var) {
-        if (["models", "model", "run", "runs", "preview", "explained", "preference", "roads", "trends"].includes(tag)) {
+        if (["models", "model", "run", "runs", "explained", "roads", "trends"].includes(tag)) {
             latestRead[tag] = ++readSequence
             tag = tag + "#" + readSequence
         }
-        if (["workbench.solve", "workbench.evaluate"].includes(op)) args = Object.assign({}, args, origin)
         app.workbench(tag, op, JSON.stringify(args))
     }
     function jobsChanged(events: var, cursor: var) {
@@ -209,7 +180,6 @@ Item {
     function openModel(id: string) {
         datasetSearch.text = ""
         runSearch.text = ""
-        resetLimits()
         tools.leave()
         runs = []
         profileEditor.selected = Qt.binding(() => view.card?.default_profile ?? "")
@@ -230,7 +200,6 @@ Item {
         call("runs", "workbench.runs", {model: id, problem: problem?.id})
     }
     function openDataset(id: string) {
-        if (datasetId !== id) resetLimits()
         latestRead.roads = ++readSequence
         datasetId = id
         roads = null
@@ -260,7 +229,6 @@ Item {
         tools.leave()
         latestRead = ({})
         answered = ""
-        if (modelId) resetLimits()
         modelId = ""
         card = null
         runs = []
@@ -289,8 +257,9 @@ Item {
         record: view.run
         onCreated: (id, cutoff) => {
             view.showDataset(id)
-            freeze.text = cutoff
             view.reloadModel()
+            // A replan keeps what already happened: the run to solve it says so.
+            if (cutoff) view.composeHere({solve: {freeze_before: cutoff.trim().replace(/^(.{10})[tT ]([0-9]{2}):?([0-9]{2})$/, "$1T$2:$3")}})
         }
     }
     function inspect(op: string) {
@@ -309,47 +278,23 @@ Item {
     Shortcut { sequences: view.keymap["page.import"] ?? []; enabled: view.visible && !tools.current && !view.typing && (view.modelId !== "" || view.place === "datasets"); onActivated: uploadDialog.open() }
     Shortcut {
         sequences: view.keymap["page.solve"] ?? []
-        enabled: view.visible && !tools.current && !view.typing && view.runId === "" && view.datasetId !== "" && view.canMeasure
-        onActivated: view.start(true)
+        enabled: view.visible && !tools.current && !view.typing && view.runId === "" && view.pane === "" && view.datasetId !== ""
+        onActivated: view.composeHere(null)
     }
     Shortcut { sequences: view.keymap["page.replan"] ?? []; enabled: view.visible && !tools.current && !view.typing && planButton.enabled && planButton.visible; onActivated: view.inspect("edits") }
     Shortcut { sequences: view.keymap["page.trace"] ?? []; enabled: view.visible && !tools.current && !view.typing && !!view.run && !view.comparison; onActivated: trace.start() }
     Shortcut { sequences: view.keymap["go.dataset"] ?? []; enabled: view.visible && !tools.current && !view.typing && view.modelId !== ""; onActivated: view.showDataset(view.datasetId) }
 
-    function profileChoice0() { profileChoice.currentIndex = 0 }
-    function resetLimits() {
-        optimizerKey = ""
-        freeze.clear()
-        limit.clear()
-        idleLimit.clear()
-        priority.value = 5
-        profileChoice.currentIndex = 0
-    }
-    function runArguments(): var {
-        const args = Object.assign({dataset: datasetId}, origin)
-        if (freeze.visible && freeze.text.trim()) {
-            const until = freeze.text.trim().replace(/^[0-9]{4}-[0-9]{2}-[0-9]{2}[tT ]([0-9]{2}):?([0-9]{2})$/, (all, hour, minute) => all.slice(0, 10) + "T" + hour + ":" + minute)
-            args.overrides = {solve: {freeze_before: until}}
-        }
-        const solve = args.overrides?.solve ?? {}
-        if (limit.text && limit.acceptableInput) solve.seconds = Number(limit.text)
-        if (idleLimit.text && idleLimit.acceptableInput) solve.unimproved_seconds = Number(idleLimit.text)
-        args.overrides = {solve: solve}
-        if (optimizer) Object.assign(args, optimizer)
-        else if (profileChoice.currentIndex > 0) args.profile = card.profiles[profileChoice.currentIndex - 1]?.id
-        return args
-    }
-    function start(solving: bool) {
-        if (!canMeasure) return
-        notice = ""
-        if ((limit.text && !limit.acceptableInput) || (idleLimit.text && !idleLimit.acceptableInput)) {
-            notice = qsTr("Enter positive whole seconds or leave the limit blank.")
-            return
-        }
-        const args = JSON.parse(draft)
-        args.preview_token = preview.preview_token
-        if (solving) args.priority = priority.value
-        call("started", solving ? "workbench.solve" : "workbench.evaluate", args)
+    /// Put a run together from the record that is open.
+    function composeHere(overrides: var) {
+        const args = runId ? {from_run: runId} : {model: modelId}
+        if (!runId && pane === "" && datasetId) args.dataset = datasetId
+        if (!runId && pane === "profiles" && profileEditor.selected) args.profile = profileEditor.selected
+        // A repeated run keeps its own Problem unless one is open.
+        const filed = problem?.id ?? (runId ? "" : origin.problem)
+        if (filed) args.problem = filed
+        if (overrides) args.overrides = overrides
+        compose(args)
     }
     // The catalog and the run arrive independently. A later selection must
     // never open an earlier experiment's snapshot.
@@ -422,7 +367,6 @@ Item {
             const reply = JSON.parse(text)
             if (reply.ok !== true) {
                 view.fail(reply)
-                if (reply.code === "stale_preview") { view.preview = null; view.reloadModel() }
                 return
             }
             switch (tag) {
@@ -434,21 +378,12 @@ Item {
                 }
                 if (!view.everyRun && (!view.listing || reply.list === view.place)) view.answered = view.place
                 break
-            case "preference": {
-                const own = reply.items.find(m => m.id === view.modelId)
-                view.preference = own?.profile ? own : null
-                break
-            }
-            case "preferred": view.loadPreference(); view.profileChoice0(); break
             case "trends": if (reply.model_id === view.modelId) view.trends = reply; break
             case "status": view.status = reply.status; break
             case "model":
                 if (reply.model.id !== view.modelId) return
                 view.card = reply.model
                 view.showExperimentPlan()
-                break
-            case "preview":
-                if (reply.input.dataset === view.datasetId && reply.model === (view.optimizer?.model ?? view.modelId)) view.preview = reply
                 break
             case "roads": if (reply.roads.dataset === view.datasetId) view.roads = reply.roads; break
             case "runs":
@@ -462,12 +397,6 @@ Item {
                     if (view.datasetId !== reply.run.dataset) view.openDataset(reply.run.dataset)
                     view.showExperimentPlan()
                 }
-                break
-            case "started":
-                if (reply.run.dataset !== view.datasetId) return
-                if (reply.run.kind === "solve") view.resetLimits()
-                view.openRun(reply.run.id)
-                view.refresh()
                 break
             case "changed": view.refresh(); break
             case "exported": view.notice = qsTr("Exported to %1").arg(reply.path); break
@@ -1073,13 +1002,7 @@ Item {
             StudioButton {
                 visible: !!view.modelId && !!view.card && !view.comparison
                 text: view.runId ? qsTr("Repeat") : qsTr("New run")
-                onClicked: {
-                    const args = view.runId ? {from_run: view.runId} : {model: view.modelId}
-                    if (!view.runId && view.pane === "" && view.datasetId) args.dataset = view.datasetId
-                    if (!view.runId && view.pane === "profiles" && profileEditor.selected) args.profile = profileEditor.selected
-                    if (view.problem) args.problem = view.problem.id
-                    view.compose(args)
-                }
+                onClicked: view.composeHere(null)
             }
             StudioButton {
                 id: planButton
@@ -1450,41 +1373,6 @@ Item {
                             text: qsTr("Clear input")
                             onClicked: view.showDataset("")
                         }
-                        Caption {
-                            Layout.fillWidth: true
-                            visible: !!view.preview && !!view.datasetId
-                            wrapMode: Text.WrapAnywhere
-                            elide: Text.ElideNone
-                            text: qsTr("%1 v%2 · %3 s · input %4").arg(view.preview?.profile_name ?? "").arg(view.preview?.profile_revision ?? "").arg(view.preview?.settings?.solve?.seconds ?? "").arg(view.preview?.input?.source?.slice(0,12) ?? "")
-                                + (view.preview?.input?.checks?.length ? qsTr("\nModel score only. Choose a linked formulation check in Experiments.") : "")
-                        }
-                        Meta { visible: !!view.datasetId && (view.alternatives.length > 0 || !!view.optimizerKey); text: qsTr("Optimizer · build · profile") }
-                        ComboBox {
-                            Layout.fillWidth: true
-                            visible: !!view.datasetId && (view.alternatives.length > 0 || !!view.optimizerKey)
-                            Accessible.name: qsTr("Optimizer build and profile")
-                            model: [qsTr("%1 · current build").arg(view.modelId)].concat(view.alternatives.map(c => c.version.model + " · " + c.version.build.slice(0, 10) + " · " + c.name))
-                            currentIndex: !view.optimizerKey ? 0 : view.optimizer ? 1 + view.alternatives.findIndex(c => JSON.stringify(c.version) === view.optimizerKey) : -1
-                            displayText: currentIndex < 0 ? qsTr("Build unavailable · choose again") : currentText
-                            onActivated: index => view.optimizerKey = index ? JSON.stringify(view.alternatives[index - 1].version) : ""
-                        }
-                        Meta { visible: !!view.datasetId; text: qsTr("Next solve only · blank limits use the profile") }
-                        ComboBox {
-                            id: profileChoice
-                            Layout.fillWidth: true
-                            visible: !!view.datasetId && !view.optimizerKey
-                            Accessible.name: qsTr("Run profile")
-                            model: [view.preference ? qsTr("%1 · %2 v%3").arg((view.problem ?? view.chosen)?.name ?? "").arg(view.preference.profile_name).arg(view.preference.profile_revision)
-                                    : qsTr("Model default · %1").arg(view.card?.profiles?.find(p => p.id === view.card.default_profile)?.name ?? "Standard")].concat((view.card?.profiles ?? []).map(p => p.name))
-                        }
-                        StudioButton {
-                            visible: !!view.datasetId && !view.optimizerKey && !!view.origin.problem && (profileChoice.currentIndex > 0 || !!view.preference)
-                            Layout.maximumWidth: parent.width
-                            kind: "quiet"
-                            text: profileChoice.currentIndex > 0 ? qsTr("Prefer for %1").arg((view.problem ?? view.chosen)?.name ?? "") : qsTr("Use the model default instead")
-                            onClicked: view.call("preferred", "problem.prefer", {problem: view.origin.problem, model: view.modelId,
-                                profile: profileChoice.currentIndex > 0 ? view.card.profiles[profileChoice.currentIndex - 1].id : ""})
-                        }
                         ProblemPicker {
                             Layout.fillWidth: true
                             visible: !!view.datasetId && !view.problem
@@ -1492,51 +1380,6 @@ Item {
                             problems: view.problems
                             value: view.chosen
                             onChosen: problem => view.chosen = problem
-                        }
-                        RowLayout {
-                            visible: !!view.datasetId
-                            TextField {
-                                id: limit
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                Accessible.name: placeholderText
-                                placeholderText: qsTr("Time limit (s)")
-                                validator: IntValidator { bottom: 1; locale: "C" }
-                            }
-                            TextField {
-                                id: idleLimit
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                Accessible.name: placeholderText
-                                placeholderText: qsTr("No improvement (s)")
-                                validator: IntValidator { bottom: 1; locale: "C" }
-                            }
-                        }
-                        RowLayout {
-                            visible: !!view.datasetId
-                            Caption { Layout.fillWidth: true; text: qsTr("Queue priority · 10 first") }
-                            SpinBox { id: priority; from: 0; to: 10; value: 5; Accessible.name: qsTr("Queue priority") }
-                        }
-                        TextField {
-                            id: freeze
-                            Layout.fillWidth: true
-                            visible: !!view.datasetId && ["timeline", "routes"].includes(view.card?.view)
-                            Accessible.name: qsTr("Freeze before")
-                            placeholderText: qsTr("Freeze before · YYYY-MM-DDTHH:MM")
-                        }
-                        RowLayout {
-                            visible: view.datasetId !== ""
-                            StudioButton {
-                                text: qsTr("Evaluate")
-                                enabled: view.canMeasure
-                                onClicked: view.start(false)
-                            }
-                            StudioButton {
-                                kind: "primary"
-                                text: qsTr("Solve")
-                                enabled: view.canMeasure
-                                onClicked: view.start(true)
-                            }
                         }
                         Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.coral; text: view.notice; visible: view.notice !== "" }
                         Rule {}

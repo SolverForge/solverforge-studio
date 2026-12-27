@@ -333,11 +333,31 @@ void chooseInput(QQuickItem *view) {
     auto datasets = [view]() { return view->property("card").value<QJSValue>().property("datasets"); };
     if (!QTest::qWaitFor([&] { return datasets().property("length").toInt() > 0; }, 15000))
         qFatal("Expected a model with available inputs");
-    if (!view->property("datasetId").toString().isEmpty() || view->property("canMeasure").toBool())
+    if (!view->property("datasetId").toString().isEmpty())
         qFatal("Opening a model selected a dataset");
     const auto id = datasets().property(0).property("id").toString();
     QMetaObject::invokeMethod(view, "showDataset", Q_ARG(QString, id));
     if (id.isEmpty() || view->property("datasetId").toString() != id) qFatal("Explicit input did not open");
+}
+
+// Run the open dataset through the service and open the result.
+void runInput(QQuickItem *view, const QString &op, QJsonObject args) {
+    auto *app = view->property("app").value<QObject *>();
+    QSignalSpy replies(app, SIGNAL(workbenchReply(QString,QString)));
+    args["dataset"] = view->property("datasetId").toString();
+    QMetaObject::invokeMethod(app, "workbench", Q_ARG(QString, QStringLiteral("test:run")), Q_ARG(QString, op),
+                              Q_ARG(QString, QString::fromUtf8(QJsonDocument(args).toJson())));
+    QString id;
+    if (!QTest::qWaitFor([&] {
+            while (!replies.isEmpty()) {
+                const auto reply = replies.takeFirst();
+                if (reply.first().toString() != "test:run") continue;
+                id = QJsonDocument::fromJson(reply.at(1).toString().toUtf8())["run"]["id"].toString();
+                if (id.isEmpty()) qFatal("Not started: %s", qPrintable(reply.at(1).toString()));
+            }
+            return !id.isEmpty();
+        }, 15000)) qFatal("The run was not accepted");
+    QMetaObject::invokeMethod(view, "openRun", Q_ARG(QString, id));
 }
 
 // T reaches the run's recorded inputs, Return opens one, and Alt+Left returns
@@ -352,8 +372,7 @@ void exerciseBack(QQuickWindow *window) {
     const auto first = view->property("shownModels").value<QJSValue>().property(0).property("id").toString();
     QMetaObject::invokeMethod(view, "openModel", Q_ARG(QString, first));
     chooseInput(view);
-    if (!QTest::qWaitFor([&] { return view->property("canMeasure").toBool(); }, 15000)) qFatal("No dataset to evaluate");
-    QMetaObject::invokeMethod(view, "start", Q_ARG(bool, false));
+    runInput(view, "workbench.evaluate", {});
     auto run = [&] { return view->property("runId").toString(); };
     if (!QTest::qWaitFor([&] { return !run().isEmpty() && view->property("run").value<QJSValue>().isObject(); }, 20000))
         qFatal("The evaluation did not open");
@@ -397,8 +416,7 @@ void exerciseRuns(QQuickWindow *window) {
             while (!replies.isEmpty()) if (replies.takeFirst().first().toString() == "test:copy") return true;
             return false;
         }, 15000)) qFatal("No second input");
-    if (!QTest::qWaitFor([&] { return view->property("canMeasure").toBool(); }, 15000)) qFatal("No dataset to evaluate");
-    QMetaObject::invokeMethod(view, "start", Q_ARG(bool, false));
+    runInput(view, "workbench.evaluate", {});
     auto done = [&] { return view->property("run").value<QJSValue>().property("status").toString() == "completed"; };
     if (!QTest::qWaitFor(done, 30000)) qFatal("The first run did not finish");
     const auto original = view->property("runId").toString();
@@ -455,6 +473,18 @@ void exerciseRuns(QQuickWindow *window) {
         }, 40000)) qFatal("Ctrl+Return did not run it: %s", qPrintable(pane->property("notice").toString()));
     if (length("runs") < 2) qFatal("The original run is gone");
     if (const auto shot = qEnvironmentVariable("STUDIO_TEST_SHOT"); !shot.isEmpty()) window->grabWindow().save(shot);
+    // A replan with a cutoff opens the run that solves it, already frozen.
+    QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, QStringLiteral("models")));
+    QMetaObject::invokeMethod(view, "openModel", Q_ARG(QString, QStringLiteral("employee-scheduling")));
+    QObject *inspector = nullptr;
+    for (auto *child : view->findChildren<QObject *>())
+        if (child->property("disruptionDay").isValid()) inspector = child;
+    if (!inspector) qFatal("No plan inspector");
+    QMetaObject::invokeMethod(inspector, "created", Q_ARG(QString, input), Q_ARG(QString, QStringLiteral("2027-03-03 06:00")));
+    if (!QTest::qWaitFor([&] {
+            return length("drafts") == 1 && record().property("dataset").toString() == input
+                && record().property("overrides").property("solve").property("freeze_before").toString() == "2027-03-03T06:00";
+        }, 15000)) qFatal("The replan lost its cutoff");
     qInfo() << "Repeated on another input by keyboard";
     QCoreApplication::quit();
 }
@@ -471,14 +501,7 @@ void exerciseFinishedPlan(QQuickWindow *window) {
     const auto model = QStringLiteral("employee-scheduling");
     QMetaObject::invokeMethod(view, "openModel", Q_ARG(QString, model));
     chooseInput(view);
-    if (!QTest::qWaitFor([&] { return view->property("canMeasure").toBool(); }, 15000))
-        qFatal("No roster to solve");
-    const QVariantMap solve{{"seconds", 3}};
-    const QVariantMap overrides{{"solve", solve}};
-    const QVariant args = QVariantMap{{"dataset", view->property("datasetId")}, {"overrides", overrides}};
-    if (!QMetaObject::invokeMethod(view, "call", Q_ARG(QString, QStringLiteral("started")),
-                                  Q_ARG(QString, QStringLiteral("workbench.solve")), Q_ARG(QVariant, args)))
-        qFatal("Could not submit roster");
+    runInput(view, "workbench.solve", {{"overrides", QJsonObject{{"solve", QJsonObject{{"seconds", 3}}}}}});
     auto run = [&] { return view->property("run").value<QJSValue>(); };
     if (!QTest::qWaitFor([&] { return run().property("status").toString() == "completed"; }, 45000))
         qFatal("No finished roster: %s %s", qPrintable(run().property("status").toString()),
