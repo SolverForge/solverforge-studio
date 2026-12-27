@@ -102,6 +102,8 @@ ColumnLayout {
         ComboBox {
             id: dataset
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.preferredWidth: 260
             Layout.maximumWidth: 420
             Accessible.name: qsTr("SolverForge model and dataset")
             model: pane.datasets.map(d => [d.name, d.revision ? "r" + d.revision : "", d.model_name ?? d.model].filter(Boolean).join("   ·   "))
@@ -115,6 +117,8 @@ ColumnLayout {
         ComboBox {
             id: runPicker
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.preferredWidth: 240
             Layout.maximumWidth: 320
             Accessible.name: qsTr("Recent SolverForge solves")
             model: pane.runs.map(r => [r.score, r.created_at ? Theme.when(r.created_at) : r.id.slice(-8)].join("   ·   "))
@@ -189,14 +193,20 @@ ColumnLayout {
         StudioButton { kind: "quiet"; text: qsTr("Open dataset"); onClicked: pane.openTarget() }
         ComboBox {
             id: rulePicker
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.preferredWidth: 320
+            Layout.maximumWidth: 320
             Accessible.name: qsTr("SolverForge constraint and score")
             model: pane.rules.map(c => c.name + "   ·   " + c.score + "   (" + c.match_count + ")")
             onModelChanged: currentIndex = Math.max(0, pane.rules.findIndex(c => c.matches.length > 0))
         }
         ComboBox {
             id: matchPicker
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.preferredWidth: 260
+            Layout.maximumWidth: 260
             Accessible.name: qsTr("Individual constraint match")
             model: pane.matches.map((m, i) => qsTr("Match %1 of %2   ·   %3").arg(i + 1).arg(pane.rule?.match_count ?? 0).arg(m.score))
             onModelChanged: currentIndex = 0
@@ -207,21 +217,22 @@ ColumnLayout {
             visible: pane.matches.length < (pane.rule?.match_count ?? 0)
             text: qsTr("First %1 shown").arg(pane.matches.length)
         }
-        ListView {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 36
-            orientation: ListView.Horizontal
-            clip: true
-            model: pane.selectedMatch?.entities ?? []
-            onModelChanged: positionViewAtBeginning()
-            delegate: StudioButton {
-                required property var modelData
-                readonly property var link: modelData.type === pane.links?.type && typeof modelData.id === "string" ? pane.location(modelData.id) : null
-                kind: link ? "secondary" : "quiet"
-                enabled: !!link
-                text: modelData.type + "   " + modelData.label + (link ? "   ·   " + link.symbol + "   ·   " + pane.record.file + ":" + link.line : "")
-                onClicked: pane.inspectSource(link.row, link.column, link.line)
-            }
+    }
+    ListView {
+        visible: !!pane.evaluation && count > 0
+        Layout.fillWidth: true
+        Layout.preferredHeight: 36
+        orientation: ListView.Horizontal
+        clip: true
+        model: pane.selectedMatch?.entities ?? []
+        onModelChanged: positionViewAtBeginning()
+        delegate: StudioButton {
+            required property var modelData
+            readonly property var link: modelData.type === pane.links?.type && typeof modelData.id === "string" ? pane.location(modelData.id) : null
+            kind: link ? "secondary" : "quiet"
+            enabled: !!link
+            text: modelData.type + "   " + modelData.label + (link ? "   ·   " + link.symbol + "   ·   " + pane.record.file + ":" + link.line : "")
+            onClicked: pane.inspectSource(link.row, link.column, link.line)
         }
     }
     ListView {

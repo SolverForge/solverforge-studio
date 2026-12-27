@@ -1018,11 +1018,7 @@ Rectangle {
     Rule {}
     RowLayout {
         visible: tab.currentIndex === -1 && !!view.record?.candidate && outputTab.currentIndex === 5
-        Caption {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            text: qsTr("Check all choices together. Keep auxiliary values unchanged.")
-        }
+        Item { Layout.fillWidth: true }
         StudioButton {
             text: qsTr("Check edits")
             enabled: !view.app.inspecting && !candidateCheck.partial && !!view.report?.values
