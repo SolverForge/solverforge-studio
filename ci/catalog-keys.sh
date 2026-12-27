@@ -43,7 +43,7 @@ fi
 "$(dirname "$app")/studio-service" --data-dir "$data" --socket "$socket" >"$sandbox/service.log" 2>&1 &
 pid=$!
 for _ in {1..100}; do
-    grep -q 'studio-service: listening on ' "$sandbox/service.log" && break
+    grep -qs 'studio-service: listening on ' "$sandbox/service.log" && break
     kill -0 "$pid" 2>/dev/null || break
     sleep .05
 done
@@ -61,6 +61,8 @@ timeout 100 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Runs "${driver[@]}" \
     "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"
 grep -q 'Repeated on another input by keyboard' "$sandbox/result"
+# A page can load and still draw nothing: a script error is a failure.
+if grep -E 'qml:[0-9]+: (Type|Reference|Range)Error' "$sandbox/result"; then exit 1; fi
 timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Experiments "${driver[@]}" \
     "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"

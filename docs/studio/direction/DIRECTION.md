@@ -198,6 +198,7 @@ Each one is a QML file in `apps/studio/qml/`. They replace stock controls and ad
 | `Octagon` | status dots and words | a run's state, named on hover |
 | `IconButton` | text buttons in toolbars | one icon, its name and key on hover |
 | `ResultPane`, `ResultFacts` | the scrolling run report | the search history and plan, with what produced them and their costs beside |
+| `ComparePane`, `TrendsPane` | the full-value comparison and the solve list with its own buttons | what differs between runs, worst change first; one indicator over the solves behind it |
 | `ModelTable`, `ProfileTable` | the model rows and grouped profile list | the shared table, with a model's rules or a profile's settings below it |
 | `RecordTable`, `ColumnHead`, `DatasetsPane` | the grouped dataset list | the shared sortable table, and every input with the selected one drawn below it |
 | `RunsPane`, `CellEditor` | the run list and the form beside a dataset | the table, its editable row and the picker that opens over a cell |

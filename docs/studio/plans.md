@@ -8,9 +8,10 @@ cost the most. To use your own model, see [Projects](projects.md).
   <img src="../../assets/screens/models.webp" alt="The Models view listing pick-up and delivery routing, field service routing, task scheduling and employee scheduling, with constraint counts by level" width="800">
 </p>
 
-**Trends** identifies each solve by input revision, profile version and build.
-When inputs or scoring differ, Studio shows separate points. Select a point
-with the arrow keys and press Enter to inspect its run.
+**Trends** charts one indicator over a model's finished solves and lists them
+below with their input revision, profile version and build. Selecting a point
+selects its row. Coral points are infeasible. Points are joined only when every
+solve had the same input, build and scoring. Press Enter to open the run.
 
 **Datasets** lists every input with its contents, source, Problem and number
 of runs. The selected one is drawn below the table; press Enter to open it. A
@@ -130,8 +131,13 @@ from an open model, dataset or profile.
 
 Use **Evaluate** to score a schedule somebody made by hand without changing
 any assignments. In **Runs**, mark two or more with Space and press **Compare**
-to see their scores, indicators and constraint costs in one table, with the
-values that differ from the first run in amber.
+to see them in one table. It lists only what differs: the settings first, then
+the costs that changed most, then the indicators. Mint is better than the first
+run, coral is worse. Tick **Equal values** to see the rest, or mark another run
+beside the table to add it.
+
+When the runs used different inputs, builds or scoring, or that was not
+recorded, Studio says they are not comparable and shows no differences.
 
 <p align="center">
   <img src="../../assets/screens/compare.webp" alt="Two runs compared: a 60 second solve against the untouched demo plan, with assigned shifts, hours, cost and fairness side by side" width="800">

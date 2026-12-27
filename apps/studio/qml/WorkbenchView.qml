@@ -76,6 +76,7 @@ Item {
     /// Runs ticked for comparison, and the comparison when one is open.
     property var picked: []
     property var comparison: null
+    readonly property bool trending: pane === "trends" && !runId && !comparison
     property var trends: null
     /// The run's explanation: one constraint's matches, or an entity's.
     property var explained: null
@@ -321,6 +322,7 @@ Item {
     }
     function pick(id: string) {
         picked = picked.includes(id) ? picked.filter(p => p !== id) : picked.concat([id])
+        if (comparison && picked.length > 1) compare()
     }
     function compare() {
         call("compared", "workbench.compare", {runs: picked})
@@ -1130,6 +1132,7 @@ Item {
 
         InspectorSplit {
             visible: view.modelId !== ""
+            available: !view.trending
             minimumSide: 380
             minimumCanvas: 620
             inset: 0
@@ -1185,113 +1188,118 @@ Item {
                         Layout.rightMargin: Theme.space(6)
                         visible: !!view.card && (!view.runId || !!view.comparison)
                         spacing: Theme.space(2)
-                        Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; text: view.card?.summary ?? "" }
-                        // A custom model: its project, whether it changed, what to fix.
                         ColumnLayout {
                             Layout.fillWidth: true
-                            visible: view.card?.kind === "custom"
-                            spacing: Theme.space(1)
-                            Meta { Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone; text: view.card?.source ?? "" }
-                            Caption {
-                                Layout.fillWidth: true
-                                visible: view.card?.changed === true
-                                wrapMode: Text.WordWrap
-                                elide: Text.ElideNone
-                                color: Theme.amber
-                                text: qsTr("The project changed since its engine was built.")
-                            }
-                            Repeater {
-                                model: view.card?.warnings ?? []
-                                delegate: Caption { required property string modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.amber; text: modelData }
-                            }
-                            RowLayout {
-                                spacing: Theme.space(2)
-                                visible: !view.removing
-                                StudioButton {
-                                    text: qsTr("Edit variant…")
-                                    onClicked: variantEditor.begin(view.modelId, view.card.source, view.card.build_identity)
-                                }
-                                StudioButton {
-                                    text: qsTr("Build again")
-                                    onClicked: { registerPopup.path = view.card.source; registerPopup.modelId = view.modelId; registerPopup.open() }
-                                }
-                                StudioButton { kind: "quiet"; text: qsTr("Remove…"); onClicked: { purge.checked = !view.card?.build; view.removing = true } }
-                            }
-                            Caption {
-                                visible: view.card?.build === ""
-                                text: qsTr("Engine unavailable. Build again to run this model.")
-                                Layout.fillWidth: true
-                                wrapMode: Text.WordWrap
-                            }
+                            visible: !view.comparison
+                            spacing: Theme.space(2)
+                            Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; text: view.card?.summary ?? "" }
+                            // A custom model: its project, whether it changed, what to fix.
                             ColumnLayout {
                                 Layout.fillWidth: true
-                                spacing: Theme.space(2)
-                                visible: view.removing
-                                CheckBox {
-                                    id: purge
-                                    enabled: !!view.card?.build
-                                    text: qsTr("Also delete the model and its data")
-                                }
+                                visible: view.card?.kind === "custom"
+                                spacing: Theme.space(1)
+                                Meta { Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone; text: view.card?.source ?? "" }
                                 Caption {
                                     Layout.fillWidth: true
+                                    visible: view.card?.changed === true
                                     wrapMode: Text.WordWrap
                                     elide: Text.ElideNone
-                                    color: purge.checked ? Theme.coral : Theme.text
-                                    text: purge.checked ? qsTr("Delete the definition, datasets, runs and profiles? Project files stay.") : qsTr("Remove only the engine? Keep the definition, datasets, runs and profiles.")
+                                    color: Theme.amber
+                                    text: qsTr("The project changed since its engine was built.")
                                 }
-                                RemovalImpact { id: modelImpact; app: view.app; kind: "model"; subject: view.removing ? view.modelId : "" }
+                                Repeater {
+                                    model: view.card?.warnings ?? []
+                                    delegate: Caption { required property string modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.amber; text: modelData }
+                                }
                                 RowLayout {
-                                    StudioButton { text: purge.checked ? qsTr("Delete model and data") : qsTr("Remove engine"); enabled: modelImpact.allowed; onClicked: view.call("removed", "workbench.model_remove", {model: view.modelId, keep_data: !purge.checked, confirmed: true, impact_token: modelImpact.token}) }
-                                    StudioButton { kind: "quiet"; text: qsTr("Cancel"); onClicked: view.removing = false }
+                                    spacing: Theme.space(2)
+                                    visible: !view.removing
+                                    StudioButton {
+                                        text: qsTr("Edit variant…")
+                                        onClicked: variantEditor.begin(view.modelId, view.card.source, view.card.build_identity)
+                                    }
+                                    StudioButton {
+                                        text: qsTr("Build again")
+                                        onClicked: { registerPopup.path = view.card.source; registerPopup.modelId = view.modelId; registerPopup.open() }
+                                    }
+                                    StudioButton { kind: "quiet"; text: qsTr("Remove…"); onClicked: { purge.checked = !view.card?.build; view.removing = true } }
+                                }
+                                Caption {
+                                    visible: view.card?.build === ""
+                                    text: qsTr("Engine unavailable. Build again to run this model.")
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Theme.space(2)
+                                    visible: view.removing
+                                    CheckBox {
+                                        id: purge
+                                        enabled: !!view.card?.build
+                                        text: qsTr("Also delete the model and its data")
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        elide: Text.ElideNone
+                                        color: purge.checked ? Theme.coral : Theme.text
+                                        text: purge.checked ? qsTr("Delete the definition, datasets, runs and profiles? Project files stay.") : qsTr("Remove only the engine? Keep the definition, datasets, runs and profiles.")
+                                    }
+                                    RemovalImpact { id: modelImpact; app: view.app; kind: "model"; subject: view.removing ? view.modelId : "" }
+                                    RowLayout {
+                                        StudioButton { text: purge.checked ? qsTr("Delete model and data") : qsTr("Remove engine"); enabled: modelImpact.allowed; onClicked: view.call("removed", "workbench.model_remove", {model: view.modelId, keep_data: !purge.checked, confirmed: true, impact_token: modelImpact.token}) }
+                                        StudioButton { kind: "quiet"; text: qsTr("Cancel"); onClicked: view.removing = false }
+                                    }
                                 }
                             }
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Theme.space(2)
-                            Item { Layout.fillWidth: true }
-                            StudioButton { kind: "quiet"; text: qsTr("Profiles"); onClicked: { view.runId = ""; view.run = null; view.comparison = null; view.pane = "profiles" } }
-                            StudioButton { kind: "quiet"; text: qsTr("New dataset…"); onClicked: uploadDialog.open() }
-                        }
-                        ListSearch {
-                            id: datasetSearch
-                            noun: qsTr("dataset")
-                            nouns: qsTr("datasets")
-                            shown: view.shownDatasets.length
-                            total: view.card?.datasets?.length ?? 0
-                            onTextChanged: view.datasetQuery = text
-                        }
-                        Caption {
-                            visible: (view.card?.datasets?.length ?? 0) > 0 && view.shownDatasets.length === 0
-                            text: qsTr("No dataset matches “%1”.").arg(view.datasetQuery.trim())
-                        }
-                        Repeater {
-                            model: view.shownDatasets
-                            delegate: Row2 {
-                                required property var modelData
-                                selected: view.datasetId === modelData.id && view.runId === "" && view.pane === "" && !view.comparison
-                                title: modelData.name
-                                detail: (modelData.size ?? []).map(s => s.count + " " + (s.count === 1 && s.one ? s.one : s.label)).join("  ·  ")
-                                onClicked: { view.leaving(); view.showDataset(modelData.id) }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.space(2)
+                                Item { Layout.fillWidth: true }
+                                StudioButton { kind: "quiet"; text: qsTr("Profiles"); onClicked: { view.runId = ""; view.run = null; view.comparison = null; view.pane = "profiles" } }
+                                StudioButton { kind: "quiet"; text: qsTr("New dataset…"); onClicked: uploadDialog.open() }
                             }
-                        }
-                        RoadNotice { Layout.fillWidth: true; roads: view.roads; onNetworkSettings: view.networkSettings() }
-                        StudioButton {
-                            visible: !!view.datasetId
-                            kind: "quiet"
-                            text: qsTr("Clear input")
-                            onClicked: view.showDataset("")
-                        }
-                        ProblemPicker {
-                            Layout.fillWidth: true
-                            visible: !!view.datasetId && !view.problem
-                            app: view.app
-                            problems: view.problems
-                            value: view.chosen
-                            onChosen: problem => view.chosen = problem
+                            ListSearch {
+                                id: datasetSearch
+                                noun: qsTr("dataset")
+                                nouns: qsTr("datasets")
+                                shown: view.shownDatasets.length
+                                total: view.card?.datasets?.length ?? 0
+                                onTextChanged: view.datasetQuery = text
+                            }
+                            Caption {
+                                visible: (view.card?.datasets?.length ?? 0) > 0 && view.shownDatasets.length === 0
+                                text: qsTr("No dataset matches “%1”.").arg(view.datasetQuery.trim())
+                            }
+                            Repeater {
+                                model: view.shownDatasets
+                                delegate: Row2 {
+                                    required property var modelData
+                                    selected: view.datasetId === modelData.id && view.runId === "" && view.pane === "" && !view.comparison
+                                    title: modelData.name
+                                    detail: (modelData.size ?? []).map(s => s.count + " " + (s.count === 1 && s.one ? s.one : s.label)).join("  ·  ")
+                                    onClicked: { view.leaving(); view.showDataset(modelData.id) }
+                                }
+                            }
+                            RoadNotice { Layout.fillWidth: true; roads: view.roads; onNetworkSettings: view.networkSettings() }
+                            StudioButton {
+                                visible: !!view.datasetId
+                                kind: "quiet"
+                                text: qsTr("Clear input")
+                                onClicked: view.showDataset("")
+                            }
+                            ProblemPicker {
+                                Layout.fillWidth: true
+                                visible: !!view.datasetId && !view.problem
+                                app: view.app
+                                problems: view.problems
+                                value: view.chosen
+                                onChosen: problem => view.chosen = problem
+                            }
                         }
                         Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.coral; text: view.notice; visible: view.notice !== "" }
-                        Rule {}
+                        Rule { visible: !view.comparison }
                         RowLayout {
                             Layout.fillWidth: true
                             Item { Layout.fillWidth: true }
@@ -1308,12 +1316,12 @@ Item {
                                 }
                             }
                             StudioButton {
-                                visible: view.picked.length >= 2
+                                visible: view.picked.length >= 2 && !view.comparison
                                 text: qsTr("Compare %1").arg(view.picked.length)
                                 onClicked: view.compare()
                             }
                             StudioButton {
-                                visible: view.picked.length > 0
+                                visible: view.picked.length > 0 && !view.comparison
                                 text: qsTr("Clear")
                                 onClicked: view.picked = []
                             }
@@ -1459,13 +1467,25 @@ Item {
                         onManageMaps: view.manageMaps()
                     }
                 }
+                ComparePane {
+                    anchors.fill: parent
+                    visible: !!view.comparison
+                    report: view.comparison
+                    onOpenRun: id => view.openRun(id)
+                }
+                TrendsPane {
+                    anchors.fill: parent
+                    visible: view.trending
+                    report: view.trends
+                    onInspect: id => view.openRun(id)
+                }
                 ScrollView {
                     id: runScroll
                     anchors.fill: parent
-                    visible: !view.runId || !!view.comparison
+                    visible: !view.runId && !view.comparison && !view.trending
                     rightPadding: Theme.space(3)
                     bottomPadding: Theme.space(3)
-                    contentWidth: view.comparison ? Math.max(availableWidth, 300 + comparing.column * comparing.runs.length + Theme.space(12)) : availableWidth
+                    contentWidth: availableWidth
                     clip: true
                     ColumnLayout {
                         width: runScroll.contentWidth
@@ -1521,14 +1541,6 @@ Item {
                                 view.showDataset(id)
                             }
                         }
-                        TrendsPane {
-                            Layout.fillWidth: true
-                            Layout.leftMargin: Theme.space(6)
-                            Layout.rightMargin: Theme.space(6)
-                            visible: view.pane === "trends" && !view.runId && !view.comparison
-                            report: view.trends
-                            onInspect: id => view.openRun(id)
-                        }
                         ProfilesPane {
                             id: profileEditor
                             Layout.fillWidth: true
@@ -1539,102 +1551,6 @@ Item {
                             card: view.card
                             datasetId: view.datasetId
                             onChanged: view.reloadModel()
-                        }
-                        // Runs side by side: the service judges every plan by the
-                        // first run's weights so the scores compare.
-                        ColumnLayout {
-                            id: comparing
-                            readonly property var runs: view.comparison?.runs ?? []
-                            readonly property int column: 240
-                            Layout.fillWidth: true
-                            Layout.leftMargin: Theme.space(6)
-                            Layout.rightMargin: Theme.space(6)
-                            visible: !!view.comparison
-                            spacing: Theme.space(1)
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Heading { Layout.fillWidth: true; text: qsTr("Comparison") }
-                                StudioButton { text: qsTr("Close"); onClicked: view.comparison = null }
-                            }
-                            Meta {
-                                Layout.fillWidth: true
-                                wrapMode: Text.WordWrap
-                                elide: Text.ElideNone
-                                visible: !!view.comparison?.judged_by || !!view.comparison?.side_by_side
-                                text: view.comparison?.side_by_side ? qsTr("Side by side only. A common input, build and scoring basis could not be verified.") : qsTr("Scored with the first run’s weights")
-                            }
-                            component CompareRow: RowLayout {
-                                id: line
-                                property string name
-                                property var values: []
-                                property var deltas: []
-                                property bool strong
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: deltas.length ? 48 : 28
-                                spacing: 0
-                                Text { Layout.preferredWidth: 300; color: line.strong ? Theme.text : Theme.muted; font.pixelSize: Theme.sizeUi; elide: Text.ElideRight; textFormat: Text.PlainText; text: line.name }
-                                Repeater {
-                                    model: line.values
-                                    delegate: Text {
-                                        required property var modelData
-                                        required property int index
-                                        Layout.preferredWidth: comparing.column
-                                        rightPadding: Theme.space(3)
-                                        color: line.strong ? Theme.text : index > 0 && modelData !== line.values[0] ? Theme.amber : Theme.muted
-                                        font.family: view.app.monoFamily
-                                        font.pixelSize: Theme.sizeMeta
-                                        elide: Text.ElideRight
-                                        textFormat: Text.PlainText
-                                        HoverHandler { id: cellHover }
-                                        ToolTip.visible: truncated && cellHover.hovered
-                                        ToolTip.text: text
-                                        readonly property var change: line.deltas[index]
-                                        text: {
-                                            const value = modelData ?? "—"
-                                            if (!line.deltas.length) return String(value)
-                                            if (index === 0) return value + "\n" + qsTr("Baseline")
-                                            const sign = typeof change === "number" && change > 0 ? "+" : ""
-                                            return value + "\nΔ " + sign + (change ?? "—")
-                                        }
-                                    }
-                                }
-                            }
-                            CompareRow {
-                                strong: true
-                                name: qsTr("Run")
-                                values: comparing.runs.map(r => r.label ?? ((r.kind === "solve" ? qsTr("Solve") : qsTr("Evaluate")) + " " + Theme.when(r.created_at)))
-                            }
-                            CompareRow { name: qsTr("Run ID"); values: comparing.runs.map(r => r.id) }
-                            CompareRow { name: qsTr("Dataset"); values: comparing.runs.map(r => r.dataset_name ?? r.dataset) }
-                            CompareRow { name: qsTr("Submitted from"); values: comparing.runs.map(r => view.runOrigin(r) || qsTr("Unknown")) }
-                            CompareRow { name: qsTr("Profile"); values: comparing.runs.map(r => r.profile_name ?? r.profile) }
-                            CompareRow { name: qsTr("Status"); values: comparing.runs.map(r => r.status) }
-                            CompareRow { strong: true; name: qsTr("Feasibility"); values: comparing.runs.map(r => r.feasible === true ? qsTr("Feasible") : r.feasible === false ? qsTr("Infeasible") : qsTr("Unknown")) }
-                            CompareRow { name: qsTr("Solve time"); values: comparing.runs.map(r => view.seconds(r.elapsed_ms) || null) }
-                            CompareRow { strong: true; name: qsTr("Score"); values: comparing.runs.map(r => r.score); deltas: view.comparison?.score_deltas ?? [] }
-                            Rule {}
-                            Meta { text: qsTr("Indicators") }
-                            Repeater {
-                                model: view.comparison?.kpis ?? []
-                                delegate: CompareRow {
-                                    required property var modelData
-                                    name: modelData.label + (modelData.unit ? "  (" + modelData.unit + ")" : "")
-                                    values: modelData.values
-                                    deltas: modelData.deltas
-                                }
-                            }
-                            Rule {}
-                            Meta { text: qsTr("Constraints") }
-                            Repeater {
-                                model: (view.comparison?.constraints ?? []).filter(c => c.scores.some(s => s && !/^(-?0(\.0)?[a-z]*\/?)+$/.test(s)))
-                                delegate: CompareRow {
-                                    required property var modelData
-                                    name: modelData.name
-                                    values: modelData.scores
-                                    deltas: modelData.deltas
-                                }
-                            }
-                            Item { Layout.preferredHeight: Theme.space(4) }
                         }
                     }
                 }

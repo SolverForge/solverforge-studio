@@ -4,6 +4,9 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import ai.solverforge.studio
 
+// One indicator across a model's finished solves, oldest first, over the
+// solves themselves. The chart and the table share one selection. Points are
+// joined only when every solve had the same input, build and scoring.
 ColumnLayout {
     id: pane
     required property var report
@@ -11,37 +14,46 @@ ColumnLayout {
     readonly property var solves: report?.solves ?? []
     readonly property var metric: report?.kpis?.[choice.currentIndex]
     readonly property var samples: metric?.points ?? []
-    property int cursor: samples.length - 1
-    onSamplesChanged: cursor = samples.length - 1
-    spacing: Theme.space(3)
-    Heading { text: qsTr("Trends") }
-    Caption {
-        text: !pane.report ? qsTr("Loading…") : !pane.solves.length ? qsTr("No finished solves yet.")
-              : (pane.solves.length === 1 ? qsTr("1 solve") : qsTr("%1 solves").arg(pane.solves.length))
-                + qsTr("  ·  %1% feasible").arg((100 * pane.report.feasible_share).toFixed(1))
+    readonly property int cursor: samples.findIndex(p => p[2] === table.selected)
+    readonly property var outcomes: solves.reduce((all, s) => { all[s.run_id] = s.feasible; return all }, {})
+    function step(by: int) {
+        const next = samples[Math.max(0, Math.min(samples.length - 1, cursor < 0 ? samples.length - 1 : cursor + by))]
+        if (next) table.selected = next[2]
     }
-    Caption {
-        Layout.fillWidth: true
-        visible: pane.solves.length > 1 && !pane.report?.same_basis
-        wrapMode: Text.Wrap
-        elide: Text.ElideNone
-        text: qsTr("Side by side · Inputs, builds or scoring differ, or their history is incomplete.")
-    }
+    spacing: 0
+
     RowLayout {
-        visible: choice.count > 0
+        Layout.fillWidth: true
+        Layout.margins: Theme.space(3)
+        spacing: Theme.space(3)
         ComboBox {
             id: choice
-            Layout.fillWidth: true
-            Accessible.name: qsTr("Metric")
+            visible: count > 0
+            Layout.preferredWidth: 300
+            Accessible.name: qsTr("Indicator")
             model: pane.report?.kpis ?? []
             textRole: "label"
         }
-        Meta { text: pane.cursor < 0 ? "" : (pane.samples[pane.cursor]?.[1] ?? "") + " " + (pane.metric?.unit ?? "") }
+        Text {
+            visible: pane.cursor >= 0
+            color: Theme.text
+            font.family: "JetBrains Mono"
+            font.pixelSize: Theme.sizeUi
+            text: (pane.samples[pane.cursor]?.[1] ?? "") + " " + (pane.metric?.unit ?? "")
+        }
+        Item { Layout.fillWidth: true }
+        Caption {
+            text: !pane.report ? "" : !pane.solves.length ? qsTr("No finished solves") : [pane.solves.length === 1 ? qsTr("1 solve") : qsTr("%1 solves").arg(pane.solves.length),
+                qsTr("%1% feasible").arg(Math.round(1000 * pane.report.feasible_share) / 10)].join("  ·  ")
+        }
     }
     Canvas {
         id: plot
         Layout.fillWidth: true
-        Layout.preferredHeight: 160
+        Layout.preferredHeight: Math.max(140, pane.height * 0.34)
+        Layout.leftMargin: Theme.space(3)
+        Layout.rightMargin: Theme.space(3)
+        Layout.bottomMargin: Theme.space(3)
         visible: pane.samples.length > 0
         activeFocusOnTab: true
         Accessible.name: qsTr("%1 by solve, oldest first. Arrow keys select, Enter opens the run.").arg(pane.metric?.label ?? "")
@@ -50,13 +62,14 @@ ColumnLayout {
         onSelectedChanged: requestPaint()
         onPointsChanged: requestPaint()
         onActiveFocusChanged: requestPaint()
-        Keys.onLeftPressed: pane.cursor = Math.max(0, pane.cursor - 1)
-        Keys.onRightPressed: pane.cursor = Math.min(points.length - 1, pane.cursor + 1)
+        Keys.onLeftPressed: pane.step(-1)
+        Keys.onRightPressed: pane.step(1)
         Keys.onReturnPressed: if (points[selected]) pane.inspect(points[selected][2])
         TapHandler {
             onTapped: eventPoint => {
                 plot.forceActiveFocus()
-                pane.cursor = Math.round(Math.max(0, Math.min(1, (eventPoint.position.x - 8) / Math.max(1, plot.width - 16))) * (plot.points.length - 1))
+                const near = Math.round(Math.max(0, Math.min(1, (eventPoint.position.x - 8) / Math.max(1, plot.width - 16))) * (plot.points.length - 1))
+                table.selected = plot.points[near][2]
             }
         }
         onPaint: {
@@ -72,45 +85,47 @@ ColumnLayout {
             ctx.strokeRect(0.5, 0.5, width - 1, height - 1)
             ctx.strokeStyle = Theme.mint
             ctx.lineWidth = 2
+            let marker = null
             ctx.beginPath()
             points.forEach((point, i) => {
                 const x = points.length === 1 ? width / 2 : 8 + (width - 16) * i / (points.length - 1)
                 const y = high === low ? height / 2 : 8 + (height - 16) * (high - point[1]) / (high - low)
                 if (i === 0 || !pane.report?.same_basis) ctx.moveTo(x, y)
                 else ctx.lineTo(x, y)
-                ctx.fillStyle = i === selected ? Theme.coral : Theme.mint
-                const r = i === selected ? 5 : 2
-                ctx.fillRect(x - r, y - r, r * 2, r * 2)
+                ctx.fillStyle = pane.outcomes[point[2]] ? Theme.mint : Theme.coral
+                ctx.fillRect(x - 2.5, y - 2.5, 5, 5)
+                if (i === selected) marker = {x, y}
             })
             ctx.stroke()
+            if (!marker) return
+            ctx.strokeStyle = Theme.text
+            ctx.lineWidth = 1
+            ctx.strokeRect(Math.round(marker.x) - 5.5, Math.round(marker.y) - 5.5, 11, 11)
         }
     }
-    StudioButton {
-        visible: pane.cursor >= 0
-        text: qsTr("Open selected solve · %1").arg(Theme.when(pane.samples[pane.cursor]?.[0] ?? ""))
-        onClicked: pane.inspect(pane.samples[pane.cursor][2])
-    }
-    ListView {
+    RecordTable {
+        id: table
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(360, count * 44)
-        clip: true
-        model: pane.solves.slice().reverse()
-        ScrollBar.vertical: ScrollBar {}
-        delegate: RowLayout {
-            id: entry
-            required property var modelData
-            width: ListView.view.width - Theme.space(4)
-            height: 44
-            Meta { text: Theme.when(entry.modelData.finished_at) }
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                spacing: 0
-                Caption { Layout.fillWidth: true; text: entry.modelData.dataset + " · " + (entry.modelData.profile ?? "") }
-                Meta { Layout.fillWidth: true; text: qsTr("Input r%1 · Profile v%2 · Build %3").arg(entry.modelData.revision_number ?? "?").arg(entry.modelData.profile_revision ?? "?").arg(entry.modelData.build_digest?.slice(0, 10) ?? "?") }
-            }
-            ScoreReadout { value: entry.modelData.score; pixelSize: Theme.sizeMeta; ink: entry.modelData.feasible ? Theme.mint : Theme.coral }
-            StudioButton { text: qsTr("Inspect"); onClicked: pane.inspect(entry.modelData.run_id) }
-        }
+        Layout.fillHeight: true
+        name: qsTr("Solves")
+        columns: [
+            {key: "status", title: "", width: 40, kind: "state"},
+            {key: "dataset", title: qsTr("Input"), width: 190, fill: true},
+            {key: "profile", title: qsTr("Profile"), width: 180, quiet: true},
+            {key: "build_digest", title: qsTr("Build"), width: 130, kind: "digest", above: 1000},
+            {key: "value", title: pane.metric?.label ?? "", width: 150, end: true, mono: true, sort: r => r.kpis?.[pane.metric?.id] ?? 0},
+            {key: "score", title: qsTr("Score"), width: 270, kind: "score"},
+            {key: "finished", title: qsTr("Finished"), width: 130, end: true, quiet: true, sort: r => Number(r.finished_at ?? 0)}
+        ]
+        order: "finished"
+        rows: pane.solves.map(s => Object.assign({}, s, {
+            id: s.run_id,
+            status: "completed",
+            profile: s.profile ?? qsTr("Deleted profile"),
+            value: s.kpis?.[pane.metric?.id] ?? "—",
+            finished: Theme.when(s.finished_at),
+            tails: {dataset: s.revision_number ? "r" + s.revision_number : "", profile: s.profile_revision ? "v" + s.profile_revision : ""}
+        }))
+        onActivated: record => pane.inspect(record.id)
     }
 }

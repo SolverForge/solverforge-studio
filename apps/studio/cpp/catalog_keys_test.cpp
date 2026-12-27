@@ -473,8 +473,30 @@ void exerciseRuns(QQuickWindow *window) {
         }, 40000)) qFatal("Ctrl+Return did not run it: %s", qPrintable(pane->property("notice").toString()));
     if (length("runs") < 2) qFatal("The original run is gone");
     if (const auto shot = qEnvironmentVariable("STUDIO_TEST_SHOT"); !shot.isEmpty()) window->grabWindow().save(shot);
+    // Space marks a run and Down goes on to the next; then both side by side,
+    // and the solve among the model's others.
+    const auto solved = pane->property("selected").toString();
+    table->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Space);
+    QTest::keyClick(window, Qt::Key_Down);
+    QTest::keyClick(window, Qt::Key_Space);
+    if (length("comparable") != 2) qFatal("Space and Down did not mark two runs");
+    auto *compare = button(window->contentItem(), "Compare 2 runs");
+    if (!compare || !compare->isEnabled()) qFatal("The marked runs cannot be compared");
+    QMetaObject::invokeMethod(compare, "click");
+    if (!QTest::qWaitFor([&] {
+            auto *rows = visibleNamed(window->contentItem(), "comparisonRows");
+            return rows && rows->property("count").toInt() > 0;
+        }, 15000)) qFatal("The comparison lists no differences");
+    auto *trends = button(window->contentItem(), "Trends");
+    if (!trends) qFatal("No Trends beside the comparison");
+    QMetaObject::invokeMethod(trends, "click");
+    if (!QTest::qWaitFor([&] {
+            auto *solves = visibleNamed(window->contentItem(), "recordTable");
+            return solves && solves->parentItem()->property("selected").toString() == solved;
+        }, 15000)) qFatal("Trends did not select the newest solve");
+    QTest::qWait(300);
     // A replan with a cutoff opens the run that solves it, already frozen.
-    QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, QStringLiteral("models")));
     QMetaObject::invokeMethod(view, "openModel", Q_ARG(QString, QStringLiteral("employee-scheduling")));
     QObject *inspector = nullptr;
     for (auto *child : view->findChildren<QObject *>())

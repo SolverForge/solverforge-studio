@@ -59,6 +59,7 @@ fn main() {
                 "qml/RuleRow.qml",
                 "qml/ResultPane.qml",
                 "qml/ResultFacts.qml",
+                "qml/ComparePane.qml",
                 "qml/RoadNotice.qml",
                 "qml/DraftSettings.qml",
                 "qml/RecordTable.qml",
