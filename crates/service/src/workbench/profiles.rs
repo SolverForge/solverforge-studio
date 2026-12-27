@@ -86,6 +86,33 @@ impl Service {
 
     /// A model's profile by id or name; its default when `reference` is
     /// empty (the Standard profile until another is made default).
+    /// What tells one profile from another in a list: everything it sets, its
+    /// version, the Problems that prefer it and the runs that used it.
+    pub(super) fn profile_facts(&self, model: &str, id: &str) -> Result<Value, ServiceError> {
+        let problems = self
+            .conn
+            .prepare_cached(
+                "SELECT l.problem,l.revision,(SELECT name FROM problem_revisions WHERE problem=l.problem ORDER BY revision DESC LIMIT 1)
+                 FROM problem_profile l JOIN problems p ON p.id=l.problem WHERE l.profile=?1 AND NOT p.archived ORDER BY 3",
+            )?
+            .query_map([id], |r| {
+                Ok(json!({"id":r.get::<_,String>(0)?,"revision":r.get::<_,i64>(1)?,"name":r.get::<_,Option<String>>(2)?}))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let (settings, revision, read_only, runs): (String, i64, bool, i64) =
+            self.conn.query_row(
+                "SELECT settings,revision,readonly,(SELECT count(*) FROM wb_runs WHERE profile=p.id) FROM wb_profiles p WHERE id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+        // Until someone chooses, the model's own profile is the default.
+        let is_default = self.profile_record(model, None)?.id == id;
+        let settings: Value = serde_json::from_str(&settings).unwrap_or_else(|_| json!({}));
+        Ok(
+            json!({"settings":settings,"revision":revision,"is_default":is_default,"read_only":read_only,"runs":runs,"problems":problems}),
+        )
+    }
+
     pub(super) fn profile_record(
         &self,
         model: &str,

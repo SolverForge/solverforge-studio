@@ -2914,13 +2914,19 @@ impl Service {
             let id: String = row.get(1)?;
             if let Some(model) = models.iter().find(|m| m["id"] == id) {
                 let mut record = json!({
-                    "id": row.get::<_, String>(0)?, "model_id": id, "model_name": model["name"],
+                    "id": row.get::<_, String>(0)?, "model_id": &id, "model_name": model["name"],
                     "name": row.get::<_, String>(2)?, "time": row.get::<_, String>(3)?,
                     "detail": row.get::<_, String>(4)?, "is_default": row.get::<_, bool>(5)?,
                 });
                 if list == "datasets" {
                     record["tags"] = datasets::parse(row.get(6)?, json!([]));
                     let facts = self.dataset_facts(&row.get::<_, String>(0)?)?;
+                    for (key, value) in facts.as_object().into_iter().flatten() {
+                        record[key] = value.clone();
+                    }
+                }
+                if list == "profiles" {
+                    let facts = self.profile_facts(&id, &row.get::<_, String>(0)?)?;
                     for (key, value) in facts.as_object().into_iter().flatten() {
                         record[key] = value.clone();
                     }

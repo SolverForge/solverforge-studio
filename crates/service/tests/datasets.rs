@@ -1243,3 +1243,41 @@ fn the_index_tells_similar_inputs_apart_without_opening_them() {
         .unwrap();
     assert_eq!(opened, None);
 }
+
+#[test]
+fn the_index_says_what_each_profile_sets_and_who_uses_it() {
+    let mut wb = bench("profile-facts");
+    let demo = wb.demo(json!({}));
+    let saved = wb.call(
+        "workbench.profile_save",
+        json!({"model":"toy","name":"Night","settings":{"weights":{"Unassigned shift":2},"solve":{"seconds":90}}}),
+    )["profile"]
+        .clone();
+    let problem = wb.call("problem.create", json!({"name":"Ghent"}))["problem"]["id"].clone();
+    wb.call(
+        "problem.prefer",
+        json!({"problem":problem,"model":"toy","profile":saved["id"]}),
+    );
+    wb.evaluate(&demo, json!({"profile":"Night"}));
+    let records = wb.call("workbench.models", json!({"list":"profiles"}))["records"].clone();
+    let row = |name: &str| {
+        records
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == name && r["model_id"] == "toy")
+            .unwrap()
+            .clone()
+    };
+    let night = row("Night");
+    assert_eq!(night["settings"]["weights"], json!({"Unassigned shift":2}));
+    assert_eq!(night["settings"]["solve"]["seconds"], 90);
+    assert_eq!(night["revision"], 1);
+    assert_eq!(night["runs"], 1);
+    assert_eq!(night["problems"][0]["name"], "Ghent");
+    let standard = row("Standard");
+    assert_eq!(standard["read_only"], true);
+    assert_eq!(standard["is_default"], true);
+    assert_eq!(standard["runs"], 0);
+    assert_eq!(standard["problems"], json!([]));
+}
