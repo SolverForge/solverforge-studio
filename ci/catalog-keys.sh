@@ -19,6 +19,10 @@ cleanup() {
     rm -rf "$sandbox"
 }
 trap cleanup EXIT
+# A page can load and still draw nothing: a script error is a failure.
+no_script_errors() {
+    if grep -E 'qml:[0-9]+: (Type|Reference|Range)Error' "$sandbox/all"; then return 1; fi
+}
 # Set STUDIO_KEYS_PLUGIN to the qmake build directory to exercise the
 # installed executable on Windows, where LD_PRELOAD is unavailable.
 if [[ -n ${STUDIO_KEYS_PLUGIN:-} ]]; then
@@ -51,70 +55,68 @@ cat "$sandbox/service.log"
 grep -q 'studio-service: listening on ' "$sandbox/service.log"
 timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Pages "${driver[@]}" \
-    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"
+    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result" | tee -a "$sandbox/all"
 grep -q 'Pages steady across 7 visits' "$sandbox/result"
 timeout 60 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Back "${driver[@]}" \
-    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"
+    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result" | tee -a "$sandbox/all"
 grep -q 'Trace and Back ok' "$sandbox/result"
 timeout 100 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Runs "${driver[@]}" \
-    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"
+    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result" | tee -a "$sandbox/all"
 grep -q 'Repeated on another input by keyboard' "$sandbox/result"
-# A page can load and still draw nothing: a script error is a failure.
-if grep -E 'qml:[0-9]+: (Type|Reference|Range)Error' "$sandbox/result"; then exit 1; fi
 timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Experiments "${driver[@]}" \
-    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"
+    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result" | tee -a "$sandbox/all"
 grep -q 'Experiment cells ok' "$sandbox/result"
 timeout 100 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=FinishedPlan "${driver[@]}" \
-    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"
+    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result" | tee -a "$sandbox/all"
 grep -q 'Finished roster drawn' "$sandbox/result"
-if [[ ${2:-} == qualification ]]; then exit 0; fi
+if [[ ${2:-} == qualification ]]; then no_script_errors; exit; fi
 timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Routes "${driver[@]}" \
-    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"
+    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result" | tee -a "$sandbox/all"
 grep -q 'Route gaps ok' "$sandbox/result"
 for key in Return Enter Space; do
     timeout 40 env \
         HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY="$key" "${driver[@]}" \
-        "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"
+        "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result" | tee -a "$sandbox/all"
     grep -q "Escape, Tab, $key opened" "$sandbox/result"
 done
 mkdir "$sandbox/map-project"
 cp samples/van-loading/load.lp "$sandbox/map-project/"
 timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Map "${driver[@]}" \
-    "$app" --data-dir "$data" --project "$sandbox/map-project" 2>&1 | tee "$sandbox/result"
+    "$app" --data-dir "$data" --project "$sandbox/map-project" 2>&1 | tee "$sandbox/result" | tee -a "$sandbox/all"
 grep -q 'Map styles ok' "$sandbox/result"
 mkdir "$sandbox/load"
 cp samples/van-loading/load.lp{,.mapping.json} "$sandbox/load/"
 timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Load "${driver[@]}" \
-    "$app" --data-dir "$data" --project "$sandbox/load" 2>&1 | tee "$sandbox/result"
+    "$app" --data-dir "$data" --project "$sandbox/load" 2>&1 | tee "$sandbox/result" | tee -a "$sandbox/all"
 grep -q 'Tab and arrows selected C-100, C-101, C-100 in 3D' "$sandbox/result"
 mkdir "$sandbox/packing"
 cp docs/studio/case/packing.lp{,.mapping.json} "$sandbox/packing/"
 timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Check "${driver[@]}" \
-    "$app" --data-dir "$data" --project "$sandbox/packing" 2>&1 | tee "$sandbox/result"
+    "$app" --data-dir "$data" --project "$sandbox/packing" 2>&1 | tee "$sandbox/result" | tee -a "$sandbox/all"
 grep -q 'Check view ok' "$sandbox/result"
 # Restart with a directory to restore. Its asynchronous reply must not
 # replace Models after the user has already navigated there.
 timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Return "${driver[@]}" \
-    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"
+    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result" | tee -a "$sandbox/all"
 grep -q 'Escape, Tab, Return opened' "$sandbox/result"
 for width in 1280 1440 1920; do
     for scale in 1 1.5 2; do
         timeout 60 env \
             HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Volume "${driver[@]}" \
-            STUDIO_TEST_WIDTH="$width" QT_SCALE_FACTOR="$scale" "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"
+            STUDIO_TEST_WIDTH="$width" QT_SCALE_FACTOR="$scale" "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result" | tee -a "$sandbox/all"
         grep -q 'Volume 1000' "$sandbox/result"
         timeout 40 env \
             HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Schedule "${driver[@]}" \
-            STUDIO_TEST_WIDTH="$width" QT_SCALE_FACTOR="$scale" "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"
+            STUDIO_TEST_WIDTH="$width" QT_SCALE_FACTOR="$scale" "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result" | tee -a "$sandbox/all"
         grep -q 'Schedule arrows and board Fill passed' "$sandbox/result"
     done
 done
@@ -122,7 +124,8 @@ done
 # The restart button relaunches the desktop, which must start at 150%.
 timeout 60 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Sizes "${driver[@]}" \
-    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"
+    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result" | tee -a "$sandbox/all"
 grep -q 'interface 150% waits for a restart' "$sandbox/result"
 grep -q 'Restart quit the old desktop' "$sandbox/result"
 grep -q 'Relaunched at 150 percent' "$sandbox/result"
+no_script_errors
