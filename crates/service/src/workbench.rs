@@ -2920,6 +2920,10 @@ impl Service {
                 });
                 if list == "datasets" {
                     record["tags"] = datasets::parse(row.get(6)?, json!([]));
+                    let facts = self.dataset_facts(&row.get::<_, String>(0)?)?;
+                    for (key, value) in facts.as_object().into_iter().flatten() {
+                        record[key] = value.clone();
+                    }
                 }
                 records.push(record);
             }

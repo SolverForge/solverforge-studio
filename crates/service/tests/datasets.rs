@@ -1185,3 +1185,61 @@ fn a_profile_cannot_win_by_switching_off_the_rule_used_to_compare_it() {
     );
     assert_eq!(wb.call("workbench.runs", model)["runs"], json!([]));
 }
+
+#[test]
+fn the_index_tells_similar_inputs_apart_without_opening_them() {
+    let mut wb = bench("index-facts");
+    let demo = wb.demo(json!({}));
+    let plan = wb.dataset(&demo["id"], true)["plan"].clone();
+    std::fs::create_dir_all(wb.files()).unwrap();
+    let file = wb.files().join("tuesday.json");
+    std::fs::write(&file, plan.to_string()).unwrap();
+    let model = demo["model_id"].clone();
+    let imported = wb.call(
+        "workbench.dataset_create",
+        json!({"model":model,"path":file,"name":"Ward"}),
+    )["dataset"]
+        .clone();
+    let copy = wb.patch(&imported, json!({"operations":[],"name":"Ward"}));
+    let problem = wb.call("problem.create", json!({"name":"Ghent"}))["problem"]["id"].clone();
+    wb.call(
+        "problem.link",
+        json!({"problem":problem,"kind":"dataset","target":imported["id"]}),
+    );
+    wb.evaluate(&imported, json!({}));
+    wb.call(
+        "workbench.dataset_update",
+        json!({"dataset":copy["id"],"held_out":true}),
+    );
+    let records = wb.call("workbench.models", json!({"list":"datasets"}))["records"].clone();
+    let row = |id: &Value| {
+        records
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == *id)
+            .unwrap()
+            .clone()
+    };
+    let (imported, copy) = (row(&imported["id"]), row(&copy["id"]));
+    assert_eq!(imported["filename"], "tuesday.json");
+    assert_eq!(imported["runs"], 1);
+    assert_eq!(imported["problems"][0]["name"], "Ghent");
+    assert!(imported["parent_name"].is_null());
+    assert_eq!(copy["parent"], imported["id"]);
+    assert_eq!(copy["parent_name"], "Ward");
+    assert_eq!(copy["runs"], 0);
+    assert_eq!(copy["problems"], json!([]));
+    assert_eq!(copy["size"], imported["size"]);
+    // Listing a held-out input is not opening it.
+    assert_eq!(copy["held_out"], true);
+    let opened: Option<String> = rusqlite::Connection::open(wb.dir.join("service.db"))
+        .unwrap()
+        .query_row(
+            "SELECT held_out_opened_at FROM wb_datasets WHERE id=?1",
+            [copy["id"].as_str()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(opened, None);
+}

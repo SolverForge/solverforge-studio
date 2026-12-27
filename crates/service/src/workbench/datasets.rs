@@ -519,6 +519,37 @@ impl Service {
         Ok(report)
     }
 
+    /// What tells one input from another in a list: its contents, where it
+    /// came from and what uses it. Nothing here reads the plan, so listing a
+    /// held-out dataset never counts as opening it.
+    pub(super) fn dataset_facts(&self, id: &str) -> Result<Value, ServiceError> {
+        let mut linked = self.conn.prepare_cached(
+            "SELECT l.problem,(SELECT name FROM problem_revisions WHERE problem=l.problem ORDER BY revision DESC LIMIT 1)
+             FROM problem_dataset l JOIN problems p ON p.id=l.problem WHERE l.target=?1 AND NOT p.archived ORDER BY 2",
+        )?;
+        let problems = linked
+            .query_map([id], |r| {
+                Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,Option<String>>(1)?}))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut facts = self.conn.prepare_cached(
+            "SELECT d.size,d.held_out,h.ordinal,
+                    (SELECT name FROM wb_datasets WHERE id=d.parent),
+                    (SELECT i.filename FROM revision_import i JOIN dataset_revision v ON v.id=i.revision
+                     WHERE v.dataset=d.id ORDER BY v.ordinal LIMIT 1),
+                    (SELECT count(*) FROM wb_runs WHERE dataset=d.id),d.parent
+             FROM wb_datasets d LEFT JOIN dataset_head h ON h.dataset=d.id WHERE d.id=?1",
+        )?;
+        Ok(facts.query_row([id], |r| {
+            Ok(json!({
+                "size":parse(r.get(0)?,Value::Null),"held_out":r.get::<_,bool>(1)?,
+                "revision":r.get::<_,Option<i64>>(2)?,"parent_name":r.get::<_,Option<String>>(3)?,
+                "filename":r.get::<_,Option<String>>(4)?,"runs":r.get::<_,i64>(5)?,
+                "parent":r.get::<_,Option<String>>(6)?,"problems":problems,
+            }))
+        })?)
+    }
+
     /// Which models read a file nobody has named a model for. Each engine
     /// answers for itself: a matching field name is not a match.
     fn plan_readers(&mut self, plan: &Value, source: Option<&[u8]>) -> Result<Value, ServiceError> {
