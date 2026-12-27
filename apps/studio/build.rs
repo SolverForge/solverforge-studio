@@ -54,6 +54,7 @@ fn main() {
                 "qml/RunCard.qml",
                 "qml/RunsPane.qml",
                 "qml/DatasetsPane.qml",
+                "qml/RoadNotice.qml",
                 "qml/RecordTable.qml",
                 "qml/ColumnHead.qml",
                 "qml/CellEditor.qml",

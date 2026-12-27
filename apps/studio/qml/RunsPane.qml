@@ -27,6 +27,7 @@ FocusScope {
     signal openSource(string digest, string name)
     signal compareRuns(string model, var ids)
     signal answered()
+    signal networkSettings()
 
     // ---- records -------------------------------------------------------
     property int serial: 0
@@ -137,13 +138,29 @@ FocusScope {
         table.positionViewAtIndex(index, ListView.Contain)
     }
     onSelectedChanged: { cell = 0; loadLater.restart() }
-    onActiveChanged: if (active) loadLater.restart()
+    // Network settings may have changed while another page was open.
+    onActiveChanged: if (active) { askRoads(wantsRoads); loadLater.restart() }
     Timer { id: loadLater; interval: 70; onTriggered: pane.load() }
 
     /// The selected run's full record, and the plan drawn under the table.
     property var shown: null
     property var execution: null
     property var drawing: null
+    /// Where the selected input would get roads; a draft waits for this answer.
+    property var roads: null
+    property string roadsFor: ""
+    readonly property string wantsRoads: row?.draft?.dataset ?? ""
+    onWantsRoadsChanged: askRoads(wantsRoads)
+    /// Solve was asked for before the answer. It goes ahead only when there is
+    /// nothing to disclose; otherwise the notice is read first.
+    property bool eager: false
+    function askRoads(dataset: string) {
+        eager = false
+        roads = null
+        roadsFor = dataset
+        if (dataset) call("roads", "workbench.roads", {dataset})
+    }
+    readonly property bool startable: !!row?.draft?.preview && !saving && roads?.dataset === wantsRoads && !(roads.due && roads.blocked)
     property string drawn: ""
     /// What the drawing is of. Only two plans of one run show what moved.
     property string subject: ""
@@ -158,15 +175,16 @@ FocusScope {
             call("run", "workbench.run", {run: row.id})
         } else if (row.draft) {
             shown = null
-            draw(row.draft.dataset ? {dataset: row.draft.dataset} : null, row.draft.input?.revision ?? 0)
+            draw(row.draft.dataset && !row.draft.input?.held_out ? {dataset: row.draft.dataset} : null, row.draft.input?.revision ?? 0)
         } else call("run", "workbench.run", {run: row.id, max_matches: 0})
     }
     function draw(source: var, version: var) {
         const key = source ? JSON.stringify([source, version]) : ""
         if (key === drawn) return
         drawn = key
+        if (!row?.draft) roads = null
         replayed = source?.snapshot_ms ?? -1
-        if (source) call("view", "workbench.view", source)
+        if (source) call("view", "workbench.view", Object.assign({local_only: true}, source))
         else drawing = null
     }
     readonly property var costs: (shown?.analysis ?? []).filter(c => levels(c.score).some(v => v !== 0))
@@ -214,7 +232,11 @@ FocusScope {
         begin(Object.assign({draft: row.draft.id, expected_edit: row.draft.edit_token}, args))
     }
     function start() {
-        if (saving || !row?.draft?.preview) return
+        if (!startable) {
+            eager = !saving && !!row?.draft?.preview && roads === null
+            return
+        }
+        eager = false
         saving = true
         notice = ""
         submitted = row.draft.id
@@ -243,7 +265,11 @@ FocusScope {
             const reply = JSON.parse(text)
             if (kind === "save" || kind === "submit") pane.saving = false
             if (reply.ok !== true) {
-                if (kind === "view") { pane.drawing = null; return }
+                if (kind === "view") {
+                    pane.drawing = null
+                    if (reply.code === "roads_required" && !pane.row?.draft && pane.shown) pane.askRoads(pane.shown.dataset)
+                    return
+                }
                 pane.notice = reply.error ?? qsTr("The service did not answer")
                 if (["save", "submit", "discard"].includes(kind)) pane.refresh()
                 return
@@ -294,7 +320,17 @@ FocusScope {
                 pane.shown = reply.run
                 pane.draw(reply.run.plan_digest ? {run: reply.run.id} : {dataset: reply.run.dataset}, reply.run.plan_digest)
                 break
+            case "roads": {
+                if (reply.roads.dataset !== pane.roadsFor) break
+                const go = pane.eager
+                pane.eager = false
+                pane.roads = reply.roads
+                if (go && !roadNotice.needed) pane.start()
+                break
+            }
             case "view":
+                if (!pane.row?.draft) pane.roads = null
+                else if (pane.roads?.source) pane.call("roads", "workbench.roads", {dataset: pane.roadsFor})
                 // An identical plan keeps its day, zoom and selection.
                 if (reply.revision !== pane.drawing?.revision || pane.drawing?.view?.kind !== reply.view?.kind) {
                     pane.subject = pane.selected
@@ -414,7 +450,7 @@ FocusScope {
                 text: pane.row?.draft?.evaluate ? qsTr("Evaluate") : qsTr("Solve")
                 sequence: pane.keymap["run.start"]?.[0] ?? ""
                 ink: Theme.mint
-                enabled: !!pane.row?.draft?.preview && !pane.saving
+                enabled: pane.startable
                 onClicked: pane.start()
             }
             IconButton { glyph: "square"; text: qsTr("Stop"); enabled: !!pane.row?.running; onClicked: pane.stop() }
@@ -621,7 +657,7 @@ FocusScope {
                 }
                 Menu {
                     id: menu
-                    MenuItem { text: pane.row?.draft?.evaluate ? qsTr("Evaluate") : qsTr("Solve"); visible: !!pane.row?.draft; height: visible ? implicitHeight : 0; enabled: !!pane.row?.draft?.preview; onTriggered: pane.start() }
+                    MenuItem { text: pane.row?.draft?.evaluate ? qsTr("Evaluate") : qsTr("Solve"); visible: !!pane.row?.draft; height: visible ? implicitHeight : 0; enabled: pane.startable; onTriggered: pane.start() }
                     MenuItem { text: qsTr("Open"); visible: !!pane.row?.run; height: visible ? implicitHeight : 0; onTriggered: pane.open() }
                     MenuItem { text: qsTr("Repeat"); visible: !!pane.row?.run; height: visible ? implicitHeight : 0; onTriggered: pane.repeat() }
                     MenuItem { text: qsTr("Stop"); visible: !!pane.row?.running; height: visible ? implicitHeight : 0; onTriggered: pane.stop() }
@@ -659,6 +695,15 @@ FocusScope {
                         Layout.fillHeight: true
                         Layout.margins: Theme.space(3)
                         spacing: Theme.space(2)
+                        RoadNotice {
+                            id: roadNotice
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 640
+                            roads: pane.roads
+                            drawable: !pane.drawing && !pane.row?.draft?.input?.held_out
+                            onDraw: pane.call("view", "workbench.view", JSON.parse(pane.drawn)[0])
+                            onNetworkSettings: pane.networkSettings()
+                        }
                         SearchTrace {
                             Layout.fillWidth: true
                             visible: points.length > 0

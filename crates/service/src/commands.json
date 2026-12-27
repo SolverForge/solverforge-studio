@@ -111,8 +111,8 @@
  },
  {
   "name":"view","op":"workbench.view",
-  "description":"Inspect a dataset or run. For employee scheduling use view.model.lanes, their item ids and revision to preview a move.",
-  "inputSchema":{"type":"object","properties":{"dataset":{"type":"string"},"run":{"type":"string"}},"additionalProperties":false}
+  "description":"Inspect a dataset or run. Missing roads are downloaded unless local_only is set. For employee scheduling use view.model.lanes, their item ids and revision to preview a move.",
+  "inputSchema":{"type":"object","properties":{"dataset":{"type":"string"},"run":{"type":"string"},"local_only":{"type":"boolean"}},"additionalProperties":false}
  },
  {
   "name":"move_preview","op":"workbench.move_preview",

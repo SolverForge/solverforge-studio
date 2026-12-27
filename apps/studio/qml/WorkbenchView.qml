@@ -1008,6 +1008,7 @@ Item {
             onOpenRun: run => { view.leaving(); view.openModel(run.model); view.openRun(run.id) }
             onOpenProblem: id => view.openProblem(id, "")
             onOpenSource: (digest, name) => view.openSource(digest, name)
+            onNetworkSettings: view.networkSettings()
             onCompareRuns: (model, ids) => { view.leaving(); view.openModel(model); view.picked = ids; view.compare() }
         }
     }
@@ -1165,6 +1166,7 @@ Item {
                 records: view.profiles ? [] : view.shownRecords
                 onOpenDataset: record => { view.leaving(); view.openModel(record.model_id); view.showDataset(record.id) }
                 onCompose: args => view.compose(args)
+                onNetworkSettings: view.networkSettings()
             }
             ListView {
                 Layout.fillWidth: true
@@ -1441,50 +1443,7 @@ Item {
                                 onClicked: { view.leaving(); view.showDataset(modelData.id) }
                             }
                         }
-                        // Road access is disclosed before anything is fetched.
-                        Rectangle {
-                            Layout.fillWidth: true
-                            implicitHeight: disclosure.implicitHeight + Theme.space(6)
-                            visible: !!view.roads?.travels && (!view.roads.cached || !!view.roads.source?.modes)
-                            color: Theme.surface
-                            border.color: view.roads?.blocked ? Theme.amber : Theme.separator
-                            ColumnLayout {
-                                id: disclosure
-                                anchors.fill: parent
-                                anchors.margins: Theme.space(3)
-                                spacing: Theme.space(1)
-                                Caption {
-                                    Layout.fillWidth: true
-                                    wrapMode: Text.WordWrap
-                                    elide: Text.ElideNone
-                                    color: view.roads?.blocked ? Theme.amber : Theme.text
-                                    text: view.roads?.blocked ? (view.roads?.due ? qsTr("Road downloads are off in Settings → Network")
-                                        : qsTr("Solving uses the stored matrix. Drawing routes needs downloads in Settings → Network."))
-                                        : view.roads?.due ? qsTr("Travel times need local road data. Missing roads download automatically.") : qsTr("Drawing routes may download roads. Solving uses the stored matrix.")
-                                }
-                                Meta {
-                                    Layout.fillWidth: true
-                                    wrapMode: Text.WrapAnywhere
-                                    elide: Text.ElideNone
-                                    text: [view.roads?.cached ? ""
-                                           : view.roads?.source?.kind === "solverforge"
-                                           ? qsTr("Demo roads · %1 MiB from %2\nsha256 %3")
-                                             .arg(((view.roads.source.bytes ?? 0) / 1048576).toFixed(1)).arg(view.roads.source.url)
-                                             .arg(view.roads.source.sha256)
-                                           : qsTr("OpenStreetMap · %1").arg(view.roads?.source?.url ?? ""),
-                                           view.roads?.source?.modes
-                                           ? qsTr("Fetch %1 roads around the dataset's places from %2")
-                                             .arg(view.roads.source.modes.travel.join(", ")).arg(view.roads.source.modes.url)
-                                           : ""].filter(line => line !== "").join("\n")
-                                }
-                                Meta { text: view.roads?.attribution ?? "" }
-                                StudioButton {
-                                    visible: !!view.roads?.blocked
-                                    text: qsTr("Open network settings")
-                                    onClicked: view.networkSettings()
-                                }
-                            }
-                        }
+                        RoadNotice { Layout.fillWidth: true; roads: view.roads; onNetworkSettings: view.networkSettings() }
                         StudioButton {
                             visible: !!view.datasetId
                             kind: "quiet"

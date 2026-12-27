@@ -16,6 +16,7 @@ SplitView {
 
     signal openDataset(var record)
     signal compose(var args)
+    signal networkSettings()
 
     orientation: Qt.Vertical
 
@@ -24,16 +25,21 @@ SplitView {
     property string drawn: ""
     property string subject: ""
     property var drawing: null
+    /// Set when drawing the selected input would download roads.
+    property var roads: null
     function grab() { table.grab() }
     function draw() {
         const source = active && row && !row.held_out ? row.id + ":" + (row.revision ?? 0) : ""
         if (source === drawn) return
         drawn = source
         drawing = null
+        roads = null
         pending = ""
-        if (!source) return
-        pending = "inputs:view:" + (++serial)
-        app.workbench(pending, "workbench.view", JSON.stringify({dataset: row.id}))
+        if (source) ask("view", {dataset: row.id, local_only: true})
+    }
+    function ask(kind: string, args: var) {
+        pending = "inputs:" + kind + ":" + (++serial)
+        app.workbench(pending, "workbench." + kind, JSON.stringify(args))
     }
     onRowChanged: drawLater.restart()
     onActiveChanged: drawLater.restart()
@@ -44,7 +50,12 @@ SplitView {
             if (!pane.pending || tag !== pane.pending) return
             pane.pending = ""
             const reply = JSON.parse(text)
-            if (reply.ok !== true) return
+            if (reply.ok !== true) {
+                if (reply.code === "roads_required") pane.ask("roads", {dataset: pane.selected})
+                return
+            }
+            if (reply.roads) { pane.roads = reply.roads; return }
+            pane.roads = null
             pane.subject = pane.selected
             pane.drawing = reply
         }
@@ -87,6 +98,15 @@ SplitView {
         SplitView.fillHeight: true
         SplitView.minimumHeight: 160
         color: Theme.canvas
+        RoadNotice {
+            x: Theme.space(3)
+            y: Theme.space(3)
+            width: Math.min(parent.width - 2 * x, 640)
+            roads: pane.roads
+            drawable: true
+            onDraw: pane.ask("view", {dataset: pane.selected})
+            onNetworkSettings: pane.networkSettings()
+        }
         PlanDrawing {
             anchors.fill: parent
             anchors.margins: Theme.space(3)

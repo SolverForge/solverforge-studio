@@ -315,6 +315,8 @@ impl Service {
                 "Only a run view can select a saved plan.",
             ));
         }
+        // Moving through a list draws what is already here and fetches nothing.
+        let local = args["local_only"] == true;
         let Source {
             dataset,
             mut plan,
@@ -360,10 +362,19 @@ impl Service {
         let exe = engine_for(&self.conn, model)?;
         let mut request = json!({"command":command,"model":model});
         if desc["roads"] == true {
-            let status = self.roads_status(&dataset.id)?;
+            let mut status = self.roads_status(&dataset.id)?;
             let cache = self
                 .roads_cache()
                 .ok_or_else(|| ServiceError::new("storage", "no road cache"))?;
+            if local {
+                if status["cached"] != true || !status["source"]["modes"].is_null() {
+                    return Err(ServiceError::new(
+                        "roads_required",
+                        "Drawing this plan needs roads that are not on this computer",
+                    ));
+                }
+                status["allowed"] = json!(false);
+            }
             if command == "view" || roads_due(&plan) {
                 Self::require_roads(status["blocked"].as_str())?;
             }
@@ -432,7 +443,7 @@ impl Service {
             // A model that measures no travel still draws its routes along
             // roads, under the same download setting as the stock models;
             // without a network its legs are reported, never drawn straight.
-            let offline = crate::preferences::road_network_block(&self.conn)?.is_some();
+            let offline = local || crate::preferences::road_network_block(&self.conn)?.is_some();
             request["roads"] = json!({"cache_dir": cache, "offline": offline});
         }
         let mut answer = engine_answer(&exe, &request, VIEW_TIMEOUT)?;

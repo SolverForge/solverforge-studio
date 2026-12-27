@@ -135,9 +135,9 @@ impl Service {
         Ok(self
             .conn
             .query_row(
-                "SELECT d.name,h.ordinal FROM wb_datasets d JOIN dataset_head h ON h.dataset=d.id WHERE d.id=?1",
+                "SELECT d.name,h.ordinal,d.held_out FROM wb_datasets d JOIN dataset_head h ON h.dataset=d.id WHERE d.id=?1",
                 [id.as_str()],
-                |r| Ok(json!({"name":r.get::<_,String>(0)?,"revision":r.get::<_,i64>(1)?})),
+                |r| Ok(json!({"name":r.get::<_,String>(0)?,"revision":r.get::<_,i64>(1)?,"held_out":r.get::<_,bool>(2)?})),
             )
             .optional()?
             .unwrap_or(Value::Null))

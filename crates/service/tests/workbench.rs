@@ -2820,6 +2820,13 @@ fn a_solve_orphaned_by_a_dead_service_fails_as_interrupted() {
 fn roads_follow_the_network_setting() {
     let mut f = fixture("road-network");
     let args = json!({"dataset": f.first_demo_dataset("field-service-routing")});
+    // Downloads are allowed here, and a list preview still starts none.
+    let preview = json!({"dataset": args["dataset"], "local_only": true});
+    let refused = f
+        .service
+        .dispatch(&cmd("preview", "workbench.view", preview.clone()));
+    assert_eq!(code(&refused), "roads_required", "{refused}");
+    assert!(!f.dir.join("roads").exists(), "a preview fetched roads");
     for (key, disabled, reason) in [
         ("network.offline", true, "offline"),
         ("network.openstreetmap", false, "openstreetmap_off"),
@@ -2861,6 +2868,7 @@ fn roads_follow_the_network_setting() {
     assert_eq!(cached["roads"]["cached"], true);
     assert!(cached["roads"]["blocked"].is_null());
     f.call("local-view", "workbench.view", args);
+    f.call("local-preview", "workbench.view", preview);
 }
 #[test]
 fn solve_limits_are_one_off_and_network_preferences_persist() {
