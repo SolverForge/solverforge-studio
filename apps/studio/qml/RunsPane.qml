@@ -477,32 +477,13 @@ FocusScope {
                 color: Theme.surface
                 clip: true
 
-                component Head: AbstractButton {
-                    id: head
+                component Head: ColumnHead {
                     required property string key
-                    property bool alignEnd: false
-                    readonly property bool sorted: pane.order === key
                     x: pane.columns[key].x
                     width: pane.columns[key].w
-                    height: 28
-                    visible: width > 0
-                    focusPolicy: Qt.TabFocus
-                    hoverEnabled: true
-                    Accessible.role: Accessible.ColumnHeader
-                    Accessible.name: text
-                    Accessible.description: sorted ? (pane.descending ? qsTr("Sorted descending") : qsTr("Sorted ascending")) : ""
+                    sorted: pane.order === key
+                    descending: pane.descending
                     onClicked: pane.sortBy(key)
-                    contentItem: Text {
-                        leftPadding: Theme.space(2)
-                        rightPadding: Theme.space(2)
-                        text: head.alignEnd ? (head.sorted ? (pane.descending ? "↓ " : "↑ ") : "") + head.text : head.text + (head.sorted ? (pane.descending ? " ↓" : " ↑") : "")
-                        color: head.hovered || head.sorted || head.visualFocus ? Theme.text : Theme.faint
-                        font.pixelSize: Theme.sizeMeta
-                        horizontalAlignment: head.alignEnd ? Text.AlignRight : Text.AlignLeft
-                        verticalAlignment: Text.AlignVCenter
-                        elide: Text.ElideRight
-                    }
-                    background: Rectangle { color: "transparent"; border.color: head.visualFocus ? Theme.mint : "transparent" }
                 }
                 Item {
                     id: heads

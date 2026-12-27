@@ -12,7 +12,15 @@ cost the most. To use your own model, see [Projects](projects.md).
 When inputs or scoring differ, Studio shows separate points. Select a point
 with the arrow keys and press Enter to inspect its run.
 
-In **Datasets**, use the scrollbar above wide tables or focus a row and
+**Datasets** lists every input with its contents, source, Problem and number
+of runs. The selected one is drawn below the table; press Enter to open it. A
+held-out dataset is drawn only after you open it.
+
+**New dataset** also works without choosing a model. Studio reads the file with
+every installed model and names those that accept it. If several do, choose one.
+If none does, each model's reason is shown and nothing is saved.
+
+In an open dataset, use the scrollbar above wide tables or focus a row and
 press Left or Right to scroll the columns. Press Enter to open the row.
 
 In **Datasets → History and uses**, **Imported file** opens the bytes Studio

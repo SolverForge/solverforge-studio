@@ -306,7 +306,7 @@ Item {
         enabled: view.visible && !tools.current && !view.typing && !view.everyRun
         onActivated: view.focusSearch()
     }
-    Shortcut { sequences: view.keymap["page.import"] ?? []; enabled: view.visible && !tools.current && !view.typing && view.modelId !== ""; onActivated: uploadDialog.open() }
+    Shortcut { sequences: view.keymap["page.import"] ?? []; enabled: view.visible && !tools.current && !view.typing && (view.modelId !== "" || view.place === "datasets"); onActivated: uploadDialog.open() }
     Shortcut {
         sequences: view.keymap["page.solve"] ?? []
         enabled: view.visible && !tools.current && !view.typing && view.runId === "" && view.datasetId !== "" && view.canMeasure
@@ -481,6 +481,11 @@ Item {
     WorkPage {
         id: uploadDialog
         readonly property var demos: view.card?.demo_info ?? []
+        /// With no model open, the file says which models can read it.
+        readonly property bool finding: view.modelId === ""
+        property var readers: []
+        property var refused: []
+        readonly property bool answered: !!report || refused.length > 0
         readonly property bool pasting: sourcePicker.currentIndex === 1
         readonly property var demo: demos[sourcePicker.currentIndex - 2] ?? null
         property var report: null
@@ -488,9 +493,11 @@ Item {
         property string pending: ""
         property int serial: 0
         readonly property bool busy: pending !== ""
+        function clearReport() { report = null; readers = []; refused = []; problem = "" }
         function submit(save: bool) {
             if (busy) return
-            const args = {model: view.modelId}
+            const args = finding ? {} : {model: view.modelId}
+            if (save && finding) args.model = report.model
             if (demo) {
                 if (!save) return
                 args.demo = demo.id
@@ -513,13 +520,25 @@ Item {
                 uploadDialog.pending = ""
                 const reply = JSON.parse(text)
                 if (!reply.ok) {
-                    uploadDialog.report = null
+                    uploadDialog.clearReport()
                     uploadDialog.problem = reply.error
                 } else if (reply.dataset) {
                     uploadDialog.close()
+                    if (uploadDialog.finding) {
+                        datasetTable.selected = reply.dataset.id
+                        view.refreshCatalog()
+                        return
+                    }
                     if (reply.dataset.model_id !== view.modelId) return
                     view.reloadModel()
                     view.showDataset(reply.dataset.id)
+                } else if (reply.readers) {
+                    uploadDialog.refused = reply.refused
+                    uploadDialog.readers = reply.readers
+                    // One reader is an answer; several are a choice.
+                    uploadDialog.report = reply.readers.length === 1 ? reply.readers[0] : null
+                    if (reply.readers.length && !datasetName.text && !uploadDialog.pasting)
+                        datasetName.text = filePath.text.trim().split(/[\/\\]/).pop().replace(/\.json$/i, "")
                 } else {
                     uploadDialog.report = reply
                 }
@@ -529,7 +548,8 @@ Item {
         origin: view.card?.name ?? qsTr("Datasets")
         destinationName: qsTr("New dataset")
         guarded: busy
-        facts: [[qsTr("Profile"), view.card?.default_profile ?? "—"],
+        form: true
+        facts: finding ? [] : [[qsTr("Profile"), view.card?.default_profile ?? "—"],
                 [qsTr("Existing datasets"), view.card?.datasets?.length ?? 0],
                 [qsTr("Source"), sourcePicker.currentText]]
         onOpened: {
@@ -537,13 +557,11 @@ Item {
             filePath.clear()
             pastedPlan.clear()
             datasetName.clear()
-            report = null
-            problem = ""
+            clearReport()
             filePath.forceActiveFocus()
         }
         body: ColumnLayout {
             spacing: Theme.space(3)
-            Heading { text: qsTr("Source") }
             ComboBox {
                 id: sourcePicker
                 Layout.fillWidth: true
@@ -551,8 +569,7 @@ Item {
                 Accessible.name: qsTr("Dataset source")
                 model: [qsTr("JSON file"), qsTr("Paste JSON")].concat(uploadDialog.demos.map(d => qsTr("Demo · %1").arg(d.name)))
                 onActivated: {
-                    uploadDialog.report = null
-                    uploadDialog.problem = ""
+                    uploadDialog.clearReport()
                     datasetName.clear()
                     if (uploadDialog.demo) datasetName.forceActiveFocus()
                     else if (uploadDialog.pasting) pastedPlan.forceActiveFocus()
@@ -580,7 +597,7 @@ Item {
                     wrapMode: TextEdit.WrapAnywhere
                     font.family: view.app.monoFamily
                     font.pixelSize: Theme.sizeMeta
-                    onTextChanged: { uploadDialog.report = null; uploadDialog.problem = "" }
+                    onTextChanged: uploadDialog.clearReport()
                 }
             }
             RowLayout {
@@ -591,7 +608,7 @@ Item {
                     enabled: !uploadDialog.busy
                     placeholderText: qsTr("Path to a JSON file")
                     Accessible.name: placeholderText
-                    onTextChanged: { uploadDialog.report = null; uploadDialog.problem = "" }
+                    onTextChanged: uploadDialog.clearReport()
                     onAccepted: if (text.trim()) uploadDialog.submit(false)
                 }
                 StudioButton { text: qsTr("Choose…"); enabled: !uploadDialog.busy; onClicked: jsonChooser.open() }
@@ -600,12 +617,37 @@ Item {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 elide: Text.ElideNone
-                color: uploadDialog.problem || uploadDialog.report?.valid === false ? Theme.coral : Theme.muted
+                visible: text !== ""
+                color: uploadDialog.problem || uploadDialog.report?.valid === false || uploadDialog.finding && uploadDialog.refused.length > 0 && !uploadDialog.readers.length ? Theme.coral : Theme.muted
                 text: uploadDialog.busy ? (uploadDialog.demo ? qsTr("Creating dataset…") : qsTr("Checking with SolverForge…")) : uploadDialog.problem ||
-                      (uploadDialog.demo ? qsTr("A new dataset from the model’s demo.") :
-                      !uploadDialog.report ? qsTr("Check the dataset before saving. Nothing has been imported.") :
-                       !uploadDialog.report.valid ? qsTr("Fix the errors below and check again.") :
-                       uploadDialog.report.score ? qsTr("%1 · %2 · %3").arg(uploadDialog.report.profile).arg(uploadDialog.report.feasible ? qsTr("Feasible") : qsTr("Infeasible")).arg(uploadDialog.report.score) : qsTr("Readable dataset · not scored"))
+                      (uploadDialog.demo ? "" :
+                      uploadDialog.finding && uploadDialog.readers.length > 1 && !uploadDialog.report ? qsTr("Choose a model") :
+                      uploadDialog.finding && uploadDialog.refused.length > 0 && !uploadDialog.readers.length ? qsTr("No model reads this file.") :
+                      !uploadDialog.report ? "" :
+                       !uploadDialog.report.valid ? qsTr("Invalid") :
+                       uploadDialog.report.score ? [uploadDialog.report.model_name, uploadDialog.report.profile, uploadDialog.report.feasible ? qsTr("Feasible") : qsTr("Infeasible"), uploadDialog.report.score].filter(Boolean).join(" · ") : qsTr("Readable dataset · not scored"))
+            }
+            // Every model that reads the file, then why the others do not.
+            Repeater {
+                model: uploadDialog.finding && uploadDialog.readers.length > 1 ? uploadDialog.readers : []
+                delegate: RadioButton {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    enabled: !uploadDialog.busy
+                    checked: uploadDialog.report?.model === modelData.model
+                    text: modelData.model_name
+                    onClicked: uploadDialog.report = modelData
+                }
+            }
+            Repeater {
+                model: uploadDialog.finding && !uploadDialog.readers.length ? uploadDialog.refused : []
+                delegate: Caption {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    elide: Text.ElideNone
+                    text: modelData.model_name + "  ·  " + (modelData.issues?.[0]?.message ?? modelData.issues?.[0]?.code ?? "")
+                }
             }
             ListView {
                 id: findings
@@ -1080,7 +1122,10 @@ Item {
             spacing: 0
             RowLayout {
                 Layout.topMargin: Theme.space(3)
-                visible: view.listing && view.records.length > 0
+                visible: view.listing && (!view.profiles || view.records.length > 0)
+                IconButton { visible: !view.profiles; glyph: "plus"; text: qsTr("New dataset"); sequence: view.keymap["page.import"]?.[0] ?? ""; onClicked: uploadDialog.open() }
+                IconButton { visible: !view.profiles; glyph: "play"; text: qsTr("New run"); ink: Theme.mint; enabled: !!datasetTable.row; onClicked: view.compose({dataset: datasetTable.row.id}) }
+                IconButton { visible: !view.profiles; glyph: "maximize-2"; text: qsTr("Open dataset"); sequence: "Return"; enabled: !!datasetTable.row; onClicked: datasetTable.openDataset(datasetTable.row) }
                 ListSearch {
                     id: recordSearch
                     noun: view.profiles ? qsTr("profile") : qsTr("dataset")
@@ -1109,10 +1154,22 @@ Item {
                     else view.browseModels()
                 }
             }
+            DatasetsPane {
+                id: datasetTable
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.topMargin: Theme.space(3)
+                visible: view.listing && !view.profiles && view.shownRecords.length > 0
+                active: visible && view.visible
+                app: view.app
+                records: view.profiles ? [] : view.shownRecords
+                onOpenDataset: record => { view.leaving(); view.openModel(record.model_id); view.showDataset(record.id) }
+                onCompose: args => view.compose(args)
+            }
             ListView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: view.listing && view.shownRecords.length > 0
+                visible: view.profiles && view.shownRecords.length > 0
                 clip: true
                 model: view.listedRecords
                 ScrollBar.vertical: ScrollBar {}
