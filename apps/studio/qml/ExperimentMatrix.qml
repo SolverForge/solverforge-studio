@@ -14,20 +14,25 @@ Flickable {
     required property int seconds
     required property string selectedRun
     required property bool frontierOnly
+    signal addInput(Item at)
+    signal addVersion(Item at)
     signal dropDataset(string key)
     signal dropVersion(int index)
     signal selectRun(string key)
     signal inspect(string model, string run)
+    readonly property int addWidth: report ? 0 : 124
     readonly property int labelWidth: Math.min(256, Math.floor(width * 0.33))
-    readonly property int pitch: Math.max(284, Math.floor((width - labelWidth - 12) / Math.max(1, datasets.length)))
+    readonly property int pitch: Math.max(284, Math.floor((width - labelWidth - 12 - addWidth) / Math.max(1, datasets.length)))
     /// Repeats wrap instead of shrinking: a small octagon reads as a circle.
     readonly property int perLine: Math.max(1, Math.floor((pitch - 32) / 27))
     readonly property int rowHeight: (report ? 132 : 92) + (Math.ceil(Math.max(1, repeats) / perLine) - 1) * 29
     readonly property int header: 58
+    /// No version leads until every run is in and checked.
+    readonly property bool settled: !!report && !(report.statuses?.queued || report.statuses?.solving || report.awaiting_judge)
     function tied(place: int): bool { return (report?.ranking ?? []).filter(r => r.place === place).length > 1 }
     readonly property var cells: (report?.cells ?? []).concat(report?.final?.cells ?? [])
-    contentWidth: labelWidth + datasets.length * pitch + 12
-    contentHeight: header + rowHeight * versions.length + 12
+    contentWidth: labelWidth + datasets.length * pitch + 12 + addWidth
+    contentHeight: header + rowHeight * versions.length + 12 + (report ? 0 : 40)
     boundsBehavior: Flickable.StopAtBounds
     clip: true
     ScrollBar.horizontal: ScrollBar {}
@@ -172,7 +177,7 @@ Flickable {
                 }
             }
             Rectangle {
-                width: parent.width; height: grid.header; y: grid.contentY; color: Theme.canvas
+                width: parent.width; height: grid.header; y: grid.contentY; color: Theme.surface
                 Rectangle {
                     visible: dataset.held
                     width: 3; height: 34
@@ -206,8 +211,16 @@ Flickable {
             }
         }
     }
+    StudioButton {
+        visible: !grid.report
+        x: grid.labelWidth + grid.datasets.length * grid.pitch
+        y: grid.contentY + (grid.header - height) / 2
+        kind: "quiet"
+        text: qsTr("Add input")
+        onClicked: grid.addInput(this)
+    }
     Rectangle {
-        x: grid.contentX; width: grid.labelWidth; height: grid.contentHeight; color: Theme.canvas
+        x: grid.contentX; width: grid.labelWidth; height: grid.contentHeight; color: Theme.surface
         Repeater {
             model: grid.versions
             delegate: RowLayout {
@@ -223,8 +236,9 @@ Flickable {
                     Text { Layout.fillWidth: true; color: Theme.seriesColor(version.index); font.pixelSize: Theme.sizeUi; font.weight: Font.DemiBold; elide: Text.ElideRight; textFormat: Text.PlainText; text: version.modelData.label ?? version.modelData.profile }
                     Caption { Layout.fillWidth: true; text: version.modelData.model }
                     Digest { digest: version.modelData.build ?? ""; color: Theme.muted }
-                    Meta { visible: !!version.ranking; text: (grid.tied(version.ranking?.place ?? 0) ? qsTr("Tied at %1 · %2/%3 feasible") : qsTr("Rank %1 · %2/%3 feasible")).arg(version.ranking?.place ?? "—").arg(version.ranking?.feasible ?? 0).arg(version.ranking?.runs ?? 0) }
-                    Meta { visible: !!version.ranking; text: qsTr("%1 matched · mean place %2").arg(version.ranking?.matched_repeats ?? 0).arg(version.ranking?.average_place ?? "—") }
+                    Meta { Layout.fillWidth: true; visible: !!text; color: Theme.amber; text: version.modelData.note ?? "" }
+                    Meta { visible: grid.settled && !!version.ranking; text: (grid.tied(version.ranking?.place ?? 0) ? qsTr("Tied at %1 · %2/%3 feasible") : qsTr("Rank %1 · %2/%3 feasible")).arg(version.ranking?.place ?? "—").arg(version.ranking?.feasible ?? 0).arg(version.ranking?.runs ?? 0) }
+                    Meta { visible: grid.settled && !!version.ranking; text: qsTr("%1 matched · mean place %2").arg(version.ranking?.matched_repeats ?? 0).arg(version.ranking?.average_place ?? "—") }
                 }
                 StudioButton {
                     visible: !grid.report
@@ -237,8 +251,15 @@ Flickable {
                 }
             }
         }
+        StudioButton {
+            visible: !grid.report
+            y: grid.header + grid.rowHeight * grid.versions.length
+            kind: "quiet"
+            text: qsTr("Add version")
+            onClicked: grid.addVersion(this)
+        }
         Rectangle {
-            y: grid.contentY; width: grid.labelWidth; height: grid.header; color: Theme.canvas
+            y: grid.contentY; width: grid.labelWidth; height: grid.header; color: Theme.surface
         }
     }
 }

@@ -21,7 +21,7 @@ Item {
     signal openProblem(string id, string tab)
     signal leaving()
     function snapshot(): var {
-        return {problem, chosen, detail, title, digest, experiment: experiment.report?.id ?? "", run: experiment.searchRun, query: filter.text, owner: ownerFilter.value, y: history.contentY}
+        return {problem, chosen, detail, title, digest, experiment: experiment.report?.id ?? "", setup: experiment.report ? null : experiment.setup(), run: experiment.searchRun, query: filter.text, owner: ownerFilter.value, y: history.contentY}
     }
     function restore(was: var) {
         problem = was.problem
@@ -29,7 +29,7 @@ Item {
         ownerFilter.value = was.owner
         resting = was.y
         if (was.detail) {
-            openExperiment(was.experiment, was.run)
+            openExperiment(was.experiment, was.run, was.setup)
             chosen = was.chosen
         } else if (was.digest) inspectArtifact(was.digest, was.title)
     }
@@ -61,11 +61,11 @@ Item {
         return (bytes / 1048576).toFixed(1) + " MiB"
     }
     property bool detail: false
-    function openExperiment(id: string, run = "") {
+    function openExperiment(id: string, run: string, seed: var) {
         chosen = null
         detail = true
-        experiment.begin(id)
-        experiment.searchRun = run
+        experiment.begin(id, seed)
+        experiment.searchRun = run ?? ""
     }
     readonly property var searchKeys: JSON.parse(view.app.keymap || "{}")["page.search"] ?? []
     Shortcut {
@@ -163,7 +163,7 @@ Item {
             }
             RowLayout {
                 visible: !experiment.visible && !view.digest
-                StudioButton { visible: !view.artifacts; kind: "primary"; text: qsTr("New experiment"); onClicked: { view.leaving(); view.openExperiment("") } }
+                StudioButton { visible: !view.artifacts; kind: "primary"; text: qsTr("New experiment"); onClicked: { view.leaving(); view.openExperiment("", "", null) } }
                 StudioButton {
                     kind: "secondary"
                     text: qsTr("Refresh")
@@ -205,7 +205,7 @@ Item {
             Layout.fillHeight: true
             title: view.artifacts ? qsTr("No artifacts") : qsTr("No experiments")
             actions: view.artifacts ? [] : [{ text: qsTr("New experiment"), kind: "primary" }]
-            onTriggered: view.openExperiment("")
+            onTriggered: view.openExperiment("", "", null)
         }
         RowLayout {
             visible: !!view.digest
@@ -257,7 +257,7 @@ Item {
                 hoverEnabled: true
                 Accessible.name: view.artifacts ? qsTr("Inspect %1, %2").arg(modelData.sha256).arg(view.size(modelData.size))
                                                 : qsTr("Open %1").arg(modelData.name)
-                onClicked: if (view.artifacts) view.inspectArtifact(row.modelData.sha256); else { view.leaving(); view.openExperiment(row.modelData.id) }
+                onClicked: if (view.artifacts) view.inspectArtifact(row.modelData.sha256); else { view.leaving(); view.openExperiment(row.modelData.id, "", null) }
                 Keys.onReturnPressed: click()
                 background: Rectangle {
                     color: row.hovered ? Theme.hover : Theme.surface

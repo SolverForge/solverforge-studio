@@ -287,6 +287,8 @@ and candidate selectors start empty. **Check** can open the directory picker.
 `DatasetPane.qml` marks held-out inputs. `ExperimentPane.qml` previews cost,
 tracks wall, CPU, memory and disk limits and exports the report.
 `ExperimentMatrix.qml` separates held-out columns and opens individual repeats.
+A setup can start from an input, a version or the runs marked in `RunsPane.qml`;
+the first input decides the model. `CellEditor.qml` lists the choices for both.
 `workbench.dataset` exposes the most recent 100 revisions, newest first.
 `workbench.related` reads 12 links at a time from a dataset, or back to datasets
 from a model, run, artifact, profile, experiment or Problem. Pass `kind`, `id`,

@@ -26,6 +26,7 @@ FocusScope {
     signal openProblem(string id)
     signal openSource(string digest, string name)
     signal compareRuns(string model, var ids)
+    signal experiment(var seed)
     signal answered()
     signal networkSettings()
 
@@ -54,7 +55,7 @@ FocusScope {
         refresh()
     }
     function snapshot(): var {
-        return {query: search.text, owner: owner.value, selected, order, descending, y: table.contentY}
+        return {query: search.text, owner: owner.value, selected, picked, order, descending, y: table.contentY}
     }
     function restore(was: var) {
         search.text = was.query ?? ""
@@ -62,6 +63,7 @@ FocusScope {
         order = was.order ?? "started"
         descending = was.descending ?? true
         selected = was.selected ?? ""
+        picked = was.picked ?? []
         table.forceLayout()
         table.contentY = was.y ?? 0
     }
@@ -131,6 +133,24 @@ FocusScope {
     property var picked: []
     function pick(id: string) { picked = picked.includes(id) ? picked.filter(p => p !== id) : picked.concat([id]) }
     readonly property var comparable: rows.filter(r => picked.includes(r.id) && r.run && ["completed", "incomplete"].includes(r.status))
+    /// The marked runs, or the selected one, as an experiment's starting point.
+    readonly property var repeatable: (picked.length ? rows.filter(r => picked.includes(r.id)) : row ? [row] : [])
+        .filter(r => r.run?.dataset && r.run.profile && r.build)
+    readonly property string experimentLabel: picked.length > 1 ? qsTr("Experiment with %1 runs").arg(repeatable.length) : qsTr("Experiment with this run")
+    function beginExperiment() {
+        const revisions = {}
+        const versions = repeatable.map(r => ({model: r.model, build: r.build, profile: r.run.profile}))
+        // Name the oldest profile version a run used; an experiment uses today's.
+        repeatable.forEach((r, i) => {
+            const key = JSON.stringify(versions[i])
+            if (r.version) revisions[key] = Math.min(r.version, revisions[key] ?? r.version)
+        })
+        const limits = repeatable.map(r => r.seconds ?? 0).filter(n => n > 0)
+        const seed = {datasets: repeatable.map(r => r.run.dataset).filter((id, i, all) => all.indexOf(id) === i), versions, revisions}
+        if (limits.length) seed.seconds = Math.max(...limits)
+        if (repeatable.every(r => r.problem === repeatable[0].problem)) seed.problem = repeatable[0].problem
+        experiment(seed)
+    }
     function select(index: int) {
         if (index < 0 || index >= rows.length) return
         selected = rows[index].id
@@ -463,6 +483,7 @@ FocusScope {
                 enabled: pane.comparable.length > 1 && pane.comparable.every(r => r.model === pane.comparable[0].model)
                 onClicked: pane.compareRuns(pane.comparable[0].model, pane.comparable.map(r => r.id))
             }
+            IconButton { glyph: "flask-conical"; text: pane.experimentLabel; enabled: pane.repeatable.length > 0; onClicked: pane.beginExperiment() }
             Text {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
@@ -673,6 +694,7 @@ FocusScope {
                     MenuItem { text: qsTr("Repeat"); visible: !!pane.row?.run; height: visible ? implicitHeight : 0; onTriggered: pane.repeat() }
                     MenuItem { text: qsTr("Stop"); visible: !!pane.row?.running; height: visible ? implicitHeight : 0; onTriggered: pane.stop() }
                     MenuItem { text: pane.picked.includes(pane.selected) ? qsTr("Unmark") : qsTr("Mark to compare"); visible: !!pane.row?.run; height: visible ? implicitHeight : 0; onTriggered: pane.pick(pane.selected) }
+                    MenuItem { text: pane.experimentLabel; visible: pane.repeatable.length > 0; height: visible ? implicitHeight : 0; onTriggered: pane.beginExperiment() }
                     MenuItem { text: qsTr("Open Problem"); visible: !!pane.row?.problem; height: visible ? implicitHeight : 0; onTriggered: pane.openProblem(pane.row.problem) }
                     MenuItem { text: qsTr("Discard"); visible: !!pane.row?.draft; height: visible ? implicitHeight : 0; onTriggered: pane.discard() }
                 }

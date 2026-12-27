@@ -139,7 +139,7 @@ ApplicationWindow {
         } else if (kind === "version") {
             openVersion(row.digest, row.file + "  ·  v" + row.version, problem)
         } else if (kind === "experiment") {
-            openExperiment(row?.id ?? "", "", problem)
+            openExperiment(row?.id ?? "", "", problem, null)
         } else {
             leave()
             show(kind + "s")
@@ -157,11 +157,12 @@ ApplicationWindow {
         records.problem = problem
         records.inspectArtifact(digest, name)
     }
-    function openExperiment(id: string, run: string, problem: var) {
+    function openExperiment(id: string, run: string, problem: var, seed: var) {
         leave()
         show("experiments")
         records.problem = problem
-        records.openExperiment(id, run)
+        records.openExperiment(id, run, seed)
+        if (seed?.problem) records.chosen = root.problems.find(p => p.id === seed.problem) ?? null
     }
     function openProblem(id: string, tab: string) {
         leave()
@@ -1913,7 +1914,8 @@ ApplicationWindow {
                                 app: controller
                                 problems: root.problems
                                 onOpenProblem: (id, tab) => root.openProblem(id, tab)
-                                onOpenExperiment: (id, run) => root.openExperiment(id, run, problem)
+                                onOpenExperiment: (id, run) => root.openExperiment(id, run, problem, null)
+                                onBeginExperiment: seed => root.openExperiment("", "", null, seed)
                                 onOpenSource: (digest, name) => root.openVersion(digest, name, owner)
                                 onLeaving: root.leave()
                                 place: workbench.destination

@@ -17,6 +17,11 @@ Popup {
     property string typed: ""
     property real cellWidth: 200
     property real rowHeight: 34
+    /// Several records can be chosen: the list stays open and marks them.
+    property bool many: false
+    property var marked: []
+    /// Only this model's inputs can join the ones already chosen.
+    property string domain: ""
     signal chose(var args)
 
     readonly property bool number: column === "limit"
@@ -35,10 +40,12 @@ Popup {
     }
     function listDatasets() {
         choices = datasets.map(d => ({id: d.id, name: d.name, detail: d.model_name, time: d.time, current: d.id === draft?.dataset,
-                                      refused: !!fits && !fits.includes(d.id), args: {dataset: d.id}}))
+                                      refused: domain ? d.model_id !== domain : !!fits && !fits.includes(d.id), args: {dataset: d.id}}))
     }
+    onDomainChanged: if (visible && column === "input") listDatasets()
     function commit(choice: var) {
         if (!choice || choice.refused) return
+        if (many) { chose(choice.args); return }
         close()
         if (!choice.current) chose(choice.args)
     }
@@ -69,6 +76,10 @@ Popup {
             break
         case "profile":
             if (model) ask("model", "workbench.model", {model: model})
+            break
+        case "version":
+            if (draft?.dataset) ask("pairs", "workbench.compatible", {dataset: draft.dataset})
+            else ask("profiles", "workbench.models", {list: "profiles"})
             break
         case "problem":
             choices = [{id: "", name: qsTr("Unfiled"), current: !draft?.problem, args: {problem: null}}]
@@ -102,6 +113,18 @@ Popup {
                 }))
                 break
             }
+            case "pairs":
+                editor.choices = reply.versions.map(v => ({
+                    id: [v.version.model, v.version.build, v.version.profile].join(" "), name: v.name, build: v.version.build,
+                    detail: editor.models.find(m => m.id === v.version.model)?.name ?? v.version.model, args: v.version
+                }))
+                break
+            case "profiles":
+                editor.choices = reply.records.map(p => ({
+                    id: p.id, name: p.name, detail: p.model_name, refused: !!editor.draft?.model && p.model_id !== editor.draft.model,
+                    args: {model: p.model_id, profile: p.id}
+                }))
+                break
             case "model": {
                 // The version a repeated run used stays on offer beside today's.
                 const used = editor.draft?.preview
@@ -119,7 +142,7 @@ Popup {
         }
     }
 
-    width: number ? cellWidth : Math.max(cellWidth, column === "input" ? 460 : 320)
+    width: number ? cellWidth : Math.max(cellWidth, column === "input" || column === "version" ? 460 : 320)
     padding: 0
     margins: Theme.space(2)
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -136,7 +159,7 @@ Popup {
             font.family: editor.number ? "JetBrains Mono" : editor.app.bodyFamily
             color: editor.number && text && !/^[1-9][0-9]{0,8}$/.test(text) ? Theme.coral : Theme.text
             background: Item {}
-            Accessible.name: ({input: qsTr("Input"), optimizer: qsTr("Optimizer"), profile: qsTr("Profile"), limit: qsTr("Time limit in seconds"), problem: qsTr("Problem")})[editor.column]
+            Accessible.name: ({input: qsTr("Input"), optimizer: qsTr("Optimizer"), version: qsTr("Version"), profile: qsTr("Profile"), limit: qsTr("Time limit in seconds"), problem: qsTr("Problem")})[editor.column]
             onTextChanged: list.currentIndex = 0
             Keys.onDownPressed: list.currentIndex = Math.min(list.count - 1, list.currentIndex + 1)
             Keys.onUpPressed: list.currentIndex = Math.max(0, list.currentIndex - 1)
@@ -158,16 +181,17 @@ Popup {
                 id: choice
                 required property var modelData
                 required property int index
+                readonly property bool chosen: editor.many ? editor.marked.includes(modelData.id) : !!modelData.current
                 width: ListView.view?.width ?? 0
                 height: editor.rowHeight
                 color: ListView.isCurrentItem ? Theme.hover : "transparent"
                 opacity: modelData.refused ? 0.45 : 1
                 Accessible.role: Accessible.ListItem
                 Accessible.name: [modelData.name, modelData.detail].filter(Boolean).join(", ")
-                Accessible.selected: !!modelData.current
+                Accessible.selected: chosen
                 HoverHandler { onHoveredChanged: if (hovered) list.currentIndex = choice.index }
                 TapHandler { onTapped: editor.commit(choice.modelData) }
-                Rectangle { visible: !!choice.modelData.current; anchors.verticalCenter: parent.verticalCenter; width: 2; height: 16; color: Theme.mint }
+                Rectangle { visible: choice.chosen; anchors.verticalCenter: parent.verticalCenter; width: 2; height: 16; color: Theme.mint }
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: Theme.space(3)
@@ -177,6 +201,7 @@ Popup {
                     Digest { digest: choice.modelData.build ?? "" }
                     Meta { visible: !!text; text: choice.modelData.detail ?? "" }
                     Meta { visible: !!choice.modelData.time; font.family: "JetBrains Mono"; text: Theme.when(choice.modelData.time) }
+                    Meta { visible: editor.many; Layout.preferredWidth: 12; color: Theme.mint; text: choice.chosen ? "✓" : "" }
                 }
             }
         }

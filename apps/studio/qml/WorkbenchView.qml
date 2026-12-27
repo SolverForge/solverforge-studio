@@ -23,6 +23,7 @@ Item {
     readonly property var owner: problem ?? (runId && run?.problem ? {id: run.problem, name: run.problem_name} : null)
     signal openProblem(string id, string tab)
     signal openExperiment(string id, string run)
+    signal beginExperiment(var seed)
     signal openSource(string digest, string name)
     /// The page is about to show another record: Back returns here.
     signal leaving()
@@ -910,6 +911,7 @@ Item {
             onOpenProblem: id => view.openProblem(id, "")
             onOpenSource: (digest, name) => view.openSource(digest, name)
             onNetworkSettings: view.networkSettings()
+            onExperiment: seed => view.beginExperiment(seed)
             onCompareRuns: (model, ids) => { view.leaving(); view.openModel(model); view.picked = ids; view.compare() }
         }
     }

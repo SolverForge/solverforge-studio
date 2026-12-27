@@ -481,6 +481,22 @@ void exerciseRuns(QQuickWindow *window) {
     QTest::keyClick(window, Qt::Key_Down);
     QTest::keyClick(window, Qt::Key_Space);
     if (length("comparable") != 2) qFatal("Space and Down did not mark two runs");
+    // They also start an experiment, with no model to choose first. Back
+    // returns to the same marks.
+    auto *trial = button(window->contentItem(), "Experiment with 2 runs");
+    if (!trial || !trial->isEnabled()) qFatal("The marked runs cannot start an experiment");
+    QMetaObject::invokeMethod(trial, "click");
+    QQuickItem *cells = nullptr;
+    auto planned = [&](const char *name) { return cells->property(name).value<QJSValue>().property("length").toInt(); };
+    if (!QTest::qWaitFor([&] {
+            cells = visibleNamed(window->contentItem(), "experimentGrid");
+            return cells && planned("datasets") == 2 && planned("versions") == 1 && cells->property("seconds").toInt() == 6;
+        }, 15000)) qFatal("The experiment did not start from the marked runs");
+    QMetaObject::invokeMethod(button(window->contentItem(), "Add version"), "click");
+    if (!QTest::qWaitFor([&] { return field() != nullptr; }, 5000)) qFatal("Add version opened no list");
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
+    if (!QTest::qWaitFor([&] { return length("comparable") == 2; }, 15000)) qFatal("Back lost the marked runs");
     auto *compare = button(window->contentItem(), "Compare 2 runs");
     if (!compare || !compare->isEnabled()) qFatal("The marked runs cannot be compared");
     QMetaObject::invokeMethod(compare, "click");

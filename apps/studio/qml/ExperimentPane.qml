@@ -29,9 +29,66 @@ ColumnLayout {
     }
     property var datasets: []
     property var versions: []
-    readonly property var choicesList: (card?.version_choices ?? []).map(entry => ({
-        id: JSON.stringify(entry.version), name: versionLabel(entry.version, entry.name)
-    }))
+    // What can be compared, whatever model it belongs to. The first input
+    // decides the model; everything else is checked against it.
+    property var inputs: []
+    property var profiles: []
+    property var revisions: ({})
+    property string wantedJudge: ""
+    property string cardTag: ""
+    property var building: ({})
+    readonly property string domain: inputs.find(d => d.id === datasets[0])?.model_id ?? ""
+    readonly property bool mixed: datasets.some(id => inputs.some(d => d.id === id && d.model_id !== domain))
+    readonly property var pairs: versions.map(key => JSON.parse(key))
+    onDomainChanged: {
+        card = null
+        cardTag = ""
+        if (!domain) return
+        cardTag = "experiment-card:" + (++serial)
+        app.workbench(cardTag, "workbench.model", JSON.stringify({model: domain}))
+    }
+    function pairKey(v: var): string { return JSON.stringify({model: v.model, build: v.build, profile: v.profile}) }
+    /// A choice from the list: one already in the grid leaves it.
+    function pickVersion(v: var) {
+        if (v.build) { versions = toggle(versions, pairKey(v)); return }
+        const held = versions.find(key => JSON.parse(key).profile === v.profile)
+        if (held) { versions = toggle(versions, held); return }
+        const tag = "experiment-build:" + (++serial)
+        building[tag] = v
+        app.workbench(tag, "workbench.compatible", JSON.stringify({model: v.model}))
+    }
+    /// The unfinished setup, to start from again.
+    function setup(): var {
+        return {datasets, versions: pairs, revisions, seconds: solveSeconds.value, repeats: repeatCount.value,
+                judge: card?.profiles[judge.currentIndex]?.id ?? "", name: name.text}
+    }
+    function pick(column: string, at: Item) {
+        picker.opener = at
+        picker.column = column
+        placePicker()
+        picker.open()
+    }
+    /// The button moves on as its choices join the grid.
+    function placePicker() {
+        if (!picker.opener) return
+        const spot = picker.opener.mapToItem(pane, 0, picker.opener.height)
+        picker.x = spot.x
+        picker.y = spot.y
+    }
+    onVersionsChanged: Qt.callLater(placePicker)
+    onDatasetsChanged: Qt.callLater(placePicker)
+    CellEditor {
+        id: picker
+        property Item opener: null
+        app: pane.app
+        many: true
+        models: pane.models
+        domain: pane.domain
+        draft: ({dataset: pane.datasets[0], model: pane.pairs[0]?.model})
+        marked: column === "input" ? pane.datasets : pane.pairs.map(v => pane.datasets.length ? [v.model, v.build, v.profile].join(" ") : v.profile)
+        onChose: args => { if (args.dataset) pane.datasets = pane.toggle(pane.datasets, args.dataset); else pane.pickVersion(args) }
+        onClosed: opener?.forceActiveFocus()
+    }
     function versionLabel(version: var, profile: string): string {
         return version ? version.model + " · " + profile + " · " + (version.build?.slice(0, 12) ?? qsTr("unknown build")) : profile
     }
@@ -65,7 +122,7 @@ ColumnLayout {
         searchRun = first?.samples.find(s => s.run_id === first.best?.run_id && valid(s))?.run_id ?? first?.samples.find(valid)?.run_id ?? ""
     }
     onFrontierOnlyChanged: selectResult()
-    readonly property int total: (card?.datasets ?? []).filter(d => datasets.includes(d.id) && !d.held_out).length * versions.length * repeatCount.value
+    readonly property int total: inputs.filter(d => datasets.includes(d.id) && !d.held_out).length * versions.length * repeatCount.value
     property var preview: null
     property string previewTag: ""
     property var reviewChoices: ({})
@@ -107,7 +164,7 @@ ColumnLayout {
         pending = "trial:" + (++serial)
         app.workbench(pending, "workbench." + op, JSON.stringify(args))
     }
-    function begin(id: string) {
+    function begin(id: string, seed: var) {
         reviewChoices = ({})
         leaveReport()
         searchRun = ""
@@ -115,19 +172,18 @@ ColumnLayout {
         report = null
         card = null
         removing = false
-        datasets = []
-        versions = []
-        models = []
-        name.clear()
-        if (id) request("experiment", {experiment:id})
-        else request("models", {})
-    }
-    function choose(id: string) {
-        reviewChoices = ({})
-        card = null
-        datasets = []
-        versions = []
-        request("model", {model:id, include_versions:true})
+        building = {}
+        inputs = []
+        datasets = seed?.datasets ?? []
+        versions = (seed?.versions ?? []).map(pairKey).filter((key, i, all) => all.indexOf(key) === i)
+        revisions = seed?.revisions ?? {}
+        wantedJudge = seed?.judge ?? ""
+        solveSeconds.value = seed?.seconds ?? 5
+        repeatCount.value = seed?.repeats ?? 1
+        name.text = seed?.name ?? ""
+        if (id) { request("experiment", {experiment: id}); return }
+        for (const list of ["datasets", "profiles"])
+            app.workbench("experiment-list:" + list, "workbench.models", JSON.stringify({list}))
     }
     function toggle(ids: var, key: string): var {
         return ids.includes(key) ? ids.filter(k => k !== key) : ids.concat(key)
@@ -152,6 +208,37 @@ ColumnLayout {
                 pane.preview = estimate.plan ?? null
                 return
             }
+            if (tag.startsWith("experiment-list:")) {
+                const listing = JSON.parse(text)
+                if (!listing.ok) { pane.error = listing.error; return }
+                pane.models = listing.models
+                if (listing.list === "profiles") { pane.profiles = listing.records; return }
+                pane.inputs = listing.records
+                const known = pane.datasets.filter(id => listing.records.some(d => d.id === id))
+                if (known.length < pane.datasets.length) {
+                    pane.error = qsTr("%1 deleted inputs left out").arg(pane.datasets.length - known.length)
+                    pane.datasets = known
+                }
+                return
+            }
+            if (pane.building[tag]) {
+                const wanted = pane.building[tag]
+                delete pane.building[tag]
+                const built = JSON.parse(text)
+                if (built.ok) pane.pickVersion({model: wanted.model, build: built.build, profile: wanted.profile})
+                else pane.error = built.error
+                return
+            }
+            if (pane.cardTag && tag === pane.cardTag) {
+                pane.cardTag = ""
+                const opened = JSON.parse(text)
+                if (!opened.ok) { pane.error = opened.error; return }
+                pane.card = opened.model
+                // Which profile scores the plans decides who wins, so with
+                // several it stays an explicit choice.
+                judge.currentIndex = opened.model.profiles.length === 1 ? 0 : opened.model.profiles.findIndex(p => p.id === pane.wantedJudge)
+                return
+            }
             if (tag !== pane.pending) return
             pane.pending = ""
             const reply = JSON.parse(text)
@@ -172,14 +259,7 @@ ColumnLayout {
                 return
             }
             if (reply.deleted) { pane.closed(); return }
-            if (reply.models) {
-                pane.models = reply.models
-                modelChoice.currentIndex = -1
-            } else if (reply.model) {
-                if (reply.model.id !== pane.models[modelChoice.currentIndex]?.id) return
-                pane.card = reply.model
-                judge.currentIndex = -1
-            } else if (reply.experiment) {
+            if (reply.experiment) {
                 pane.report = reply.experiment
                 pane.selectResult()
                 if (reply.markdown && !pane.active) {
@@ -270,55 +350,10 @@ ColumnLayout {
             Layout.fillHeight: true
             Layout.fillWidth: true
             spacing: Theme.space(4)
-            RowLayout {
-                ComboBox {
-                    id: modelChoice
-                    Layout.fillWidth: true
-                    model: pane.models
-                    textRole: "name"
-                    displayText: currentIndex < 0 ? qsTr("Choose a model") : currentText
-                    Accessible.name: qsTr("Model")
-                    onActivated: index => pane.choose(pane.models[index].id)
-                }
-                TextField { id: name; Layout.fillWidth: true; placeholderText: qsTr("Experiment name"); Accessible.name: placeholderText }
-            }
-            component Choices: ColumnLayout {
-                id: choices
-                required property string title
-                required property var entries
-                required property var selected
-                signal picked(string key)
-                Layout.fillWidth: true
-                Layout.preferredWidth: 1
-                Heading { text: choices.title }
-                Rule {}
-                ListView {
-                    id: options
-                    Layout.fillWidth: true
-                    // As tall as its choices, up to a fifth of the pane: no dead rows.
-                    Layout.preferredHeight: Math.min(contentHeight, Math.max(72, pane.height * 0.2))
-                    clip: true
-                    model: choices.entries
-                    ScrollBar.vertical: ScrollBar {}
-                    delegate: CheckBox {
-                        required property var modelData
-                        width: options.width - 12
-                        height: 36
-                        text: modelData.held_out ? qsTr("%1 · held out").arg(modelData.name) : modelData.name
-                        checked: choices.selected.includes(modelData.id)
-                        ToolTip.visible: hovered
-                        ToolTip.text: text
-                        onClicked: choices.picked(modelData.id)
-                    }
-                }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.space(4)
-                Choices { title: qsTr("Optimizer versions"); entries: pane.choicesList; selected: pane.versions; onPicked: key => pane.versions = pane.toggle(pane.versions,key) }
-                Choices { title: qsTr("Datasets"); entries: pane.card?.datasets ?? []; selected: pane.datasets; onPicked: key => pane.datasets = pane.toggle(pane.datasets,key) }
-            }
+            TextField { id: name; Layout.fillWidth: true; placeholderText: qsTr("Experiment name"); Accessible.name: placeholderText }
+            Caption { visible: pane.mixed; color: Theme.coral; text: qsTr("These inputs belong to different models") }
             ExperimentMatrix {
+                objectName: "experimentGrid"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 report: null
@@ -326,12 +361,16 @@ ColumnLayout {
                 selectedRun: ""
                 repeats: repeatCount.value
                 seconds: solveSeconds.value
-                versions: pane.versions.map(key => {
-                    const v = JSON.parse(key)
-                    v.label = pane.card?.version_choices.find(e => JSON.stringify(e.version) === key)?.name ?? v.profile
-                    return v
+                versions: pane.pairs.map(v => {
+                    const profile = pane.profiles.find(p => p.id === v.profile)
+                    const used = pane.revisions[pane.pairKey(v)]
+                    return Object.assign({}, v, {label: profile?.name ?? v.profile,
+                        note: used && profile && used !== profile.revision ? qsTr("Ran with v%1, now v%2").arg(used).arg(profile.revision) : ""})
                 })
-                datasets: (pane.card?.datasets ?? []).filter(d => pane.datasets.includes(d.id)).sort((a,b) => Number(a.held_out) - Number(b.held_out))
+                datasets: pane.datasets.map(id => Object.assign({}, pane.inputs.find(d => d.id === id), pane.card?.datasets.find(d => d.id === id)))
+                    .filter(d => d.id).sort((a, b) => Number(!!a.held_out) - Number(!!b.held_out))
+                onAddInput: at => pane.pick("input", at)
+                onAddVersion: at => pane.pick("version", at)
                 onDropDataset: key => pane.datasets = pane.toggle(pane.datasets,key)
                 onDropVersion: index => pane.versions = pane.toggle(pane.versions,pane.versions[index])
             }

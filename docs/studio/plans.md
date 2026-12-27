@@ -156,13 +156,18 @@ Studio withholds the ranking, final stage and new findings.
 
 1. In **Datasets**, select **Hold out for final runs** on any dataset you
    want to save for later. You can still open it and see how often it ran.
-2. In **Experiments**, choose a model, then select datasets and versions. Each version pairs
-   a build with a profile. Put the baseline first. Under **Scoring profile**,
+2. In **Experiments**, choose **New experiment**, then **Add input** and
+   **Add version** in either order. Each version pairs a build with a profile.
+   Inputs that don't fit your first choice stay listed but can't be chosen. Put
+   the baseline first. To start from past runs, mark them in **Runs** and choose
+   **Experiment with 2 runs**. Their inputs, versions and longest time limit are
+   filled in. An experiment uses each profile as it is today, and the grid says
+   if it has changed since the run. Under **Scoring profile**,
    choose the common profile for checking plans against the original model.
    If the dataset has a linked formulation and mapping, the judge checks it.
 3. Set repeats and seconds per solve. Check the run count and estimated cost
    against the wall deadline, total CPU seconds, memory per run and disk limit.
-   Each square represents one repeat. The violet columns wait for the final run.
+   Each octagon represents one repeat. The violet columns wait for the final run.
 4. Start the comparison. Studio detects CPUs available to the process, including
    affinity restrictions. Automatic scheduling uses that capacity. An explicit
    slot limit can reduce it. A run reserving several cores leaves fewer for
