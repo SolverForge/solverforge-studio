@@ -27,7 +27,8 @@ For an unused custom model, **Remove… → Remove engine** keeps the definition
 datasets, profiles and runs. **Build again** restores execution from the project.
 The equivalent `model_remove` argument is `keep_data: true`. Selecting **Also
 delete the model and its data** permanently removes those records, but leaves
-project files alone. Existing dependencies can block removal.
+project files alone. Existing uses can block a deletion. Studio lists them, and
+each opens the record to unlink or remove first.
 
 **Formulations → Versions** lists every content Studio recorded for a file.
 Each opens from Studio's own copy, even after the file changed or moved.

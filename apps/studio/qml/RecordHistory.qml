@@ -20,6 +20,7 @@ Item {
     property string title: ""
     signal openProblem(string id, string tab)
     signal leaving()
+    signal follow(var link)
     function snapshot(): var {
         return {problem, chosen, detail, title, digest, experiment: experiment.report?.id ?? "", setup: experiment.report ? null : experiment.setup(), run: experiment.searchRun, query: filter.text, owner: ownerFilter.value, selected: trials.selected, y: artifacts ? history.contentY : trials.contentY}
     }
@@ -183,6 +184,7 @@ Item {
             app: view.app
             onClosed: { view.detail = false; view.load(0) }
             onInspect: (modelId, runId, point) => view.inspect(modelId, runId, point)
+            onFollow: link => view.follow(link)
         }
         RowLayout {
             // Nothing to filter in an empty collection.

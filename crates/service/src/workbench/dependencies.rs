@@ -38,6 +38,7 @@ impl Service {
         } else {
             "delete"
         };
+        let links = self.blockers(kind, id)?;
         let blockers = self.dependent_records(kind, id)?;
         let token = hex_digest(
             json!([action, kind, id, rows, blockers])
@@ -45,7 +46,7 @@ impl Service {
                 .as_bytes(),
         );
         Ok(
-            json!({"ok":true,"action":action,"counts":counts,"protected_by":blockers,"impact_token":token}),
+            json!({"ok":true,"action":action,"counts":counts,"protected_by":blockers,"blockers":links,"impact_token":token}),
         )
     }
 
@@ -100,44 +101,61 @@ impl Service {
         Ok(json!({"ok":true,"items":items,"next":more.then_some(offset+12)}))
     }
 
-    /// A held-out input has no run until the final stage. Check the selection
-    /// as well as actual executions, including variant and judge references.
     pub(super) fn dependent_records(
         &self,
         kind: &str,
         id: &str,
     ) -> Result<Vec<String>, ServiceError> {
+        Ok(self
+            .blockers(kind, id)?
+            .iter()
+            .filter_map(|b| b["text"].as_str().map(str::to_owned))
+            .collect())
+    }
+
+    /// Every record that keeps this one from being removed, in words and as a
+    /// link. A held-out input has no run until the final stage, so this checks
+    /// the selection as well as actual executions, including variant and judge
+    /// references.
+    fn blockers(&self, kind: &str, id: &str) -> Result<Vec<Value>, ServiceError> {
         let mut query = self.conn.prepare(
             "WITH affected AS (
-                SELECT id,experiment,status,judge_config,judged_score,score,judge_error FROM wb_runs
+                SELECT id,model,experiment,status,judge_config,judged_score,score,judge_error FROM wb_runs
                 WHERE (?1='dataset' AND dataset=?2) OR (?1='model' AND model=?2)
                    OR (?1='experiment' AND experiment=?2) OR (?1='profile' AND profile=?2)
+             ), links(problem) AS (
+                SELECT problem FROM problem_dataset WHERE ?1='dataset' AND target=?2
+                UNION SELECT problem FROM problem_dataset WHERE ?1='model' AND target IN (SELECT id FROM wb_datasets WHERE model=?2)
+                UNION SELECT problem FROM problem_builds WHERE ?1='model' AND build IN (SELECT id FROM wb_builds WHERE model=?2)
+                UNION SELECT problem FROM problem_profile WHERE ?1='profile' AND profile=?2
+                UNION SELECT problem FROM problem_model WHERE ?1='model' AND target=?2
+                UNION SELECT problem FROM problem_profile WHERE ?1='model' AND model=?2
              )
-             SELECT 'Experiment: '||e.name FROM wb_experiments e WHERE
+             SELECT 'Experiment: '||e.name,'experiment',e.id,e.model FROM wb_experiments e WHERE
                 (?1='dataset' AND e.id IN (SELECT experiment FROM experiment_input WHERE dataset=?2))
                 OR (?1='model' AND (e.model=?2 OR EXISTS(SELECT 1 FROM json_each(e.versions) v WHERE v.value->>'model'=?2)))
                 OR (?1='profile' AND (e.judge=?2 OR EXISTS(SELECT 1 FROM json_each(e.versions) v WHERE v.value->>'profile'=?2)))
                 OR (?1!='experiment' AND e.id IN (SELECT experiment FROM affected))
-             UNION SELECT 'Problem: '||problem FROM problem_dataset WHERE ?1='dataset' AND target=?2
-             UNION SELECT 'Problem: '||problem FROM problem_dataset WHERE ?1='model' AND target IN (SELECT id FROM wb_datasets WHERE model=?2)
-             UNION SELECT 'Problem: '||problem FROM problem_builds WHERE ?1='model' AND build IN (SELECT id FROM wb_builds WHERE model=?2)
-             UNION SELECT 'Problem: '||problem FROM problem_profile WHERE ?1='profile' AND profile=?2
-             UNION SELECT 'Build: '||id FROM wb_builds WHERE ?1='model' AND model=?2 AND status IN ('queued','building')
-             UNION SELECT 'Checked input: '||d.name FROM revision_check c JOIN dataset_revision v ON v.id=c.revision JOIN wb_datasets d ON d.id=v.dataset
+             UNION SELECT 'Problem: '||(SELECT name FROM problem_revisions n WHERE n.problem=l.problem ORDER BY revision DESC LIMIT 1),'problem',l.problem,NULL FROM links l
+             UNION SELECT 'Build: '||id,'model',model,model FROM wb_builds WHERE ?1='model' AND model=?2 AND status IN ('queued','building')
+             UNION SELECT 'Checked input: '||d.name,'dataset',d.id,d.model FROM revision_check c JOIN dataset_revision v ON v.id=c.revision JOIN wb_datasets d ON d.id=v.dataset
                 WHERE (?1='model' AND d.model=?2) OR (?1='dataset' AND d.id=?2)
-             UNION SELECT 'Problem: '||problem FROM problem_model WHERE ?1='model' AND target=?2
-             UNION SELECT 'Problem: '||problem FROM problem_profile WHERE ?1='model' AND model=?2
-             UNION SELECT 'Filed run: '||run FROM run_owner WHERE ?1!='experiment' AND run IN (SELECT id FROM affected)
-             UNION SELECT 'Finding: '||claim FROM wb_findings WHERE ?1='experiment' AND experiment=?2
-             UNION SELECT 'Variant: '||model FROM wb_builds WHERE ?1='model' AND parent_model=?2
-             UNION SELECT 'Run: '||id FROM affected WHERE ?1='profile' OR status IN ('queued','solving') OR (status IN ('completed','incomplete')
+             UNION SELECT 'Filed run: '||o.run,'run',o.run,a.model FROM run_owner o JOIN affected a ON a.id=o.run WHERE ?1!='experiment'
+             UNION SELECT 'Finding: '||claim,'experiment',experiment,NULL FROM wb_findings WHERE ?1='experiment' AND experiment=?2
+             UNION SELECT 'Variant: '||model,'model',model,model FROM wb_builds WHERE ?1='model' AND parent_model=?2
+             UNION SELECT 'Run: '||id,'run',id,model FROM affected WHERE ?1='profile' OR status IN ('queued','solving') OR (status IN ('completed','incomplete')
                 AND judge_config IS NOT NULL AND score IS NOT NULL AND judged_score IS NULL AND judge_error IS NULL)
-             UNION SELECT 'Derived dataset: '||d.name FROM wb_datasets d JOIN dataset_revision v ON v.dataset=d.id
+             UNION SELECT 'Derived dataset: '||d.name,'dataset',d.id,d.model FROM wb_datasets d JOIN dataset_revision v ON v.dataset=d.id
                 WHERE v.source_run IN (SELECT id FROM affected)
              ORDER BY 1",
         )?;
         Ok(query
-            .query_map([kind, id], |row| row.get(0))?
+            .query_map([kind, id], |r| {
+                Ok(
+                    json!({"text":r.get::<_,String>(0)?,"kind":r.get::<_,String>(1)?,
+                    "id":r.get::<_,String>(2)?,"model":r.get::<_,Option<String>>(3)?}),
+                )
+            })?
             .collect::<rusqlite::Result<_>>()?)
     }
 

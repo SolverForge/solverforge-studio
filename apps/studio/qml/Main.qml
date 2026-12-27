@@ -1689,7 +1689,7 @@ ApplicationWindow {
                             elide: Text.ElideMiddle
                         }
                         Meta {
-                            visible: contentArea.width > 840
+                            visible: contentArea.width > 840 && root.section === "dispatch"
                             font.family: controller.monoFamily
                             text: String(root.focused.projectRevision).slice(0, 12)
                             Accessible.name: qsTr("Revision %1").arg(root.focused.projectRevision)
@@ -1777,6 +1777,7 @@ ApplicationWindow {
                             id: records
                             problems: root.problems
                             onOpenProblem: (id, tab) => root.openProblem(id, tab)
+                            onFollow: link => root.inspectResource(link.kind, {id: link.id, detail: link.model}, null)
                             onLeaving: root.leave()
                             property int generation: 0
                             anchors.fill: parent

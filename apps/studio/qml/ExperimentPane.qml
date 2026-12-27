@@ -154,6 +154,7 @@ ColumnLayout {
     }
     readonly property bool active: !!report && !!(report.statuses.queued || report.statuses.solving || report.awaiting_judge)
     signal closed()
+    signal follow(var link)
     signal inspect(string modelId, string runId, var point)
     spacing: Theme.space(3)
 
@@ -305,7 +306,14 @@ ColumnLayout {
         StudioButton { visible: !!pane.report && !pane.active; enabled: !pane.pending; text: pane.removing ? qsTr("Keep") : qsTr("Delete…"); onClicked: pane.removing = !pane.removing }
         StudioButton { visible: pane.removing; enabled: !pane.pending && matrixImpact.allowed; text: qsTr("Delete experiment and runs"); onClicked: pane.request("experiment_delete", {experiment:pane.report.id,confirmed:true,impact_token:matrixImpact.token}) }
     }
-    RemovalImpact { id: matrixImpact; app: pane.app; kind: "experiment"; subject: pane.removing ? pane.report?.id ?? "" : "" }
+    RemovalImpact { id: matrixImpact; app: pane.app; kind: "experiment"; subject: pane.removing ? pane.report?.id ?? "" : ""
+        // A finding is in this experiment's own report.
+        onFollow: link => {
+            if (link.kind === "run") pane.inspect(link.model, link.id, null)
+            else if (link.kind === "experiment") { pane.removing = false; pane.request("experiment", {experiment: pane.report.id, include_report: true}) }
+            else pane.follow(link)
+        }
+    }
     Caption { visible: !!pane.error; text: pane.error; color: Theme.coral; Layout.fillWidth: true; wrapMode: Text.Wrap }
     FolderDialog {
         id: chooseReport

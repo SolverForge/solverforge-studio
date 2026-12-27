@@ -179,7 +179,7 @@ ColumnLayout {
         StudioButton { text: qsTr("Keep my draft"); onClicked: { pane.editingToken = pane.dataset.edit_token; pane.conflict = false; pane.notice = "" } }
     }
     // Deleting takes the dataset's runs with it: asked once more.
-    RemovalImpact { id: datasetImpact; app: pane.app; kind: "dataset"; subject: pane.confirming ? pane.datasetId : "" }
+    RemovalImpact { id: datasetImpact; app: pane.app; kind: "dataset"; subject: pane.confirming ? pane.datasetId : ""; onFollow: link => pane.follow(link) }
     Rectangle {
         Layout.fillWidth: true
         visible: pane.confirming
@@ -196,7 +196,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 wrapMode: Text.WordWrap
                 elide: Text.ElideNone
-                text: pane.dataset?.protected_by?.length ? qsTr("Cannot delete. Used by %1").arg(pane.dataset.protected_by.join(", "))
+                text: pane.dataset?.protected_by?.length ? qsTr("Cannot delete “%1”").arg(pane.dataset.name)
                      : (pane.runCount === 0 ? qsTr("Delete the dataset “%1”?")
                      : pane.runCount === 1 ? qsTr("Delete the dataset “%1” and its 1 run?")
                      : qsTr("Delete the dataset “%2” and its %1 runs?").arg(pane.runCount)).arg(pane.dataset?.name ?? "")

@@ -18,6 +18,7 @@ ColumnLayout {
     property string datasetId: ""
     /// A profile was saved, imported, deleted or made the default.
     signal changed
+    signal follow(var link)
 
     property string selected: card?.default_profile ?? ""
     property bool confirming: false
@@ -203,7 +204,7 @@ ColumnLayout {
         visible: pane.confirming && !!pane.profile
         Layout.fillWidth: true
         Caption { Layout.fillWidth: true; color: Theme.coral; textFormat: Text.PlainText; text: qsTr("Delete the profile “%1”?").arg(pane.profile?.name ?? "") }
-        RemovalImpact { id: profileImpact; app: pane.app; kind: "profile"; subject: pane.confirming ? pane.selected : "" }
+        RemovalImpact { id: profileImpact; app: pane.app; kind: "profile"; subject: pane.confirming ? pane.selected : ""; onFollow: link => pane.follow(link) }
         StudioButton { text: qsTr("Delete profile"); enabled: profileImpact.allowed; onClicked: pane.call("deleted", "workbench.profile_delete", {model: pane.card.id, profile: pane.selected, confirmed: true, impact_token: profileImpact.token}) }
         StudioButton { kind: "quiet"; text: qsTr("Keep it"); onClicked: pane.confirming = false }
     }

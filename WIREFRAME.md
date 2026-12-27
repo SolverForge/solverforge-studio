@@ -298,7 +298,10 @@ Opening an artifact verifies its bytes; a library link opens the current record.
 `workbench.impact` takes `kind` and `id` for a dataset, experiment, profile,
 custom model or Problem. The desktop submits its `impact_token` with deletion
 or archive. The service rechecks the affected set in the write transaction.
+`blockers` names each record in `protected_by` by kind, ID and model, so it can be opened.
 Dependency guards also apply to clients that omit the optional token.
+`workbench.runs` with `known` returns a `token` for the listing, and only
+`unchanged` when that token still describes it.
 `workbench.run` distinguishes the submitted `dataset_revision` and `source_digest`,
 configured `prepared_digest` and result `plan_digest`. Unknown links are null.
 `problem.targets` separates `linked` from historical `used` for models and

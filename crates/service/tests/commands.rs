@@ -1014,6 +1014,13 @@ fn every_catalog_tool_answers_through_the_adapter() {
             .iter()
             .any(|b| b == "Finding: The final run completed")
     );
+    assert!(
+        impact["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["kind"] == "experiment" && b["id"] == *experiment)
+    );
     let protected = cli.call(
         "experiment_delete",
         json!({"experiment":experiment,"confirmed":true,"request_id":"keep-evidence"}),

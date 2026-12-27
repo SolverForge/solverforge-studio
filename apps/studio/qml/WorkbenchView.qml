@@ -202,6 +202,23 @@ Item {
             call("roads", "workbench.roads", {dataset: id})
     }
     /// Back to the dataset: no run or comparison open.
+    /// Open a record another one names. It may belong to a different model.
+    function follow(link: var) {
+        const away = !!link.model && link.model !== modelId && ["run", "dataset"].includes(link.kind)
+        switch (link.kind) {
+        case "artifact": openSource(link.id, ["Check", "Formulation"].includes(link.role) ? link.name : ""); return
+        case "problem": openProblem(link.id, pane === "" ? "dataset" : "model"); return
+        case "experiment": openExperiment(link.id, ""); return
+        }
+        leaving()
+        if (away) openModel(link.model)
+        switch (link.kind) {
+        case "run": openRun(link.id); break
+        case "dataset": showDataset(link.id); break
+        case "model": openModel(link.id); break
+        case "profile": profileEditor.selected = link.id; pane = "profiles"; break
+        }
+    }
     function showDataset(id: string) {
         runId = ""
         run = null
@@ -1248,7 +1265,7 @@ Item {
                                         color: purge.checked ? Theme.coral : Theme.text
                                         text: purge.checked ? qsTr("Delete the definition, datasets, runs and profiles? Project files stay.") : qsTr("Remove only the engine? Keep the definition, datasets, runs and profiles.")
                                     }
-                                    RemovalImpact { id: modelImpact; app: view.app; kind: "model"; subject: view.removing ? view.modelId : "" }
+                                    RemovalImpact { id: modelImpact; app: view.app; kind: "model"; subject: view.removing ? view.modelId : ""; onFollow: link => view.follow(link) }
                                     RowLayout {
                                         StudioButton { text: purge.checked ? qsTr("Delete model and data") : qsTr("Remove engine"); enabled: modelImpact.allowed; onClicked: view.call("removed", "workbench.model_remove", {model: view.modelId, keep_data: !purge.checked, confirmed: true, impact_token: modelImpact.token}) }
                                         StudioButton { kind: "quiet"; text: qsTr("Cancel"); onClicked: view.removing = false }
@@ -1522,16 +1539,7 @@ Item {
                             visible: view.runId === "" && !view.comparison && view.pane === "" && view.datasetId !== ""
                             app: view.app
                             datasetId: visible ? view.datasetId : ""
-                            onFollow: link => {
-                                switch (link.kind) {
-                                case "artifact": view.openSource(link.id, ""); break
-                                case "problem": view.openProblem(link.id, "dataset"); break
-                                case "experiment": view.openExperiment(link.id, ""); break
-                                case "run": view.leaving(); view.openRun(link.id); break
-                                case "model": view.leaving(); view.openModel(link.id); break
-                                case "profile": view.leaving(); profileEditor.selected = link.id; view.pane = "profiles"; break
-                                }
-                            }
+                            onFollow: link => view.follow(link)
                             onOpened: id => {
                                 if (!id) {
                                     const deleted = new Set((dataset?.runs ?? []).map(r => r.id))
@@ -1553,6 +1561,7 @@ Item {
                             card: view.card
                             datasetId: view.datasetId
                             onChanged: view.reloadModel()
+                            onFollow: link => view.follow(link)
                         }
                     }
                 }
