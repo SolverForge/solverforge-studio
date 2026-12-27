@@ -488,8 +488,10 @@ void exerciseRuns(QQuickWindow *window) {
             auto *rows = visibleNamed(window->contentItem(), "comparisonRows");
             return rows && rows->property("count").toInt() > 0;
         }, 15000)) qFatal("The comparison lists no differences");
-    auto *trends = button(window->contentItem(), "Trends");
-    if (!trends) qFatal("No Trends beside the comparison");
+    // The model's own details can arrive after the comparison.
+    QQuickItem *trends = nullptr;
+    if (!QTest::qWaitFor([&] { return (trends = button(window->contentItem(), "Trends")) != nullptr; }, 15000))
+        qFatal("No Trends beside the comparison");
     QMetaObject::invokeMethod(trends, "click");
     if (!QTest::qWaitFor([&] {
             auto *solves = visibleNamed(window->contentItem(), "recordTable");
