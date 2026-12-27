@@ -327,6 +327,9 @@ configuration rejects a supplied token with `stale_preview` before admission.
 Unfiltered `workbench.runs` returns `executions` separately from dataset runs
 (100 per page, `execution_offset`, `more_executions`). `workbench.run` with an
 execution ID returns its verified `execution.result` without reopening the folder.
+Each execution carries its file `version` and the Problem owning that file; a
+check also names the input revision it was about in `execution.checked`.
+Any checked plan returns `review`, the receipt `formulation.save_candidate` needs.
 Road preparation is separate from the source revision. Map inventory, travel
 status and dataset export resolve the stored measurement for that revision.
 Selections protect both working and held-out inputs before execution. Missing
