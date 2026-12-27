@@ -616,6 +616,12 @@ void exercise() {
     auto *view = catalog(window->contentItem());
     auto shown = [view]() { return view->property("shownModels").value<QJSValue>().property("length").toInt(); };
     if (!QTest::qWaitFor([&] { return shown() == 4; }, 15000)) qFatal("Stock models did not load");
+    // The models can load before the palette has given up the keyboard, and
+    // a slash typed into its field is text.
+    if (!QTest::qWaitFor([&] {
+            auto *focus = window->activeFocusItem();
+            return !focus || !focus->inherits("QQuickTextInput");
+        }, 3000)) qFatal("The palette kept the keyboard");
     key(Qt::Key_Slash);
     key(Qt::Key_Z);
     key(Qt::Key_Z);
