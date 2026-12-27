@@ -629,6 +629,22 @@ void exerciseFinishedPlan(QQuickWindow *window) {
                 if (child->property("replayed").isValid() && child->property("subject").toString() == id) return true;
             return false;
         }, 20000)) qFatal("The run page did not draw its plan");
+    // The smallest window shows the roster or its details, each in full.
+    const auto size = window->size();
+    window->resize(window->minimumSize());
+    QQuickItem *details = nullptr;
+    if (!QTest::qWaitFor([&] {
+            const auto *grid = visibleNamed(window->contentItem(), "scheduleGrid");
+            details = button(window->contentItem(), "Show model inspector");
+            return grid && grid->height() >= 120 && details
+                && details->mapToScene(QPointF(details->width(), 0)).x() <= window->width();
+        }, 5000)) qFatal("The smallest window leaves no room for the roster");
+    QMetaObject::invokeMethod(details, "click");
+    if (!QTest::qWaitFor([&] { return !visibleNamed(window->contentItem(), "scheduleGrid") && button(window->contentItem(), "Hide model inspector"); }, 5000))
+        qFatal("The details did not take the page");
+    QMetaObject::invokeMethod(button(window->contentItem(), "Hide model inspector"), "click");
+    window->resize(size);
+    if (!QTest::qWaitFor([&] { return visibleNamed(window->contentItem(), "scheduleGrid") != nullptr; }, 5000)) qFatal("The roster did not come back");
     auto *inspect = button(window->contentItem(), "Inspect plan");
     if (id.isEmpty() || !inspect || !inspect->isEnabled()) qFatal("No Inspect plan action");
     auto *app = view->property("app").value<QObject *>();

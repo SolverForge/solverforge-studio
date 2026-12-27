@@ -944,7 +944,7 @@ Item {
         anchors.fill: parent
         id: catalogViewport
         visible: !tools.current && !view.everyRun
-        minimumWidth: Math.max(720, catalogBody.Layout.minimumWidth)
+        minimumWidth: Math.max(700, catalogBody.Layout.minimumWidth)
         minimumHeight: Math.max(480, catalogBody.Layout.minimumHeight)
         Connections {
             target: view
@@ -1027,12 +1027,14 @@ Item {
                 onClicked: variantEditor.open()
             }
             Meta {
+                // The status bar counts jobs too; an open record needs the room.
+                visible: !view.modelId || view.width > 900
                 Layout.maximumWidth: Math.max(0, view.width - 550)
                 text: view.status ? qsTr("Engine %1  ·  %2 solving  ·  %3 queued  ·  %4")
                                     .arg(view.status.engine.version).arg(view.app.activeJobs)
                                     .arg(view.app.queuedJobs).arg(view.count(view.status.parallel_solves, qsTr("slot"), qsTr("slots"))) : ""
             }
-            InspectorToggle { visible: !!view.modelId; subject: qsTr("model inspector") }
+            InspectorToggle { visible: !!view.modelId; subject: qsTr("model inspector"); split: modelSplit }
         }
 
         // The catalog: every model in one table.
@@ -1158,7 +1160,12 @@ Item {
         }
 
         InspectorSplit {
+            id: modelSplit
             visible: view.modelId !== ""
+            minimumStackHeight: 560
+            // Another record opens on what it is, not on its details.
+            readonly property string subject: view.modelId + view.datasetId + view.runId
+            onSubjectChanged: inspecting = false
             available: !view.trending
             minimumSide: 380
             minimumCanvas: 620
@@ -1198,7 +1205,7 @@ Item {
                         explained: view.explained
                         problems: view.problems
                         onExplain: args => view.explain(args)
-                        onLocate: ids => resultPane.locate(ids)
+                        onLocate: ids => { modelSplit.inspecting = false; resultPane.locate(ids) }
                         onUnexplain: { view.latestRead.explained = ++view.readSequence; view.explained = null }
                         onFiled: view.refresh()
                         onOpenProblem: id => view.openProblem(id, "")
