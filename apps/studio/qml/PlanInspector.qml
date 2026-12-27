@@ -396,7 +396,7 @@ WorkPage {
             StudioButton { id: compare; text: qsTr("Hold for original"); enabled: !!inspector.reviewed }
             StudioButton { text: qsTr("Discard"); enabled: !inspector.saving; onClicked: inspector.discardMove() }
             StudioButton {
-                text: qsTr("Apply as child")
+                text: qsTr("Save as new dataset")
                 kind: "primary"
                 enabled: !!inspector.reviewed && !inspector.pending && !inspector.error
                 onClicked: inspector.request("move_apply", Object.assign({}, inspector.proposal, {review: inspector.reviewed.review}))
@@ -434,7 +434,6 @@ WorkPage {
                 ColumnLayout {
                     width: runSettings.availableWidth
                     spacing: Theme.space(3)
-                    Heading { text: qsTr("Selection") }
                     Caption {
                         Layout.fillWidth: true
                         wrapMode: Text.WrapAnywhere
@@ -444,77 +443,55 @@ WorkPage {
                     }
                     ScoreReadout { value: inspector.observed?.score ?? ""; visible: !!value; pixelSize: Theme.sizeMeta }
                     Rule {}
-                    Heading { text: inspector.run ? qsTr("Run settings") : qsTr("Dataset") }
                     Caption {
                         Layout.fillWidth: true
-                        wrapMode: Text.WrapAnywhere
-                        elide: Text.ElideNone
-                        text: [inspector.observed?.profile ?? inspector.profile, inspector.run || inspector.revision].filter(x => !!x).join(" · ")
+                        color: Theme.text
+                        text: !inspector.observed ? inspector.card?.profiles?.find(p => p.id === inspector.profile)?.name ?? ""
+                            : (inspector.observed.profile_name ?? qsTr("Deleted profile")) + (inspector.observed.config?.profile_revision ? "  v" + inspector.observed.config.profile_revision : "")
                     }
+                    // What the run solved with; a mark says it was set for this run alone.
                     Repeater {
-                        model: {
-                            const result = inspector.observed
-                            const groups = []
-                            for (const [label, config] of [[qsTr("Effective settings"), result?.config], [qsTr("Run overrides"), result?.overrides]]) {
-                                if (!config) continue
-                                const rows = []
-                                for (const group of Object.keys(config)) {
-                                    const values = config[group]
-                                    if (values && typeof values === "object" && !Array.isArray(values)) {
-                                        for (const key of Object.keys(values)) rows.push([group, key, values[key]])
-                                    } else rows.push(["", group, values])
-                                }
-                                groups.push({label, rows})
-                            }
-                            return groups
-                        }
-                        delegate: ColumnLayout {
-                            id: groupBlock
+                        model: ["solve", "weights", "params"].reduce((all, section) => all.concat(
+                            Object.entries(inspector.observed?.config?.[section] ?? {}).filter(e => e[1] !== null)
+                                .map(e => [section, e[0], e[1], inspector.observed?.overrides?.[section]?.[e[0]] !== undefined])), [])
+                        delegate: RowLayout {
+                            id: setting
                             required property var modelData
                             Layout.fillWidth: true
-                            spacing: Theme.space(2)
-                            Rule {}
-                            Caption { text: groupBlock.modelData.label; color: Theme.muted; font.weight: Font.Medium }
-                            Meta { visible: !groupBlock.modelData.rows.length; text: qsTr("None") }
-                            Repeater {
-                                model: groupBlock.modelData.rows
-                                delegate: RowLayout {
-                                    id: setting
-                                    required property var modelData
-                                    Layout.fillWidth: true
-                                    Caption {
-                                        Layout.fillWidth: true
-                                        Layout.minimumWidth: 0
-                                        wrapMode: Text.WrapAnywhere
-                                        elide: Text.ElideNone
-                                        text: setting.modelData[1] === "seconds" ? qsTr("Time limit (s)")
-                                            : setting.modelData[1] === "unimproved_seconds" ? qsTr("No improvement (s)")
-                                            : setting.modelData.slice(0, 2).filter(Boolean).map(k => {
-                                                const words = String(k).replace(/_/g, " ")
-                                                return words.charAt(0).toUpperCase() + words.slice(1)
-                                            }).join(" · ")
-                                    }
-                                    // Values as values: a digest shows its sigil, nothing is quoted.
-                                    readonly property var raw: setting.modelData[2]
-                                    readonly property bool hash: typeof raw === "string" && /^[0-9a-f]{40,}$/.test(raw)
-                                    Digest {
-                                        visible: setting.hash
-                                        digest: setting.hash ? setting.raw : ""
-                                        color: Theme.text
-                                    }
-                                    TextEdit {
-                                        visible: !setting.hash
-                                        Layout.maximumWidth: runSettings.availableWidth * 0.48
-                                        readOnly: true
-                                        selectByMouse: true
-                                        wrapMode: TextEdit.WrapAnywhere
-                                        color: setting.raw === null || setting.raw === undefined ? Theme.faint : Theme.text
-                                        font.family: inspector.app.monoFamily
-                                        textFormat: TextEdit.PlainText
-                                        text: setting.raw === null || setting.raw === undefined ? "—"
-                                            : typeof setting.raw === "string" ? setting.raw : JSON.stringify(setting.raw)
-                                    }
-                                }
+                            readonly property string label: {
+                                const key = setting.modelData[1]
+                                const known = ({seconds: qsTr("Limit (s)"), unimproved_seconds: qsTr("No improvement (s)"), freeze_before: qsTr("Freeze before")})[key]
+                                const words = key.replace(/_/g, " ")
+                                return known ?? words.charAt(0).toUpperCase() + words.slice(1)
+                            }
+                            Rectangle { Layout.preferredWidth: 2; Layout.preferredHeight: 16; color: setting.modelData[3] ? Theme.amber : "transparent" }
+                            Caption {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                wrapMode: Text.WrapAnywhere
+                                elide: Text.ElideNone
+                                text: setting.label
+                                Accessible.name: setting.modelData[3] ? qsTr("%1, set for this run").arg(text) : text
+                            }
+                            // Values as values: a digest shows its sigil, nothing is quoted.
+                            readonly property var raw: setting.modelData[2]
+                            readonly property bool hash: typeof raw === "string" && /^[0-9a-f]{40,}$/.test(raw)
+                            Digest {
+                                visible: setting.hash
+                                digest: setting.hash ? setting.raw : ""
+                                color: Theme.text
+                            }
+                            TextEdit {
+                                visible: !setting.hash
+                                Layout.maximumWidth: runSettings.availableWidth * 0.48
+                                readOnly: true
+                                selectByMouse: true
+                                wrapMode: TextEdit.WrapAnywhere
+                                color: setting.raw === null || setting.raw === undefined ? Theme.faint : Theme.text
+                                font.family: inspector.app.monoFamily
+                                textFormat: TextEdit.PlainText
+                                text: setting.raw === null || setting.raw === undefined ? "—"
+                                    : typeof setting.raw === "string" ? setting.raw : JSON.stringify(setting.raw)
                             }
                         }
                     }
@@ -597,7 +574,7 @@ WorkPage {
                                 }
                             }
                             StudioButton {
-                                text: qsTr("Apply to copy")
+                                text: qsTr("Save as new dataset")
                                 onClicked: inspector.request("fill_apply", Object.assign(inspector.planSource(), {
                                     item: entry.modelData.id, value: option.modelData.id, profile: inspector.profile,
                                     expected_revision: inspector.answer.revision}))
@@ -673,7 +650,7 @@ WorkPage {
                 StudioButton {
                     visible: !!inspector.edit
                     enabled: !inspector.saving && !!inspector.revision && !!inspector.edit && inspector.edit.fields.every(f => f.optional || inspector.values[f.name] !== undefined)
-                    text: qsTr("Create replan")
+                    text: qsTr("Save as new dataset")
                     onClicked: inspector.request("dataset_patch", {dataset: inspector.dataset, from_run: inspector.run || undefined,
                         expected_revision: inspector.revision, edits:[{edit: inspector.edit.id, args: inspector.values}]})
                 }
