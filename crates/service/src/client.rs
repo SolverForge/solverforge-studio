@@ -318,6 +318,7 @@ fn reply_timeout(op: &str) -> Duration {
         "workbench.dataset_check",
         "workbench.dataset_patch",
         "workbench.evaluate",
+        "workbench.draft_submit",
         "workbench.compare",
         "workbench.export",
         "workbench.export_dispatch",

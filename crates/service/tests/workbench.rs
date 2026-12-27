@@ -4,6 +4,8 @@
 //! dead worker is reported instead of solving forever, unknown models and
 //! constraints are refused with their codes, runs survive a service reopen.
 
+#[path = "workbench/drafts.rs"]
+mod drafts;
 #[path = "workbench/maps.rs"]
 mod maps;
 

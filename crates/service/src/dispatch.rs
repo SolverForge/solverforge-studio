@@ -287,6 +287,8 @@ impl Service {
             | "workbench.datasets"
             | "workbench.impact"
             | "workbench.related"
+            | "workbench.compatible"
+            | "workbench.drafts"
             | "workbench.dataset"
             | "workbench.dataset_check"
             | "workbench.model_build"

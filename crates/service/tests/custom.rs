@@ -765,6 +765,68 @@ fn stale_build_is_refused_and_previous_build_kept() {
 }
 
 #[test]
+#[ignore = "builds a custom engine with cargo; make acceptance runs it"]
+fn an_older_build_that_reads_different_data_is_not_offered() {
+    let mut wb = bench("older-schema");
+    let root = wb.project("crew-tasks");
+    let (_, first) = wb.register(json!({"path":root}));
+    assert_eq!(first["status"], "done", "{first}");
+    let rule = root.join("src/constraints/spread_hours.rs");
+    let text = std::fs::read_to_string(&rule).unwrap();
+    std::fs::write(
+        &rule,
+        text.replace("left.hours * right.hours", "2 * left.hours * right.hours"),
+    )
+    .unwrap();
+    let (_, second) = wb.register(json!({"path":root,"model":"crew-tasks"}));
+    assert_eq!(second["status"], "done", "{second}");
+    let dataset = wb.call(
+        "workbench.dataset_create",
+        json!({"model":"crew-tasks","demo":"SMALL"}),
+    )["dataset"]["id"]
+        .clone();
+    let offered = |wb: &mut Bench| -> Vec<Value> {
+        wb.call("workbench.compatible", json!({"dataset":dataset}))["versions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|choice| choice["version"]["build"].clone())
+            .collect()
+    };
+    // A changed rule reads the same data, so the older build still fits.
+    assert!(offered(&mut wb).contains(&first["build_digest"]));
+
+    let task = root.join("src/domain/task.rs");
+    let text = std::fs::read_to_string(&task).unwrap();
+    let field = "    #[serde(default)]\n    pub crew_note: Option<String>,\n";
+    let at = text.find("    pub hours").unwrap();
+    std::fs::write(&task, format!("{}{field}{}", &text[..at], &text[at..])).unwrap();
+    for file in [task, root.join("src/data/data_seed.rs")] {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let made = text.replacen(
+            "resource_idx: None,",
+            "resource_idx: None,\n            crew_note: None,",
+            1,
+        );
+        std::fs::write(&file, made).unwrap();
+    }
+    let (_, third) = wb.register(json!({"path":root,"model":"crew-tasks"}));
+    assert_eq!(third["status"], "done", "{third}");
+    let builds = offered(&mut wb);
+    assert!(builds.contains(&third["build_digest"]));
+    for older in [&first, &second] {
+        assert!(!builds.contains(&older["build_digest"]));
+        assert_eq!(
+            wb.refused(
+                "workbench.settings",
+                json!({"dataset":dataset,"model":"crew-tasks","build":older["build_digest"]}),
+            ),
+            "incompatible_versions"
+        );
+    }
+}
+
+#[test]
 #[ignore = "make acceptance: builds the parent and a changed optimizer with cargo"]
 fn variants_of_one_parent_compare_on_the_same_datasets() {
     let mut wb = bench("variant-comparison");

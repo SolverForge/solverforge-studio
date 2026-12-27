@@ -27,7 +27,7 @@ fn kind(args: &Value) -> Result<&'static str, ServiceError> {
         .ok_or_else(|| invalid_argument("kind"))
 }
 impl Service {
-    fn current_problem(&self, id: &str) -> Result<i64, ServiceError> {
+    pub(super) fn current_problem(&self, id: &str) -> Result<i64, ServiceError> {
         self.conn.query_row("SELECT revision FROM problem_revisions JOIN problems ON id=problem WHERE id=? AND archived=0 ORDER BY revision DESC LIMIT 1",[id],|r|r.get(0)).optional()?.ok_or_else(||ServiceError::new("unknown_problem","Problem no longer available"))
     }
     fn checked_problem<'a>(&self, args: &'a Value) -> Result<(&'a str, i64), ServiceError> {
@@ -444,8 +444,8 @@ impl Service {
 }
 
 impl Service {
-    /// The profile a submission uses: the one it names, else the exact
-    /// version its Problem prefers, else the model's default.
+    /// The profile a submission uses: the one it names, at the version it
+    /// names, else the exact version its Problem prefers, else the default.
     pub(super) fn submitted_profile(
         &self,
         args: &Value,
@@ -463,15 +463,36 @@ impl Service {
                 .optional()?,
             _ => None,
         };
-        let Some((id, revision)) = preferred else {
+        let chosen = match args.get("profile_revision").filter(|v| !v.is_null()) {
+            None => preferred,
+            Some(_) if named.is_empty() => {
+                return Err(invalid_argument("a profile with its revision"));
+            }
+            Some(revision) => Some((
+                named.to_owned(),
+                revision
+                    .as_i64()
+                    .ok_or_else(|| invalid_argument("profile_revision"))?,
+            )),
+        };
+        let Some((id, revision)) = chosen else {
             return self.profile_record(model, Some(named));
         };
         let mut profile = self.profile_record(model, Some(&id))?;
-        let settings: String = self.conn.query_row(
-            "SELECT settings FROM wb_profile_versions WHERE profile=? AND revision=?",
-            params![id, revision],
-            |r| r.get(0),
-        )?;
+        let settings: String = self
+            .conn
+            .query_row(
+                "SELECT settings FROM wb_profile_versions WHERE profile=? AND revision=?",
+                params![profile.id, revision],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| {
+                ServiceError::new(
+                    "unknown_profile",
+                    format!("{} has no version {revision}", profile.name),
+                )
+            })?;
         profile.settings = serde_json::from_str(&settings)
             .map_err(|e| ServiceError::new("storage", e.to_string()))?;
         profile.revision = revision;

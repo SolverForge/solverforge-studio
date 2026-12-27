@@ -801,6 +801,25 @@ fn every_catalog_tool_answers_through_the_adapter() {
         "evaluate",
         json!({"dataset":dataset,"preview_token":draft["preview_token"],"request_id":"eval"}),
     );
+    call("dataset_check", json!({"path":"week.json"}));
+    call("compatible", json!({"dataset":dataset}));
+    let repeat = call(
+        "draft_save",
+        json!({"from_run":eval["run"]["id"],"request_id":"repeat"}),
+    )["draft"]
+        .clone();
+    assert_eq!(repeat["changes"], json!([]), "{repeat}");
+    assert_eq!(call("drafts", json!({}))["drafts"][0]["id"], repeat["id"]);
+    let again = call(
+        "draft_submit",
+        json!({"draft":repeat["id"],"preview_token":repeat["preview"]["preview_token"],"request_id":"again"}),
+    );
+    assert_eq!(again["run"]["score"], eval["run"]["score"]);
+    let unused = call("draft_save", json!({"request_id":"unused"}))["draft"]["id"].clone();
+    call(
+        "draft_delete",
+        json!({"draft":unused,"request_id":"discard"}),
+    );
     let inputs = call("related", json!({"kind":"run","id":eval["run"]["id"]}));
     assert_eq!(inputs["items"][0]["revision"], draft["input"]["revision"]);
     call(

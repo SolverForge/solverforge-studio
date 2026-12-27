@@ -383,7 +383,7 @@
  {
   "name": "dataset_check",
   "op": "workbench.dataset_check",
-  "description": "Check a planning problem before saving it as a dataset, without storing anything: whether the model reads it, its size in the model's words, every issue (errors refuse it, warnings note it), and its score as it stands under the model's default profile with the rules that cost score.",
+  "description": "Check a planning problem before saving it as a dataset, without storing anything. Without model, every registered model tries to read it: readers lists those that can, refused why the others cannot. With model: whether it reads it, its size in the model's words, every issue (errors refuse it, warnings note it), and its score as it stands under the model's default profile with the rules that cost score.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -399,10 +399,7 @@
      "description": "Path to a JSON file holding the problem; relative to the project folder or absolute"
     }
    },
-   "required": [
-    "model"
-   ],
-   "additionalProperties": false
+      "additionalProperties": false
   }
  },
  {
@@ -839,6 +836,148 @@
     }
    },
    "required": [
+    "request_id"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "compatible",
+  "op": "workbench.compatible",
+  "description": "What fits a choice already made. Pass dataset for the optimizer versions that read it, or model for the datasets its current build reads.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "dataset": {
+     "type": "string"
+    },
+    "model": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "drafts",
+  "op": "workbench.drafts",
+  "description": "Runs being put together, newest first. Each carries what would execute (preview), what differs from the run it came from (changes) and why it cannot start yet (blocked).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "draft_save",
+  "op": "workbench.draft_save",
+  "description": "Start or change a draft run without executing anything. from_run repeats a past run: same input, exact build, profile version, limits and Problem. Changing dataset keeps every other choice except a freeze date. To change a draft pass draft and its edit_token as expected_edit.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "draft": {
+     "type": "string"
+    },
+    "expected_edit": {
+     "type": "string"
+    },
+    "from_run": {
+     "type": "string",
+     "description": "Run to repeat; only when starting a draft"
+    },
+    "dataset": {
+     "type": "string"
+    },
+    "model": {
+     "type": "string"
+    },
+    "build": {
+     "type": "string",
+     "description": "Exact build digest; omit for the model's current build"
+    },
+    "profile": {
+     "type": "string"
+    },
+    "profile_revision": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "overrides": {
+     "type": "object",
+     "description": "One-off settings for this run: weights, params and solve, as solve takes them."
+    },
+    "priority": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 10
+    },
+    "problem": {
+     "type": "string"
+    },
+    "evaluate": {
+     "type": "boolean",
+     "description": "Score the plan as it stands instead of solving"
+    },
+    "request_id": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 128,
+     "description": "Reuse only to retry the identical request"
+    }
+   },
+   "required": [
+    "request_id"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "draft_submit",
+  "op": "workbench.draft_submit",
+  "description": "Turn a draft into the run its preview shows. Pass preview.preview_token; anything changed since is refused.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "draft": {
+     "type": "string"
+    },
+    "preview_token": {
+     "type": "string"
+    },
+    "request_id": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 128,
+     "description": "Reuse only to retry the identical request"
+    }
+   },
+   "required": [
+    "draft",
+    "preview_token",
+    "request_id"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "draft_delete",
+  "op": "workbench.draft_delete",
+  "description": "Discard a draft run. Nothing it refers to changes.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "draft": {
+     "type": "string"
+    },
+    "request_id": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 128,
+     "description": "Reuse only to retry the identical request"
+    }
+   },
+   "required": [
+    "draft",
     "request_id"
    ],
    "additionalProperties": false

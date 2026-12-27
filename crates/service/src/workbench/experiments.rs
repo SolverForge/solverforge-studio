@@ -101,15 +101,6 @@ impl Service {
         selected: &str,
         digest: &str,
     ) -> Result<PathBuf, ServiceError> {
-        if selected != model && !self.conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM wb_builds child JOIN wb_builds parent
-                 ON child.parent_model=parent.model AND child.domain_digest=parent.domain_digest
-                 WHERE child.model=?1 AND child.build_digest=?2 AND parent.model=?3 AND parent.build_digest=?4
-                 AND child.status='done' AND parent.status='done')",
-                params![selected,digest,model,build], |row| row.get::<_,bool>(0),
-            )? {
-                return Err(ServiceError::new("incompatible_versions", "Select a build of this model or a variant with the same data schema"));
-            }
         if digest == build && model == selected {
             return engine_for(&self.conn, model);
         }
@@ -123,6 +114,16 @@ impl Service {
                     "SELECT engine FROM wb_builds WHERE model=?1 AND build_digest=?2 AND status='done' AND engine IS NOT NULL ORDER BY rowid DESC LIMIT 1",
                     params![selected,digest], |r| r.get(0),
                 ).optional()?.ok_or_else(unavailable)?;
+        // An older build of the same model can declare different data too.
+        if !self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM wb_builds child JOIN wb_builds parent
+                 ON parent.model IN (child.model,child.parent_model) AND child.domain_digest=parent.domain_digest
+                 WHERE child.model=?1 AND child.build_digest=?2 AND parent.model=?3 AND parent.build_digest=?4
+                 AND child.status='done' AND parent.status='done')",
+                params![selected,digest,model,build], |row| row.get::<_,bool>(0),
+            )? {
+                return Err(ServiceError::new("incompatible_versions", "Select a build of this model or a variant with the same data schema"));
+            }
         let path = PathBuf::from(path);
         if engine_digest(&path).map_err(|_| unavailable())? != digest {
             return Err(unavailable());
@@ -136,9 +137,9 @@ impl Service {
         let mut query = self.conn.prepare(
             "SELECT b.model,b.build_digest FROM wb_builds b
              WHERE b.status='done' AND b.build_digest IS NOT NULL AND
-             (b.model=?1 OR (b.parent_model=?1 AND EXISTS(
+             ?1 IN (b.model,b.parent_model) AND EXISTS(
                  SELECT 1 FROM wb_builds p WHERE p.model=?1 AND p.build_digest=?2
-                 AND p.domain_digest=b.domain_digest AND p.status='done')))
+                 AND p.domain_digest=b.domain_digest AND p.status='done')
              ORDER BY b.created_at DESC,b.rowid DESC",
         )?;
         for row in query.query_map(params![model, current], |row| {

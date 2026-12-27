@@ -519,6 +519,28 @@ impl Service {
         Ok(report)
     }
 
+    /// Which models read a file nobody has named a model for. Each engine
+    /// answers for itself: a matching field name is not a match.
+    fn plan_readers(&mut self, plan: &Value, source: Option<&[u8]>) -> Result<Value, ServiceError> {
+        let (mut readers, mut refused) = (Vec::new(), Vec::new());
+        for described in catalog(self)? {
+            let model = described["model"].as_str().unwrap_or_default();
+            let mut report = match self.preview_plan(model, plan, source) {
+                Ok(report) => report,
+                Err(error) => json!({"valid":false,"issues":[
+                    {"severity":"error","code":error.code,"message":error.message}]}),
+            };
+            report["model"] = json!(model);
+            report["model_name"] = described["name"].clone();
+            if report["valid"] == true {
+                readers.push(report);
+            } else {
+                refused.push(report);
+            }
+        }
+        Ok(json!({"ok":true,"readers":readers,"refused":refused}))
+    }
+
     /// Whether the model reads `plan` and how it scores as it stands,
     /// without storing anything.
     pub(super) fn check_plan(&mut self, model: &str, plan: &Value) -> Result<Value, ServiceError> {
@@ -870,9 +892,6 @@ impl Service {
                 Ok(json!({"ok": true, "dataset": self.dataset_view(&record, false)?}))
             }
             "workbench.dataset_check" => {
-                let model = args["model"]
-                    .as_str()
-                    .ok_or_else(|| invalid_argument("a model id"))?;
                 let has_plan = args.get("plan").is_some();
                 let has_path = args.get("path").is_some_and(|p| !p.is_null());
                 if has_plan == has_path {
@@ -887,6 +906,9 @@ impl Service {
                         (plan, Some(bytes))
                     }
                     None => (args["plan"].clone(), None),
+                };
+                let Some(model) = args["model"].as_str() else {
+                    return self.plan_readers(&plan, original.as_deref());
                 };
                 let mut checked = self.preview_plan(model, &plan, original.as_deref())?;
                 checked["ok"] = json!(true);

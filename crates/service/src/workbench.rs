@@ -8,6 +8,7 @@ mod custom;
 mod datasets;
 mod demo_roads;
 mod dependencies;
+mod drafts;
 mod experiments;
 pub(crate) mod guards;
 mod handoff;
@@ -723,6 +724,14 @@ fn run_brief(record: &Value) -> Value {
     brief.insert(
         "seconds".into(),
         record["config"]["solve"]["seconds"].clone(),
+    );
+    brief.insert(
+        "build_digest".into(),
+        record["config"]["build_digest"].clone(),
+    );
+    brief.insert(
+        "profile_revision".into(),
+        record["config"]["profile_revision"].clone(),
     );
     brief.insert("profile_name".into(), record["profile_name"].clone());
     Value::Object(brief)
@@ -2386,6 +2395,7 @@ impl Service {
             "workbench.variant_check" => return self.variant_check(&cmd.args),
             "workbench.experiment_final" => return self.final_experiment(cmd),
             "workbench.experiment_create" => return self.create_experiment(cmd),
+            "workbench.draft_submit" => return self.draft_submit(cmd),
             "workbench.solve" | "workbench.evaluate" => {
                 let args = &cmd.args;
                 let dataset = args["dataset"]
@@ -2423,6 +2433,10 @@ impl Service {
         match op {
             "workbench.impact" => self.impact(args),
             "workbench.related" => self.related(args),
+            "workbench.compatible" => self.compatible(args),
+            "workbench.drafts" => self.drafts(),
+            "workbench.draft_save" => self.draft_save(args),
+            "workbench.draft_delete" => self.draft_delete(args),
             "workbench.watch" => watch::poll(&self.conn, args),
             "workbench.trends" => self.trends(args),
             "workbench.experiment_plan" => self.experiment_plan(args),

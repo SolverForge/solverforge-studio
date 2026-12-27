@@ -75,6 +75,9 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `workbench.model_register` / `workbench.model_build` / `workbench.model_remove` | yes / no / yes | Register an existing CLI project, inspect Cargo progress, or remove the built adapter and its data. The source folder belongs to the practitioner. |
 | `workbench.datasets` / `workbench.dataset_table` / `workbench.settings` | no | Dataset search, editable fields and the effective settings for the next run |
 | `workbench.solve` / `workbench.evaluate` | yes | Start a search or evaluate the assignment as supplied |
+| `workbench.drafts` / `workbench.compatible` | no | Runs being put together, each with its preview, what differs from its source run and what blocks it; what fits a chosen dataset or model |
+| `workbench.draft_save` / `workbench.draft_delete` | yes | Start, change or discard a draft run |
+| `workbench.draft_submit` | yes | Turn a draft into the run its preview showed |
 | `workbench.runs` / `workbench.run` / `workbench.view` | no | Run history, score trajectory and plan drawing. A `snapshot_ms` lookup identifies a saved plan within that run. |
 | `workbench.fill` / `workbench.fill_apply` | no / yes | Rank possible placements, then apply one to a child dataset |
 | `workbench.experiments` / `workbench.experiment` | no | Experiment catalog, individual results and progress |
@@ -301,6 +304,15 @@ datasets. Fill and Move take the same optional Problem revision as dataset edits
 Pass the chosen `model`, `build` and `profile` alongside `dataset` to preview,
 solve or evaluate. A dataset alone resolves its original reader. Standalone
 runs and experiment columns use the same parent-domain and executable checks.
+A draft run lives in the service, apart from anything being viewed, and survives
+a restart. `from_run` copies the input, exact build, profile version, limits,
+Problem and priority of a past run; an unrecorded value stays unknown instead of
+taking today's default. Changing `dataset` keeps the other choices except a
+freeze date. Edits carry `edit_token` as `expected_edit`, and submission needs
+the previewed token. `profile_revision` selects an earlier version of a profile.
+`workbench.dataset_check` without `model` asks every registered model to read
+the file. Older builds of a model must declare the same data to be offered.
+`RunsPane.qml` lists runs and drafts in one table; `CellEditor.qml` edits a cell.
 `workbench.settings` (`run_preview` in the terminal) and `experiment_plan`
 return `preview_token` for submission. A changed input, build or effective
 configuration rejects a supplied token with `stale_preview` before admission.

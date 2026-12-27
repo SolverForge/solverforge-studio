@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 57;
+pub const SCHEMA_VERSION: u32 = 58;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -563,6 +563,11 @@ pub fn migrations() -> &'static [&'static str] {
         include_str!("experiment_cells.sql"),
         include_str!("experiment_receipts.sql"),
         include_str!("check_choices.sql"),
+        // v58: a run being put together outlives the page and the session.
+        "CREATE TABLE run_draft(
+            id TEXT PRIMARY KEY, source_run TEXT REFERENCES wb_runs(id) ON DELETE SET NULL,
+            choices TEXT NOT NULL, updated_at TEXT NOT NULL
+         );",
     ]
 }
 
