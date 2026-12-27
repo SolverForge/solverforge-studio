@@ -26,7 +26,12 @@ The before/after captures below record how the design changed. Current screensho
   - Accents draw edges, marks and readouts; fills come from the materials, never an accent wash.
   - A new colour exists only for a function and is derived on the accents' own OKLCH wheel (hues 23, 72, 172, 262): held out is `#D79FE9` (318); categorical series are eight hues at L .80 C .12.
 - **Materials:** veil (canvas over Serio), glass (rail), plate (surface). Data sits only on plates; the wallpaper shows between them.
-- **Records, not headlines:** a screen names the thing and its reading ("Van 3 capacity 101 > 100"). No slogans, no narration of the process, no helper paragraphs; a condition list is one line per condition.
+- **Native, not a web page:** toolbars, tables, splitters and in-place editors fill the window. No page titles, section headings or labels above a panel; the sidebar already says where you are.
+  - Records of one kind share one table, with the selected record drawn below it. Every table sorts by its headers and works from the keyboard.
+  - A run being put together is a row of the Runs table with editable cells. An amber edge marks a value that differs from the run it came from; a coral edge marks the one that keeps it from starting.
+  - Looking at a record never changes a run being put together.
+- **Records, not headlines:** a screen names the thing and its reading ("Van 3 capacity 101 > 100"). No text that explains the interface or narrates the process; a condition list is one line per condition. Names, column headers, errors, confirmations and disclosures keep their words. Icon buttons give their name on hover and to screen readers.
+- **State:** the octagon of the SolverForge mark. Its outline fills and empties while solving, closes when feasible, stays partly drawn when stopped or failed, and turns solid when infeasible. Shape carries the state before colour does.
 - **Digests** show as a sigil (a mirrored 5×5 mark from the digest) beside an 8-character prefix.
 - **Shape:** square panels, 5 px rounding on controls only, one-pixel separators, a 4 px spacing scale; no pills, ornamental headings or nested cards.
 - **Type:** Mona Sans bundled and registered natively for the interface; a user-selected installed family replaces it. JetBrains Mono for code and aligned numbers; STIX Two Math for equations. Verify the fonts that actually resolve.
@@ -144,8 +149,7 @@ Measured on the live build in Lumen (`now/`), and in source.
 
 | Role | Family | Size | Weight |
 |---|---|---|---|
-| Page title | Mona Sans | 24 | 600 |
-| Section heading | Mona Sans | 18 | 600 |
+| Empty destination, conversation title | Mona Sans | 24 | 600 |
 | Body | Mona Sans | 15 | 400 |
 | Interface, labels, buttons | Mona Sans | 14 | 400 / 500 |
 | Meta | Mona Sans | 12 | 400 |
@@ -191,6 +195,9 @@ Each one is a QML file in `apps/studio/qml/`. They replace stock controls and ad
 | `Meter` | budget text | segmented: one segment per run or wave, so cost can be counted |
 | `RuleList` | condition paragraphs | one marked line per condition |
 | Selection tags (Main) | IDs pasted into the draft | `scope` on the conversation: typed tags above the composer, sent ahead of the next message, cleared with × |
+| `Octagon` | status dots and words | a run's state, named on hover |
+| `IconButton` | text buttons in toolbars | one icon, its name and key on hover |
+| `RunsPane`, `CellEditor` | the run list and the form beside a dataset | the table, its editable row and the picker that opens over a cell |
 | `Vacancy` | "No X yet" captions | the destination's title and the operations that fill it, centred over the open wallpaper |
 
 ## 7. Screens, in loop order

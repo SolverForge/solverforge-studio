@@ -166,7 +166,8 @@ ColumnLayout {
         return result
     }
     onPlanDataChanged: {
-        before = current
+        before = subject === placed ? current : {}
+        placed = subject
         current = places(planData)
         clearSelection()
         if (!planData.kind) {
@@ -180,6 +181,9 @@ ColumnLayout {
     // item whose lane or start changed slides from there and keeps a mint
     // outline; nothing else moves. Reduce motion swaps directly.
     property var before: ({})
+    /// The record these plans belong to; another record starts afresh.
+    property string subject: ""
+    property string placed: ""
     property var current: ({})
     readonly property bool still: !app || app.reduceMotion
     function positionKey(title: string, item: var): string {
@@ -203,7 +207,7 @@ ColumnLayout {
     readonly property int allItems: board ? lanes.reduce((n, l) => n + (l.items ?? []).length, 0) : 0
     RowLayout {
         Layout.fillWidth: true
-        Heading { Layout.fillWidth: true; text: drawing.planData.title ?? "" }
+        Item { Layout.fillWidth: true }
         SearchField {
             id: boardFilter
             visible: !drawing.mapShown
@@ -257,7 +261,6 @@ ColumnLayout {
             onActivated: index => drawing.day = index
         }
     }
-    Caption { Layout.fillWidth: true; text: drawing.planData.subtitle ?? "" }
     RouteDrawing {
         onManageMaps: drawing.manageMaps()
         id: routeMap
@@ -276,8 +279,10 @@ ColumnLayout {
         spacing: 0
         StudioButton {
             Layout.preferredWidth: 216
-            text: drawing.windowIndex >= 0 ? qsTr("Show full day") : drawing.pressure.length ? qsTr("Open shifts / staff overlaps") : qsTr("Select hours to zoom")
+            kind: "quiet"
+            text: qsTr("Show full day")
             enabled: drawing.windowIndex >= 0
+            opacity: enabled ? 1 : 0
             onClicked: { drawing.windowIndex = -1; grid.forceActiveFocus(Qt.TabFocusReason) }
         }
         Repeater {
@@ -325,11 +330,11 @@ ColumnLayout {
         }
     }
     RowLayout {
-        visible: drawing.editableRoster
+        visible: drawing.editableRoster && !!drawing.picked
         Layout.fillWidth: true
         Caption {
             Layout.fillWidth: true
-            text: drawing.picked ? qsTr("Shift %1 · %2").arg(drawing.picked.id).arg(drawing.visibleLanes[drawing.selectedLane]?.label ?? "") : qsTr("Drag to an employee · arrows select · Tab chooses a destination")
+            text: drawing.picked ? qsTr("Shift %1 · %2").arg(drawing.picked.id).arg(drawing.visibleLanes[drawing.selectedLane]?.label ?? "") : ""
         }
         ComboBox {
             id: destination
@@ -510,9 +515,9 @@ ColumnLayout {
     }
     Caption {
         Layout.fillWidth: true
+        visible: text !== ""
         color: grid.activeFocus ? Theme.mint : Theme.muted
-        text: drawing.detail || (!drawing.canRank ? qsTr("Choose Follow latest to rank placements.")
-            : grid.activeFocus ? grid.Accessible.description : qsTr("Select an open item to rank placements."))
+        text: drawing.detail
         wrapMode: Text.WordWrap
         elide: Text.ElideNone
     }

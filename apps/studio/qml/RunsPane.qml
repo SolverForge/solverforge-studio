@@ -1,0 +1,779 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import ai.solverforge.studio
+
+// Every run in one table, the selected one drawn below it. A run being put
+// together is a row like the others whose cells can still change. The service
+// holds it, so selecting another row never touches it.
+FocusScope {
+    id: pane
+    required property AppController app
+    property var problems: []
+    property var models: []
+    property var keymap: ({})
+    property bool active: false
+
+    property var runs: []
+    property var drafts: []
+    property bool loaded: false
+    property bool moreExecutions: false
+    property int executionOffset: 0
+    readonly property bool vacant: loaded && !runs.length && !drafts.length
+
+    signal openRun(var run)
+    signal openProblem(string id)
+    signal openSource(string digest, string name)
+    signal compareRuns(string model, var ids)
+    signal answered()
+
+    // ---- records -------------------------------------------------------
+    property int serial: 0
+    property var latest: ({})
+    function call(kind: string, op: string, args: var) {
+        latest[kind] = ++serial
+        app.workbench("table:" + kind + ":" + serial, op, JSON.stringify(args))
+    }
+    function refresh() {
+        call("runs", "workbench.runs", {execution_offset: executionOffset})
+        call("drafts", "workbench.drafts", {})
+    }
+    function arrive() {
+        loaded = false
+        executionOffset = 0
+        search.clear()
+        owner.value = ""
+        picked = []
+        notice = ""
+        refresh()
+    }
+    function executionPage(offset: int) {
+        executionOffset = offset
+        refresh()
+    }
+    function snapshot(): var {
+        return {query: search.text, owner: owner.value, selected, order, descending, y: table.contentY}
+    }
+    function restore(was: var) {
+        search.text = was.query ?? ""
+        owner.value = was.owner ?? ""
+        order = was.order ?? "started"
+        descending = was.descending ?? true
+        selected = was.selected ?? ""
+        table.forceLayout()
+        table.contentY = was.y ?? 0
+    }
+    /// A run finished, started or moved on somewhere.
+    function jobsChanged() {
+        refresh()
+        if (shown && ["queued", "solving"].includes(shown.status) || shown?.check_pending) load()
+    }
+    function modelName(id: var): string { return models.find(m => m.id === id)?.name ?? id ?? "" }
+
+    readonly property var draftRows: drafts.map(d => {
+        const model = d.preview?.model ?? d.model
+        return {
+            id: d.id, draft: d, status: "draft", input: d.input?.name ?? "", model: model, optimizer: modelName(model),
+            build: d.preview?.build ?? d.build ?? "", profile: d.preview?.profile_name ?? d.profile_name ?? "",
+            version: d.preview?.profile_revision ?? d.profile_revision ?? null, seconds: d.preview?.settings?.solve?.seconds ?? d.overrides?.solve?.seconds ?? null,
+            problem: d.problem, problemName: problems.find(p => p.id === d.problem)?.name ?? "", changes: changesOf(d), fault: faults[d.blocked?.code] ?? ""
+        }
+    })
+    readonly property var runRows: runs.map(r => r.file
+        ? {id: r.id, execution: r, status: r.status ?? "completed", input: r.file, optimizer: "HiGHS", profile: r.kind ?? "", score: r.score ?? "", created: r.created_at,
+           problem: null, problemName: r.project_name ?? ""}
+        : {id: r.id, run: r, status: r.status, feasible: r.feasible, input: r.dataset_name ?? qsTr("Deleted dataset"), label: r.label ?? "", model: r.model, optimizer: modelName(r.model),
+           build: r.build_digest ?? "", profile: r.profile_name ?? qsTr("Deleted profile"), version: r.profile_revision ?? null, seconds: r.kind === "solve" ? r.seconds : null,
+           score: r.score ?? "", created: r.created_at, problem: r.problem, problemName: r.problem_name ?? "", running: r.status === "queued" || r.status === "solving"})
+    readonly property var filteredRuns: {
+        const kept = runRows.filter(r => owner.accepts(r))
+        if (!search.text.trim()) return kept
+        const keyed = kept.map((r, i) => ({title: [r.input, r.label].filter(Boolean).join(" "), group: [r.optimizer, r.profile, r.problemName].join(" "), detail: [r.status, r.score, r.id].join(" "), i: i}))
+        return JSON.parse(app.search(search.text, JSON.stringify(keyed))).map(hit => kept[hit.item.i])
+    }
+    property string order: "started"
+    property bool descending: true
+    function sortBy(key: string) {
+        if (order === key) descending = !descending
+        else { order = key; descending = key === "started" }
+    }
+    function levels(score: string): var { return (score || "").split("/").map(part => parseFloat(part)) }
+    function byScore(a: var, b: var): int {
+        const x = levels(a.score), y = levels(b.score)
+        for (let i = 0; i < Math.max(x.length, y.length); ++i)
+            if (x[i] !== y[i]) return (isNaN(x[i]) ? -Infinity : x[i]) < (isNaN(y[i]) ? -Infinity : y[i]) ? -1 : 1
+        return 0
+    }
+    readonly property var rows: {
+        const kept = filteredRuns
+        const text = {input: "input", optimizer: "optimizer", profile: "profile", problem: "problemName"}[order]
+        const compare = text ? (a, b) => String(a[text]).localeCompare(String(b[text]))
+            : order === "score" ? byScore : order === "limit" ? (a, b) => (a.seconds ?? 0) - (b.seconds ?? 0) : null
+        // The service answers newest first; a search keeps its ranking.
+        const sorted = compare ? kept.map((r, i) => ({r, i})).sort((a, b) => (descending ? compare(b.r, a.r) : compare(a.r, b.r)) || a.i - b.i).map(x => x.r)
+            : descending ? kept : kept.slice().reverse()
+        return draftRows.concat(sorted)
+    }
+    onRowsChanged: {
+        const y = table.contentY
+        table.model = rows
+        table.forceLayout()
+        table.contentY = Math.max(0, Math.min(y, table.contentHeight - table.height))
+        if (loaded && !rows.some(r => r.id === selected)) selected = rows[0]?.id ?? ""
+        table.currentIndex = rows.findIndex(r => r.id === selected)
+    }
+
+    // ---- selection -----------------------------------------------------
+    property string selected: ""
+    readonly property var row: rows.find(r => r.id === selected) ?? null
+    property var picked: []
+    function pick(id: string) { picked = picked.includes(id) ? picked.filter(p => p !== id) : picked.concat([id]) }
+    readonly property var comparable: rows.filter(r => picked.includes(r.id) && r.run && ["completed", "incomplete"].includes(r.status))
+    function select(index: int) {
+        if (index < 0 || index >= rows.length) return
+        selected = rows[index].id
+        table.currentIndex = index
+        table.positionViewAtIndex(index, ListView.Contain)
+    }
+    onSelectedChanged: { cell = 0; loadLater.restart() }
+    onActiveChanged: if (active) loadLater.restart()
+    Timer { id: loadLater; interval: 70; onTriggered: pane.load() }
+
+    /// The selected run's full record, and the plan drawn under the table.
+    property var shown: null
+    property var execution: null
+    property var drawing: null
+    property string drawn: ""
+    /// What the drawing is of. Only two plans of one run show what moved.
+    property string subject: ""
+    property int replayed: -1
+    function load() {
+        if (!active || !row) { shown = null; drawing = null; drawn = ""; execution = null; return }
+        execution = null
+        if (row.execution) {
+            shown = null
+            drawing = null
+            drawn = ""
+            call("run", "workbench.run", {run: row.id})
+        } else if (row.draft) {
+            shown = null
+            draw(row.draft.dataset ? {dataset: row.draft.dataset} : null, row.draft.input?.revision ?? 0)
+        } else call("run", "workbench.run", {run: row.id, max_matches: 0})
+    }
+    function draw(source: var, version: var) {
+        const key = source ? JSON.stringify([source, version]) : ""
+        if (key === drawn) return
+        drawn = key
+        replayed = source?.snapshot_ms ?? -1
+        if (source) call("view", "workbench.view", source)
+        else drawing = null
+    }
+    readonly property var costs: (shown?.analysis ?? []).filter(c => levels(c.score).some(v => v !== 0))
+        .sort((a, b) => byScore(a, b))
+
+    // ---- the run being put together ------------------------------------
+    property string notice: ""
+    property bool saving: false
+    property string submitted: ""
+    /// Choices are named by the column that shows them.
+    readonly property var cells: ["input", "optimizer", "profile", "limit", "problem"]
+    property int cell: 0
+    readonly property var shownColumn: ({input: "input", input_revision: "input", model: "optimizer", build: "optimizer",
+        profile: "profile", profile_revision: "profile", seconds: "limit", problem: "problem"})
+    /// The cell that keeps a run from starting.
+    readonly property var faults: ({input_required: "input", unknown_dataset: "input", incompatible_versions: "optimizer", unknown_profile: "profile"})
+    /// A changed value as its cell shows it: a digest by its first characters.
+    function brief(field: string, value: var): string {
+        if (value === null || value === undefined) return "—"
+        if (field === "build") return String(value).slice(0, 8)
+        if (field === "model") return modelName(value)
+        if (field === "problem") return problems.find(p => p.id === value)?.name ?? String(value)
+        if (field === "seconds") return value + " s"
+        return field.endsWith("revision") ? "v" + value : String(value)
+    }
+    function changesOf(draft: var): var {
+        const found = {}
+        for (const change of draft.changes ?? []) {
+            const key = shownColumn[change.field] ?? "other"
+            found[key] = (found[key] ?? []).concat([change])
+        }
+        return found
+    }
+    function begin(args: var) {
+        if (saving) return
+        saving = true
+        notice = ""
+        call("save", "workbench.draft_save", args)
+    }
+    function repeat() {
+        if (row?.run) begin({from_run: row.id})
+    }
+    function change(args: var) {
+        if (!row?.draft) return
+        begin(Object.assign({draft: row.draft.id, expected_edit: row.draft.edit_token}, args))
+    }
+    function start() {
+        if (saving || !row?.draft?.preview) return
+        saving = true
+        notice = ""
+        submitted = row.draft.id
+        call("submit", "workbench.draft_submit", {draft: row.draft.id, preview_token: row.draft.preview.preview_token})
+    }
+    function discard() {
+        if (row?.draft && !saving) call("discard", "workbench.draft_delete", {draft: row.draft.id})
+    }
+    function stop() { if (row?.running) call("stop", "workbench.cancel", {run: row.id}) }
+    function open() {
+        if (row?.run) openRun(row.run)
+        else if (row?.draft) edit("")
+    }
+    function edit(typed: string) {
+        if (!row?.draft || saving) return
+        editor.column = cells[cell]
+        editor.typed = typed
+        editor.open()
+    }
+
+    Connections {
+        target: pane.app
+        function onWorkbenchReply(tag: string, text: string) {
+            const [family, kind, number] = tag.split(":")
+            if (family !== "table" || pane.latest[kind] !== Number(number)) return
+            const reply = JSON.parse(text)
+            if (kind === "save" || kind === "submit") pane.saving = false
+            if (reply.ok !== true) {
+                if (kind === "view") { pane.drawing = null; return }
+                pane.notice = reply.error ?? qsTr("The service did not answer")
+                if (["save", "submit", "discard"].includes(kind)) pane.refresh()
+                return
+            }
+            switch (kind) {
+            case "runs": {
+                pane.moreExecutions = reply.more_executions ?? false
+                // Runs of one second keep the service's order: this sort is not stable.
+                const rows = reply.runs.concat(reply.executions ?? []).map((r, i) => ({r, i}))
+                    .sort((a, b) => Number(b.r.created_at) - Number(a.r.created_at) || a.i - b.i).map(x => x.r)
+                if (JSON.stringify(rows) !== JSON.stringify(pane.runs)) pane.runs = rows
+                if (!pane.loaded) {
+                    pane.loaded = true
+                    if (!pane.row) pane.select(0)
+                    pane.answered()
+                }
+                break
+            }
+            case "drafts":
+                if (JSON.stringify(reply.drafts) !== JSON.stringify(pane.drafts)) pane.drafts = reply.drafts
+                break
+            case "save": {
+                const known = pane.drafts.some(d => d.id === reply.draft.id)
+                // Selected first: rows rebuild around the row that stays.
+                pane.selected = reply.draft.id
+                pane.drafts = known ? pane.drafts.map(d => d.id === reply.draft.id ? reply.draft : d) : [reply.draft].concat(pane.drafts)
+                if (!known) table.positionViewAtBeginning()
+                loadLater.restart()
+                table.forceActiveFocus()
+                // Replaces a listing asked for before this change.
+                pane.call("drafts", "workbench.drafts", {})
+                break
+            }
+            case "submit":
+                pane.selected = reply.run.id
+                pane.runs = [reply.run].concat(pane.runs.filter(r => r.id !== reply.run.id))
+                pane.drafts = pane.drafts.filter(d => d.id !== pane.submitted)
+                pane.refresh()
+                break
+            case "discard":
+                pane.drafts = pane.drafts.filter(d => d.id !== reply.deleted)
+                pane.call("drafts", "workbench.drafts", {})
+                break
+            case "stop": pane.refresh(); break
+            case "run":
+                if (reply.execution) { pane.execution = reply.execution; break }
+                if (reply.run?.id !== pane.selected) break
+                pane.shown = reply.run
+                pane.draw(reply.run.plan_digest ? {run: reply.run.id} : {dataset: reply.run.dataset}, reply.run.plan_digest)
+                break
+            case "view":
+                // An identical plan keeps its day, zoom and selection.
+                if (reply.revision !== pane.drawing?.revision || pane.drawing?.view?.kind !== reply.view?.kind) {
+                    pane.subject = pane.selected
+                    pane.drawing = reply
+                }
+                break
+            }
+        }
+    }
+
+    Timer {
+        // Renames and short external jobs can start and end between polls.
+        interval: 5000
+        repeat: true
+        running: pane.active
+        onTriggered: pane.refresh()
+    }
+    readonly property bool typing: {
+        const focused = Window.activeFocusItem
+        return !!focused && (focused instanceof TextInput || focused instanceof TextEdit)
+    }
+    component Key: Shortcut {
+        property string action
+        sequences: pane.keymap[action] ?? []
+        enabled: pane.active && !editor.visible
+    }
+    Key { action: "page.search"; enabled: pane.active && !pane.typing && !editor.visible; onActivated: search.forceActiveFocus() }
+    Key { action: "run.new"; onActivated: pane.begin({}) }
+    Key { action: "run.repeat"; onActivated: pane.repeat() }
+    Key { action: "run.start"; onActivated: pane.start() }
+
+    // ---- columns -------------------------------------------------------
+    readonly property var columns: {
+        const wide = width
+        const list = [["mark", 40], ["input", 0], ["optimizer", wide > 1180 ? 270 : 180], ["profile", wide > 1180 ? 170 : 130], ["limit", 70],
+                      ["score", 290], ["problem", wide > 1380 ? 160 : 0], ["started", wide > 1040 ? 120 : 0]]
+        const rest = wide - Theme.space(3) - list.reduce((sum, c) => sum + c[1], 0)
+        const at = {}
+        let x = 0
+        for (const [key, size] of list) {
+            const w = key === "input" ? Math.max(170, rest) : size
+            at[key] = {x: x, w: w}
+            x += w
+        }
+        return at
+    }
+    readonly property bool hasOwner: columns.problem.w > 0
+
+    /// One value of a row. On a run being put together it is a field; an amber
+    /// edge marks what differs from the run it came from.
+    component RunCell: Item {
+        id: value
+        required property var entry
+        required property bool current
+        required property string key
+        property string text: ""
+        property bool mono: false
+        property bool alignEnd: false
+        property string tail: ""
+        property color ink: Theme.text
+        readonly property var changes: entry.changes?.[key] ?? null
+        readonly property bool fault: !!entry.fault && entry.fault === key
+        readonly property bool cursor: !!entry.draft && current && table.activeFocus && pane.cells[pane.cell] === key
+        x: pane.columns[key].x
+        width: pane.columns[key].w
+        height: table.line - 1
+        visible: width > 0
+        HoverHandler { id: over; cursorShape: value.entry.draft && pane.cells.includes(value.key) ? Qt.PointingHandCursor : Qt.ArrowCursor }
+        ToolTip.visible: over.hovered && (!!value.changes || words.truncated)
+        ToolTip.delay: 400
+        ToolTip.text: value.changes ? value.changes.map(c => pane.brief(c.field, c.from) + " → " + pane.brief(c.field, c.to)).join("\n") : value.text
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            visible: !!value.entry.draft && pane.cells.includes(value.key)
+            radius: 3
+            color: over.hovered ? Theme.hover : Theme.rail
+            border.color: value.cursor ? Theme.mint : value.fault ? Theme.coral : value.changes ? Theme.amber : Theme.separator
+            Rectangle { visible: !!value.changes || value.fault; width: 3; height: parent.height; radius: 1.5; color: value.fault ? Theme.coral : Theme.amber }
+        }
+        Text {
+            id: words
+            anchors.fill: parent
+            leftPadding: Theme.space(2)
+            rightPadding: Theme.space(2) + (rest.visible ? rest.width : 0)
+            verticalAlignment: Text.AlignVCenter
+            horizontalAlignment: value.alignEnd ? Text.AlignRight : Text.AlignLeft
+            color: value.ink
+            font.family: value.mono ? "JetBrains Mono" : pane.app.bodyFamily
+            font.pixelSize: Theme.sizeUi
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
+            text: value.text
+        }
+        Meta {
+            id: rest
+            visible: value.tail !== ""
+            x: Math.min(words.contentWidth + Theme.space(3), value.width - width)
+            anchors.verticalCenter: parent.verticalCenter
+            font.family: "JetBrains Mono"
+            rightPadding: Theme.space(2)
+            text: value.tail
+        }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        PageHeader {
+            IconButton { glyph: "plus"; text: qsTr("New run"); sequence: pane.keymap["run.new"]?.[0] ?? ""; enabled: !pane.saving; onClicked: pane.begin({}) }
+            IconButton { glyph: "copy"; text: qsTr("Repeat run"); sequence: pane.keymap["run.repeat"]?.[0] ?? ""; enabled: !!pane.row?.run && !pane.saving; onClicked: pane.repeat() }
+            Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 18; color: Theme.separator }
+            IconButton {
+                objectName: "startRun"
+                glyph: "play"
+                text: pane.row?.draft?.evaluate ? qsTr("Evaluate") : qsTr("Solve")
+                sequence: pane.keymap["run.start"]?.[0] ?? ""
+                ink: Theme.mint
+                enabled: !!pane.row?.draft?.preview && !pane.saving
+                onClicked: pane.start()
+            }
+            IconButton { glyph: "square"; text: qsTr("Stop"); enabled: !!pane.row?.running; onClicked: pane.stop() }
+            IconButton { glyph: "trash-2"; text: qsTr("Discard"); sequence: "Del"; enabled: !!pane.row?.draft && !pane.saving; onClicked: pane.discard() }
+            Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 18; color: Theme.separator }
+            IconButton { glyph: "maximize-2"; text: qsTr("Open run"); sequence: "Return"; enabled: !!pane.row?.run; onClicked: pane.openRun(pane.row.run) }
+            IconButton {
+                glyph: "columns-2"
+                text: pane.comparable.length > 1 ? qsTr("Compare %1 runs").arg(pane.comparable.length) : qsTr("Compare")
+                enabled: pane.comparable.length > 1 && pane.comparable.every(r => r.model === pane.comparable[0].model)
+                onClicked: pane.compareRuns(pane.comparable[0].model, pane.comparable.map(r => r.id))
+            }
+            Text {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.leftMargin: Theme.space(2)
+                color: Theme.coral
+                font.pixelSize: Theme.sizeUi
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                text: pane.notice
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
+                HoverHandler { id: noticeHover }
+                ToolTip.visible: noticeHover.hovered && truncated
+                ToolTip.text: text
+            }
+            IconButton { visible: pane.executionOffset > 0; glyph: "chevron-up"; text: qsTr("Newer formulation results"); onClicked: pane.executionPage(pane.executionOffset - 100) }
+            IconButton { visible: pane.moreExecutions; glyph: "chevron-down"; text: qsTr("Older formulation results"); onClicked: pane.executionPage(pane.executionOffset + 100) }
+            Meta { visible: search.text.trim() !== "" || owner.value !== ""; font.family: "JetBrains Mono"; text: pane.filteredRuns.length + "/" + pane.runs.length }
+            ProblemFilter { id: owner; problems: pane.problems; Layout.preferredWidth: 160 }
+            SearchField {
+                id: search
+                Layout.preferredWidth: pane.width > 1100 ? 240 : 160
+                Accessible.name: qsTr("Search runs")
+                sequences: pane.keymap["page.search"] ?? []
+                Keys.onDownPressed: { pane.select(0); table.forceActiveFocus() }
+                Keys.onReturnPressed: { pane.select(pane.draftRows.length); table.forceActiveFocus() }
+            }
+        }
+
+        Vacancy {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: pane.vacant
+            title: qsTr("Runs")
+            actions: [{text: qsTr("New run"), kind: "primary"}]
+            onTriggered: pane.begin({})
+        }
+
+        SplitView {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: !pane.vacant
+            orientation: Qt.Vertical
+
+            Rectangle {
+                SplitView.preferredHeight: Math.min(parent?.height * 0.42, 28 + Math.max(4, pane.rows.length) * table.line)
+                SplitView.minimumHeight: 28 + 3 * table.line
+                color: Theme.surface
+                clip: true
+
+                component Head: AbstractButton {
+                    id: head
+                    required property string key
+                    property bool alignEnd: false
+                    readonly property bool sorted: pane.order === key
+                    x: pane.columns[key].x
+                    width: pane.columns[key].w
+                    height: 28
+                    visible: width > 0
+                    focusPolicy: Qt.TabFocus
+                    hoverEnabled: true
+                    Accessible.role: Accessible.ColumnHeader
+                    Accessible.name: text
+                    Accessible.description: sorted ? (pane.descending ? qsTr("Sorted descending") : qsTr("Sorted ascending")) : ""
+                    onClicked: pane.sortBy(key)
+                    contentItem: Text {
+                        leftPadding: Theme.space(2)
+                        rightPadding: Theme.space(2)
+                        text: head.alignEnd ? (head.sorted ? (pane.descending ? "↓ " : "↑ ") : "") + head.text : head.text + (head.sorted ? (pane.descending ? " ↓" : " ↑") : "")
+                        color: head.hovered || head.sorted || head.visualFocus ? Theme.text : Theme.faint
+                        font.pixelSize: Theme.sizeMeta
+                        horizontalAlignment: head.alignEnd ? Text.AlignRight : Text.AlignLeft
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                    }
+                    background: Rectangle { color: "transparent"; border.color: head.visualFocus ? Theme.mint : "transparent" }
+                }
+                Item {
+                    id: heads
+                    width: parent.width
+                    height: 28
+                    Head { key: "input"; text: qsTr("Input") }
+                    Head { key: "optimizer"; text: qsTr("Optimizer") }
+                    Head { key: "profile"; text: qsTr("Profile") }
+                    Head { key: "limit"; text: qsTr("Limit"); alignEnd: true }
+                    Head { key: "score"; text: qsTr("Score") }
+                    Head { key: "problem"; text: qsTr("Problem") }
+                    Head { key: "started"; text: qsTr("Started"); alignEnd: true }
+                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.separator }
+                }
+                ListView {
+                    id: table
+                    readonly property int line: Theme.control + 2
+                    objectName: "runTable"
+                    anchors.fill: parent
+                    anchors.topMargin: heads.height
+                    clip: true
+                    focus: true
+                    activeFocusOnTab: true
+                    keyNavigationEnabled: false
+                    boundsBehavior: Flickable.StopAtBounds
+                    highlightMoveDuration: 0
+                    reuseItems: true
+                    ScrollBar.vertical: ScrollBar {}
+                    Accessible.role: Accessible.Table
+                    Accessible.name: qsTr("Runs")
+                    Accessible.description: pane.row ? [pane.row.input || qsTr("No input"), pane.row.optimizer, pane.row.profile, pane.row.score, pane.row.draft ? qsTr("Editing %1").arg(pane.cells[pane.cell]) : pane.row.status].filter(Boolean).join(", ") : ""
+
+                    // Typing on a run being put together goes to its cell, ahead of single-key shortcuts.
+                    Keys.onShortcutOverride: event => {
+                        event.accepted = !!pane.row?.draft && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) && /^[^\s\/]$/.test(event.text)
+                    }
+                    Keys.onPressed: event => {
+                        const page = Math.max(1, Math.floor(height / line) - 1)
+                        const at = currentIndex
+                        const plain = !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+                        switch (event.key) {
+                        case Qt.Key_Down: pane.select(Math.min(count - 1, at + 1)); break
+                        case Qt.Key_Up: pane.select(Math.max(0, at - 1)); break
+                        case Qt.Key_PageDown: pane.select(Math.min(count - 1, at + page)); break
+                        case Qt.Key_PageUp: pane.select(Math.max(0, at - page)); break
+                        case Qt.Key_Home: pane.select(0); break
+                        case Qt.Key_End: pane.select(count - 1); break
+                        case Qt.Key_Left:
+                        case Qt.Key_Right:
+                            if (!plain || !pane.row?.draft) { event.accepted = false; return }
+                            pane.cell = Math.max(0, Math.min((pane.hasOwner ? 5 : 4) - 1, pane.cell + (event.key === Qt.Key_Left ? -1 : 1)))
+                            break
+                        case Qt.Key_Return:
+                        case Qt.Key_Enter:
+                            if (!plain) { event.accepted = false; return }
+                            pane.open()
+                            break
+                        case Qt.Key_Space: if (pane.row?.run) pane.pick(pane.row.id); break
+                        case Qt.Key_Delete: pane.discard(); break
+                        default:
+                            if (plain && pane.row?.draft && /^[^\s\/]$/.test(event.text)) pane.edit(event.text)
+                            else { event.accepted = false; return }
+                        }
+                        event.accepted = true
+                    }
+
+                    delegate: Rectangle {
+                        id: line
+                        required property var modelData
+                        required property int index
+                        readonly property bool current: pane.selected === modelData.id
+                        readonly property bool ticked: pane.picked.includes(modelData.id)
+                        readonly property var draft: modelData.draft ?? null
+                        width: ListView.view?.width ?? 0
+                        height: table.line
+                        color: current ? Theme.raised : hover.hovered ? Theme.hover : Theme.surface
+                        Accessible.role: Accessible.Row
+                        Accessible.selected: current
+                        Accessible.name: [modelData.input || qsTr("No input"), modelData.optimizer, modelData.profile, modelData.score, state.label].filter(Boolean).join(", ")
+                        HoverHandler { id: hover }
+                        TapHandler {
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            onTapped: (point, button) => {
+                                table.forceActiveFocus()
+                                pane.select(line.index)
+                                if (button === Qt.RightButton) { menu.popup(); return }
+                                if (point.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) { if (line.modelData.run) pane.pick(line.modelData.id); return }
+                                if (!line.draft) return
+                                const found = pane.cells.findIndex(key => point.position.x >= pane.columns[key].x && point.position.x < pane.columns[key].x + pane.columns[key].w)
+                                if (found >= 0) { pane.cell = found; pane.edit("") }
+                            }
+                            onDoubleTapped: if (line.modelData.run) pane.open()
+                        }
+                        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.separator }
+                        Rectangle { width: 2; height: parent.height; color: Theme.mint; visible: line.current }
+                        Octagon {
+                            id: state
+                            x: 11
+                            anchors.verticalCenter: parent.verticalCenter
+                            status: line.modelData.execution ? "completed" : line.modelData.status
+                            feasible: line.modelData.feasible ?? null
+                        }
+
+                        RunCell { entry: line.modelData; current: line.current; key: "input"; text: [line.modelData.input, line.modelData.label].filter(Boolean).join("  ·  "); tail: line.ticked ? "✓" : "" }
+                        RunCell { entry: line.modelData; current: line.current; key: "optimizer"; text: line.modelData.optimizer ?? "" }
+                        Digest {
+                            visible: pane.columns.optimizer.w > 250 && !!line.modelData.build
+                            x: pane.columns.optimizer.x + pane.columns.optimizer.w - width - Theme.space(2)
+                            anchors.verticalCenter: parent.verticalCenter
+                            digest: line.modelData.build ?? ""
+                        }
+                        RunCell { entry: line.modelData; current: line.current; key: "profile"; text: line.modelData.profile ?? ""; tail: line.modelData.version ? "v" + line.modelData.version : "" }
+                        RunCell { entry: line.modelData; current: line.current; key: "limit"; mono: true; alignEnd: true; text: line.modelData.seconds ? line.modelData.seconds + " s" : "" }
+                        ScoreReadout {
+                            visible: !!line.modelData.score
+                            x: pane.columns.score.x + Theme.space(2)
+                            width: Math.min(implicitWidth, pane.columns.score.w - Theme.space(3))
+                            anchors.verticalCenter: parent.verticalCenter
+                            value: line.modelData.score ?? ""
+                        }
+                        // What stands between this row and a run, or what else it changes.
+                        RunCell {
+                            entry: line.modelData
+                            current: line.current
+                            key: "score"
+                            visible: !!line.draft
+                            readonly property var other: line.modelData.changes?.other ?? []
+                            readonly property string blocked: line.draft?.blocked && line.draft.blocked.code !== "input_required" ? line.draft.blocked.error : ""
+                            ink: blocked ? Theme.coral : Theme.amber
+                            text: blocked || other.map(c => c.field.replace(/_/g, " ") + " " + (c.to ?? "—")).join("  ·  ")
+                        }
+                        RunCell { entry: line.modelData; current: line.current; key: "problem"; text: line.modelData.problemName ?? ""; ink: Theme.muted }
+                        RunCell { entry: line.modelData; current: line.current; key: "started"; alignEnd: true; ink: Theme.muted; text: Theme.when(line.modelData.created) }
+                    }
+                }
+                Menu {
+                    id: menu
+                    MenuItem { text: pane.row?.draft?.evaluate ? qsTr("Evaluate") : qsTr("Solve"); visible: !!pane.row?.draft; height: visible ? implicitHeight : 0; enabled: !!pane.row?.draft?.preview; onTriggered: pane.start() }
+                    MenuItem { text: qsTr("Open"); visible: !!pane.row?.run; height: visible ? implicitHeight : 0; onTriggered: pane.open() }
+                    MenuItem { text: qsTr("Repeat"); visible: !!pane.row?.run; height: visible ? implicitHeight : 0; onTriggered: pane.repeat() }
+                    MenuItem { text: qsTr("Stop"); visible: !!pane.row?.running; height: visible ? implicitHeight : 0; onTriggered: pane.stop() }
+                    MenuItem { text: pane.picked.includes(pane.selected) ? qsTr("Unmark") : qsTr("Mark to compare"); visible: !!pane.row?.run; height: visible ? implicitHeight : 0; onTriggered: pane.pick(pane.selected) }
+                    MenuItem { text: qsTr("Open Problem"); visible: !!pane.row?.problem; height: visible ? implicitHeight : 0; onTriggered: pane.openProblem(pane.row.problem) }
+                    MenuItem { text: qsTr("Discard"); visible: !!pane.row?.draft; height: visible ? implicitHeight : 0; onTriggered: pane.discard() }
+                }
+                CellEditor {
+                    id: editor
+                    app: pane.app
+                    draft: pane.row?.draft ?? null
+                    models: pane.models
+                    problems: pane.problems
+                    readonly property real rowY: heads.height + Math.max(0, table.currentIndex) * table.line - table.contentY + table.originY
+                    x: pane.columns[column].x + 2
+                    y: rowY
+                    cellWidth: pane.columns[column].w - 4
+                    rowHeight: table.line
+                    onChose: args => pane.change(args)
+                    onClosed: table.forceActiveFocus()
+                }
+            }
+
+            Item {
+                SplitView.fillHeight: true
+                SplitView.minimumHeight: 160
+                Rectangle { anchors.fill: parent; color: Theme.canvas }
+
+                RowLayout {
+                    anchors.fill: parent
+                    spacing: 0
+                    visible: !pane.execution
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.margins: Theme.space(3)
+                        spacing: Theme.space(2)
+                        SearchTrace {
+                            Layout.fillWidth: true
+                            visible: points.length > 0
+                            points: pane.shown?.points ?? []
+                            monoFamily: pane.app.monoFamily
+                            firstFeasibleMs: pane.shown?.telemetry?.first_feasible_ms ?? -1
+                            elapsedMs: pane.shown?.telemetry?.elapsed_ms ?? 0
+                            selectedMs: pane.replayed
+                            interactive: !!pane.shown?.plan_digest
+                            onInspect: point => {
+                                const last = saved[saved.length - 1]
+                                if (point.elapsed_ms === last?.elapsed_ms) pane.draw({run: pane.shown.id}, pane.shown.plan_digest)
+                                else pane.draw({run: pane.shown.id, snapshot_ms: point.elapsed_ms}, "")
+                            }
+                        }
+                        PlanDrawing {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            visible: !!pane.drawing?.view
+                            subject: pane.subject
+                            planData: pane.drawing?.view ?? ({})
+                            searchKeys: []
+                            app: pane.app
+                            canRank: false
+                        }
+                        Item { Layout.fillHeight: true; visible: !pane.drawing?.view }
+                    }
+                    Rectangle {
+                        visible: pane.costs.length > 0
+                        Layout.fillHeight: true
+                        Layout.preferredWidth: pane.width > 1250 ? 400 : 290
+                        color: Theme.surface
+                        Rectangle { width: 1; height: parent.height; color: Theme.separator }
+                        ListView {
+                            anchors.fill: parent
+                            anchors.leftMargin: 1
+                            clip: true
+                            model: pane.costs
+                            activeFocusOnTab: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            ScrollBar.vertical: ScrollBar {}
+                            Accessible.role: Accessible.List
+                            Accessible.name: qsTr("Constraint costs")
+                            delegate: Item {
+                                id: cost
+                                required property var modelData
+                                width: ListView.view?.width ?? 0
+                                height: table.line
+                                HoverHandler { id: costHover }
+                                ToolTip.visible: costHover.hovered
+                                ToolTip.delay: 400
+                                ToolTip.text: modelData.name + (modelData.match_count !== undefined ? "   " + modelData.match_count + " ×" : "")
+                                Rectangle { anchors.fill: parent; color: costHover.hovered ? Theme.hover : "transparent" }
+                                Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.separator }
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Theme.space(3)
+                                    anchors.rightMargin: Theme.space(4)
+                                    Caption { Layout.fillWidth: true; Layout.minimumWidth: 0; text: cost.modelData.name }
+                                    ScoreReadout { value: cost.modelData.score.split("/").filter(part => parseFloat(part) !== 0).join("/") }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // A stored formulation result has no plan of a model to draw.
+                GridLayout {
+                    id: stored
+                    readonly property var result: pane.execution?.result ?? null
+                    visible: !!pane.execution
+                    x: Theme.space(5)
+                    y: Theme.space(4)
+                    width: parent.width - 2 * x
+                    columns: 2
+                    columnSpacing: Theme.space(6)
+                    rowSpacing: Theme.space(2)
+                    component Fact: Caption { Layout.fillWidth: true; color: Theme.text; font.family: "JetBrains Mono"; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone }
+                    Meta { text: qsTr("Revision") }
+                    Fact { text: stored.result?.revision ?? "—" }
+                    Meta { text: qsTr("Status") }
+                    Fact { text: [stored.result?.report?.mode, stored.result?.report?.status].filter(Boolean).join("  ·  ") || "—" }
+                    Meta { text: qsTr("Objective") }
+                    Fact { text: stored.result?.report?.objective ?? "—" }
+                    Meta { text: qsTr("Bound") }
+                    Fact { text: stored.result?.report?.bound ?? "—" }
+                    Meta { text: qsTr("Domain") }
+                    Fact { text: stored.result?.report?.domain_verdict ?? qsTr("unknown") }
+                    RowLayout {
+                        Layout.columnSpan: 2
+                        Layout.topMargin: Theme.space(2)
+                        StudioButton { text: qsTr("Open stored version"); onClicked: pane.openSource(stored.result.digest, stored.result.file) }
+                        StudioButton { text: qsTr("Verified report"); onClicked: pane.openSource(pane.execution.artifact, qsTr("Report · %1").arg(stored.result.file)) }
+                    }
+                }
+            }
+        }
+    }
+}

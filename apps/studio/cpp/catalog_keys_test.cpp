@@ -4,6 +4,7 @@
 #include <QQuickWindow>
 #include <QQuickItem>
 #include <QJSValue>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlComponent>
@@ -374,6 +375,79 @@ void exerciseBack(QQuickWindow *window) {
     QCoreApplication::quit();
 }
 
+// Repeat a run on another input by keyboard alone: Ctrl+D, Return, type,
+// Return, Ctrl+Return. Selecting other rows never changes the run being put
+// together, and the original keeps its record.
+void exerciseRuns(QQuickWindow *window) {
+    QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, QStringLiteral("models")));
+    QQuickItem *view = nullptr;
+    if (!QTest::qWaitFor([&] {
+            view = catalog(window->contentItem());
+            return view && view->property("shownModels").value<QJSValue>().property("length").toInt() == 4;
+        }, 15000)) qFatal("Stock models did not load");
+    QMetaObject::invokeMethod(view, "openModel", Q_ARG(QString, QStringLiteral("employee-scheduling")));
+    chooseInput(view);
+    auto *app = view->property("app").value<QObject *>();
+    const auto input = view->property("datasetId").toString();
+    QSignalSpy replies(app, SIGNAL(workbenchReply(QString,QString)));
+    const auto copy = QJsonDocument(QJsonObject{{"dataset", input}, {"operations", QJsonArray{}}, {"name", "Zebra ward"}}).toJson();
+    QMetaObject::invokeMethod(app, "workbench", Q_ARG(QString, QStringLiteral("test:copy")),
+                              Q_ARG(QString, QStringLiteral("workbench.dataset_patch")), Q_ARG(QString, QString::fromUtf8(copy)));
+    if (!QTest::qWaitFor([&] {
+            while (!replies.isEmpty()) if (replies.takeFirst().first().toString() == "test:copy") return true;
+            return false;
+        }, 15000)) qFatal("No second input");
+    if (!QTest::qWaitFor([&] { return view->property("canMeasure").toBool(); }, 15000)) qFatal("No dataset to evaluate");
+    QMetaObject::invokeMethod(view, "start", Q_ARG(bool, false));
+    auto done = [&] { return view->property("run").value<QJSValue>().property("status").toString() == "completed"; };
+    if (!QTest::qWaitFor(done, 30000)) qFatal("The first run did not finish");
+    const auto original = view->property("runId").toString();
+
+    QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, QStringLiteral("runs")));
+    auto *table = visibleNamed(window->contentItem(), "runTable");
+    if (!table) qFatal("Runs has no table");
+    QQuickItem *pane = table;
+    while (pane && !pane->property("draftRows").isValid()) pane = pane->parentItem();
+    if (!pane) qFatal("The table has no runs pane");
+    auto length = [&](const char *name) { return pane->property(name).value<QJSValue>().property("length").toInt(); };
+    if (!QTest::qWaitFor([&] { return pane->property("selected").toString() == original; }, 15000)) qFatal("The newest run is not selected");
+    table->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier);
+    if (!QTest::qWaitFor([&] { return length("drafts") == 1 && !pane->property("saving").toBool(); }, 15000)) qFatal("Ctrl+D did not repeat the run");
+    const auto draft = pane->property("selected").toString();
+    if (draft == original) qFatal("The new row is not selected");
+    auto field = [&] { return window->activeFocusItem() && window->activeFocusItem()->objectName() == "cellQuery" ? window->activeFocusItem() : nullptr; };
+    // Escape leaves the cell as it was and the table keeps the keyboard.
+    QTest::keyClick(window, Qt::Key_Return);
+    if (!QTest::qWaitFor([&] { return field() != nullptr; }, 5000)) qFatal("Return did not edit the input");
+    QTest::keyClick(window, Qt::Key_Escape);
+    if (!QTest::qWaitFor([&] { return table->hasActiveFocus(); }, 5000)) qFatal("Escape did not return to the table");
+    // Typing goes to the cell, ahead of the page's single-key shortcuts.
+    QTest::keyClick(window, Qt::Key_Z);
+    if (!QTest::qWaitFor([&] { return field() && field()->property("text").toString() == "z"; }, 5000)) qFatal("Typing did not start the edit");
+    for (auto k : {Qt::Key_E, Qt::Key_B}) QTest::keyClick(window, k);
+    QTest::qWait(1500);
+    QTest::keyClick(window, Qt::Key_Return);
+    auto record = [&] { return pane->property("drafts").value<QJSValue>().property(0); };
+    if (!QTest::qWaitFor([&] { return record().property("input").property("name").toString() == "Zebra ward"; }, 15000)) qFatal("Return did not choose the typed input");
+    const auto edit = record().property("edit_token").toString();
+    if (record().property("changes").property("length").toInt() != 1) qFatal("More than the input changed");
+    QTest::keyClick(window, Qt::Key_Down);
+    if (pane->property("selected").toString() != original) qFatal("Down did not reach the original");
+    if (!QTest::qWaitFor([&] { return pane->property("shown").value<QJSValue>().property("id").toString() == original; }, 15000)) qFatal("The original was not shown");
+    if (record().property("edit_token").toString() != edit) qFatal("Looking at a run changed the one being put together");
+    QTest::keyClick(window, Qt::Key_Up);
+    QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
+    if (!QTest::qWaitFor([&] {
+            const auto row = pane->property("row").value<QJSValue>();
+            return length("drafts") == 0 && row.property("input").toString() == "Zebra ward" && row.property("status").toString() == "completed";
+        }, 40000)) qFatal("Ctrl+Return did not run it: %s", qPrintable(pane->property("notice").toString()));
+    if (length("runs") < 2) qFatal("The original run is gone");
+    if (const auto shot = qEnvironmentVariable("STUDIO_TEST_SHOT"); !shot.isEmpty()) window->grabWindow().save(shot);
+    qInfo() << "Repeated on another input by keyboard";
+    QCoreApplication::quit();
+}
+
 // Use the actual desktop bridge, the saved run and the visible drawing. A CLI
 // view alone misses errors while QML constructs the run selector.
 void exerciseFinishedPlan(QQuickWindow *window) {
@@ -432,6 +506,7 @@ void exercise() {
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Sizes") return exerciseSizes(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "FinishedPlan") return exerciseFinishedPlan(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Back") return exerciseBack(window);
+    if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Runs") return exerciseRuns(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Pages") return exercisePages(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Experiments") return exerciseExperimentCells(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Schedule") return exerciseSchedule(window);

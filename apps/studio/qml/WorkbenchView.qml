@@ -38,7 +38,7 @@ Item {
         if (origin.problem && modelId) call("preference", "problem.targets", {problem: origin.problem, kind: "model"})
     }
     function snapshot(): var {
-        return {problem, chosen, modelId, runId, datasetId, pane, optimizerKey, profile: profileEditor.selected, models: modelSearch.text, records: recordSearch.text, tag: selectedTag, inputs: datasetSearch.text, runs: runSearch.text, query: allRunSearch.text, owner: runOwner.value, y: allRunList.contentY}
+        return {problem, chosen, modelId, runId, datasetId, pane, optimizerKey, profile: profileEditor.selected, models: modelSearch.text, records: recordSearch.text, tag: selectedTag, inputs: datasetSearch.text, runs: runSearch.text, table: runTable.snapshot()}
     }
     function restore(was: var) {
         arrive()
@@ -47,10 +47,7 @@ Item {
         modelSearch.text = was.models ?? ""
         recordSearch.text = was.records ?? ""
         selectedTag = was.tag ?? ""
-        allRunSearch.text = was.query
-        runOwner.value = was.owner
-        allRunList.forceLayout()
-        allRunList.contentY = was.y
+        runTable.restore(was.table)
         if (!was.modelId) return
         openModel(was.modelId)
         datasetSearch.text = was.inputs ?? ""
@@ -75,7 +72,7 @@ Item {
     property string answered: ""
     readonly property bool indexed: answered === place && !!status
     readonly property bool vacant: modelId === "" && indexed && (listing ? !shownRecords.length
-                                         : everyRun ? !allRuns.length : !models.length)
+                                         : everyRun ? runTable.vacant : !models.length)
     property string modelId: ""
     property var card: null
     property string datasetId: ""
@@ -142,20 +139,7 @@ Item {
         return Theme.seriesColor(Math.max(0, models.findIndex(m => m.id === id)))
     }
     property string selectedTag: ""
-    property var allRuns: []
-    property var execution: null
-    property int executionOffset: 0
-    property bool moreExecutions: false
-    function executionPage(offset: int) {
-        executionOffset = offset
-        execution = null
-        call("allRuns", "workbench.runs", {})
-    }
-    property string allRunQuery: ""
     readonly property bool everyRun: place === "runs" && modelId === ""
-    readonly property var shownAllRuns: found(allRuns.filter(r => runOwner.accepts(r)), allRunQuery, r => [
-        (r.file ?? r.dataset_name ?? "") + " " + (r.label || r.kind) + " " + (r.problem_name ?? ""),
-        (r.project_name ?? models.find(m => m.id === r.model)?.name ?? r.model) + " " + r.status, runDetail(r)])
     readonly property var shownModels: found(models, modelQuery, m => [m.name, m.summary ?? "", m.source ?? ""])
     readonly property var shownDatasets: found(card?.datasets ?? [], datasetQuery,
                                               d => [d.name, (d.tags ?? []).join(" "), d.id + " " + (d.origin ?? "")])
@@ -174,6 +158,8 @@ Item {
     signal manageMaps()
     signal createModel()
     signal browseModels()
+    /// Put a run together from what is open here.
+    signal compose(var args)
 
     /// `items` that match every term of `query`, best first; all of them,
     /// in order, when it is empty (the desktop search's rules).
@@ -192,15 +178,14 @@ Item {
         return !!focused && (focused instanceof TextInput || focused instanceof TextEdit)
     }
     function focusSearch() {
-        const field = modelId ? datasetSearch : everyRun ? allRunSearch : listing ? recordSearch : modelSearch
+        const field = modelId ? datasetSearch : listing ? recordSearch : modelSearch
         field.grab()
     }
 
     property int readSequence: 0
     property var latestRead: ({})
     function call(tag: string, op: string, args: var) {
-        if (tag === "allRuns") args.execution_offset = executionOffset
-        if (["models", "model", "run", "runs", "allRuns", "execution", "preview", "explained", "preference", "roads", "trends"].includes(tag)) {
+        if (["models", "model", "run", "runs", "preview", "explained", "preference", "roads", "trends"].includes(tag)) {
             latestRead[tag] = ++readSequence
             tag = tag + "#" + readSequence
         }
@@ -215,8 +200,7 @@ Item {
             refresh()
     }
     function refresh() {
-        if (everyRun)
-            call("allRuns", "workbench.runs", {})
+        if (everyRun) runTable.jobsChanged()
         if (modelId !== "")
             call("runs", "workbench.runs", {model: modelId, problem: problem?.id})
         if (runId !== "")
@@ -265,7 +249,7 @@ Item {
     function reloadModel() { call("model", "workbench.model", {model: modelId, include_versions: true}) }
     function refreshCatalog() {
         call("models", "workbench.models", listing ? {list: place} : {})
-        if (everyRun) call("allRuns", "workbench.runs", {})
+        if (everyRun) runTable.refresh()
         if (modelId) {
             reloadModel()
             call("runs", "workbench.runs", {model: modelId, problem: problem?.id})
@@ -275,8 +259,6 @@ Item {
     function arrive() {
         tools.leave()
         latestRead = ({})
-        execution = null
-        executionOffset = 0
         answered = ""
         if (modelId) resetLimits()
         modelId = ""
@@ -290,7 +272,7 @@ Item {
         selectedTag = ""
         recordSearch.text = ""
         modelSearch.text = ""
-        allRunSearch.text = ""
+        if (everyRun) runTable.arrive()
         chosen = null
         refreshCatalog()
     }
@@ -321,7 +303,7 @@ Item {
     readonly property var keymap: JSON.parse(app.keymap || "{}")
     Shortcut {
         sequences: view.keymap["page.search"] ?? []
-        enabled: view.visible && !tools.current && !view.typing
+        enabled: view.visible && !tools.current && !view.typing && !view.everyRun
         onActivated: view.focusSearch()
     }
     Shortcut { sequences: view.keymap["page.import"] ?? []; enabled: view.visible && !tools.current && !view.typing && view.modelId !== ""; onActivated: uploadDialog.open() }
@@ -469,22 +451,6 @@ Item {
                 if (reply.input.dataset === view.datasetId && reply.model === (view.optimizer?.model ?? view.modelId)) view.preview = reply
                 break
             case "roads": if (reply.roads.dataset === view.datasetId) view.roads = reply.roads; break
-            case "execution":
-                view.execution = reply.execution
-                break
-            case "allRuns": {
-                view.moreExecutions = reply.more_executions ?? false
-                const rows = reply.runs.concat(reply.executions ?? []).sort((a,b) => Number(b.created_at) - Number(a.created_at))
-                // The list is polled; the reader's place in it is theirs.
-                if (JSON.stringify(view.allRuns) !== JSON.stringify(rows)) {
-                    const y = allRunList.contentY
-                    view.allRuns = rows
-                    allRunList.forceLayout()
-                    allRunList.contentY = Math.max(0, Math.min(y, allRunList.contentHeight - allRunList.height))
-                }
-                if (view.everyRun) view.answered = view.place
-                break
-            }
             case "runs":
                 if (view.pane === "trends" && reply.runs.some(r => (r.status === "completed" || r.status === "incomplete") && !view.runs.some(old => old.id === r.id && old.status === r.status)))
                     view.call("trends", "workbench.trends", {model: view.modelId})
@@ -510,14 +476,6 @@ Item {
             case "removed": view.arrive(); break
             }
         }
-    }
-
-    Timer {
-        // Catch renames and short external jobs that started and ended between polls.
-        interval: 5000
-        repeat: true
-        running: view.visible && view.everyRun
-        onTriggered: view.call("allRuns", "workbench.runs", {})
     }
 
     WorkPage {
@@ -990,10 +948,31 @@ Item {
         elide: Text.ElideRight
     }
 
+    function begin(args: var) { runTable.begin(args) }
+    PageViewport {
+        anchors.fill: parent
+        visible: !tools.current && view.everyRun
+        minimumWidth: 900
+        minimumHeight: 480
+        RunsPane {
+            id: runTable
+            anchors.fill: parent
+            app: view.app
+            active: view.visible && view.everyRun && !tools.current
+            models: view.models
+            problems: view.problems
+            keymap: view.keymap
+            onAnswered: if (view.everyRun) view.answered = view.place
+            onOpenRun: run => { view.leaving(); view.openModel(run.model); view.openRun(run.id) }
+            onOpenProblem: id => view.openProblem(id, "")
+            onOpenSource: (digest, name) => view.openSource(digest, name)
+            onCompareRuns: (model, ids) => { view.leaving(); view.openModel(model); view.picked = ids; view.compare() }
+        }
+    }
     PageViewport {
         anchors.fill: parent
         id: catalogViewport
-        visible: !tools.current
+        visible: !tools.current && !view.everyRun
         minimumWidth: Math.max(720, catalogBody.Layout.minimumWidth)
         minimumHeight: Math.max(480, catalogBody.Layout.minimumHeight)
         Connections {
@@ -1048,6 +1027,17 @@ Item {
                 current: true
             }
             Item { Layout.fillWidth: true }
+            StudioButton {
+                visible: !!view.modelId && !!view.card && !view.comparison
+                text: view.runId ? qsTr("Repeat") : qsTr("New run")
+                onClicked: {
+                    const args = view.runId ? {from_run: view.runId} : {model: view.modelId}
+                    if (!view.runId && view.pane === "" && view.datasetId) args.dataset = view.datasetId
+                    if (!view.runId && view.pane === "profiles" && profileEditor.selected) args.profile = profileEditor.selected
+                    if (view.problem) args.problem = view.problem.id
+                    view.compose(args)
+                }
+            }
             StudioButton {
                 id: planButton
                 visible: !!view.modelId && !!view.card && !view.pane && !view.comparison && (!!view.runId || !!view.datasetId)
@@ -1171,92 +1161,6 @@ Item {
                         view.openModel(modelData.model_id)
                         if (view.profiles) profileEditor.selected = modelData.id
                         else view.showDataset(modelData.id)
-                    }
-                }
-            }
-            RowLayout {
-                visible: view.everyRun && (view.executionOffset > 0 || view.moreExecutions)
-                StudioButton { text: qsTr("Newer formulation results"); enabled: view.executionOffset > 0; onClicked: view.executionPage(view.executionOffset - 100) }
-                StudioButton { text: qsTr("Older formulation results"); enabled: view.moreExecutions; onClicked: view.executionPage(view.executionOffset + 100) }
-            }
-            ColumnLayout {
-                Layout.fillWidth: true
-                visible: view.everyRun && !!view.execution
-                readonly property var result: view.execution?.result
-                id: storedCheck
-                Heading { text: storedCheck.result?.file ?? "" }
-                Caption {
-                    Layout.fillWidth: true
-                    wrapMode: Text.WrapAnywhere
-                    elide: Text.ElideNone
-                    text: [storedCheck.result?.revision, storedCheck.result?.report?.mode, storedCheck.result?.report?.status,
-                        qsTr("Objective: %1").arg(storedCheck.result?.report?.objective ?? "—"),
-                        qsTr("Bound: %1").arg(storedCheck.result?.report?.bound ?? "—"),
-                        qsTr("Domain: %1").arg(storedCheck.result?.report?.domain_verdict ?? qsTr("unknown"))].join("  ·  ")
-                }
-                RowLayout {
-                    StudioButton { text: qsTr("Open stored version"); onClicked: view.openSource(storedCheck.result.digest, storedCheck.result.file) }
-                    StudioButton { text: qsTr("Verified report"); onClicked: view.openSource(view.execution.artifact, qsTr("Report · %1").arg(storedCheck.result.file)) }
-                    StudioButton { text: qsTr("Close"); onClicked: view.execution = null }
-                }
-            }
-            // Runs with no model open: every run of the project.
-            RowLayout {
-                Layout.topMargin: Theme.space(3)
-                visible: view.everyRun && view.allRuns.length > 0
-                ListSearch {
-                    id: allRunSearch
-                    noun: qsTr("run")
-                    nouns: qsTr("runs")
-                    shown: view.shownAllRuns.length
-                    total: view.allRuns.length
-                    filtered: runOwner.value !== ""
-                    onTextChanged: view.allRunQuery = text
-                }
-                ProblemFilter { id: runOwner; problems: view.problems }
-            }
-            Vacancy {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                visible: view.everyRun && view.allRuns.length === 0 && view.indexed
-                title: qsTr("Runs")
-                actions: [{ text: qsTr("Browse models"), kind: "primary" }]
-                onTriggered: view.browseModels()
-            }
-            Caption {
-                Layout.topMargin: Theme.space(3)
-                visible: view.everyRun && view.allRuns.length > 0 && view.shownAllRuns.length === 0
-                text: view.allRunQuery.trim() ? qsTr("No run matches “%1”.").arg(view.allRunQuery.trim()) : qsTr("No matches")
-            }
-            ListView {
-                id: allRunList
-                Layout.topMargin: Theme.space(2)
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                visible: view.everyRun && view.allRuns.length > 0
-                clip: true
-                model: view.everyRun ? view.shownAllRuns : []
-                ScrollBar.vertical: ScrollBar {}
-                delegate: Row2 {
-                    required property var modelData
-                    width: ListView.view.width
-                    tone: modelData.file ? Theme.blue : view.tone(modelData.status)
-                    phase: modelData.file ? "ring" : view.shape(modelData.status)
-                    title: modelData.file ? [modelData.file, modelData.kind ?? qsTr("Formulation"), modelData.status].filter(Boolean).join("  ·  ") : (modelData.dataset_name ?? qsTr("Dataset")) + "  ·  " + (modelData.label || modelData.kind) + "  ·  " + modelData.status
-                    score: modelData.score ?? ""
-                    detail: modelData.file ? [modelData.project_name, modelData.revision, Theme.when(modelData.created_at)].join("  ·  ") : [view.models.find(m => m.id === modelData.model)?.name ?? modelData.model, !ownerShown && modelData.problem_name, Theme.when(modelData.created_at),
-                             !showScore && modelData.score, view.seconds(modelData.elapsed_ms)].filter(Boolean).join("  ·  ")
-                    owner: modelData.problem_name ?? ""
-                    onOwnerClicked: view.openProblem(modelData.problem, "")
-                    onClicked: {
-                        if (modelData.file) {
-                            view.execution = null
-                            view.call("execution", "workbench.run", {run:modelData.id})
-                            return
-                        }
-                        view.leaving()
-                        view.openModel(modelData.model)
-                        view.openRun(modelData.id)
                     }
                 }
             }

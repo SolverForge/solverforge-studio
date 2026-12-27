@@ -90,10 +90,27 @@ Type `Ada North` in the explain field to see the rules that affected her roster.
   <img src="../../assets/screens/run.webp" alt="A finished employee scheduling solve: score, feasibility, elapsed time, the score history chart and the cost of each constraint" width="800">
 </p>
 
+## Run it again on other data
+
+**Runs** lists every run, with the selected one's search history, plan and
+constraint costs below. Press `Ctrl+D` to repeat the selected run. A new row
+appears with the same input, optimizer build, profile version, limit and
+Problem, and every cell can change:
+
+1. Click **Input**, or press Enter, and type part of a dataset's name. Data the
+   optimizer cannot read is dimmed.
+2. Press Enter to choose it. An amber edge marks what differs from the original.
+3. Press `Ctrl+Enter` to start.
+
+The original run stays as it was. An unfinished row waits for you, also after a
+restart; press Delete to discard it. If the build that made the old run is gone,
+its cell is marked and Studio asks you to choose another. **New run** also starts
+from an open model, dataset or profile.
+
 ## Compare two runs
 
 Use **Evaluate** to score a schedule somebody made by hand without changing
-any assignments. Select two or more runs and press **Compare**
+any assignments. In **Runs**, mark two or more with Space and press **Compare**
 to see their scores, indicators and constraint costs in one table, with the
 values that differ from the first run in amber.
 

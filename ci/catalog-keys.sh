@@ -57,6 +57,10 @@ timeout 60 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Back "${driver[@]}" \
     "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"
 grep -q 'Trace and Back ok' "$sandbox/result"
+timeout 100 env \
+    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Runs "${driver[@]}" \
+    "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"
+grep -q 'Repeated on another input by keyboard' "$sandbox/result"
 timeout 40 env \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" STUDIO_TEST_KEY=Experiments "${driver[@]}" \
     "$app" --data-dir "$data" 2>&1 | tee "$sandbox/result"

@@ -96,13 +96,16 @@ Rectangle {
         anchors.margins: 10
         spacing: 16
         ColumnLayout {
-            Layout.preferredWidth: 134
+            Layout.preferredWidth: 72
             spacing: 3
-            Meta { color: Theme.muted; text: trace.selectedMs >= 0 ? qsTr("Saved plan") : qsTr("Search history") }
-            Caption { font.family: trace.monoFamily; text: trace.seconds(trace.cursor?.elapsed_ms ?? 0) }
-            Meta { visible: !!text; text: trace.reached; color: Theme.mint }
-            Meta { visible: trace.measured; text: trace.feasibility; color: Theme.mint }
-            Meta { color: Theme.muted; text: trace.coverage }
+            Caption {
+                font.family: trace.monoFamily
+                text: trace.seconds(trace.cursor?.elapsed_ms ?? 0)
+                HoverHandler { id: timeHover }
+                ToolTip.visible: timeHover.hovered
+                ToolTip.delay: 400
+                ToolTip.text: [trace.reached, trace.feasibility, trace.coverage].filter(Boolean).join("\n")
+            }
         }
         ColumnLayout {
             Layout.fillHeight: true

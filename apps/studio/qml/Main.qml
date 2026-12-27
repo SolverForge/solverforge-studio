@@ -1919,6 +1919,11 @@ ApplicationWindow {
                                 place: workbench.destination
                                 onCreateModel: naming.begin(null, true)
                                 onBrowseModels: root.navigate("models")
+                                onCompose: args => {
+                                    root.leave()
+                                    root.show("runs")
+                                    begin(args)
+                                }
                                 onNetworkSettings: root.openSettings("network")
                                 onManageMaps: root.openSettings("data")
                             }

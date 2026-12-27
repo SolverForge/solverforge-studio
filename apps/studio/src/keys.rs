@@ -14,7 +14,7 @@ pub struct Action {
     pub defaults: &'static [&'static str],
 }
 
-pub const ACTIONS: [Action; 22] = [
+pub const ACTIONS: [Action; 25] = [
     Action {
         id: "projects.switch",
         title: "Directories",
@@ -92,6 +92,24 @@ pub const ACTIONS: [Action; 22] = [
         title: "Solve the dataset",
         group: "Models, datasets and runs",
         defaults: &["S"],
+    },
+    Action {
+        id: "run.new",
+        title: "New run",
+        group: "Models, datasets and runs",
+        defaults: &["Shift+N"],
+    },
+    Action {
+        id: "run.repeat",
+        title: "Repeat the run",
+        group: "Models, datasets and runs",
+        defaults: &["Ctrl+D"],
+    },
+    Action {
+        id: "run.start",
+        title: "Start the run",
+        group: "Models, datasets and runs",
+        defaults: &["Ctrl+Return"],
     },
     Action {
         id: "page.replan",
