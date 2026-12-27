@@ -606,6 +606,11 @@ void exerciseRuns(QQuickWindow *window) {
     QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
     if (!QTest::qWaitFor([&] { return offered("New run"); }, 15000)) qFatal("Back lost the Problem");
     if (visibleNamed(window->contentItem(), "recordTable")) exerciseWidths(window);
+    // Choosing the open section again lists its records; Back returns.
+    QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, QStringLiteral("problems")));
+    if (!QTest::qWaitFor([&] { return offered("New Problem"); }, 15000)) qFatal("Problems did not return to its list");
+    QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
+    if (!QTest::qWaitFor([&] { return offered("New run"); }, 15000)) qFatal("Back lost the Problem after its list");
     QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
     if (!QTest::qWaitFor([&] { return offered("New Problem") && visibleNamed(window->contentItem(), "recordTable"); }, 15000))
         qFatal("The Problem is not listed");

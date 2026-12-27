@@ -238,7 +238,11 @@ ApplicationWindow {
         }
     }
     function navigate(place: string) {
-        if (place !== section) leave()
+        const listed = place === "problems" ? problemPage : place === "files" ? filePage : null
+        const inside = place === section && !!(listed?.record || listed?.source)
+        if (place !== section || inside) leave()
+        // Choosing the open section again returns to its list, as elsewhere.
+        if (inside) listed.browse(null, listed.files ? "formulation" : "activity")
         show(place)
     }
     function show(place: string) {
