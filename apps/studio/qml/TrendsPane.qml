@@ -110,12 +110,12 @@ ColumnLayout {
         name: qsTr("Solves")
         columns: [
             {key: "status", title: "", width: 40, kind: "state"},
-            {key: "dataset", title: qsTr("Input"), width: 190, fill: true},
-            {key: "profile", title: qsTr("Profile"), width: 180, quiet: true},
-            {key: "build_digest", title: qsTr("Build"), width: 130, kind: "digest", above: 1000},
+            {key: "dataset", title: qsTr("Input"), width: 170, fill: true},
+            {key: "profile", title: qsTr("Profile"), width: 180, quiet: true, above: 830},
+            {key: "build_digest", title: qsTr("Build"), width: 130, kind: "digest", above: 1100},
             {key: "value", title: pane.metric?.label ?? "", width: 150, end: true, mono: true, sort: r => r.kpis?.[pane.metric?.id] ?? 0},
             {key: "score", title: qsTr("Score"), width: 270, kind: "score"},
-            {key: "finished", title: qsTr("Finished"), width: 130, end: true, quiet: true, sort: r => Number(r.finished_at ?? 0)}
+            {key: "finished", title: qsTr("Finished"), width: 130, end: true, quiet: true, above: 965, sort: r => Number(r.finished_at ?? 0)}
         ]
         order: "finished"
         rows: pane.solves.map(s => Object.assign({}, s, {

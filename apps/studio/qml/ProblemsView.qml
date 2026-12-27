@@ -111,7 +111,7 @@ ColumnLayout {
     readonly property var found: rows.filter(r => (!record || !shared || source || r.linked !== adding || (!adding && r.used)) && (!files || source || owner.accepts(r))
         && (source || [r.name, r.model_name, r.detail, r.definition, r.profile_name, r.id].filter(Boolean).join(" ").toLowerCase().includes(search.text.trim().toLowerCase())))
     readonly property var columns: {
-        const name = title => ({key: "name", title, width: 220, fill: true})
+        const name = title => ({key: "name", title, width: 190, fill: true})
         const model = {key: "model_name", title: qsTr("Model"), width: 190, quiet: true}
         const link = {key: "link", title: qsTr("Link"), width: 150, quiet: true}
         const also = {key: "alsoNames", title: qsTr("Also in"), width: 200, quiet: true}
@@ -120,16 +120,16 @@ ColumnLayout {
         const mark = {key: "mark", title: "", width: 40, kind: "state"}
         const time = title => ({key: "time", title, width: 130, end: true, quiet: true, sort: r => Number(r.at ?? r.created_at ?? r.updated ?? 0)})
         if (source) return [name(qsTr("Version")), {key: "digest", title: qsTr("Content"), width: 180, kind: "digest"}, time(qsTr("Recorded"))]
-        if (index) return [name(qsTr("Problem")), {key: "about", title: qsTr("Definition"), width: Math.max(200, width * 0.5), quiet: true}, time(qsTr("Changed"))]
+        if (index) return [{key: "name", title: qsTr("Problem"), width: width > 1100 ? 360 : 240}, {key: "about", title: qsTr("Definition"), width: 200, fill: true, quiet: true}, time(qsTr("Changed"))]
         switch (kind) {
-        case "activity": return [mark, name(qsTr("Work")), {key: "sort", title: qsTr("Kind"), width: 120, quiet: true}, profile, score, time(qsTr("Started"))]
+        case "activity": return [mark, name(qsTr("Work")), {key: "sort", title: qsTr("Kind"), width: 120, quiet: true, above: 780}, Object.assign({}, profile, {above: 940}), score, time(qsTr("Started"))]
         case "run": return [mark, name(qsTr("Input")), Object.assign({above: 1060}, model), profile, score, time(qsTr("Started"))]
         case "experiment": return [name(qsTr("Experiment")), model]
-        case "model": return [name(qsTr("Model")), {key: "profile_name", title: qsTr("Preferred profile"), width: 190, quiet: true}, link, also]
-        case "dataset": return [name(qsTr("Dataset")), model, link, also]
+        case "model": return [name(qsTr("Model")), {key: "profile_name", title: qsTr("Preferred profile"), width: 190, quiet: true, above: 750}, link, also]
+        case "dataset": return [name(qsTr("Dataset")), Object.assign({above: 750}, model), link, also]
         case "session": return [name(qsTr("Session")), {key: "detail", title: qsTr("Harness"), width: 160, quiet: true}]
         }
-        const file = [name(qsTr("File")), {key: "detail", title: qsTr("Directory"), width: 300, quiet: true, above: 760}, {key: "revised", title: qsTr("Version"), width: 90, end: true, mono: true, sort: r => r.version ?? 0}]
+        const file = [name(qsTr("File")), {key: "detail", title: qsTr("Directory"), width: 300, quiet: true, above: 780}, {key: "revised", title: qsTr("Version"), width: 90, end: true, mono: true, sort: r => r.version ?? 0}]
         return files ? file.concat([{key: "problem_name", title: qsTr("Problem"), width: 180, quiet: true}]) : file
     }
     readonly property var kinds: ({run: qsTr("Run"), experiment: qsTr("Experiment"), formulation: qsTr("Formulation")})

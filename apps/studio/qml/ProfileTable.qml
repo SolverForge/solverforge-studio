@@ -32,9 +32,9 @@ SplitView {
             {key: "idle", title: qsTr("No improvement"), width: 140, end: true, mono: true, above: 820, sort: r => r.settings?.solve?.unimproved_seconds ?? 0},
             {key: "weights", title: qsTr("Weights"), width: 90, end: true, mono: true, sort: r => pane.size(r.settings?.weights)},
             {key: "params", title: qsTr("Parameters"), width: 110, end: true, mono: true, above: 960, sort: r => pane.size(r.settings?.params)},
-            {key: "problem", title: qsTr("Problem"), width: 180, quiet: true, above: 1180},
+            {key: "problem", title: qsTr("Problem"), width: 180, quiet: true, above: 1240},
             {key: "runs", title: qsTr("Runs"), width: 70, end: true, mono: true},
-            {key: "saved", title: qsTr("Saved"), width: 120, end: true, quiet: true, above: 1040, sort: r => Number(r.time ?? 0)}
+            {key: "saved", title: qsTr("Saved"), width: 120, end: true, quiet: true, above: 1060, sort: r => Number(r.time ?? 0)}
         ]
         rows: pane.records.map(r => Object.assign({}, r, {
             seconds: r.settings?.solve?.seconds ? r.settings.solve.seconds + " s" : "—",

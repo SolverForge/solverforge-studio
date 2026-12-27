@@ -4,6 +4,7 @@
 #include <QQuickWindow>
 #include <QQuickItem>
 #include <QJSValue>
+#include <QJSValueIterator>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -216,6 +217,35 @@ QQuickItem *page(QQuickItem *item) {
     return nullptr;
 }
 
+// Where a table's last column ends past its right edge, in pixels.
+qreal overflow(QQuickItem *table) {
+    const auto at = table->property("at").value<QJSValue>();
+    qreal end = 0;
+    for (QJSValueIterator it(at); it.hasNext();) {
+        it.next();
+        end = qMax(end, it.value().property("x").toNumber() + it.value().property("w").toNumber());
+    }
+    if (end <= 0) qFatal("%s placed no columns", qPrintable(table->property("name").toString()));
+    return end - table->width();
+}
+
+// Every column a table shows must fit, from the smallest window up.
+void exerciseWidths(QQuickWindow *window) {
+    auto *list = visibleNamed(window->contentItem(), "recordTable");
+    if (!list) qFatal("No table to measure");
+    auto *table = list->parentItem();
+    const auto size = window->size();
+    for (int width = window->minimumWidth(); width <= 1920; width += 48) {
+        window->resize(width, size.height());
+        if (!QTest::qWaitFor([&] { return window->contentItem()->width() == width; }, 2000)) qFatal("The window stayed at %d", window->width());
+        QTest::qWait(20);
+        if (overflow(table) > 0.5)
+            qFatal("%s loses %.0f px at %d", qPrintable(table->property("name").toString()), overflow(table), width);
+    }
+    window->resize(size);
+    QTest::qWait(20);
+}
+
 // A page may become empty, but it must never claim to be empty and then show
 // content without the user moving: that hides its surface for the length of a
 // service reply and the wallpaper flashes through.
@@ -230,7 +260,7 @@ void exercisePages(QQuickWindow *window) {
     if (!QTest::qWaitFor([&] { return models->property("card").value<QJSValue>().property("datasets").property("length").toInt() > 0; }, 15000))
         qFatal("%s has no datasets", qPrintable(first));
     const QStringList places{"datasets", "profiles", "runs", "experiments", "artifacts", "models", "datasets"};
-    int listed = 0;
+    int listed = 0, measured = 0;
     for (const auto &place : places) {
         if (!QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, place)))
             qFatal("Studio has no navigate(place)");
@@ -256,9 +286,14 @@ void exercisePages(QQuickWindow *window) {
         if (!flips.isEmpty()) qFatal("%s showed its empty state before its content", qPrintable(place));
         if (place == "datasets" && !view->property("shownRecords").value<QJSValue>().property("length").toInt())
             qFatal("Datasets listed nothing, so the check proved nothing");
+        if (visibleNamed(window->contentItem(), "recordTable")) {
+            exerciseWidths(window);
+            measured++;
+        }
         listed++;
     }
-    qInfo().noquote() << "Pages steady across" << listed << "visits";
+    if (measured < 4) qFatal("Only %d pages showed a table", measured);
+    qInfo().noquote() << "Pages steady across" << listed << "visits," << measured << "tables fit";
     QCoreApplication::quit();
 }
 
@@ -513,6 +548,7 @@ void exerciseRuns(QQuickWindow *window) {
             auto *solves = visibleNamed(window->contentItem(), "recordTable");
             return solves && solves->parentItem()->property("selected").toString() == solved;
         }, 15000)) qFatal("Trends did not select the newest solve");
+    exerciseWidths(window);
     QTest::qWait(300);
     // A replan with a cutoff opens the run that solves it, already frozen.
     QMetaObject::invokeMethod(view, "openModel", Q_ARG(QString, QStringLiteral("employee-scheduling")));
@@ -537,6 +573,14 @@ void exerciseRuns(QQuickWindow *window) {
     QMetaObject::invokeMethod(start, "click");
     if (!QTest::qWaitFor([&] { return length("drafts") == 2 && !record().property("problem").toString().isEmpty() && record().property("problem").isString(); }, 15000))
         qFatal("The run is not filed in its Problem");
+    // Back in the Problem, its runs and then the list of Problems.
+    QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
+    if (!QTest::qWaitFor([&] { return offered("New run"); }, 15000)) qFatal("Back lost the Problem");
+    if (visibleNamed(window->contentItem(), "recordTable")) exerciseWidths(window);
+    QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
+    if (!QTest::qWaitFor([&] { return offered("New Problem") && visibleNamed(window->contentItem(), "recordTable"); }, 15000))
+        qFatal("The Problem is not listed");
+    exerciseWidths(window);
     qInfo() << "Repeated on another input by keyboard";
     QCoreApplication::quit();
 }

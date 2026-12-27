@@ -203,6 +203,8 @@ Item {
         Caption {
             visible: !experiment.visible && !view.digest && (view.artifacts ? history.count : trials.rows.length) === 0 && !view.vacant
             text: view.error || (view.pending ? qsTr("Loading…") : qsTr("No matches"))
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
         }
         Vacancy {
             visible: view.vacant
@@ -221,6 +223,8 @@ Item {
                 text: view.error || (!view.preview ? qsTr("Verifying…") : view.preview.truncated
                     ? qsTr("Verified · first 32 KiB of %1").arg(view.size(view.preview.size))
                     : qsTr("Verified · %1").arg(view.size(view.preview.size)))
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
             }
         }
         ScrollView {
@@ -250,14 +254,14 @@ Item {
             name: qsTr("Experiments")
             settled: !view.pending
             columns: [
-                {key: "name", title: qsTr("Experiment"), width: 200, fill: true},
-                {key: "model", title: qsTr("Model"), width: 180, quiet: true},
+                {key: "name", title: qsTr("Experiment"), width: 170, fill: true},
+                {key: "model", title: qsTr("Model"), width: 180, quiet: true, above: 980},
                 {key: "inputs", title: qsTr("Inputs"), width: 80, end: true, mono: true},
                 {key: "versions", title: qsTr("Versions"), width: 90, end: true, mono: true},
-                {key: "repeats", title: qsTr("Repeats"), width: 90, end: true, mono: true},
+                {key: "repeats", title: qsTr("Repeats"), width: 90, end: true, mono: true, above: 800},
                 {key: "progress", title: qsTr("Finished"), width: 100, end: true, mono: true, sort: r => r.finished / Math.max(1, r.expected_runs)},
                 {key: "trouble", title: qsTr("Failed"), width: 120, end: true, sort: r => r.failed + Math.max(0, r.expected_runs - r.runs)},
-                {key: "problem_name", title: qsTr("Problem"), width: 170, quiet: true, above: 1060},
+                {key: "problem_name", title: qsTr("Problem"), width: 170, quiet: true, above: 1150},
                 {key: "created", title: qsTr("Created"), width: 130, end: true, quiet: true, sort: r => Number(r.created_at ?? 0)}
             ]
             order: "created"
