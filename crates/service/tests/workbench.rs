@@ -3142,6 +3142,31 @@ fn unfiled_work_is_filed_once_and_scoped_lists_show_only_their_own() {
     let activity = f.call("act", "problem.activity", json!({"problem":a}));
     assert_eq!(activity["items"][0]["id"], owned, "{activity}");
     assert_eq!(activity["items"][0]["kind"], "run");
+    let ended = f.call("end", "workbench.run", json!({"run":owned}))["run"].clone();
+    assert!(ended["score"].is_string(), "{ended}");
+    for key in ["score", "feasible", "profile_name"] {
+        assert_eq!(activity["items"][0][key], ended[key], "{key}");
+    }
+    f.call(
+        "share",
+        "problem.link",
+        json!({"problem":b,"kind":"dataset","target":dataset}),
+    );
+    let shared = |f: &mut Fixture, p: &Value| {
+        f.call(
+            "s",
+            "problem.targets",
+            json!({"problem":p,"kind":"dataset"}),
+        )["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["id"] == dataset)
+            .unwrap()["also"]
+            .clone()
+    };
+    assert_eq!(shared(&mut f, &a), json!([{"id":b,"name":"Pharmacy"}]));
+    assert_eq!(shared(&mut f, &b), json!([]), "unlinked from the first");
     assert_eq!(activity["counts"]["model"], 1, "its model is used here");
     assert_eq!(activity["counts"]["dataset"], 1);
     assert!(activity["items"][0]["model_name"].is_string(), "{activity}");

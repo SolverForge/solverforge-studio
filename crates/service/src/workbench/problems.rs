@@ -262,13 +262,56 @@ impl Service {
               WHERE o.problem=?1 AND v.rowid=(SELECT max(rowid) FROM formulation_versions WHERE formulation=f.id)
              ORDER BY 6 DESC,7 DESC LIMIT 200",
         ))?;
-        let items = stmt
+        let mut items = stmt
             .query_map([id], |r| {
                 Ok(json!({"kind":r.get::<_,String>(0)?,"id":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,
                     "detail":r.get::<_,String>(3)?,"model_name":names.get(&r.get::<_,String>(3)?),"status":r.get::<_,Option<String>>(4)?,"at":r.get::<_,String>(5)?,"path":r.get::<_,Option<String>>(7)?}))
             })?
             .collect::<Result<Vec<_>, _>>()?;
+        self.run_outcomes(items.iter_mut().filter(|i| i["kind"] == "run"))?;
         Ok(json!({"ok":true,"items":items,"counts":self.counts(id)?}))
+    }
+    /// What tells one run of an input from the next: how it ended, and the
+    /// profile version recorded with it.
+    fn run_outcomes<'a>(
+        &self,
+        items: impl Iterator<Item = &'a mut Value>,
+    ) -> Result<(), ServiceError> {
+        let mut query = self.conn.prepare(
+            "SELECT r.status,r.score,r.feasible,p.name,r.config->>'profile_revision'
+               FROM wb_runs r LEFT JOIN wb_profiles p ON p.id=r.profile WHERE r.id=?1",
+        )?;
+        for item in items {
+            let facts = query.query_row([item["id"].as_str()], |r| {
+                Ok(json!({"status":r.get::<_,String>(0)?,"score":r.get::<_,Option<String>>(1)?,
+                    "feasible":r.get::<_,Option<bool>>(2)?,"profile_name":r.get::<_,Option<String>>(3)?,
+                    "profile_revision":r.get::<_,Option<i64>>(4)?}))
+            })?;
+            if let (Value::Object(item), Value::Object(facts)) = (item, facts) {
+                item.extend(facts);
+            }
+        }
+        Ok(())
+    }
+    /// The other current Problems that link to each shared record.
+    fn also_linked(
+        &self,
+        kind: &str,
+        id: &str,
+    ) -> Result<std::collections::HashMap<String, Vec<Value>>, ServiceError> {
+        let mut also = std::collections::HashMap::<String, Vec<Value>>::new();
+        let mut query = self.conn.prepare(&format!(
+            "SELECT l.target,p.id,(SELECT name FROM problem_revisions WHERE problem=p.id ORDER BY revision DESC LIMIT 1)
+               FROM problem_{kind} l JOIN problems p ON p.id=l.problem
+              WHERE NOT p.archived AND p.id<>?1 ORDER BY 3"
+        ))?;
+        let mut rows = query.query([id])?;
+        while let Some(r) = rows.next()? {
+            also.entry(r.get(0)?)
+                .or_default()
+                .push(json!({"id":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?}));
+        }
+        Ok(also)
     }
     fn model_names(&mut self) -> Result<std::collections::HashMap<String, String>, ServiceError> {
         Ok(catalog(self)?
@@ -405,7 +448,7 @@ impl Service {
             "run" | "experiment" | "dataset" => self.model_names()?,
             _ => Default::default(),
         };
-        let items: Vec<Value> = if k == "model" {
+        let mut items: Vec<Value> = if k == "model" {
             let preferred = self
                 .conn
                 .prepare("SELECT q.model,q.profile,p.name,q.revision,p.revision FROM problem_profile q JOIN wb_profiles p ON p.id=q.profile WHERE q.problem=?")?
@@ -434,6 +477,19 @@ impl Service {
                 Ok(item)
             })?.collect::<Result<_,_>>()?
         };
+        if k == "run" {
+            self.run_outcomes(items.iter_mut())?;
+        } else if !id.is_empty() && matches!(k, "model" | "dataset") {
+            let also = self.also_linked(k, id)?;
+            for item in &mut items {
+                item["also"] = json!(
+                    item["id"]
+                        .as_str()
+                        .and_then(|key| also.get(key))
+                        .unwrap_or(&Vec::new())
+                );
+            }
+        }
         let counts = if id.is_empty() {
             json!({})
         } else {
