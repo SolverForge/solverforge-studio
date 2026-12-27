@@ -125,14 +125,14 @@ impl Service {
                 return Err(ServiceError::new("incompatible_versions", "Select a build of this model or a variant with the same data schema"));
             }
         let path = PathBuf::from(path);
-        if engine_digest(&path).map_err(|_| unavailable())? != digest {
+        if known_digest(&path).map_err(|_| unavailable())? != digest {
             return Err(unavailable());
         }
         Ok(path)
     }
 
     pub(super) fn version_choices(&self, model: &str) -> Result<Value, ServiceError> {
-        let current = engine_digest(&engine_for(&self.conn, model)?)?;
+        let current = known_digest(&engine_for(&self.conn, model)?)?;
         let mut builds = vec![(model.to_owned(), current.clone())];
         let mut query = self.conn.prepare(
             "SELECT b.model,b.build_digest FROM wb_builds b

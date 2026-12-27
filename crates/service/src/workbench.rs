@@ -918,6 +918,35 @@ fn engine_digest(path: &Path) -> Result<String, ServiceError> {
     std::io::copy(&mut file, &mut digest).map_err(|_| engine_missing())?;
     Ok(format!("{:x}", digest.finalize()))
 }
+
+/// The digest for showing and comparing choices, read again only when the file
+/// was replaced or written. A run hashes the engine it is about to start.
+fn known_digest(path: &Path) -> Result<String, ServiceError> {
+    type Seen = HashMap<PathBuf, ((u64, Option<std::time::SystemTime>, i128), String)>;
+    static SEEN: std::sync::LazyLock<Mutex<Seen>> = std::sync::LazyLock::new(Mutex::default);
+    let facts = std::fs::metadata(path).map_err(|_| engine_missing())?;
+    #[cfg(unix)]
+    let changed = {
+        use std::os::unix::fs::MetadataExt;
+        i128::from(facts.ctime()) * 1_000_000_000 + i128::from(facts.ctime_nsec())
+    };
+    #[cfg(windows)]
+    let changed = {
+        use std::os::windows::fs::MetadataExt;
+        i128::from(facts.creation_time())
+    };
+    let state = (facts.len(), facts.modified().ok(), changed);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((then, digest)) = seen.get(path)
+        && *then == state
+    {
+        return Ok(digest.clone());
+    }
+    let digest = engine_digest(path)?;
+    seen.insert(path.to_owned(), (state, digest.clone()));
+    Ok(digest)
+}
+
 fn hex_digest(bytes: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(bytes)
@@ -2193,7 +2222,7 @@ impl Service {
             .as_str()
             .ok_or_else(|| invalid_argument("a dataset id"))?;
         let (owner, _, own, _) = self.wb_dataset(dataset)?;
-        let current = engine_digest(&engine_for(&self.conn, &owner)?)?;
+        let current = known_digest(&engine_for(&self.conn, &owner)?)?;
         let (model, build) = match (args.get("model"), args.get("build")) {
             (None, None) => (owner.as_str(), current.as_str()),
             (Some(Value::String(model)), Some(Value::String(build))) => {

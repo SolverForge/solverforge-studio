@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 59;
+pub const SCHEMA_VERSION: u32 = 60;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -575,6 +575,9 @@ pub fn migrations() -> &'static [&'static str] {
          UPDATE wb_runs SET matches=analysis WHERE analysis IS NOT NULL;
          ALTER TABLE wb_runs DROP COLUMN analysis;
          ALTER TABLE wb_runs RENAME COLUMN matches TO analysis;",
+        // Asked every two seconds: the plans still waiting for their judge.
+        "CREATE INDEX wb_runs_unjudged ON wb_runs(status) WHERE judge_config IS NOT NULL
+            AND score IS NOT NULL AND judged_score IS NULL AND judge_error IS NULL;",
     ]
 }
 

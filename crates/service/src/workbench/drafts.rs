@@ -111,7 +111,7 @@ impl Service {
         if let Some(model) = choices["model"].as_str() {
             args["model"] = json!(model);
             args["build"] = match &choices["build"] {
-                Value::Null => json!(engine_digest(&engine_for(&self.conn, model)?)?),
+                Value::Null => json!(known_digest(&engine_for(&self.conn, model)?)?),
                 build => build.clone(),
             };
         }
@@ -348,7 +348,7 @@ impl Service {
                 )
             }
             (None, Some(model)) => {
-                let build = engine_digest(&engine_for(&self.conn, model)?)?;
+                let build = known_digest(&engine_for(&self.conn, model)?)?;
                 let mut readable = vec![model.to_owned()];
                 let parents = self
                     .conn
@@ -357,7 +357,7 @@ impl Service {
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 for parent in parents {
                     let fits = engine_for(&self.conn, &parent)
-                        .and_then(|path| engine_digest(&path))
+                        .and_then(|path| known_digest(&path))
                         .and_then(|current| {
                             self.compatible_engine(&parent, &current, model, &build)
                         })

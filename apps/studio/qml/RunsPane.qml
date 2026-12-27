@@ -91,11 +91,15 @@ FocusScope {
         : {id: r.id, run: r, status: r.status, feasible: r.feasible, input: r.dataset_name ?? qsTr("Deleted dataset"), label: r.label ?? "", model: r.model, optimizer: modelName(r.model),
            build: r.build_digest ?? "", profile: r.profile_name ?? qsTr("Deleted profile"), version: r.profile_revision ?? null, seconds: r.kind === "solve" ? r.seconds : null,
            score: r.score ?? "", created: r.created_at, problem: r.problem, problemName: r.problem_name ?? "", running: r.status === "queued" || r.status === "solving"})
+    /// What the rows answer to. A long history waits for a pause in typing.
+    property string query: ""
+    function settle() { typed.stop(); query = search.text }
+    Timer { id: typed; interval: 150; onTriggered: pane.settle() }
     readonly property var filteredRuns: {
         const kept = runRows.filter(r => owner.accepts(r))
-        if (!search.text.trim()) return kept
+        if (!query.trim()) return kept
         const keyed = kept.map((r, i) => ({title: [r.input, r.label].filter(Boolean).join(" "), group: [r.optimizer, r.profile, r.problemName].join(" "), detail: [r.status, r.score, r.id].join(" "), i: i}))
-        return JSON.parse(app.search(search.text, JSON.stringify(keyed))).map(hit => kept[hit.item.i])
+        return JSON.parse(app.search(query, JSON.stringify(keyed))).map(hit => kept[hit.item.i])
     }
     property string order: "started"
     property bool descending: true
@@ -302,7 +306,8 @@ FocusScope {
                 if (!reply.unchanged) {
                     pane.moreExecutions = reply.more_executions ?? false
                     // Runs of one second keep the service's order: this sort is not stable.
-                    pane.runs = reply.runs.concat(reply.executions ?? []).map((r, i) => ({r, i}))
+                    if (!reply.executions?.length) pane.runs = reply.runs
+                    else pane.runs = reply.runs.concat(reply.executions).map((r, i) => ({r, i}))
                         .sort((a, b) => Number(b.r.created_at) - Number(a.r.created_at) || a.i - b.i).map(x => x.r)
                 }
                 if (!pane.loaded) {
@@ -513,8 +518,9 @@ FocusScope {
                 Layout.preferredWidth: pane.width > 1100 ? 240 : 160
                 Accessible.name: qsTr("Search runs")
                 sequences: pane.keymap["page.search"] ?? []
-                Keys.onDownPressed: { pane.select(0); table.forceActiveFocus() }
-                Keys.onReturnPressed: { pane.select(pane.draftRows.length); table.forceActiveFocus() }
+                onTextChanged: if (pane.runs.length > 1000) typed.restart(); else pane.settle()
+                Keys.onDownPressed: { pane.settle(); pane.select(0); table.forceActiveFocus() }
+                Keys.onReturnPressed: { pane.settle(); pane.select(pane.draftRows.length); table.forceActiveFocus() }
             }
         }
 
