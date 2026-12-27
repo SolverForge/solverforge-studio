@@ -2027,7 +2027,10 @@ impl Service {
                         {
                             return None;
                         }
-                        Some(value.as_f64()? - values[0].as_f64()?)
+                        Some(ranking::plain_difference(
+                            values[0].as_f64()?,
+                            value.as_f64()?,
+                        ))
                     })
                     .collect::<Vec<_>>();
                 json!({

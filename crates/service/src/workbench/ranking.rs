@@ -18,6 +18,23 @@ pub(super) fn score_deltas(scores: &[Value]) -> Vec<Option<String>> {
         .collect()
 }
 
+/// The difference as written: no more decimals than either value has.
+pub(super) fn plain_difference(from: f64, to: f64) -> f64 {
+    let places = |n: f64| n.to_string().split_once('.').map_or(0, |(_, d)| d.len());
+    let places = places(from).max(places(to));
+    format!("{:.places$}", to - from)
+        .parse()
+        .unwrap_or(to - from)
+}
+
+#[test]
+fn indicator_differences_carry_no_binary_noise() {
+    assert_ne!(86.3 - 85.19, 1.11);
+    assert_eq!(plain_difference(85.19, 86.3), 1.11);
+    assert_eq!(plain_difference(0.3, 0.1), -0.2);
+    assert_eq!(plain_difference(100266., 102438.), 2172.);
+}
+
 #[test]
 fn report_differences_preserve_levels_and_missing_data() {
     assert_eq!(
