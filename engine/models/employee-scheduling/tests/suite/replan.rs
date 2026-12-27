@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use solverforge_workbench_employee_scheduling::EmployeeScheduling;
 use solverforge_workbench_host::Model;
 
-use crate::common::{apply, engine};
+use crate::common::{apply, at, dataset, employee, engine, plan, score, shift};
 
 fn month() -> Value {
     EmployeeScheduling::present(&EmployeeScheduling::demo("LARGE_MONTH").unwrap())
@@ -79,6 +79,34 @@ fn a_rule_over_an_employees_roster_badges_their_row_and_a_shift_rule_marks_the_s
     let open = &lanes[0]["items"].as_array().unwrap()[0];
     assert_eq!(open["tone"], "rose");
     assert!(open["meta"].as_str().unwrap().contains("breaks: "));
+}
+
+#[test]
+fn people_covering_an_understaffed_hour_are_not_blamed_for_it() {
+    let ward = dataset(json!({
+        "employees": [employee("ann", json!({})), employee("bob", json!({}))],
+        "scheduleRules": {"demand": [{"slots": [
+            {"from": at(0, 10, 0), "to": at(0, 11, 0), "min": 2},
+        ]}]},
+        "shifts": [
+            shift("staffed", &at(0, 7, 0), &at(0, 15, 0), Some("ann")),
+            shift("vacant", &at(0, 7, 0), &at(0, 15, 0), None),
+        ],
+    }));
+    let short = score(&plan(ward.clone()), "Required demand under-staffed");
+    assert_eq!(short, crate::common::medium(-1));
+    let (_, answer) = request("view", ward, json!({}));
+    let lanes = answer["view"]["model"]["lanes"].as_array().unwrap();
+    let staffed = lanes
+        .iter()
+        .flat_map(|lane| lane["items"].as_array().unwrap())
+        .find(|item| item["id"] == "staffed")
+        .unwrap();
+    assert!(
+        !staffed["meta"].as_str().unwrap().contains("breaks: "),
+        "{staffed}"
+    );
+    assert_ne!(staffed["tone"], "rose");
 }
 
 #[test]

@@ -21,14 +21,14 @@ const MONTHS: [&str; 12] = [
 /// Tones for the first tag of a shift; other tags take the spare tones in
 /// order of appearance.
 const TAG_TONES: [(&str, &str); 6] = [
-    ("early", "amber"),
-    ("day", "amber"),
-    ("morning", "amber"),
+    ("early", "gold"),
+    ("day", "gold"),
+    ("morning", "gold"),
     ("late", "blue"),
     ("evening", "blue"),
     ("night", "violet"),
 ];
-const SPARE_TONES: [&str; 6] = ["cyan", "emerald", "slate", "blue", "amber", "violet"];
+const SPARE_TONES: [&str; 6] = ["cyan", "emerald", "slate", "blue", "gold", "violet"];
 const MAX_LANE_RULES: usize = 2;
 const MAX_LANE_BADGES: usize = 4;
 
@@ -60,6 +60,10 @@ struct Flags {
     shifts: HashMap<String, Vec<(Level, String)>>,
     employees: HashMap<String, Vec<(Level, String, i64)>>,
 }
+
+/// A shortage over a period matches everyone working through it. The people
+/// who are there do not break it.
+const SHORTAGE: &str = "Required demand under-staffed";
 
 fn flags(analysis: &Analysis) -> Flags {
     let mut out = Flags::default();
@@ -169,7 +173,13 @@ pub fn view(plan: &Plan, analysis: &Analysis) -> Option<View> {
     let mut item = |shift: &Shift| -> Option<Value> {
         let begin = parse_date_time(&shift.start)? - day0;
         let finish = parse_date_time(&shift.end)? - day0;
-        let broken = flags.shifts.get(&shift.id).map_or(&[][..], Vec::as_slice);
+        let broken: Vec<&(Level, String)> = flags
+            .shifts
+            .get(&shift.id)
+            .into_iter()
+            .flatten()
+            .filter(|(_, name)| shift.employee_idx.is_none() || name != SHORTAGE)
+            .collect();
         let mut notes = vec![format!("{}–{}", clock(begin), clock(finish))];
         if !shift.tags.is_empty() {
             notes.push(shift.tags.join(", "));

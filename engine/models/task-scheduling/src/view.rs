@@ -12,7 +12,7 @@ use crate::time::{axis_labels, clock, duration_label, span_label, DAY};
 use crate::wire::ResourceKind;
 
 /// Task tones by task type; slate is the changeovers'.
-const TYPE_TONES: [&str; 5] = ["amber", "blue", "violet", "cyan", "emerald"];
+const TYPE_TONES: [&str; 5] = ["gold", "blue", "violet", "cyan", "emerald"];
 const CHANGEOVER_TONE: &str = "slate";
 const MAX_LANE_BADGES: usize = 4;
 
