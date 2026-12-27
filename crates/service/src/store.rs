@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// Current schema version of the service database.
-pub const SCHEMA_VERSION: u32 = 58;
+pub const SCHEMA_VERSION: u32 = 59;
 
 pub fn migrations() -> &'static [&'static str] {
     &[
@@ -568,6 +568,13 @@ pub fn migrations() -> &'static [&'static str] {
             id TEXT PRIMARY KEY, source_run TEXT REFERENCES wb_runs(id) ON DELETE SET NULL,
             choices TEXT NOT NULL, updated_at TEXT NOT NULL
          );",
+        // v59: a run's constraint matches can reach a megabyte, and SQLite
+        // reads through a column to reach the ones after it. Keep it last, so
+        // listing runs does not read every match ever recorded.
+        "ALTER TABLE wb_runs ADD COLUMN matches TEXT;
+         UPDATE wb_runs SET matches=analysis WHERE analysis IS NOT NULL;
+         ALTER TABLE wb_runs DROP COLUMN analysis;
+         ALTER TABLE wb_runs RENAME COLUMN matches TO analysis;",
     ]
 }
 

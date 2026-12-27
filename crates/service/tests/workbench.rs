@@ -3139,6 +3139,17 @@ fn unfiled_work_is_filed_once_and_scoped_lists_show_only_their_own() {
         std::slice::from_ref(&loose)
     );
     assert_eq!(listed(&mut f, json!({"unfiled":true})), Vec::<Value>::new());
+    let first = f.call("t1", "workbench.runs", json!({"known":""}));
+    assert!(first["runs"].is_array(), "{first}");
+    let again = f.call("t2", "workbench.runs", json!({"known":first["token"]}));
+    assert_eq!(again["unchanged"], true, "{again}");
+    f.call(
+        "name",
+        "workbench.run_update",
+        json!({"run":owned,"label":"Second try"}),
+    );
+    let renamed = f.call("t3", "workbench.runs", json!({"known":first["token"]}));
+    assert!(renamed["runs"].is_array(), "{renamed}");
     let activity = f.call("act", "problem.activity", json!({"problem":a}));
     assert_eq!(activity["items"][0]["id"], owned, "{activity}");
     assert_eq!(activity["items"][0]["kind"], "run");

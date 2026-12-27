@@ -589,16 +589,25 @@ fn run_record(service: &Service, id: &str) -> Result<Value, ServiceError> {
 // The list shows timing, settings and scores. Never pull the full constraint
 // matches through SQLite and serde just to discard them in run_brief.
 fn project_run(service: &Service, id: &str, detail: bool) -> Result<Value, ServiceError> {
+    project_runs(service, "WHERE r.id = ?2", params![detail, id])?
+        .pop()
+        .ok_or_else(|| ServiceError::new("unknown_run", format!("no run {id:?}")))
+}
+
+/// The runs a condition selects. `?1` says whether to read the details.
+fn project_runs(
+    service: &Service,
+    condition: &str,
+    args: &[&dyn rusqlite::ToSql],
+) -> Result<Vec<Value>, ServiceError> {
     let parse = |text: Option<String>| -> Value {
         text.and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or(Value::Null)
     };
-    service
-        .conn
-        .query_row(
+    let mut query = service.conn.prepare_cached(&format!(
             "SELECT r.id, r.dataset, r.model, r.kind, r.status, r.priority, r.profile, r.label,
                     r.plan_digest, r.initial_score, r.score, r.feasible, r.config, r.overrides,
-                    r.telemetry, CASE WHEN ?2 THEN r.analysis END, CASE WHEN ?2 THEN r.kpis END, CASE WHEN ?2 THEN r.issues END, r.error, r.created_at,
+                    CASE WHEN ?1 THEN r.telemetry ELSE json_object('elapsed_ms',r.telemetry->'elapsed_ms') END, CASE WHEN ?1 THEN r.analysis END, CASE WHEN ?1 THEN r.kpis END, CASE WHEN ?1 THEN r.issues END, r.error, r.created_at,
                     r.started_at, r.finished_at, coalesce(v.label,d.name), p.name, r.experiment, r.judged_score, r.judged_feasible, r.judge_error,
                     r.submitted_project, r.submitted_by, workspace.name, r.termination,
                     r.judge_config IS NOT NULL AND r.score IS NOT NULL AND r.status IN ('completed','incomplete') AND r.judged_score IS NULL AND r.judge_error IS NULL,
@@ -607,8 +616,10 @@ fn project_run(service: &Service, id: &str, detail: bool) -> Result<Value, Servi
              FROM wb_runs r LEFT JOIN execution_input i ON i.run=r.id LEFT JOIN dataset_revision v ON v.id=i.revision LEFT JOIN run_owner o ON o.run=r.id LEFT JOIN wb_datasets d ON d.id = r.dataset
                             LEFT JOIN wb_profiles p ON p.id = r.profile
                             LEFT JOIN projects workspace ON workspace.id = r.submitted_project
-             WHERE r.id = ?1",
-            params![id,detail],
+             {condition}"
+        ))?;
+    query
+        .query_map(args,
             |r| {
                 let mut result=json!({
                     "id": r.get::<_, String>(0)?,
@@ -657,8 +668,8 @@ fn project_run(service: &Service, id: &str, detail: bool) -> Result<Value, Servi
                 Ok(result)
             },
         )
-        .optional()?
-        .ok_or_else(|| ServiceError::new("unknown_run", format!("no run {id:?}")))
+        ?.collect::<rusqlite::Result<_>>()
+        .map_err(Into::into)
 }
 
 /// A returned plan can carry the solver's multipliers. The host overlays
@@ -671,6 +682,25 @@ fn comparison_weights(judge: &Value, original: &Value) -> Value {
         }
     }
     Value::Object(weights)
+}
+
+/// Names the database's state for one question. It repeats only while neither
+/// this connection nor another has written anything.
+fn listing_stamp(conn: &rusqlite::Connection, args: &Value) -> Result<String, ServiceError> {
+    let mut asked = args.clone();
+    if let Some(asked) = asked.as_object_mut() {
+        asked.remove("known");
+    }
+    let others: i64 = conn.query_row("PRAGMA data_version", [], |r| r.get(0))?;
+    let ours: i64 = conn.query_row("SELECT total_changes()", [], |r| r.get(0))?;
+    static OPENED: std::sync::LazyLock<u128> = std::sync::LazyLock::new(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    });
+    Ok(hex_digest(
+        json!([*OPENED, others, ours, asked]).to_string().as_bytes(),
+    ))
 }
 
 /// What a run list shows of a run: identity, state, scores and timing,
@@ -2596,26 +2626,31 @@ impl Service {
                 }))
             }
             "workbench.runs" => {
+                // A desktop asks again every few seconds. Nothing written since
+                // means nothing to read, and the same listing is not resent.
+                let known = args["known"]
+                    .as_str()
+                    .map(|token| token.split_once('/').unwrap_or_default());
+                let stamp = listing_stamp(&self.conn, args)?;
+                if known.is_some_and(|(at, _)| at == stamp) {
+                    return Ok(json!({"ok":true,"unchanged":true,"token":args["known"]}));
+                }
                 let mut runs = Vec::new();
-                let mut stmt = self.conn.prepare(
-                    "SELECT r.id FROM wb_runs r LEFT JOIN run_owner o ON o.run=r.id
-                     WHERE (?1 = '' OR r.dataset = ?1) AND (?2 = '' OR r.model = ?2) AND (?3 = '' OR r.status = ?3)
-                       AND (?4 = '' OR o.problem = ?4) AND (NOT ?5 OR o.problem IS NULL)
+                let found = project_runs(
+                    self,
+                    "WHERE (?2 = '' OR r.dataset = ?2) AND (?3 = '' OR r.model = ?3) AND (?4 = '' OR r.status = ?4)
+                       AND (?5 = '' OR o.problem = ?5) AND (NOT ?6 OR o.problem IS NULL)
                      ORDER BY r.rowid DESC",
-                )?;
-                let rows = stmt.query_map(
                     params![
+                        false,
                         args["dataset"].as_str().unwrap_or_default(),
                         args["model"].as_str().unwrap_or_default(),
                         args["status"].as_str().unwrap_or_default(),
                         args["problem"].as_str().unwrap_or_default(),
                         args["unfiled"].as_bool().unwrap_or(false),
                     ],
-                    |r| r.get::<_, String>(0),
                 )?;
-                for id in rows {
-                    runs.push(brief(self, &id?)?);
-                }
+                runs.extend(found.iter().map(run_brief));
                 let mut executions = Vec::new();
                 if ["dataset", "model", "problem", "status"]
                     .iter()
@@ -2632,7 +2667,18 @@ impl Service {
                 }
                 let more = executions.len() > 100;
                 executions.truncate(100);
-                Ok(json!({"ok": true, "runs": runs,"executions":executions,"more_executions":more}))
+                let reply = json!({"ok": true, "runs": runs,"executions":executions,"more_executions":more});
+                let Some((_, content)) = known else {
+                    return Ok(reply);
+                };
+                let now = hex_digest(reply.to_string().as_bytes());
+                let token = format!("{stamp}/{now}");
+                if now == content {
+                    return Ok(json!({"ok":true,"unchanged":true,"token":token}));
+                }
+                let mut reply = reply;
+                reply["token"] = json!(token);
+                Ok(reply)
             }
             "workbench.run_update" => {
                 let id = args["run"]

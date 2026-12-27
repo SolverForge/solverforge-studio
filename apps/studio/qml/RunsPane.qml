@@ -19,6 +19,8 @@ FocusScope {
     property var drafts: []
     property bool loaded: false
     property bool moreExecutions: false
+    /// Which listing `runs` holds; the service resends only a different one.
+    property string known: ""
     property int executionOffset: 0
     readonly property bool vacant: loaded && !runs.length && !drafts.length
 
@@ -38,7 +40,7 @@ FocusScope {
         app.workbench("table:" + kind + ":" + serial, op, JSON.stringify(args))
     }
     function refresh() {
-        call("runs", "workbench.runs", {execution_offset: executionOffset})
+        call("runs", "workbench.runs", {execution_offset: executionOffset, known: known})
         call("drafts", "workbench.drafts", {})
     }
     function arrive() {
@@ -296,11 +298,13 @@ FocusScope {
             }
             switch (kind) {
             case "runs": {
-                pane.moreExecutions = reply.more_executions ?? false
-                // Runs of one second keep the service's order: this sort is not stable.
-                const rows = reply.runs.concat(reply.executions ?? []).map((r, i) => ({r, i}))
-                    .sort((a, b) => Number(b.r.created_at) - Number(a.r.created_at) || a.i - b.i).map(x => x.r)
-                if (JSON.stringify(rows) !== JSON.stringify(pane.runs)) pane.runs = rows
+                pane.known = reply.token ?? ""
+                if (!reply.unchanged) {
+                    pane.moreExecutions = reply.more_executions ?? false
+                    // Runs of one second keep the service's order: this sort is not stable.
+                    pane.runs = reply.runs.concat(reply.executions ?? []).map((r, i) => ({r, i}))
+                        .sort((a, b) => Number(b.r.created_at) - Number(a.r.created_at) || a.i - b.i).map(x => x.r)
+                }
                 if (!pane.loaded) {
                     pane.loaded = true
                     if (!pane.row) pane.select(0)
@@ -325,6 +329,7 @@ FocusScope {
             }
             case "submit":
                 pane.selected = reply.run.id
+                pane.known = ""
                 pane.runs = [reply.run].concat(pane.runs.filter(r => r.id !== reply.run.id))
                 pane.drafts = pane.drafts.filter(d => d.id !== pane.submitted)
                 pane.refresh()
