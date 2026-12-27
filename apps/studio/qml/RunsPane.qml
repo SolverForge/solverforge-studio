@@ -733,6 +733,18 @@ FocusScope {
                         }
                         Item { Layout.fillHeight: true; visible: !pane.drawing?.view }
                     }
+                    DraftSettings {
+                        visible: !!pane.row?.draft
+                        Layout.fillHeight: true
+                        Layout.preferredWidth: 340
+                        app: pane.app
+                        draft: pane.row?.draft ?? null
+                        saving: pane.saving
+                        dated: ["timeline", "routes"].includes(pane.models.find(m => m.id === pane.row?.model)?.view)
+                        problemName: pane.row?.problemName ?? ""
+                        onChose: args => pane.change(args)
+                        Rectangle { width: 1; height: parent.height; color: Theme.separator }
+                    }
                     Rectangle {
                         visible: pane.costs.length > 0
                         Layout.fillHeight: true

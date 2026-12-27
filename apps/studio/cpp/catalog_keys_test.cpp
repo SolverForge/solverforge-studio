@@ -430,8 +430,19 @@ void exerciseRuns(QQuickWindow *window) {
     QTest::keyClick(window, Qt::Key_Return);
     auto record = [&] { return pane->property("drafts").value<QJSValue>().property(0); };
     if (!QTest::qWaitFor([&] { return record().property("input").property("name").toString() == "Zebra ward"; }, 15000)) qFatal("Return did not choose the typed input");
-    const auto edit = record().property("edit_token").toString();
     if (record().property("changes").property("length").toInt() != 1) qFatal("More than the input changed");
+    // A setting for this run alone, typed beside the plan.
+    auto *idle = visibleNamed(window->contentItem(), "idleLimit");
+    if (idle) qFatal("An evaluation has no search limit");
+    QMetaObject::invokeMethod(pane, "change", Q_ARG(QVariant, QVariant(QVariantMap{{"evaluate", false}, {"overrides", QVariantMap{{"solve", QVariantMap{{"seconds", 6}}}}}})));
+    if (!QTest::qWaitFor([&] { idle = visibleNamed(window->contentItem(), "idleLimit"); return idle && idle->isEnabled(); }, 15000)) qFatal("A solve has no idle limit");
+    idle->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_4);
+    QTest::keyClick(window, Qt::Key_Return);
+    auto held = [&] { return record().property("overrides").property("solve").property("unimproved_seconds").toInt(); };
+    if (!QTest::qWaitFor([&] { return held() == 4 && !pane->property("saving").toBool(); }, 15000)) qFatal("The idle limit was not kept");
+    table->forceActiveFocus();
+    const auto edit = record().property("edit_token").toString();
     QTest::keyClick(window, Qt::Key_Down);
     if (pane->property("selected").toString() != original) qFatal("Down did not reach the original");
     if (!QTest::qWaitFor([&] { return pane->property("shown").value<QJSValue>().property("id").toString() == original; }, 15000)) qFatal("The original was not shown");
