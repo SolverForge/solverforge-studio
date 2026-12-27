@@ -9,7 +9,7 @@ const SHARED: &[&str] = &["model", "dataset", "session"];
 const OWNED: &[&str] = &["formulation", "run", "experiment"];
 /// The version of `v.digest`: contents are numbered in the order they were
 /// first seen, so a file restored to its first content is v1 again.
-const VERSION: &str = "(SELECT count(*) FROM (SELECT min(rowid) first FROM formulation_versions WHERE formulation=f.id GROUP BY digest)
+pub(super) const VERSION: &str = "(SELECT count(*) FROM (SELECT min(rowid) first FROM formulation_versions WHERE formulation=f.id GROUP BY digest)
     WHERE first<=(SELECT min(rowid) FROM formulation_versions WHERE formulation=f.id AND digest=v.digest))";
 fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str, ServiceError> {
     args[key]
@@ -389,7 +389,7 @@ impl Service {
             )
             .optional()?)
     }
-    fn index_formulations(&self) -> Result<(), ServiceError> {
+    pub(super) fn index_formulations(&self) -> Result<(), ServiceError> {
         // Include pre-migration snapshots; no need to reopen a user's directory.
         let mut stmt=self.conn.prepare("SELECT r.id,r.project_id,r.digest FROM revisions r JOIN jobs j ON j.id='snapshot-'||r.id WHERE NOT EXISTS(SELECT 1 FROM formulation_index WHERE revision=r.id) ORDER BY r.rowid")?;
         let snapshots = stmt

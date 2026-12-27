@@ -2634,8 +2634,17 @@ impl Service {
                             "Report does not belong to this formulation revision",
                         ));
                     }
+                    // The input revision a check was about, by name while it exists.
+                    let checked = self
+                        .conn
+                        .query_row(
+                            "SELECT d.id,d.name,(SELECT ordinal FROM dataset_revision WHERE id=?2) FROM wb_datasets d WHERE d.id=?1",
+                            params![result["candidate"]["dataset"].as_str(),result["candidate"]["dataset_revision"].as_str()],
+                            |r| Ok(json!({"dataset":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"revision":r.get::<_,Option<i64>>(2)?})),
+                        )
+                        .optional()?;
                     return Ok(
-                        json!({"ok":true,"execution":{"id":id,"artifact":artifact,"result":result}}),
+                        json!({"ok":true,"execution":{"id":id,"artifact":artifact,"result":result,"checked":checked}}),
                     );
                 }
                 let max_matches = match &args["max_matches"] {
@@ -2686,12 +2695,18 @@ impl Service {
                     .all(|key| args[*key].as_str().unwrap_or_default().is_empty())
                     && args["unfiled"] != true
                 {
-                    let mut query=self.conn.prepare("SELECT e.id,e.revision,e.file,e.artifact,e.mode,e.status,e.objective,e.created,p.name,p.id,e.source,e.mapping
-                        FROM formulation_execution e JOIN revisions r ON r.id=e.revision JOIN projects p ON p.id=r.project_id ORDER BY e.rowid DESC LIMIT 101 OFFSET ?1")?;
+                    self.index_formulations()?;
+                    let mut query=self.conn.prepare(&format!("SELECT e.id,e.revision,e.file,e.artifact,e.mode,e.status,e.objective,e.created,p.name,p.id,e.source,e.mapping,
+                        (SELECT {} FROM formulation_versions v WHERE v.formulation=f.id AND v.digest=e.source LIMIT 1),o.problem,
+                        (SELECT name FROM problem_revisions WHERE problem=o.problem ORDER BY revision DESC LIMIT 1)
+                        FROM formulation_execution e JOIN revisions r ON r.id=e.revision JOIN projects p ON p.id=r.project_id
+                        LEFT JOIN formulations f ON f.directory=p.id AND f.file=e.file LEFT JOIN formulation_owner o ON o.formulation=f.id
+                        ORDER BY e.rowid DESC LIMIT 101 OFFSET ?1",problems::VERSION))?;
                     executions=query.query_map([args["execution_offset"].as_u64().unwrap_or_default()],|row|Ok(json!({
                         "id":row.get::<_,String>(0)?,"revision":row.get::<_,String>(1)?,"file":row.get::<_,String>(2)?,"artifact":row.get::<_,String>(3)?,
                         "kind":row.get::<_,Option<String>>(4)?,"status":row.get::<_,Option<String>>(5)?,"score":row.get::<_,Option<String>>(6)?,"created_at":row.get::<_,String>(7)?,
-                        "project_name":row.get::<_,String>(8)?,"directory":row.get::<_,String>(9)?,"source":row.get::<_,Option<String>>(10)?,"mapping":row.get::<_,Option<String>>(11)?
+                        "project_name":row.get::<_,String>(8)?,"directory":row.get::<_,String>(9)?,"source":row.get::<_,Option<String>>(10)?,"mapping":row.get::<_,Option<String>>(11)?,
+                        "version":row.get::<_,Option<i64>>(12)?,"problem":row.get::<_,Option<String>>(13)?,"problem_name":row.get::<_,Option<String>>(14)?
                     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
                 }
                 let more = executions.len() > 100;

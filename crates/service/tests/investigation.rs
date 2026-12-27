@@ -408,8 +408,12 @@ fn reopening_restores_the_last_result_only_for_the_exact_revision_and_file() {
     assert_eq!(first["kind"], "original");
     assert_eq!(first["artifact"], solved["artifact"]);
     assert!(first.get("dataset").is_none());
+    assert_eq!(first["version"], 1);
+    // A directory is not a Problem.
+    assert!(first["problem"].is_null(), "{first}");
     let stored = f.call("stored", "workbench.run", json!({"run":first["id"]}));
     assert_eq!(stored["execution"]["result"]["report"], solved["report"]);
+    assert!(stored["execution"]["checked"].is_null());
     let opened = f.service.dispatch(&cmd("new", "project.open", None,
         json!({"path":f.dir.join("src"),"files":{"load.lp":String::from_utf8_lossy(LP),"other.lp":String::from_utf8_lossy(LP)}})));
     f.revision = opened["revision"]["id"].as_str().unwrap().into();

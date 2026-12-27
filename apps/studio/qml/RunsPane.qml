@@ -27,6 +27,7 @@ FocusScope {
     signal openRun(var run)
     signal openProblem(string id)
     signal openSource(string digest, string name)
+    signal openDataset(string id, string model)
     signal compareRuns(string model, var ids)
     signal experiment(var seed)
     signal answered()
@@ -85,9 +86,10 @@ FocusScope {
             problem: d.problem, problemName: problems.find(p => p.id === d.problem)?.name ?? "", changes: changesOf(d), fault: faults[d.blocked?.code] ?? ""
         }
     })
+    readonly property var modes: ({original: qsTr("Original"), relaxation: qsTr("Relaxed"), completion: qsTr("Completion"), check: qsTr("Check"), solution: qsTr("Saved solution")})
     readonly property var runRows: runs.map(r => r.file
-        ? {id: r.id, execution: r, status: r.status ?? "completed", input: r.file, optimizer: "HiGHS", profile: r.kind ?? "", score: r.score ?? "", created: r.created_at,
-           problem: null, problemName: r.project_name ?? ""}
+        ? {id: r.id, execution: r, status: "completed", feasible: r.status === "infeasible" ? false : null, input: r.file, inputVersion: r.version ?? null, optimizer: "HiGHS",
+           profile: modes[r.kind] ?? r.kind ?? "", score: r.score ?? "", created: r.created_at, problem: r.problem, problemName: r.problem_name ?? ""}
         : {id: r.id, run: r, status: r.status, feasible: r.feasible, input: r.dataset_name ?? qsTr("Deleted dataset"), label: r.label ?? "", model: r.model, optimizer: modelName(r.model),
            build: r.build_digest ?? "", profile: r.profile_name ?? qsTr("Deleted profile"), version: r.profile_revision ?? null, seconds: r.kind === "solve" ? r.seconds : null,
            score: r.score ?? "", created: r.created_at, problem: r.problem, problemName: r.problem_name ?? "", running: r.status === "queued" || r.status === "solving"})
@@ -661,11 +663,11 @@ FocusScope {
                             // Qt's software renderer draws a shape wholly outside a clip.
                             visible: line.y + y + height > table.contentY && line.y + y < table.contentY + table.height
                             anchors.verticalCenter: parent.verticalCenter
-                            status: line.modelData.execution ? "completed" : line.modelData.status
+                            status: line.modelData.status
                             feasible: line.modelData.feasible ?? null
                         }
 
-                        RunCell { entry: line.modelData; current: line.current; key: "input"; text: [line.modelData.input, line.modelData.label].filter(Boolean).join("  ·  ") }
+                        RunCell { entry: line.modelData; current: line.current; key: "input"; text: [line.modelData.input, line.modelData.label].filter(Boolean).join("  ·  "); tail: line.modelData.inputVersion ? "v" + line.modelData.inputVersion : "" }
                         Text {
                             visible: line.ticked
                             x: pane.columns.input.x + pane.columns.input.w - width - Theme.space(3)
@@ -838,6 +840,7 @@ FocusScope {
                 GridLayout {
                     id: stored
                     readonly property var result: pane.execution?.result ?? null
+                    readonly property var checked: pane.execution?.checked ?? null
                     visible: !!pane.execution
                     x: Theme.space(5)
                     y: Theme.space(4)
@@ -846,19 +849,24 @@ FocusScope {
                     columnSpacing: Theme.space(6)
                     rowSpacing: Theme.space(2)
                     component Fact: Caption { Layout.fillWidth: true; color: Theme.text; font.family: "JetBrains Mono"; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone }
-                    Meta { text: qsTr("Revision") }
-                    Fact { text: stored.result?.revision ?? "—" }
+                    Meta { text: qsTr("Formulation") }
+                    Fact { text: [stored.result?.file, pane.row?.inputVersion ? "v" + pane.row.inputVersion : ""].filter(Boolean).join("  ·  ") || "—" }
+                    Meta { visible: !!stored.result?.candidate; text: qsTr("Checked") }
+                    Fact { visible: !!stored.result?.candidate; text: [stored.checked?.name ?? qsTr("Deleted dataset"), stored.checked?.revision ? "r" + stored.checked.revision : ""].filter(Boolean).join("  ·  ") }
+                    Meta { visible: !!stored.result?.candidate?.evaluation; text: qsTr("Model score") }
+                    ScoreReadout { visible: !!stored.result?.candidate?.evaluation; value: stored.result?.candidate?.evaluation?.score ?? "" }
                     Meta { text: qsTr("Status") }
                     Fact { text: [stored.result?.report?.mode, stored.result?.report?.status].filter(Boolean).join("  ·  ") || "—" }
                     Meta { text: qsTr("Objective") }
                     Fact { text: stored.result?.report?.objective ?? "—" }
                     Meta { text: qsTr("Bound") }
                     Fact { text: stored.result?.report?.bound ?? "—" }
-                    Meta { text: qsTr("Domain") }
+                    Meta { text: qsTr("Business rules") }
                     Fact { text: stored.result?.report?.domain_verdict ?? qsTr("unknown") }
                     RowLayout {
                         Layout.columnSpan: 2
                         Layout.topMargin: Theme.space(2)
+                        StudioButton { visible: !!stored.checked; text: qsTr("Open dataset"); onClicked: pane.openDataset(stored.checked.dataset, stored.result.candidate.model) }
                         StudioButton { text: qsTr("Open stored version"); onClicked: pane.openSource(stored.result.digest, stored.result.file) }
                         StudioButton { text: qsTr("Verified report"); onClicked: pane.openSource(pane.execution.artifact, qsTr("Report · %1").arg(stored.result.file)) }
                     }

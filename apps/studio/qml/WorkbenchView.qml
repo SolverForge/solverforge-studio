@@ -938,6 +938,7 @@ Item {
             onOpenRun: run => { view.leaving(); view.openModel(run.model); view.openRun(run.id) }
             onOpenProblem: id => view.openProblem(id, "")
             onOpenSource: (digest, name) => view.openSource(digest, name)
+            onOpenDataset: (id, model) => view.follow({kind: "dataset", id, model})
             onNetworkSettings: view.networkSettings()
             onExperiment: seed => view.beginExperiment(seed)
             onCompareRuns: (model, ids) => { view.leaving(); view.openModel(model); view.picked = ids; view.compare() }
