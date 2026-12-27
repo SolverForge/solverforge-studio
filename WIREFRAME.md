@@ -302,7 +302,8 @@ Dependency guards also apply to clients that omit the optional token.
 `workbench.run` distinguishes the submitted `dataset_revision` and `source_digest`,
 configured `prepared_digest` and result `plan_digest`. Unknown links are null.
 `problem.targets` separates `linked` from historical `used` for models and
-datasets. Fill and Move take the same optional Problem revision as dataset edits.
+datasets, and `also` lists the other Problems linking to each. Its runs, like
+those in `problem.activity`, carry their score, outcome and profile version. Fill and Move take the same optional Problem revision as dataset edits.
 `workbench.model` with `include_versions` exposes compatible `version_choices`.
 Pass the chosen `model`, `build` and `profile` alongside `dataset` to preview,
 solve or evaluate. A dataset alone resolves its original reader. Standalone

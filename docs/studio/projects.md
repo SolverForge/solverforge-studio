@@ -9,16 +9,18 @@ preserves the previous definition. No working directory is required.
 A Problem owns the work done in it: formulations, runs and experiments. Each
 belongs to one Problem. Models, datasets and sessions are shared, so two
 Problems can use the same stock model. **Activity** lists the Problem's work,
-newest first.
+newest first, with each run's outcome, profile version and score. **New run**
+adds a row in **Runs** that is already filed in the Problem.
 
 Work started inside a Problem belongs to it, and the model and dataset it used
 appear there too. From the global pages, choose a Problem beside **Solve** or
 name a new one. Leave it **Unfiled** to try something first, then use
 **File in Problem…** on the run, experiment or formulation. Opening a file never
 creates a Problem. **Archive…** keeps the history and leaves shared models,
-datasets and sessions alone. **Linked** marks a current link. **Used in history**
-means an owned run or experiment used the record. Removing a link does not
-remove that history. Fill, Move and replan save their new datasets under the
+datasets and sessions alone. Under **Models** and **Datasets**, **Linked** marks
+a current link, **Used** means an owned run or experiment used the record, and
+**Also in** names the other Problems that link to it. **Unlink** changes this
+Problem only and keeps that history. Fill, Move and replan save their new datasets under the
 Problem selected in the inspector's workspace.
 
 For an unused custom model, **Remove… → Remove engine** keeps the definition,

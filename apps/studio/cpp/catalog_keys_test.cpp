@@ -525,6 +525,18 @@ void exerciseRuns(QQuickWindow *window) {
             return length("drafts") == 1 && record().property("dataset").toString() == input
                 && record().property("overrides").property("solve").property("freeze_before").toString() == "2027-03-03T06:00";
         }, 15000)) qFatal("The replan lost its cutoff");
+    // A Problem starts a run that is already filed in it.
+    QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, QStringLiteral("problems")));
+    QQuickItem *start = nullptr;
+    auto offered = [&](const char *text) { return (start = button(window->contentItem(), text)) && start->isEnabled(); };
+    if (!QTest::qWaitFor([&] { return offered("New Problem"); }, 15000)) qFatal("Problems offers no new one");
+    QMetaObject::invokeMethod(start, "click");
+    for (const auto key : {Qt::Key_D, Qt::Key_E, Qt::Key_P, Qt::Key_O, Qt::Key_T}) QTest::keyClick(window, key);
+    QTest::keyClick(window, Qt::Key_Return);
+    if (!QTest::qWaitFor([&] { return offered("New run"); }, 15000)) qFatal("The new Problem offers no run");
+    QMetaObject::invokeMethod(start, "click");
+    if (!QTest::qWaitFor([&] { return length("drafts") == 2 && !record().property("problem").toString().isEmpty() && record().property("problem").isString(); }, 15000))
+        qFatal("The run is not filed in its Problem");
     qInfo() << "Repeated on another input by keyboard";
     QCoreApplication::quit();
 }

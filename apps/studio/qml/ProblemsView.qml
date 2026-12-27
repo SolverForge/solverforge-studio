@@ -72,13 +72,14 @@ ColumnLayout {
         editing = confirming = false
         show(tab)
     }
-    function snapshot(): var { return {record, kind, source, query: search.text, y: list.contentY} }
+    function snapshot(): var { return {record, kind, source, query: search.text, selected: table.selected, y: table.contentY} }
     function restore(was: var) {
         record = was.record
         editing = confirming = false
         show(was.kind)
         source = was.source
         search.text = was.query
+        table.selected = was.selected ?? ""
         resting = was.y
         refresh()
     }
@@ -100,38 +101,58 @@ ColumnLayout {
         else if (adding) link(row)
         else if (source) inspect("version", Object.assign({file: source.name}, row), record)
         else if (row.kind === "formulation") inspect("formulation", {name: row.name, detail: row.path}, record)
-        else inspect(row.kind ?? kind, row, record)
+        else inspect(kind === "activity" ? row.kind : kind, row, record)
     }
     function link(row: var) {
-        resting = list.contentY
+        resting = table.contentY
         request(row.linked ? "problem.unlink" : "problem.link", {problem: record.id, kind: kind, target: row.id})
     }
-    function day(seconds: var): string {
-        const date = new Date(seconds * 1000)
-        const today = new Date()
-        if (date.toDateString() === today.toDateString()) return qsTr("Today")
-        today.setDate(today.getDate() - 1)
-        return date.toDateString() === today.toDateString() ? qsTr("Yesterday") : date.toLocaleDateString(Qt.locale(), "dddd d MMMM yyyy")
-    }
-    function about(row: var): string {
-        if (index) return row.definition.split("\n")[0]
-        if (source) return row.digest.slice(0, 8)
-        if (record && ["model", "dataset"].includes(kind)) {
-            const label = row.model_name ?? row.detail
-            const profile = row.profile_name ? row.profile_name + "  v" + row.profile_revision : ""
-            return [row.linked ? qsTr("Linked") : "", row.used ? qsTr("Used in history") : "", label, profile].filter(Boolean).join("  ·  ")
+    readonly property var picked: table.row
+    readonly property var found: rows.filter(r => (!record || !shared || source || r.linked !== adding || (!adding && r.used)) && (!files || source || owner.accepts(r))
+        && (source || [r.name, r.model_name, r.detail, r.definition, r.profile_name, r.id].filter(Boolean).join(" ").toLowerCase().includes(search.text.trim().toLowerCase())))
+    readonly property var columns: {
+        const name = title => ({key: "name", title, width: 220, fill: true})
+        const model = {key: "model_name", title: qsTr("Model"), width: 190, quiet: true}
+        const link = {key: "link", title: qsTr("Link"), width: 150, quiet: true}
+        const also = {key: "alsoNames", title: qsTr("Also in"), width: 200, quiet: true}
+        const score = {key: "score", title: qsTr("Score"), width: 280, kind: "score"}
+        const profile = {key: "profile_name", title: qsTr("Profile"), width: 160, quiet: true, above: 860}
+        const mark = {key: "mark", title: "", width: 40, kind: "state"}
+        const time = title => ({key: "time", title, width: 130, end: true, quiet: true, sort: r => Number(r.at ?? r.created_at ?? r.updated ?? 0)})
+        if (source) return [name(qsTr("Version")), {key: "digest", title: qsTr("Content"), width: 180, kind: "digest"}, time(qsTr("Recorded"))]
+        if (index) return [name(qsTr("Problem")), {key: "about", title: qsTr("Definition"), width: Math.max(200, width * 0.5), quiet: true}, time(qsTr("Changed"))]
+        switch (kind) {
+        case "activity": return [mark, name(qsTr("Work")), {key: "sort", title: qsTr("Kind"), width: 120, quiet: true}, profile, score, time(qsTr("Started"))]
+        case "run": return [mark, name(qsTr("Input")), Object.assign({above: 1060}, model), profile, score, time(qsTr("Started"))]
+        case "experiment": return [name(qsTr("Experiment")), model]
+        case "model": return [name(qsTr("Model")), {key: "profile_name", title: qsTr("Preferred profile"), width: 190, quiet: true}, link, also]
+        case "dataset": return [name(qsTr("Dataset")), model, link, also]
+        case "session": return [name(qsTr("Session")), {key: "detail", title: qsTr("Harness"), width: 160, quiet: true}]
         }
-        if (row.model_name) return row.model_name
-        if (row.kind) return row.detail
-        if (kind === "formulation") return "v" + row.version + "  ·  " + row.detail
-        if (kind === "model") return row.profile_name ? row.profile_name + "  v" + row.profile_revision : ""
-        return row.detail ?? ""
+        const file = [name(qsTr("File")), {key: "detail", title: qsTr("Directory"), width: 300, quiet: true, above: 760}, {key: "revised", title: qsTr("Version"), width: 90, end: true, mono: true, sort: r => r.version ?? 0}]
+        return files ? file.concat([{key: "problem_name", title: qsTr("Problem"), width: 180, quiet: true}]) : file
     }
-    function time(row: var): string {
-        if (row.at) return Qt.formatDateTime(new Date(row.at * 1000), "hh:mm")
-        return Theme.when(row.created_at ?? row.updated)
+    readonly property var kinds: ({run: qsTr("Run"), experiment: qsTr("Experiment"), formulation: qsTr("Formulation")})
+    function entry(r: var): var {
+        const work = ["run", "activity"].includes(kind) && !source && !index
+        // An experiment has no outcome of its own, only runs still going or failed.
+        const plain = r.kind === "experiment" && !["queued", "solving", "failed"].includes(r.status)
+        return Object.assign({}, r, {
+            id: r.id ?? r.digest,
+            name: source ? "v" + r.version : r.name || r.id,
+            about: (r.definition ?? "").split("\n")[0],
+            mark: work && r.status && !plain ? r.status : "",
+            sort: kinds[r.kind] ?? "",
+            score: r.score ?? "",
+            revised: r.version ? "v" + r.version : "",
+            link: [r.linked ? qsTr("Linked") : "", r.used ? qsTr("Used") : ""].filter(Boolean).join("  ·  "),
+            alsoNames: (r.also ?? []).map(p => p.name).join(", "),
+            time: Theme.when(r.at ?? r.created_at ?? r.updated),
+            tails: {name: r.operation === "evaluate" ? qsTr("Evaluate") : plain && String(r.status).includes("failed") ? r.status : "",
+                    profile_name: r.profile_revision ? "v" + r.profile_revision : ""}
+        })
     }
-    onVisibleChanged: if (visible && !editing && !pending) { resting = list.contentY; refresh() }
+    onVisibleChanged: if (visible && !editing && !pending) { resting = table.contentY; refresh() }
     Component.onCompleted: if (visible && !pending) refresh()
     Connections {
         target: view.app
@@ -142,11 +163,9 @@ ColumnLayout {
             if (!reply.ok) { view.failure = reply.error; return }
             const rows = reply.items ?? reply.versions
             if (rows) {
-                for (const row of rows) if (row.at) row.day = view.day(row.at)
                 view.counts = reply.counts ?? {}
                 view.rows = rows
-                list.forceLayout()
-                list.contentY = Math.max(0, Math.min(view.resting, list.contentHeight - list.height))
+                table.place(view.resting)
                 return
             }
             if (view.operation !== "problem.get") view.changed()
@@ -318,6 +337,40 @@ ColumnLayout {
             }
             ProblemFilter { id: owner; visible: view.files; problems: view.problems }
             StudioButton {
+                visible: view.kind === "formulation" && (view.picked?.version ?? 0) > 0
+                text: qsTr("Versions")
+                onClicked: { const file = view.picked; view.leaving(); view.source = file; view.rows = []; view.resting = 0; view.refresh() }
+            }
+            StudioButton { visible: view.files && !!view.picked?.problem; text: qsTr("Open Problem"); onClicked: view.openProblem(view.picked.problem) }
+            ProblemPicker {
+                visible: view.files && !!view.picked && !view.picked.problem
+                Layout.fillWidth: false
+                Layout.preferredWidth: 200
+                app: view.app
+                problems: view.problems
+                filing: ({op: "formulation.link", args: {directory: view.picked?.directory ?? "", file: view.picked?.name ?? ""}})
+                onChosen: view.refresh()
+            }
+            StudioButton {
+                visible: view.kind === "model" && (view.picked?.profile_latest ?? 0) > (view.picked?.profile_revision ?? 0)
+                text: qsTr("Use v%1").arg(view.picked?.profile_latest ?? "")
+                Accessible.name: qsTr("Use version %1 of %2").arg(view.picked?.profile_latest ?? "").arg(view.picked?.profile_name ?? "")
+                onClicked: view.request("problem.prefer", {problem: view.record.id, model: view.picked.id, profile: view.picked.profile})
+            }
+            StudioButton {
+                visible: !!view.record && view.shared && !!view.picked
+                enabled: !view.pending
+                text: view.picked?.linked ? qsTr("Unlink") : qsTr("Link")
+                Accessible.name: text + " " + (view.picked?.name ?? "")
+                onClicked: view.link(view.picked)
+            }
+            StudioButton {
+                visible: !!view.record && ["activity", "run"].includes(view.kind) && table.rows.length > 0
+                kind: "primary"
+                text: qsTr("New run")
+                onClicked: view.inspect("run", null, view.record)
+            }
+            StudioButton {
                 visible: !!view.record && view.shared
                 text: view.adding ? qsTr("Done") : view.kind === "model" ? qsTr("Use model…") : view.kind === "dataset" ? qsTr("Use dataset…") : qsTr("Add session…")
                 onClicked: { view.show(view.kind, !view.adding); search.forceActiveFocus() }
@@ -329,152 +382,33 @@ ColumnLayout {
                 onClicked: view.inspect(view.kind, null, view.record)
             }
         }
-        ListView {
-            id: list
+        Item {
             visible: !view.editing
             Layout.fillWidth: true
             Layout.fillHeight: true
-            clip: true
-            activeFocusOnTab: true
-            keyNavigationEnabled: true
-            boundsBehavior: Flickable.StopAtBounds
-            model: view.rows.filter(r => (!view.record || !view.shared || view.source || r.linked !== view.adding || (!view.adding && r.used)) && (!view.files || view.source || owner.accepts(r))
-                                    && (view.source || [r.name, view.about(r), r.id].join(" ").toLowerCase().includes(search.text.trim().toLowerCase())))
-            Keys.onReturnPressed: if (!view.pending && currentIndex >= 0) view.openRow(model[currentIndex])
-            Keys.onEnterPressed: if (!view.pending && currentIndex >= 0) view.openRow(model[currentIndex])
-            ScrollBar.vertical: ScrollBar {}
-            section.property: view.kind === "activity" && view.record && !view.source ? "day" : ""
-            section.delegate: Item {
-                required property string section
-                width: ListView.view.width
-                height: 36
-                Meta { anchors.left: parent.left; anchors.leftMargin: Theme.space(3); anchors.bottom: parent.bottom; anchors.bottomMargin: 6; text: parent.section }
+            RecordTable {
+                id: table
+                anchors.fill: parent
+                visible: rows.length > 0
+                name: view.source ? qsTr("Versions") : view.index ? qsTr("Problems") : view.tabs.find(t => t.kind === view.kind).name
+                settled: !view.pending
+                columns: view.columns
+                rows: view.found.map(r => view.entry(r))
+                onActivated: row => { if (!view.pending) view.openRow(view.found.find(r => (r.id ?? r.digest) === row.id)) }
             }
             Vacancy {
                 anchors.fill: parent
-                visible: !list.count && !view.failure && !view.pending
+                visible: !table.rows.length && !view.failure && !view.pending
                 readonly property var starts: search.text || owner.value ? [] : view.index ? [{text: qsTr("New Problem"), kind: "primary", run: () => view.editDefinition()}]
                     : view.files ? [{text: qsTr("Open file…"), kind: "primary", run: () => view.openFile()}]
-                    : view.kind === "activity" ? [{text: qsTr("Import formulation…"), kind: "primary", run: () => view.inspect("formulation", null, view.record)},
-                                                  {text: qsTr("Use model…"), run: () => view.show("model", true)},
+                    : view.kind === "activity" ? [{text: qsTr("New run"), kind: "primary", run: () => view.inspect("run", null, view.record)},
+                                                  {text: qsTr("Import formulation…"), run: () => view.inspect("formulation", null, view.record)},
                                                   {text: qsTr("Use dataset…"), run: () => view.show("dataset", true)}]
-                    : view.kind === "run" ? [{text: qsTr("Choose model"), kind: "primary", run: () => view.show("model", !view.counts.model)}] : []
+                    : view.kind === "run" ? [{text: qsTr("New run"), kind: "primary", run: () => view.inspect("run", null, view.record)}] : []
                 title: search.text || owner.value ? qsTr("No matches") : view.index ? qsTr("Problems") : view.adding ? qsTr("Nothing left to add")
                        : view.kind === "activity" ? view.record?.name ?? "" : view.tabs.find(t => t.kind === view.kind).name
                 actions: starts
                 onTriggered: index => starts[index].run()
-            }
-            delegate: Rectangle {
-                id: row
-                required property var modelData
-                required property int index
-                readonly property bool lit: entry.hovered || (list.activeFocus && list.currentIndex === index)
-                width: list.width
-                height: 48
-                color: lit ? Theme.hover : "transparent"
-                border.color: entry.visualFocus || (list.activeFocus && list.currentIndex === index) ? Theme.mint : "transparent"
-                Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.separator }
-                AbstractButton {
-                    id: entry
-                    anchors.left: parent.left
-                    anchors.right: actions.left
-                    height: parent.height
-                    focusPolicy: Qt.NoFocus
-                    text: [view.source ? "v" + row.modelData.version : row.modelData.operation ? row.modelData.name + "  ·  " + row.modelData.operation : row.modelData.name || row.modelData.id,
-                           view.about(row.modelData), row.modelData.status ?? ""].filter(Boolean).join(", ")
-                    ToolTip.visible: hovered && (title.truncated || about.truncated)
-                    ToolTip.text: text
-                    ToolTip.delay: 600
-                    onClicked: { list.currentIndex = row.index; view.openRow(row.modelData) }
-                    contentItem: RowLayout {
-                        spacing: Theme.space(4)
-                        Meta {
-                            Layout.leftMargin: Theme.space(3)
-                            Layout.preferredWidth: 96
-                            visible: !!row.modelData.kind && view.width > 700
-                            text: ({run: qsTr("Run"), experiment: qsTr("Experiment"), formulation: qsTr("Formulation")})[row.modelData.kind] ?? ""
-                        }
-                        Text {
-                            id: title
-                            Layout.leftMargin: row.modelData.kind && view.width > 700 ? 0 : Theme.space(3)
-                            // A share of the page, so columns line up whatever a row's actions are.
-                            Layout.preferredWidth: list.width * (view.index ? 0.28 : 0.36)
-                            color: Theme.text
-                            font.pixelSize: Theme.sizeUi
-                            font.weight: Font.Medium
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
-                            text: view.source ? "v" + row.modelData.version : row.modelData.operation ? row.modelData.name + "  ·  " + row.modelData.operation : row.modelData.name || row.modelData.id
-                        }
-                        Text {
-                            id: about
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            color: Theme.muted
-                            font.pixelSize: Theme.sizeMeta
-                            textFormat: Text.PlainText
-                            elide: view.kind === "formulation" ? Text.ElideMiddle : Text.ElideRight
-                            text: view.about(row.modelData)
-                        }
-                        Text {
-                            visible: !!row.modelData.status && view.width > 560
-                            Layout.preferredWidth: 84
-                            color: ["queued", "solving"].includes(row.modelData.status) ? Theme.amber : ["completed", "incomplete"].includes(row.modelData.status) ? Theme.muted : Theme.coral
-                            font.pixelSize: Theme.sizeMeta
-                            text: row.modelData.status ?? ""
-                        }
-                        Meta {
-                            visible: !!text
-                            Layout.rightMargin: Theme.space(3)
-                            font.family: view.app.monoFamily
-                            text: view.time(row.modelData)
-                        }
-                    }
-                }
-                RowLayout {
-                    id: actions
-                    anchors.right: parent.right
-                    anchors.rightMargin: Theme.space(2)
-                    height: parent.height
-                    Crumb {
-                        visible: view.files && !view.source && !!row.modelData.problem
-                        Layout.preferredWidth: 200
-                        leftPadding: Theme.space(3)
-                        current: false
-                        elide: Text.ElideRight
-                        text: row.modelData.problem_name ?? ""
-                        onClicked: view.openProblem(row.modelData.problem)
-                    }
-                    ProblemPicker {
-                        visible: view.files && !view.source && !row.modelData.problem
-                        Layout.preferredWidth: 200
-                        app: view.app
-                        problems: view.problems
-                        filing: ({op: "formulation.link", args: {directory: row.modelData.directory ?? "", file: row.modelData.name ?? ""}})
-                        onChosen: view.refresh()
-                    }
-                    StudioButton {
-                        visible: view.kind === "formulation" && !view.source && (row.modelData.version ?? 0) > 0
-                        kind: "quiet"
-                        text: qsTr("Versions")
-                        Accessible.name: qsTr("Versions of %1").arg(row.modelData.name)
-                        onClicked: { view.leaving(); view.source = row.modelData; view.rows = []; view.resting = 0; view.refresh() }
-                    }
-                    StudioButton {
-                        visible: view.kind === "model" && (row.modelData.profile_latest ?? 0) > (row.modelData.profile_revision ?? 0)
-                        text: qsTr("Use v%1").arg(row.modelData.profile_latest ?? "")
-                        Accessible.name: qsTr("Use version %1 of %2").arg(row.modelData.profile_latest ?? "").arg(row.modelData.profile_name ?? "")
-                        onClicked: view.request("problem.prefer", {problem: view.record.id, model: row.modelData.id, profile: row.modelData.profile})
-                    }
-                    StudioButton {
-                        visible: !!view.record && view.shared && !view.source
-                        enabled: !view.pending
-                        text: row.modelData.linked ? qsTr("Remove") : qsTr("Use")
-                        Accessible.name: text + " " + row.modelData.name
-                        kind: "quiet"
-                        onClicked: view.link(row.modelData)
-                    }
-                }
             }
         }
     }
