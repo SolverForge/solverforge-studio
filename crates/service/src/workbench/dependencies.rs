@@ -94,7 +94,9 @@ impl Service {
             "number":r.get::<_,Option<i64>>(3)?,"role":r.get::<_,String>(4)?,"name":r.get::<_,Option<String>>(5)?,
             "owner":r.get::<_,Option<String>>(6)?,"available":r.get::<_,bool>(7)?,
             "created_at":r.get::<_,Option<String>>(8)?,"status":r.get::<_,Option<String>>(9)?,
-            "optimizer":r.get::<_,Option<String>>(10)?,"owner_name":r.get::<_,Option<String>>(11)?
+            "optimizer":r.get::<_,Option<String>>(10)?,"owner_name":r.get::<_,Option<String>>(11)?,
+            "score":r.get::<_,Option<String>>(12)?,"feasible":r.get::<_,Option<bool>>(13)?,
+            "profile_name":r.get::<_,Option<String>>(14)?,"profile_revision":r.get::<_,Option<i64>>(15)?
         })))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let more = items.len() > 12;
         items.truncate(12);

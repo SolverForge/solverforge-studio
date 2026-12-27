@@ -18,6 +18,9 @@ ColumnLayout {
     signal follow(var link)
     property var links: null
     property int offset: 0
+    /// The uses to list again after Back, or -1.
+    property int resume: -1
+    readonly property int listed: links ? offset : -1
     property int pageRequest: 0
     function related(start: int) {
         offset = start
@@ -52,7 +55,10 @@ ColumnLayout {
     function load() {
         ++generation
         links = null
-        if (datasetId) call("loaded:" + datasetId, "workbench.dataset", {dataset: datasetId})
+        if (!datasetId) return
+        call("loaded:" + datasetId, "workbench.dataset", {dataset: datasetId})
+        if (resume >= 0) related(resume)
+        resume = -1
     }
     function sizeText(size: var): string {
         return (size ?? []).map(s => s.count + " " + (s.count === 1 && s.one ? s.one : s.label)).join("  ·  ")
@@ -304,14 +310,14 @@ ColumnLayout {
                 required property var modelData
                 readonly property bool run: modelData.kind === "run"
                 readonly property string title: run && modelData.name === modelData.id
-                    ? [modelData.optimizer, Theme.when(modelData.created_at), modelData.status].filter(Boolean).join(" · ") || modelData.id
+                    ? modelData.profile_name ? modelData.profile_name + (modelData.profile_revision ? " v" + modelData.profile_revision : "") : modelData.optimizer ?? modelData.id
                     : modelData.name ?? modelData.id ?? ""
                 readonly property string revision: modelData.number ? "r" + modelData.number
                     : modelData.kind === "problem" ? qsTr("Current link") : qsTr("Revision unknown")
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 enabled: !!modelData.available
-                Accessible.name: [revision, modelData.role, title, modelData.owner_name].filter(Boolean).join(", ")
+                Accessible.name: [revision, modelData.role, title, run ? Theme.when(modelData.created_at) : "", run ? outcome.label : "", modelData.score, modelData.owner_name].filter(Boolean).join(", ")
                 hoverEnabled: true
                 padding: Theme.space(2)
                 background: Rectangle {
@@ -321,8 +327,9 @@ ColumnLayout {
                 }
                 contentItem: RowLayout {
                     spacing: Theme.space(3)
+                    Octagon { id: outcome; visible: link.run; status: link.modelData.status ?? ""; feasible: link.modelData.feasible ?? null }
                     Caption {
-                        Layout.preferredWidth: Math.min(140, link.width * 0.26)
+                        Layout.preferredWidth: Math.min(140, link.width * 0.26) - (link.run ? outcome.width + Theme.space(3) : 0)
                         wrapMode: Text.WrapAnywhere
                         elide: Text.ElideNone
                         color: link.modelData.role === "Held out" ? Theme.heldOut : Theme.muted
@@ -337,11 +344,12 @@ ColumnLayout {
                             Layout.fillWidth: true
                             wrapMode: Text.WrapAnywhere
                             elide: Text.ElideNone
-                            text: [link.revision, link.modelData.owner_name ?? (link.run ? qsTr("Unfiled") : ""),
-                                   link.run ? link.modelData.id.slice(-8) : link.modelData.kind === "artifact" ? link.modelData.id?.slice(0, 12) : ""].filter(Boolean).join(" · ")
+                            text: [link.run ? Theme.when(link.modelData.created_at) : "", link.revision, link.modelData.owner_name ?? (link.run ? qsTr("Unfiled") : ""),
+                                   link.modelData.kind === "artifact" ? link.modelData.id?.slice(0, 12) : ""].filter(Boolean).join(" · ")
                         }
                     }
-                    Caption { color: link.enabled ? Theme.mint : Theme.muted; text: link.enabled ? qsTr("Open %1 ›").arg(link.modelData.kind) : qsTr("Unavailable") }
+                    ScoreReadout { visible: link.run && !!link.modelData.score; value: link.modelData.score ?? "" }
+                    Caption { visible: !link.run || !link.enabled; color: link.enabled ? Theme.mint : Theme.muted; text: link.enabled ? qsTr("Open %1 ›").arg(link.modelData.kind) : qsTr("Unavailable") }
                 }
                 onClicked: pane.follow(modelData)
             }

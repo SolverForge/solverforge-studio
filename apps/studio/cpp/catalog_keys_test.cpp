@@ -419,6 +419,15 @@ void exerciseBack(QQuickWindow *window) {
     if (!input || input->property("opens").toBool() != true) qFatal("T did not reach the run's trace");
     QTest::keyClick(window, Qt::Key_Return);
     if (!run().isEmpty()) qFatal("Return did not open the traced dataset");
+    // Leaving an open list of uses and coming back keeps it open.
+    QQuickItem *uses = nullptr;
+    if (!QTest::qWaitFor([&] { return (uses = button(window->contentItem(), "History and uses")) != nullptr; }, 10000)) qFatal("The dataset offers no history");
+    QMetaObject::invokeMethod(uses, "click");
+    auto listed = [&] { return button(window->contentItem(), "Hide history") != nullptr; };
+    if (!QTest::qWaitFor(listed, 10000)) qFatal("The history did not open");
+    QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, QStringLiteral("problems")));
+    QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
+    if (!QTest::qWaitFor(listed, 10000)) qFatal("Back closed the dataset's history");
     QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
     if (!QTest::qWaitFor([&] { return run() == id; }, 5000)) qFatal("Back did not return to the run");
     QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, QStringLiteral("problems")));

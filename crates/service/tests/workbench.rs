@@ -2125,6 +2125,12 @@ fn compare_reads_two_runs_and_runs_filter() {
         .find(|e| e["id"] == ids[0])
         .unwrap();
     assert!(edge["revision"].is_string());
+    // A use shows how it ended, not only that it ran.
+    let run = f.call("ended", "workbench.run", json!({"run":ids[0]}))["run"].clone();
+    assert!(run["score"].is_string());
+    assert_eq!(edge["score"], run["score"]);
+    assert_eq!(edge["feasible"], run["feasible"]);
+    assert!(edge["profile_name"].is_string(), "{edge}");
     let back = f.call(
         "related",
         "workbench.related",

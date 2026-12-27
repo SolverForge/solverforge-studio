@@ -28,7 +28,7 @@ Item {
     /// The page is about to show another record: Back returns here.
     signal leaving()
     function snapshot(): var {
-        return {problem, chosen, modelId, runId, datasetId, pane, profile: profileEditor.selected, models: modelSearch.text, records: recordSearch.text, tag: selectedTag, inputs: datasetSearch.text, runs: runSearch.text, table: runTable.snapshot()}
+        return {problem, chosen, modelId, runId, datasetId, pane, profile: profileEditor.selected, models: modelSearch.text, records: recordSearch.text, tag: selectedTag, inputs: datasetSearch.text, runs: runSearch.text, uses: datasetPage.listed, table: runTable.snapshot()}
     }
     function restore(was: var) {
         arrive()
@@ -44,7 +44,10 @@ Item {
         runSearch.text = was.runs ?? ""
         if (was.profile) profileEditor.selected = was.profile
         if (was.runId) openRun(was.runId)
-        else if (was.datasetId) showDataset(was.datasetId)
+        else if (was.datasetId) {
+            datasetPage.resume = was.uses ?? -1
+            showDataset(was.datasetId)
+        }
         if (was.pane) pane = was.pane
     }
     function registerModel() {
@@ -1548,6 +1551,7 @@ Item {
                             }
                         }
                         DatasetPane {
+                            id: datasetPage
                             Layout.minimumWidth: 0
                             originProblem: view.origin
                             Layout.fillWidth: true
