@@ -598,7 +598,7 @@ FocusScope {
                         color: current ? Theme.raised : hover.hovered ? Theme.hover : Theme.surface
                         Accessible.role: Accessible.Row
                         Accessible.selected: current
-                        Accessible.name: [modelData.input || qsTr("No input"), modelData.optimizer, modelData.profile, modelData.score, state.label].filter(Boolean).join(", ")
+                        Accessible.name: [modelData.input || qsTr("No input"), modelData.optimizer, modelData.profile, modelData.score, state.label, ticked ? qsTr("Marked") : ""].filter(Boolean).join(", ")
                         HoverHandler { id: hover }
                         TapHandler {
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -625,7 +625,16 @@ FocusScope {
                             feasible: line.modelData.feasible ?? null
                         }
 
-                        RunCell { entry: line.modelData; current: line.current; key: "input"; text: [line.modelData.input, line.modelData.label].filter(Boolean).join("  ·  "); tail: line.ticked ? "✓" : "" }
+                        RunCell { entry: line.modelData; current: line.current; key: "input"; text: [line.modelData.input, line.modelData.label].filter(Boolean).join("  ·  ") }
+                        Text {
+                            visible: line.ticked
+                            x: pane.columns.input.x + pane.columns.input.w - width - Theme.space(3)
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: Theme.mint
+                            font.pixelSize: Theme.sizeUi
+                            font.weight: Font.DemiBold
+                            text: "✓"
+                        }
                         RunCell { entry: line.modelData; current: line.current; key: "optimizer"; text: line.modelData.optimizer ?? "" }
                         Digest {
                             visible: pane.columns.optimizer.w > 250 && !!line.modelData.build
