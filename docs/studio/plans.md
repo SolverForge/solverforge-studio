@@ -5,7 +5,7 @@ plan as it changes, compare it with a previous version and see which decisions
 cost the most. To use your own model, see [Projects](projects.md).
 
 <p align="center">
-  <img src="../../assets/screens/models.webp" alt="The Models view listing pick-up and delivery routing, field service routing, task scheduling and employee scheduling, with constraint counts by level" width="800">
+  <img src="../../assets/screens/models.webp" alt="Models lists the four ready models with constraint counts by level and the latest solve. The selected model's rules are below." width="800">
 </p>
 
 **Trends** charts one indicator over a model's finished solves and lists them
@@ -107,7 +107,7 @@ time. Click a constraint cost to see which shifts or visits contributed to it.
 Type `Ada North` in the explain field to see the rules that affected her roster.
 
 <p align="center">
-  <img src="../../assets/screens/run.webp" alt="A finished employee scheduling solve: score, feasibility, elapsed time, the score history chart and the cost of each constraint" width="800">
+  <img src="../../assets/screens/run.webp" alt="An opened run: its score history and roster, with the input, optimizer, profile and limit it used and the cost of each rule beside them" width="800">
 </p>
 
 ## Run it again on other data
@@ -121,6 +121,10 @@ Problem, and every cell can change:
    optimizer cannot read is dimmed.
 2. Press Enter to choose it. An amber edge marks what differs from the original.
 3. Press `Ctrl+Enter` to start.
+
+<p align="center">
+  <img src="../../assets/screens/repeat.webp" alt="Monday's run repeated at the top of Runs. Only the input changed, to Tuesday's roster, and has an amber edge." width="960">
+</p>
 
 The original run stays as it was. An unfinished row waits for you, also after a
 restart; press Delete to discard it. If the build that made the old run is gone,
@@ -140,7 +144,7 @@ When the runs used different inputs, builds or scoring, or that was not
 recorded, Studio says they are not comparable and shows no differences.
 
 <p align="center">
-  <img src="../../assets/screens/compare.webp" alt="Two runs compared: a 60 second solve against the untouched demo plan, with assigned shifts, hours, cost and fairness side by side" width="800">
+  <img src="../../assets/screens/compare.webp" alt="Two runs of the same roster compared: only the time limit differs, and the costs that changed most are listed first" width="800">
 </p>
 
 You can rename a run, cancel one mid-solve and keep the best plan found so
@@ -185,7 +189,7 @@ Studio withholds the ranking, final stage and new findings.
    exceptions, budget spent and reproduction commands. Save a finding with
    its conditions or choose **Export Markdown** to share the report.
 
-![Experiment report with the score history, time spent in each phase and the moves that helped](../../assets/screens/measurements.webp)
+![Two profiles tried on Monday's and Tuesday's rosters. Each cell shows the plan's score, and the strips below show how both versions searched Monday's.](../../assets/screens/measurements.webp)
 
 Read the status before comparing scores. Stopping a run can leave an incomplete
 plan. If the service dies, a failed run can still have a saved score. Neither
