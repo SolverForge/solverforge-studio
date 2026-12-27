@@ -447,7 +447,8 @@ ColumnLayout {
                     delegate: AbstractButton {
                         id: task
                         focusPolicy: Qt.NoFocus
-                        readonly property bool selected: drawing.selectedLane === lane.index && drawing.selectedEntry === index
+                        // A bar can outlive its row for one update while the rows change.
+                        readonly property bool selected: drawing.selectedLane === lane?.index && drawing.selectedEntry === index
                         required property var modelData
                         required property int index
                         readonly property var was: drawing.before[drawing.positionKey(drawing.board ? drawing.group.title ?? "" : "", modelData)]
