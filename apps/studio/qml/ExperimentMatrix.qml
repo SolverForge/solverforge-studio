@@ -20,8 +20,11 @@ Flickable {
     signal inspect(string model, string run)
     readonly property int labelWidth: Math.min(256, Math.floor(width * 0.33))
     readonly property int pitch: Math.max(284, Math.floor((width - labelWidth - 12) / Math.max(1, datasets.length)))
-    readonly property int rowHeight: report ? 128 : 92
+    /// Repeats wrap instead of shrinking: a small octagon reads as a circle.
+    readonly property int perLine: Math.max(1, Math.floor((pitch - 32) / 27))
+    readonly property int rowHeight: (report ? 132 : 92) + (Math.ceil(Math.max(1, repeats) / perLine) - 1) * 29
     readonly property int header: 58
+    function tied(place: int): bool { return (report?.ranking ?? []).filter(r => r.place === place).length > 1 }
     readonly property var cells: (report?.cells ?? []).concat(report?.final?.cells ?? [])
     contentWidth: labelWidth + datasets.length * pitch + 12
     contentHeight: header + rowHeight * versions.length + 12
@@ -29,12 +32,6 @@ Flickable {
     clip: true
     ScrollBar.horizontal: ScrollBar {}
     ScrollBar.vertical: ScrollBar {}
-    function ink(row: var): color {
-        if (row.status === "solving") return Theme.blue
-        if (row.status === "failed" || row.feasible === false) return Theme.coral
-        if (row.status === "incomplete") return Theme.amber
-        return row.feasible === true ? Theme.mint : Theme.separator
-    }
     Repeater {
         model: grid.datasets
         delegate: Item {
@@ -80,6 +77,8 @@ Flickable {
                     readonly property bool selected: !!current
                     readonly property var pick: current ?? eligible.find(s => s.run_id === cell?.best?.run_id) ?? eligible[0]
                     readonly property var pair: cell?.paired
+                    readonly property bool onScreen: y + height > grid.contentY && y < grid.contentY + grid.height
+                        && dataset.x + width > grid.contentX && dataset.x < grid.contentX + grid.width
                     y: grid.header + index * grid.rowHeight
                     width: dataset.width
                     height: grid.rowHeight - 8
@@ -98,27 +97,29 @@ Flickable {
                     }
                     contentItem: ColumnLayout {
                         spacing: 4
-                        RowLayout {
+                        Flow {
                             Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.topMargin: 8
+                            Layout.fillWidth: true
                             spacing: 3
                             Repeater {
                                 model: grid.report ? tile.samples : grid.repeats
-                                delegate: Rectangle {
+                                delegate: Item {
                                     id: tick
                                     required property int index
                                     readonly property var sample: tile.samples[index]
-                                    Layout.preferredWidth: Math.min(14, (tile.width - 30) / Math.max(1, grid.report ? tile.samples.length : grid.repeats) - 3)
-                                    Layout.preferredHeight: 14
-                                    color: sample ? grid.ink(sample) : Theme.mint
-                                    border.color: sample?.run_id === grid.selectedRun ? Theme.text : "transparent"
+                                    width: 24; height: 26
                                     opacity: grid.frontierOnly && !sample?.frontier ? 0.2 : 1
-                                    ToolTip.visible: hover.hovered && !!sample
-                                    ToolTip.text: qsTr("Run %1 · %2 · %3").arg(index + 1).arg(sample?.status ?? "").arg(sample?.score ?? "—")
-                                    HoverHandler { id: hover }
+                                    Octagon {
+                                        // Qt's software renderer draws a shape wholly outside a clip.
+                                        visible: tile.onScreen
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        status: tick.sample?.status ?? "draft"
+                                        feasible: tick.sample?.feasible ?? null
+                                    }
+                                    Rectangle { visible: !!tick.sample && tick.sample.run_id === grid.selectedRun; y: 24; width: parent.width; height: 2; color: Theme.text }
                                     TapHandler { enabled: !!tick.sample && (!grid.frontierOnly || !!tick.sample.frontier); onTapped: grid.selectRun(tick.sample.run_id); gesturePolicy: TapHandler.WithinBounds }
                                 }
                             }
-                            Item { Layout.fillWidth: true }
                         }
                         ScoreReadout {
                             objectName: "matrixScore"
@@ -186,7 +187,7 @@ Flickable {
                         Layout.fillWidth: true
                         spacing: 3
                         Caption { Layout.fillWidth: true; color: Theme.text; text: dataset.modelData.name }
-                        Meta { Layout.fillWidth: true; text: dataset.held ? qsTr("Held out · runs to date: %1").arg(dataset.modelData.held_out_runs ?? "—") : qsTr("Working dataset") }
+                        Meta { Layout.fillWidth: true; visible: dataset.held; text: qsTr("Held out · runs to date: %1").arg(dataset.modelData.held_out_runs ?? "—") }
                     }
                     Meta {
                         visible: !!grid.report && dataset.lastPlace > 1
@@ -219,10 +220,10 @@ Flickable {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 4
-                    Caption { Layout.fillWidth: true; color: Theme.seriesColor(version.index); text: (version.index+1) + "   " + version.modelData.model }
-                    Caption { Layout.fillWidth: true; text: version.modelData.label ?? version.modelData.profile }
+                    Text { Layout.fillWidth: true; color: Theme.seriesColor(version.index); font.pixelSize: Theme.sizeUi; font.weight: Font.DemiBold; elide: Text.ElideRight; textFormat: Text.PlainText; text: version.modelData.label ?? version.modelData.profile }
+                    Caption { Layout.fillWidth: true; text: version.modelData.model }
                     Digest { digest: version.modelData.build ?? ""; color: Theme.muted }
-                    Meta { visible: !!version.ranking; text: qsTr("Rank %1 · %2/%3 feasible").arg(version.ranking?.place ?? "—").arg(version.ranking?.feasible ?? 0).arg(version.ranking?.runs ?? 0) }
+                    Meta { visible: !!version.ranking; text: (grid.tied(version.ranking?.place ?? 0) ? qsTr("Tied at %1 · %2/%3 feasible") : qsTr("Rank %1 · %2/%3 feasible")).arg(version.ranking?.place ?? "—").arg(version.ranking?.feasible ?? 0).arg(version.ranking?.runs ?? 0) }
                     Meta { visible: !!version.ranking; text: qsTr("%1 matched · mean place %2").arg(version.ranking?.matched_repeats ?? 0).arg(version.ranking?.average_place ?? "—") }
                 }
                 StudioButton {
@@ -238,11 +239,6 @@ Flickable {
         }
         Rectangle {
             y: grid.contentY; width: grid.labelWidth; height: grid.header; color: Theme.canvas
-            Column {
-                anchors.verticalCenter: parent.verticalCenter; spacing: 3
-                Caption { color: Theme.muted; font.weight: Font.Medium; text: qsTr("Versions") }
-                Meta { text: grid.versions.length + " × " + grid.datasets.length }
-            }
         }
     }
 }

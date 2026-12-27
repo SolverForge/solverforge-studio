@@ -206,6 +206,11 @@ ColumnLayout {
             text: qsTr("Run held-out datasets (%1)").arg(pane.report?.held_out_datasets?.length ?? 0)
             onClicked: pane.request("experiment_final", {experiment:pane.report.id})
         }
+        CheckBox {
+            text: qsTr("Observed frontier only")
+            checked: pane.frontierOnly
+            onToggled: pane.frontierOnly = checked
+        }
         Item { Layout.fillWidth: true }
         StudioButton {
             visible: !pane.active && !pane.removing
@@ -313,10 +318,6 @@ ColumnLayout {
                 Choices { title: qsTr("Optimizer versions"); entries: pane.choicesList; selected: pane.versions; onPicked: key => pane.versions = pane.toggle(pane.versions,key) }
                 Choices { title: qsTr("Datasets"); entries: pane.card?.datasets ?? []; selected: pane.datasets; onPicked: key => pane.datasets = pane.toggle(pane.datasets,key) }
             }
-            RowLayout {
-                Heading { text: qsTr("Runs") }
-                Caption { text: pane.total; color: pane.total > 200 ? Theme.coral : Theme.text; font.family: pane.app.monoFamily }
-            }
             ExperimentMatrix {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -343,7 +344,6 @@ ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: Theme.space(5)
                 spacing: Theme.space(4)
-                Heading { text: qsTr("Budget") }
                 ScrollView {
                     id: limits
                     clip: true
@@ -374,7 +374,6 @@ ColumnLayout {
                             SpinBox { Layout.preferredWidth: 140; id: disk; from: 1; to: 1048576; value: 1024; editable: true; Accessible.name: qsTr("Disk in MiB") }
                         }
                         Rule {}
-                        Heading { text: qsTr("Cost") }
                         Meter {
                             Layout.fillWidth: true; label: qsTr("CPU"); unit: "s"
                             limit: cpu.value; used: pane.preview?.cpu_s ?? 0
@@ -500,26 +499,6 @@ ColumnLayout {
         Layout.fillWidth: true
         color: Theme.coral
         text: pane.report?.judge_errors?.[0]?.error?.error ?? ""
-    }
-    RowLayout {
-        visible: !!pane.report && !sourceMode.checked
-        Layout.fillWidth: true
-        Heading { text: qsTr("Runs") }
-        Repeater {
-            model: [qsTr("Feasible"),qsTr("Infeasible / failed"),qsTr("Solving"),qsTr("Incomplete")]
-            delegate: RowLayout {
-                id: keyItem
-                required property int index
-                required property string modelData
-                Rectangle { implicitWidth: 10; implicitHeight: 10; color: [Theme.mint,Theme.coral,Theme.blue,Theme.amber][keyItem.index] }
-                Meta { text: keyItem.modelData; Layout.rightMargin: 8 }
-            }
-        }
-        CheckBox {
-            text: qsTr("Observed frontier only")
-            checked: pane.frontierOnly
-            onToggled: pane.frontierOnly = checked
-        }
     }
     ExperimentMatrix {
         Layout.fillWidth: true
@@ -812,7 +791,7 @@ ColumnLayout {
                             Layout.alignment: Qt.AlignTop
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
-                            Heading { text: qsTr("Phase time") }
+                            Meta { text: qsTr("Phase time") }
                             Meta { visible: !sample.stats?.phases?.length; text: qsTr("Not measured") }
                             Repeater {
                                 model: sample.stats?.phases ?? []
@@ -841,7 +820,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             Layout.preferredWidth: 2
                             RowLayout {
-                                Heading { text: qsTr("Moves"); Layout.fillWidth: true }
+                                Meta { text: qsTr("Moves"); Layout.fillWidth: true }
                                 Meta { color: Theme.mint; text: qsTr("Accepted"); Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight; visible: !!sample.stats?.selectors?.length }
                                 Meta { color: Theme.coral; text: qsTr("Rejected"); Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight; visible: !!sample.stats?.selectors?.length }
                                 Meta { text: qsTr("Not doable"); Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight; visible: !!sample.stats?.selectors?.length }
