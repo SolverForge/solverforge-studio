@@ -89,24 +89,7 @@ SplitView {
                 Accessible.role: Accessible.List
                 Accessible.name: qsTr("Constraints")
                 model: pane.card?.constraints ?? []
-                delegate: Item {
-                    id: rule
-                    required property var modelData
-                    width: ListView.view?.width ?? 0
-                    height: table.line
-                    Accessible.role: Accessible.ListItem
-                    Accessible.name: [modelData.name, modelData.level, modelData.description].filter(Boolean).join(", ")
-                    Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: Theme.separator }
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: Theme.space(3)
-                        anchors.rightMargin: Theme.space(4)
-                        spacing: Theme.space(3)
-                        ScoreLevel { tier: rule.modelData.level }
-                        Caption { Layout.preferredWidth: 320; color: Theme.text; text: rule.modelData.name }
-                        Caption { Layout.fillWidth: true; Layout.minimumWidth: 0; text: rule.modelData.description ?? "" }
-                    }
-                }
+                delegate: RuleRow { width: ListView.view?.width ?? 0 }
             }
         }
     }

@@ -773,7 +773,6 @@ Item {
         property alias detail: detailText.text
         property string score: ""
         readonly property bool showScore: score !== "" && width >= resultScore.implicitWidth + 250
-        property color tone: Theme.text
         property bool pickable
         property bool picked
         /// The owning Problem, a link of its own inside the row.
@@ -805,24 +804,20 @@ Item {
                 else row2.clicked()
             }
         }
-        /// A run's state as a shape, the witnesses' vocabulary: a ring once
-        /// settled, a filled dot while moving, a square when it failed.
+        /// A run's state, when the row is a run.
         property string phase: ""
-        Rectangle {
+        property var feasible: null
+        Octagon {
             id: mark
             visible: row2.phase !== ""
-            x: Theme.space(3)
-            y: titleText.y + titleText.parent.y + (titleText.height - height) / 2
-            width: 8
-            height: 8
-            radius: row2.phase === "failed" ? 0 : 4
-            color: row2.phase === "ring" ? "transparent" : row2.tone
-            border.width: 1.5
-            border.color: row2.tone
+            x: Theme.space(2)
+            anchors.verticalCenter: parent.verticalCenter
+            status: row2.phase
+            feasible: row2.feasible
         }
         Column {
             anchors.verticalCenter: parent.verticalCenter
-            x: Theme.space(3) + (mark.visible ? 8 + Theme.space(2) : 0)
+            x: mark.visible ? mark.x + mark.width + Theme.space(2) : Theme.space(3)
             width: parent.width - x - Theme.space(3) - (row2.pickable ? 28 : 0)
                    - (ownerLink.visible ? ownerLink.width + 280 : row2.showScore ? resultScore.implicitWidth + Theme.space(3) : 0)
             spacing: 2
@@ -872,10 +867,6 @@ Item {
         return status === "completed" ? Theme.mint
              : status === "solving" || status === "queued" ? Theme.amber
              : status === "incomplete" ? Theme.blue : Theme.coral
-    }
-    function shape(status: string): string {
-        return status === "completed" || status === "incomplete" ? "ring"
-             : status === "solving" || status === "queued" ? "moving" : "failed"
     }
     function count(n: int, one: string, many: string): string { return n + " " + (n === 1 ? one : many) }
     function seconds(ms: var): string { return ms === null || ms === undefined ? "" : (ms / 1000).toFixed(1) + " s" }
@@ -1170,7 +1161,6 @@ Item {
                         Layout.rightMargin: Theme.space(6)
                         visible: !!view.card
                         spacing: Theme.space(2)
-                        Heading { Layout.fillWidth: true; text: view.card?.name ?? "" }
                         Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; text: view.card?.summary ?? "" }
                         // A custom model: its project, whether it changed, what to fix.
                         ColumnLayout {
@@ -1235,7 +1225,7 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: Theme.space(2)
-                            Meta { Layout.fillWidth: true; text: qsTr("Inputs") }
+                            Item { Layout.fillWidth: true }
                             StudioButton { kind: "quiet"; text: qsTr("Profiles"); onClicked: { view.runId = ""; view.run = null; view.comparison = null; view.pane = "profiles" } }
                             StudioButton { kind: "quiet"; text: qsTr("New dataset…"); onClicked: uploadDialog.open() }
                         }
@@ -1280,7 +1270,7 @@ Item {
                         Rule {}
                         RowLayout {
                             Layout.fillWidth: true
-                            Meta { Layout.fillWidth: true; text: qsTr("Runs") }
+                            Item { Layout.fillWidth: true }
                             StudioButton {
                                 kind: "quiet"
                                 text: qsTr("Trends")
@@ -1304,7 +1294,6 @@ Item {
                                 onClicked: view.picked = []
                             }
                         }
-                        Caption { visible: view.runs.length === 0; text: qsTr("No runs yet.") }
                         ListSearch {
                             id: runSearch
                             visible: view.runs.length > 0
@@ -1326,9 +1315,9 @@ Item {
                                 pickable: modelData.status === "completed" || modelData.status === "incomplete"
                                 picked: view.picked.includes(modelData.id)
                                 onPickToggled: view.pick(modelData.id)
-                                tone: view.tone(modelData.status)
-                    phase: view.shape(modelData.status)
-                                title: (modelData.label || modelData.kind) + "  ·  " + modelData.status
+                                phase: modelData.status
+                                feasible: modelData.feasible ?? null
+                                title: [modelData.dataset_name ?? qsTr("Deleted dataset"), modelData.label].filter(Boolean).join("  ·  ")
                                 score: modelData.score ?? ""
                                 detail: view.runDetail(modelData, !showScore)
                                 onClicked: view.openRun(modelData.id)
@@ -1353,30 +1342,18 @@ Item {
                         Layout.margins: Theme.space(5)
                         visible: !!view.card && !view.runId && !view.comparison && !view.pane && !view.datasetId
                         spacing: Theme.space(3)
-                        Heading { text: qsTr("Model definition") }
                         Caption {
                             Layout.fillWidth: true
                             wrapMode: Text.WrapAnywhere
                             elide: Text.ElideNone
                             text: [view.card?.id, view.card?.version, view.card?.build, view.card?.source].filter(Boolean).join("  ·  ")
                         }
-                        Caption {
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            elide: Text.ElideNone
-                            text: qsTr("No input selected. Choose a dataset or create one to evaluate a plan or start a solve.")
-                        }
-                        StudioButton { text: qsTr("Choose dataset (%1)").arg(view.card?.datasets?.length ?? 0); visible: !!view.card?.datasets?.length; onClicked: datasetSearch.grab() }
-                        Heading { text: qsTr("Rules (%1)").arg(view.card?.constraints?.length ?? 0) }
-                        Repeater {
-                            model: view.card?.constraints ?? []
-                            delegate: ColumnLayout {
-                                id: ruleRow
-                                required property var modelData
-                                Layout.fillWidth: true
-                                Rule {}
-                                Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone; color: Theme.text; text: ruleRow.modelData.name + "  ·  " + ruleRow.modelData.level }
-                                Caption { Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone; visible: !!ruleRow.modelData.description; text: ruleRow.modelData.description ?? "" }
+                            spacing: 0
+                            Repeater {
+                                model: view.card?.constraints ?? []
+                                delegate: RuleRow { Layout.fillWidth: true }
                             }
                         }
                     }

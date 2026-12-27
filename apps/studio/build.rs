@@ -56,6 +56,7 @@ fn main() {
                 "qml/DatasetsPane.qml",
                 "qml/ProfileTable.qml",
                 "qml/ModelTable.qml",
+                "qml/RuleRow.qml",
                 "qml/RoadNotice.qml",
                 "qml/DraftSettings.qml",
                 "qml/RecordTable.qml",

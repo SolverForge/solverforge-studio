@@ -116,7 +116,12 @@ ColumnLayout {
 
     RowLayout {
         Layout.fillWidth: true
-        Heading { Layout.fillWidth: true; text: qsTr("Profiles") }
+        Meta {
+            Layout.fillWidth: true
+            font.family: "JetBrains Mono"
+            text: !pane.profile ? "" : ["v" + pane.profile.revision, pane.profile.is_default ? qsTr("Default") : "",
+                pane.profile.read_only ? qsTr("Read-only") : Theme.when(pane.profile.updated_at)].filter(Boolean).join("  ")
+        }
         StudioButton { kind: "quiet"; text: qsTr("Import…"); onClicked: importDialog.open() }
     }
 
@@ -154,11 +159,10 @@ ColumnLayout {
 
     Caption {
         Layout.fillWidth: true
-        visible: !!pane.profile
+        visible: text !== ""
         wrapMode: Text.WordWrap
         elide: Text.ElideNone
-        text: pane.profile?.read_only ? qsTr("Standard is read-only · save changes as a new profile")
-                                      : (pane.profile?.description || qsTr("Revision %1, edited %2").arg(pane.profile?.revision ?? 0).arg(Theme.when(pane.profile?.updated_at)))
+        text: pane.profile?.description ?? ""
     }
 
     // Keeping it.
@@ -206,9 +210,27 @@ ColumnLayout {
     Caption { id: done; visible: text !== ""; color: Theme.mint }
     Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.coral; visible: pane.notice !== ""; text: pane.notice }
 
+    // How long a solve runs.
+    Repeater {
+        model: [{key: "seconds", label: qsTr("Limit (s)")},
+                {key: "unimproved_seconds", label: qsTr("No improvement (s)")}]
+        delegate: RowLayout {
+            id: solveRow
+            required property var modelData
+            spacing: Theme.space(3)
+            Caption { Layout.preferredWidth: 300; text: solveRow.modelData.label }
+            TextField {
+                Layout.preferredWidth: 110
+                Accessible.name: solveRow.modelData.label
+                validator: IntValidator { bottom: 1 }
+                text: pane.solve[solveRow.modelData.key] !== undefined ? String(pane.solve[solveRow.modelData.key]) : ""
+                onEditingFinished: pane.set("solve", solveRow.modelData.key, text.trim() === "" ? undefined : Number(text))
+            }
+        }
+    }
+
     // Constraint weights.
-    Meta { text: qsTr("Weights") }
-    Caption { visible: pane.card?.weights !== true; text: qsTr("This model takes no constraint weights.") }
+    Rule { visible: pane.card?.weights === true && (pane.card?.constraints?.length ?? 0) > 0 }
     Repeater {
         model: pane.card?.weights === true ? (pane.card?.constraints ?? []) : []
         delegate: RowLayout {
@@ -240,7 +262,7 @@ ColumnLayout {
     }
 
     // The model's parameters.
-    Meta { visible: (pane.card?.parameters?.length ?? 0) > 0; text: qsTr("Parameters") }
+    Rule { visible: (pane.card?.parameters?.length ?? 0) > 0 }
     Repeater {
         model: pane.card?.parameters ?? []
         delegate: RowLayout {
@@ -271,29 +293,9 @@ ColumnLayout {
         }
     }
 
-    // How long a solve runs.
-    Meta { text: qsTr("Solve") }
-    Repeater {
-        model: [{key: "seconds", label: qsTr("Stop after (seconds)")},
-                {key: "unimproved_seconds", label: qsTr("Stop when not improving for (seconds)")}]
-        delegate: RowLayout {
-            id: solveRow
-            required property var modelData
-            spacing: Theme.space(3)
-            Caption { Layout.preferredWidth: 300; text: solveRow.modelData.label }
-            TextField {
-                Layout.preferredWidth: 110
-                Accessible.name: solveRow.modelData.label
-                validator: IntValidator { bottom: 1 }
-                text: pane.solve[solveRow.modelData.key] !== undefined ? String(pane.solve[solveRow.modelData.key]) : ""
-                onEditingFinished: pane.set("solve", solveRow.modelData.key, text.trim() === "" ? undefined : Number(text))
-            }
-        }
-    }
-
     // What a solve of the open dataset would use, and where each came from.
     Rule { visible: !!pane.effective }
-    Meta { visible: !!pane.effective; text: qsTr("A solve of this dataset with %1 uses").arg(pane.effective?.profile_name ?? "") }
+    Caption { visible: !!pane.effective; color: Theme.text; text: (pane.card?.datasets ?? []).find(d => d.id === pane.datasetId)?.name ?? "" }
     Repeater {
         model: pane.effective ? ["weights", "params", "solve"].reduce((all, section) =>
                    all.concat(Object.keys(pane.effective.settings[section] ?? {}).map(key => ({
