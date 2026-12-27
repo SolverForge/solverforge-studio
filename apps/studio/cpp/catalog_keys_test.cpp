@@ -508,6 +508,26 @@ void exerciseRuns(QQuickWindow *window) {
         }, 40000)) qFatal("Ctrl+Return did not run it: %s", qPrintable(pane->property("notice").toString()));
     if (length("runs") < 2) qFatal("The original run is gone");
     if (const auto shot = qEnvironmentVariable("STUDIO_TEST_SHOT"); !shot.isEmpty()) window->grabWindow().save(shot);
+    // Discarding goes on to the next row, and the selected row stays in view.
+    auto inView = [&] {
+        const auto *row = table->property("currentItem").value<QQuickItem *>();
+        const qreal top = table->property("contentY").toReal();
+        return row && row->y() >= top - 0.5 && row->y() + row->height() <= top + table->height() + 0.5;
+    };
+    const auto kept = pane->property("selected").toString();
+    for (int n = 1; n <= 12; ++n) {
+        QMetaObject::invokeMethod(pane, "begin", Q_ARG(QVariant, QVariant(QVariantMap{})));
+        if (!QTest::qWaitFor([&] { return length("drafts") == n && !pane->property("saving").toBool() && inView(); }, 15000)) qFatal("New row %d is not in view", n);
+    }
+    table->forceActiveFocus();
+    for (int n = 1; n <= 11; ++n) QTest::keyClick(window, Qt::Key_Down);
+    for (int n = 11; n >= 0; --n) {
+        QTest::keyClick(window, Qt::Key_Delete);
+        if (!QTest::qWaitFor([&] { return length("drafts") == n; }, 15000)) qFatal("Delete did not discard the row");
+        if (!inView()) qFatal("The row after a discarded one is out of view");
+        if (n && pane->property("selected").toString() != kept) qFatal("Discarding the last new row did not go on to the next run");
+        if (n) QTest::keyClick(window, Qt::Key_Up);
+    }
     // Space marks a run and Down goes on to the next; then both side by side,
     // and the solve among the model's others.
     const auto solved = pane->property("selected").toString();

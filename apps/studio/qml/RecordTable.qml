@@ -62,8 +62,10 @@ Rectangle {
         const y = list.contentY
         list.model = shown
         place(y)
-        if (settled && !shown.some(r => r.id === selected)) selected = shown[0]?.id ?? ""
+        const lost = settled && !shown.some(r => r.id === selected)
+        if (lost) selected = shown[0]?.id ?? ""
         list.currentIndex = shown.findIndex(r => r.id === selected)
+        if (lost) list.positionViewAtBeginning()
     }
     onSelectedChanged: list.currentIndex = shown.findIndex(r => r.id === selected)
 

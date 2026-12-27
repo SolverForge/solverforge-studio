@@ -129,8 +129,10 @@ FocusScope {
         table.model = rows
         table.forceLayout()
         table.contentY = Math.max(0, Math.min(y, table.contentHeight - table.height))
-        if (loaded && !rows.some(r => r.id === selected)) selected = rows[0]?.id ?? ""
+        const lost = loaded && !rows.some(r => r.id === selected)
+        if (lost) selected = rows[0]?.id ?? ""
         table.currentIndex = rows.findIndex(r => r.id === selected)
+        if (lost) table.positionViewAtBeginning()
     }
 
     // ---- selection -----------------------------------------------------
@@ -278,6 +280,7 @@ FocusScope {
     }
     function edit(typed: string) {
         if (!row?.draft || saving) return
+        table.positionViewAtIndex(table.currentIndex, ListView.Contain)
         editor.column = cells[cell]
         editor.typed = typed
         editor.open()
@@ -340,6 +343,11 @@ FocusScope {
                 pane.refresh()
                 break
             case "discard":
+                // The next row takes its place, as in any list.
+                if (pane.selected === reply.deleted) {
+                    const at = pane.rows.findIndex(r => r.id === reply.deleted)
+                    pane.select(at + 1 < pane.rows.length ? at + 1 : at - 1)
+                }
                 pane.drafts = pane.drafts.filter(d => d.id !== reply.deleted)
                 pane.call("drafts", "workbench.drafts", {})
                 break
