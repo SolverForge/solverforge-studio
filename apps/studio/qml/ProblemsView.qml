@@ -169,6 +169,8 @@ ColumnLayout {
                 return
             }
             if (view.operation !== "problem.get") view.changed()
+            // Back from a new Problem returns to the list it was added to.
+            if (view.operation === "problem.create" && view.visible) view.leaving()
             if (reply.problem) view.browse(reply.problem, view.record?.id === reply.problem.id ? view.kind : "activity")
             else if (view.operation === "problem.delete") view.browse(null)
             else view.refresh()
