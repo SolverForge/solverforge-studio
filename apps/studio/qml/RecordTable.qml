@@ -134,12 +134,13 @@ Rectangle {
             Accessible.name: table.columns.map(c => table.words(modelData, c)).filter(Boolean).join(", ")
             HoverHandler { id: hover }
             TapHandler {
+                id: tap
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 onTapped: (point, button) => {
                     list.forceActiveFocus()
                     table.select(item.index)
                     if (button === Qt.RightButton) table.menuRequested(item.modelData)
-                    else if (point.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) table.markToggled(item.modelData)
+                    else if (tap.point.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) table.markToggled(item.modelData)
                 }
                 onDoubleTapped: table.activated(item.modelData)
             }
