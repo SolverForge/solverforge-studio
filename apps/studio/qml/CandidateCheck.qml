@@ -34,7 +34,7 @@ ColumnLayout {
                 pane.notice = result.error ?? qsTr("Choose a finished solve for this model and dataset.")
                 return
             }
-            pane.older = {id: run.id, score: run.score, plan_digest: run.plan_digest}
+            pane.older = {id: run.id, score: run.score, plan_digest: run.plan_digest, created_at: run.created_at}
             pane.chosenRun = run.id
         }
     }
@@ -43,6 +43,12 @@ ColumnLayout {
     readonly property bool partial: (record?.mapping?.unmapped.length ?? 0) > 0
     signal check(var target, var solve)
     signal editDecisions()
+    /// The checked plan can be recorded as evidence for its input.
+    property bool linkable: false
+    signal link()
+    signal openTarget()
+    readonly property var target: datasets.find(d => d.dataset === record?.candidate?.dataset) ?? null
+    readonly property string targetName: target?.name ?? record?.candidate?.dataset.slice(-8) ?? ""
     signal locate(int row, int column)
     signal inspectSource(int row, int column, int line)
     readonly property var links: record?.candidate_links
@@ -65,7 +71,9 @@ ColumnLayout {
             chosenRun = record.candidate_run?.id ?? ""
         }
     }
-    readonly property var selected: datasets[dataset.currentIndex]
+    // By identity: a filled ComboBox moves itself to its first row.
+    readonly property var selected: datasets.find(d => d.dataset === chosenDataset) ?? null
+    readonly property var solve: runs.find(r => r.id === chosenRun) ?? null
     readonly property var targetModel: selected ? ({model:selected.model, dataset:selected.dataset,
         version:selected.version, dataset_revision:selected.dataset_revision, plan_digest:selected.plan_digest, mapping_digest:record?.mapping_digest}) : null
     readonly property var runs: older ? [older].concat((selected?.runs ?? []).filter(r => r.id !== older.id)) : selected?.runs ?? []
@@ -96,8 +104,8 @@ ColumnLayout {
             Layout.fillWidth: true
             Layout.maximumWidth: 420
             Accessible.name: qsTr("SolverForge model and dataset")
-            model: pane.datasets.map(d => d.model + "   ·   " + d.name + "   ·   " + d.dataset.slice(-8))
-            displayText: currentIndex < 0 ? qsTr("Choose a model and dataset") : currentText
+            model: pane.datasets.map(d => [d.name, d.revision ? "r" + d.revision : "", d.model_name ?? d.model].filter(Boolean).join("   ·   "))
+            displayText: pane.selected ? currentText : qsTr("Choose a dataset")
             currentIndex: pane.datasets.findIndex(d => d.dataset === pane.chosenDataset)
             onActivated: index => {
                 pane.chosenDataset = pane.datasets[index].dataset
@@ -109,16 +117,16 @@ ColumnLayout {
             Layout.fillWidth: true
             Layout.maximumWidth: 320
             Accessible.name: qsTr("Recent SolverForge solves")
-            model: pane.runs.map(r => r.score + "   ·   " + r.id.slice(-8))
-            displayText: !count ? qsTr("No finished solves") : currentIndex < 0 ? qsTr("Choose a solve") : currentText
+            model: pane.runs.map(r => [r.score, r.created_at ? Theme.when(r.created_at) : r.id.slice(-8)].join("   ·   "))
+            displayText: !pane.selected ? qsTr("Choose a solve") : !count ? qsTr("No finished solves") : pane.solve ? currentText : qsTr("Choose a solve")
             enabled: count > 0
             currentIndex: pane.runs.findIndex(r => r.id === pane.chosenRun)
             onActivated: index => pane.chosenRun = pane.runs[index].id
         }
         StudioButton {
             text: pane.needsCompletion ? qsTr("Complete auxiliaries") : qsTr("Check solve against source")
-            enabled: !!pane.runs[runPicker.currentIndex] && !pane.partial && !pane.record?.index_error && (!pane.needsCompletion || pane.completionReady)
-            onClicked: pane.submit(pane.runs[runPicker.currentIndex])
+            enabled: !!pane.solve && !pane.partial && !pane.record?.index_error && (!pane.needsCompletion || pane.completionReady)
+            onClicked: pane.submit({id: pane.solve.id, score: pane.solve.score, plan_digest: pane.solve.plan_digest})
         }
         StudioButton {
             text: qsTr("Evaluate displayed assignment")
@@ -160,8 +168,8 @@ ColumnLayout {
             const c = pane.record?.candidate
             if (!c) return ""
             const run = pane.record.candidate_run
-            const origin = run ? qsTr("Solve %1   ·   %2   ·   Decisions round-tripped").arg(run.id.slice(-8)).arg(run.score) : qsTr("Displayed assignment")
-            return c.model + "   ·   " + c.dataset.slice(-8) + "   ·   " + origin + "   ·   "
+            const origin = run ? qsTr("Solve of %1").arg(Theme.when((pane.target?.runs ?? []).find(r => r.id === run.id)?.created_at ?? pane.older?.created_at) || run.id.slice(-8)) : qsTr("Displayed assignment")
+            return (pane.target?.model_name ?? c.model) + "   ·   " + pane.targetName + "   ·   " + origin + "   ·   "
                 + (c.evaluation.feasible ? qsTr("SolverForge feasible") : qsTr("SolverForge infeasible")) + "   " + c.evaluation.score
         }
     }
@@ -172,6 +180,13 @@ ColumnLayout {
             enabled: pane.complete && !pane.partial && pane.selected?.dataset === pane.result?.dataset
             onClicked: pane.editDecisions()
         }
+        StudioButton {
+            visible: pane.linkable
+            enabled: !pane.record?.linked_revision
+            text: pane.record?.linked_revision ? qsTr("Check linked") : qsTr("Link check to %1").arg(pane.targetName)
+            onClicked: pane.link()
+        }
+        StudioButton { kind: "quiet"; text: qsTr("Open dataset"); onClicked: pane.openTarget() }
         ComboBox {
             id: rulePicker
             Layout.preferredWidth: 320

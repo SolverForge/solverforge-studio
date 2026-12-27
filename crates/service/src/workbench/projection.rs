@@ -249,17 +249,17 @@ impl Service {
     }
 
     pub(crate) fn candidate_targets(&self) -> Result<Value, ServiceError> {
-        let mut stmt = self.conn.prepare("SELECT d.id,d.name,d.model,d.plan_digest,m.version,h.id FROM wb_datasets d JOIN dataset_head h ON h.dataset=d.id JOIN wb_models m ON m.id=d.model WHERE d.plan_digest IS NOT NULL ORDER BY d.rowid DESC")?;
-        let rows = stmt.query_map([],|r| Ok(json!({"dataset":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"model":r.get::<_,String>(2)?,"plan_digest":r.get::<_,String>(3)?,"version":r.get::<_,String>(4)?,"dataset_revision":r.get::<_,String>(5)?})))?;
+        let mut stmt = self.conn.prepare("SELECT d.id,d.name,d.model,d.plan_digest,m.version,h.id,m.name,(SELECT ordinal FROM dataset_revision WHERE id=h.id) FROM wb_datasets d JOIN dataset_head h ON h.dataset=d.id JOIN wb_models m ON m.id=d.model WHERE d.plan_digest IS NOT NULL ORDER BY d.rowid DESC")?;
+        let rows = stmt.query_map([],|r| Ok(json!({"dataset":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"model":r.get::<_,String>(2)?,"plan_digest":r.get::<_,String>(3)?,"version":r.get::<_,String>(4)?,"dataset_revision":r.get::<_,String>(5)?,"model_name":r.get::<_,String>(6)?,"revision":r.get::<_,i64>(7)?})))?;
         let mut targets = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut solves = self.conn.prepare(
-            "SELECT id,plan_digest,score FROM wb_runs
+            "SELECT id,plan_digest,score,created_at FROM wb_runs
             WHERE dataset=?1 AND model=?2 AND kind='solve' AND status IN ('completed','incomplete')
             AND plan_digest IS NOT NULL AND score IS NOT NULL ORDER BY rowid DESC LIMIT 20",
         )?;
         for target in &mut targets {
             let runs = solves.query_map(params![target["dataset"].as_str(),target["model"].as_str()], |row| {
-                Ok(json!({"id":row.get::<_,String>(0)?,"plan_digest":row.get::<_,String>(1)?,"score":row.get::<_,String>(2)?}))
+                Ok(json!({"id":row.get::<_,String>(0)?,"plan_digest":row.get::<_,String>(1)?,"score":row.get::<_,String>(2)?,"created_at":row.get::<_,String>(3)?}))
             })?;
             target["runs"] = Value::Array(runs.collect::<rusqlite::Result<Vec<_>>>()?);
         }

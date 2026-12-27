@@ -95,6 +95,9 @@ Rectangle {
     readonly property var geometry: countResult?.geometry
     readonly property var conflict: geometry?.issues[0]
     readonly property var forbidden: countResult?.separation?.issues[0]
+    /// The reviewed plan passed both sides, so its check can be kept.
+    readonly property bool passed: !!record?.review && report?.status === "feasible" && report?.domain_verdict !== "fail"
+        && record?.candidate?.evaluation?.feasible === true
     readonly property bool canSave: !!report?.reduced || report?.domain_verdict === "fail" || !!record?.feasibility_mismatch
     onGeometryChanged: if (geometry) { volume = true; showFlow = true }
     function run(mode, recount = false, useStart = false) {
@@ -359,7 +362,7 @@ Rectangle {
                     id: reach
                     Caption {
                         id: coverage
-                        color: !view.mapping ? Theme.muted : reach.open.length ? Theme.amber : Theme.mint
+                        color: view.record?.mapping_error ? Theme.amber : !view.mapping ? Theme.muted : reach.open.length ? Theme.amber : Theme.mint
                         text: view.record?.mapping_error ? qsTr("Mapping rejected") : !view.mapping ? qsTr("No mapping")
                             : qsTr("%1 of %2 variables mapped").arg(view.columns.length - reach.open.length - reach.helpers).arg(view.columns.length)
                         Accessible.role: Accessible.StaticText
@@ -374,7 +377,7 @@ Rectangle {
                         color: reach.open.length ? Theme.amber : Theme.muted
                         text: reach.open.length ? qsTr("Unknown: %1").arg(reach.open.map(i => view.variable(i)).join(", "))
                             : view.report?.domain_verdict === "fail" ? qsTr("Business rules violated")
-                            : view.record?.candidate?.evaluation ? (view.record.candidate.evaluation.feasible ? qsTr("Rules hold in %1") : qsTr("Rules broken in %1")).arg(view.record.candidate.model)
+                            : view.record?.candidate?.evaluation ? (view.record.candidate.evaluation.feasible ? qsTr("Rules hold in %1") : qsTr("Rules broken in %1")).arg(candidateCheck.targetName)
                             : qsTr("Business rules unchecked")
                     }
                 }
@@ -532,6 +535,13 @@ Rectangle {
         visible: outputTab.currentIndex === 5
         enabled: !view.app.inspecting
         record: view.record
+        linkable: view.passed
+        onLink: {
+            view.failure = ""
+            view.app.investigate("formulation.save_candidate", JSON.stringify({file: source.currentText,
+                artifact: view.record.artifact, review: view.record.review, link_only: true}))
+        }
+        onOpenTarget: view.openCandidate(view.record.candidate.model, view.record.candidate.dataset)
         onEditDecisions: {
             view.choices = view.mapping.decisions.map(d => ({id:d.id, value:d.decoded}))
             view.pins = {}
@@ -1027,22 +1037,9 @@ Rectangle {
         }
     }
     StudioButton {
-        Layout.fillWidth: true
-        visible: saveCopy.visible
-        enabled: saveCopy.enabled && !view.record?.linked_revision
-        text: view.record?.linked_revision ? qsTr("Check linked to this input revision") : qsTr("Link check without changing the starting plan")
-        onClicked: {
-            view.failure = ""
-            view.app.investigate("formulation.save_candidate", JSON.stringify({file: source.currentText,
-                artifact: view.record.artifact, review: view.record.review, link_only: true}))
-        }
-    }
-    StudioButton {
         id: saveCopy
         Layout.fillWidth: true
-        visible: tab.currentIndex === -1 && outputTab.currentIndex === 5 && !!view.record?.review
-            && view.report?.status === "feasible" && view.report?.domain_verdict !== "fail"
-            && view.record?.candidate?.evaluation?.feasible === true
+        visible: tab.currentIndex === -1 && outputTab.currentIndex === 5 && view.passed
         enabled: !view.app.inspecting && candidateCheck.selected?.dataset === view.record?.candidate?.dataset
             && view.choices.length === view.mapping?.decisions.length
             && view.mapping.decisions.every(d => view.choices.some(c => c.id === d.id && c.value === d.decoded))

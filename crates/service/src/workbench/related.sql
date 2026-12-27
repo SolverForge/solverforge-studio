@@ -23,7 +23,7 @@ WITH edges(dataset, revision, kind, target, role, label, owner, available) AS (
     UNION ALL SELECT l.target,NULL,'problem',l.problem,'Linked',p.name,l.problem,NOT b.archived
       FROM problem_dataset l JOIN problems b ON b.id=l.problem JOIN problem_revisions p ON p.problem=b.id
       WHERE p.revision=(SELECT max(revision) FROM problem_revisions WHERE problem=b.id)
-    UNION ALL SELECT v.dataset,v.id,'model',v.model,'Input for',v.model,NULL,1 FROM dataset_head v
+    UNION ALL SELECT v.dataset,v.id,'model',v.model,'Input for',coalesce((SELECT name FROM wb_models WHERE id=v.model),v.model),NULL,1 FROM dataset_head v
 )
 SELECT DISTINCT CASE WHEN ?1='dataset' THEN e.kind ELSE 'dataset' END AS kind,
        CASE WHEN ?1='dataset' THEN e.target ELSE e.dataset END AS target,

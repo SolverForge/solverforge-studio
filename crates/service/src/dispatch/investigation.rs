@@ -802,7 +802,9 @@ impl Service {
                     params![artifact,rev,name,key,severity])?;
             }
             result["artifact"] = json!(artifact);
-            if cmd.args.get("base_values").is_some() {
+            // Any checked plan can be linked, a finished solve included. Saving
+            // evaluates it again.
+            if result["candidate"].is_object() && result.get("replay").is_none() {
                 result["review"] = json!(cmd.id);
             }
             if result["report"]["mode"] != "inspect" {

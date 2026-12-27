@@ -31,9 +31,9 @@ Open **Check** to choose a source directory when none is active. For a mapped
 assignment, select the model and dataset explicitly. To check a solver result,
 select the solve too. A saved check identifies its own target.
 
-After a feasible check, **Link check without changing the starting plan**
-attaches the reviewed source and mapping to that exact input revision. **Save
-checked edits as new dataset** instead creates a child with the corrected
+After a feasible check, of a finished solve or of edited decisions, **Link
+check to** the dataset attaches the reviewed source and mapping to that exact
+input revision. **Save checked edits as new dataset** instead creates a child with the corrected
 assignment. A new review adds a choice without replacing earlier links.
 If a dataset has several reviews, select one under **Budget** for that input.
 Studio pins the selection for every repeat and the held-out stage. In the CLI,
@@ -42,8 +42,9 @@ pass `checks` to both planning and creation: map each dataset ID to the chosen
 Review the named checks before queueing an experiment. A changed fact or
 executable requires another check, even if the decision IDs still match.
 
-**Runs** also lists formulation results. Open a row to see the file revision,
-mode, status, objective, bound and domain verdict. **Open stored version** reads
+**Runs** also lists formulation results. Select a row to see the file's version,
+the dataset a check was about, and its mode, status, objective, bound and
+business-rule verdict. The Problem column names the formulation's Problem. **Open stored version** reads
 the saved source; **Verified report** opens the report artifact. A later review
 of the same file does not replace these entries. An inspection alone is not a run.
 

@@ -198,6 +198,8 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
     assert_eq!(original["report"]["objective"], 7., "{original}");
     let mut target = original["candidate_targets"][0].to_owned();
     assert_eq!(target["dataset"], data["dataset"]["id"], "{original}");
+    assert_eq!(target["model_name"], build["name"], "{target}");
+    assert_eq!(target["revision"], 1);
     assert_eq!(target["runs"][0]["id"], solved["id"]);
     assert_eq!(target["runs"][0]["plan_digest"], solved["plan_digest"]);
     target["mapping_digest"] = json!(original["mapping_digest"]);
@@ -366,6 +368,17 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
         "{second}"
     );
     assert_eq!(count(), before);
+    // A finished solve that passed is evidence too, without an edit.
+    let from_solve = dispatch(
+        "link-solve",
+        op,
+        json!({"file":"crew.lp","review":checked["review"],"artifact":checked["artifact"],"link_only":true}),
+    );
+    assert_eq!(
+        from_solve["linked_revision"], target["dataset_revision"],
+        "{from_solve}"
+    );
+    assert_eq!(count(), before);
     assert_eq!(dispatch("keep-inline", op, save(&corrected))["ok"], true);
     set_review(&save(&corrected), true);
     assert_eq!(
@@ -381,7 +394,7 @@ fn one_hot_assignment_executes_the_registered_scalar_model() {
     let mut draft = json!({"datasets":[target["dataset"]],"profiles":["Standard"],"budget_cpu_s":60,"budget_wall_s":90,"overrides":{"solve":{"seconds":2}}});
     let options = wb.call("workbench.experiment_plan", draft.clone());
     let input = &options["plan"]["inputs"][0];
-    assert_eq!(input["checks"].as_array().unwrap().len(), 2);
+    assert_eq!(input["checks"].as_array().unwrap().len(), 3);
     assert!(input["association"].is_null());
     assert_eq!(
         wb.refused("workbench.experiment_create", draft.clone()),
