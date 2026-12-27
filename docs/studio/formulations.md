@@ -4,7 +4,9 @@
 whole problem takes too long. For a worked example with your own solver's
 output, follow [Check an exported model](case/export.md).
 
-In the SolverForge check, choose the model and dataset. If a solve is no longer
+Open a formulation that has a mapping and choose **Check a plan…**, then the
+model and dataset. The page shows the file's version, how many of its variables
+the mapping covers and what stays unknown. If a solve is no longer
 in the recent list, enter its run ID and choose **Find solve**. Studio verifies
 the saved plan digest, executable and input facts before checking the decisions.
 

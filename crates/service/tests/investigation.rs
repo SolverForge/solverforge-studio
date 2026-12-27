@@ -1056,6 +1056,7 @@ fn changed_source_checks_by_column_name_without_claiming_replay() {
         .replace("9 a2 + 6 b2", "7 b2 + 9 a2");
     let now = open(&mut f, "reorder", &changed);
     assert_eq!(now["regressions"], json!([]));
+    assert_eq!((&old["version"], &now["version"]), (&json!(1), &json!(2)));
     assert_eq!(now["prior_checks"][0]["artifact"], old["artifact"]);
     assert_eq!(
         f.call("no-replay", "formulation.replay", saved)["code"],

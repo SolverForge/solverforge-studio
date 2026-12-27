@@ -217,8 +217,24 @@ Rectangle {
                 model: JSON.parse(view.app.formulations || "[]")
                 onActivated: { view.originProblem = null; view.record = null; matrix.column = 0; view.pins = {}; view.choices = []; tab.currentIndex = 0; claim.clear(); timeCap.clear(); workCap.clear(); relaxationCap.clear(); disablePresolve.checked = false; view.failure = ""; view.initial() }
             }
+            Meta {
+                readonly property var version: view.record?.version
+                visible: !!version
+                Layout.leftMargin: Theme.space(1)
+                Layout.rightMargin: Theme.space(3)
+                text: "v" + version
+                HoverHandler { id: versionHover }
+                ToolTip.visible: versionHover.hovered
+                ToolTip.text: String(view.app.projectRevision) + "\n" + (view.record?.digest ?? "")
+            }
             StudioButton { text: qsTr("Solve original"); kind: "primary"; enabled: view.originalReady; onClicked: view.run("original") }
             StudioButton { text: qsTr("Relax integers"); kind: "quiet"; enabled: view.ready && view.hasIntegers && (!relaxationCap.text || relaxationCap.acceptableInput); onClicked: view.run("relaxation") }
+            StudioButton {
+                visible: !!view.mapping
+                text: qsTr("Check a plan…")
+                kind: "quiet"
+                onClicked: { consolePane.visible = true; outputTab.currentIndex = 5; consolePane.contentY = 0 }
+            }
             StudioButton { text: solveLimits.visible ? qsTr("Hide limits") : qsTr("Limits"); kind: "quiet"; onClicked: solveLimits.visible = !solveLimits.visible }
             Item { Layout.fillWidth: true }
             StudioButton { visible: view.checkedLoads; text: qsTr("3D"); kind: "quiet"; onClicked: { view.volume = !view.volume; view.showFlow = true } Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: Theme.mint; visible: view.volume } }
@@ -328,6 +344,37 @@ Rectangle {
                     }
                     Caption { visible: !!view.record?.restored; text: qsTr("Restored result") }
                     Caption { text: view.overload ? view.overload.contributors.join("   +   ") : (view.report?.objective != null ? qsTr("Objective  %1").arg(String(view.report.objective)) : ""); color: view.overload ? Theme.coral : Theme.text; textFormat: Text.PlainText; Layout.maximumWidth: parent.width * 0.4; elide: Text.ElideRight }
+                }
+                // How much of the file the mapping explains, and so how far any
+                // check here can speak for the business rules.
+                RowLayout {
+                    visible: !!view.report
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: 6
+                    spacing: Theme.space(4)
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: coverage.text + ", " + unread.text
+                    readonly property var open: view.mapping?.unmapped ?? []
+                    readonly property int helpers: view.mapping?.auxiliaries.length ?? 0
+                    id: reach
+                    Caption {
+                        id: coverage
+                        color: !view.mapping ? Theme.muted : reach.open.length ? Theme.amber : Theme.mint
+                        text: view.record?.mapping_error ? qsTr("Mapping rejected") : !view.mapping ? qsTr("No mapping")
+                            : qsTr("%1 of %2 variables mapped").arg(view.columns.length - reach.open.length - reach.helpers).arg(view.columns.length)
+                    }
+                    Caption { visible: reach.helpers > 0; text: qsTr("%1 auxiliary").arg(reach.helpers) }
+                    Caption {
+                        id: unread
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                        color: reach.open.length ? Theme.amber : Theme.muted
+                        text: reach.open.length ? qsTr("Unknown: %1").arg(reach.open.map(i => view.variable(i)).join(", "))
+                            : view.report?.domain_verdict === "fail" ? qsTr("Business rules violated")
+                            : view.record?.candidate?.evaluation ? (view.record.candidate.evaluation.feasible ? qsTr("Rules hold in %1") : qsTr("Rules broken in %1")).arg(view.record.candidate.model)
+                            : qsTr("Business rules unchecked")
+                    }
                 }
                 RowLayout {
                     visible: !!view.reducedLoad && view.checkedLoads && matrix.width >= 660 && view.height > 680
@@ -463,7 +510,7 @@ Rectangle {
             spacing: 3
             RowLayout {
                 Repeater {
-                    model: [qsTr("Output"), qsTr("Assignment"), qsTr("Regressions"), qsTr("Numerics"), qsTr("Provenance"), qsTr("SolverForge")]
+                    model: [qsTr("Output"), qsTr("Assignment"), qsTr("Regressions"), qsTr("Numerics"), qsTr("Provenance"), qsTr("Check a plan")]
                     StudioButton {
                         required property int index
                         required property string modelData

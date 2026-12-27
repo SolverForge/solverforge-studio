@@ -5,12 +5,13 @@ use serde_json::Value;
 use std::path::Path;
 
 const INLINE: usize = 32 * 1024;
-const FIELDS: [&str; 6] = [
+const FIELDS: [&str; 7] = [
     "artifact",
     "review",
     "regressions",
     "prior_checks",
     "candidate_targets",
+    "version",
     "ok",
 ];
 

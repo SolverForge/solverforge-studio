@@ -349,6 +349,7 @@ impl Service {
                 if result["mapping"].is_object() {
                     result["candidate_targets"] = self.candidate_targets()?;
                 }
+                result["version"] = json!(self.formulation_version(project, name, key)?);
                 result["ok"] = json!(true);
                 Ok(result)
             };

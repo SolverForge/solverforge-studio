@@ -72,7 +72,7 @@ For a large model, choose **Variables** or **Constraints** in the Inspector. Typ
 
 ## Check a SolverForge run with auxiliary variables
 
-In **Formulation → SolverForge**, select the dataset and its finished run. **Complete auxiliaries** fixes the decisions from that run and lets HiGHS choose only the auxiliary variables listed in the mapping. If any columns are unmapped, Studio names them and disables the check.
+In the formulation, choose **Check a plan…** and select the dataset and its finished run. **Complete auxiliaries** fixes the decisions from that run and lets HiGHS choose only the auxiliary variables listed in the mapping. If any columns are unmapped, Studio names them and disables the check.
 
 In `crew-finish.lp`, Ada wires and Ben handles plumbing. The two jobs start together and take one and six minutes. The earliest possible `finish` is six minutes for those assignments. That bound applies only to those decisions. The SolverForge score appears separately.
 
@@ -80,7 +80,7 @@ To check a recorded finish time, choose **Assignment → Use result values**, se
 
 ## Correct a decision without changing a saved run
 
-In **Formulation → SolverForge**, choose the matching dataset and **Evaluate displayed assignment**. If the checks disagree, choose **Save discrepancy** before editing. You can reopen it from **Regressions → Replay with SolverForge**.
+In the formulation, choose **Check a plan…**, then the matching dataset and **Evaluate displayed assignment**. If the checks disagree, choose **Save discrepancy** before editing. You can reopen it from **Regressions → Replay with SolverForge**.
 
 Choose **Edit decisions** to copy the displayed choices into the Inspector. In the crew example, the LP allows Ben to do the wiring and Ada to do the plumbing. SolverForge reports two `skill_match` violations. Choose `ada` for `wire` and `ben` for `pipe`, then **Check edits**. Studio checks the new assignment against both models and keeps the finish time you supplied. The saved solve and the original discrepancy stay unchanged.
 
@@ -107,7 +107,7 @@ Check the objective direction before comparing results. GLPK can write a maximiz
 GLPK’s `assign.mod` minimizes assignment cost and assumes any agent can do any task. For this exercise, add a separate qualification requirement in SolverForge. Register the [crew-tasks model](../../../crates/service/tests/fixtures/custom/crew-tasks) and use **Import…** to load [qualifications.json](qualifications.json) for that model.
 
 1. Copy [assign.mps.mapping.json](assign.mps.mapping.json) beside the GLPK export and reopen the folder. The mapping is tied to the exact GLPK 5.0 output above. If the digest differs, inspect the export and verify each row and column before updating the mapping.
-2. Check the `.sol` file. In **SolverForge**, select the qualifications dataset, choose **Evaluate displayed assignment**, then **Save discrepancy**. The assignment costs 76 and satisfies the source equations. Tasks 1 and 2 require skills their assigned agents lack.
+2. Check the `.sol` file. Under **Check a plan…**, select the qualifications dataset, choose **Evaluate displayed assignment**, then **Save discrepancy**. The assignment costs 76 and satisfies the source equations. Tasks 1 and 2 require skills their assigned agents lack.
 3. Choose **Edit decisions**. The link `assign.mps:18` opens the equation for task 1. Assign `agent5` to `task1` and `agent1` to `task2`. **Check edits** reports a cost of 99 and a score of `0hard/0soft`. Save the corrected dataset. **Regressions → Replay with SolverForge** still shows the original failure.
 4. To see incomplete coverage, copy `assign.mps` to `partial.mps` and the mapping to `partial.mps.mapping.json`. Remove the `task8` decision from the copy. Reopen the folder and choose **Solve original** on `partial.mps`. The mathematical optimum is still 76. Studio lists the eight unmapped columns and disables the SolverForge assignment check.
 

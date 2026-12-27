@@ -369,6 +369,26 @@ impl Service {
     fn problem_record(&self, id: &str, revision: i64) -> Result<Value, ServiceError> {
         self.conn.query_row("SELECT name,definition,created FROM problem_revisions WHERE problem=? AND revision=?",params![id,revision],|r|Ok(json!({"ok":true,"problem":{"id":id,"revision":revision,"name":r.get::<_,String>(0)?,"definition":r.get::<_,String>(1)?,"created":r.get::<_,String>(2)?}}))).optional()?.ok_or_else(||ServiceError::new("unknown_problem","Unknown Problem revision"))
     }
+    /// Which of the recorded contents of a file this is: 1 for the first.
+    pub(crate) fn formulation_version(
+        &self,
+        directory: &str,
+        file: &str,
+        digest: &str,
+    ) -> Result<Option<i64>, ServiceError> {
+        self.index_formulations()?;
+        Ok(self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT {VERSION} FROM formulations f JOIN formulation_versions v ON v.formulation=f.id
+                      WHERE f.directory=?1 AND f.file=?2 AND v.digest=?3 LIMIT 1"
+                ),
+                params![directory, file, digest],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
     fn index_formulations(&self) -> Result<(), ServiceError> {
         // Include pre-migration snapshots; no need to reopen a user's directory.
         let mut stmt=self.conn.prepare("SELECT r.id,r.project_id,r.digest FROM revisions r JOIN jobs j ON j.id='snapshot-'||r.id WHERE NOT EXISTS(SELECT 1 FROM formulation_index WHERE revision=r.id) ORDER BY r.rowid")?;
