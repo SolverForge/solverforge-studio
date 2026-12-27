@@ -171,7 +171,8 @@ Flickable {
                             text: !grid.report ? qsTr("%1 CPU s per core").arg(grid.repeats * grid.seconds)
                                 : tile.missing ? qsTr("Missing run evidence")
                                 : grid.frontierOnly ? qsTr("%1/%2 on frontier").arg(tile.eligible.length).arg(tile.samples.length)
-                                : tile.pair ? qsTr("Δ %1 … %2 · %3/%4").arg(tile.pair.minimum ?? "—").arg(tile.pair.maximum ?? "—").arg(tile.pair.matched).arg(tile.pair.planned)
+                                : tile.pair ? qsTr("Δ %1").arg([tile.pair.minimum ?? "—", tile.pair.maximum ?? "—"].filter((v, i, all) => all.indexOf(v) === i).join(" … "))
+                                    + (tile.pair.matched === tile.pair.planned ? "" : qsTr(" · %1/%2").arg(tile.pair.matched).arg(tile.pair.planned))
                                 : qsTr("Baseline · %1/%2 feasible").arg(tile.cell?.feasible ?? 0).arg(tile.samples.length)
                         }
                     }
