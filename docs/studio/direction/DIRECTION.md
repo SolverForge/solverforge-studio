@@ -197,6 +197,7 @@ Each one is a QML file in `apps/studio/qml/`. They replace stock controls and ad
 | Selection tags (Main) | IDs pasted into the draft | `scope` on the conversation: typed tags above the composer, sent ahead of the next message, cleared with × |
 | `Octagon` | status dots and words | a run's state, named on hover |
 | `IconButton` | text buttons in toolbars | one icon, its name and key on hover |
+| `ModelTable`, `ProfileTable` | the model rows and grouped profile list | the shared table, with a model's rules or a profile's settings below it |
 | `RecordTable`, `ColumnHead`, `DatasetsPane` | the grouped dataset list | the shared sortable table, and every input with the selected one drawn below it |
 | `RunsPane`, `CellEditor` | the run list and the form beside a dataset | the table, its editable row and the picker that opens over a cell |
 | `Vacancy` | "No X yet" captions | the destination's title and the operations that fill it, centred over the open wallpaper |

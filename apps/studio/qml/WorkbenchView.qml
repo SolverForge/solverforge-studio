@@ -53,7 +53,6 @@ Item {
     }
     required property AppController app
     property var models: []
-    readonly property bool narrowCatalog: width < 960
     /// The place whose index the service has answered since the last arrival.
     /// Until then an empty list is unloaded, not empty: the page keeps its
     /// surface instead of flashing the wallpaper and an empty state.
@@ -104,12 +103,6 @@ Item {
     readonly property var shownRecords: found(records.filter(item => profiles || !selectedTag || (item.tags ?? []).includes(selectedTag)),
                                               recordSearch.text, item => [item.name, item.model_name, [item.detail, item.id, ...(item.tags ?? [])].join(" ")])
     /// Unsearched, records group under their model; a search keeps its ranking.
-    readonly property bool groupedRecords: recordSearch.text.trim() === ""
-    readonly property var listedRecords: groupedRecords
-        ? shownRecords.slice().sort((a, b) => (a.model_name ?? "").localeCompare(b.model_name ?? "")) : shownRecords
-    function modelTone(id: string): color {
-        return Theme.seriesColor(Math.max(0, models.findIndex(m => m.id === id)))
-    }
     property string selectedTag: ""
     readonly property bool everyRun: place === "runs" && modelId === ""
     readonly property var shownModels: found(models, modelQuery, m => [m.name, m.summary ?? "", m.source ?? ""])
@@ -911,14 +904,6 @@ Item {
                                          : view.count(search.total, search.noun, search.nouns)
         }
     }
-    component Cell: Text {
-        Layout.preferredWidth: 140
-        color: Theme.muted
-        font.pixelSize: Theme.sizeUi
-        textFormat: Text.PlainText
-        elide: Text.ElideRight
-    }
-
     function begin(args: var) { runTable.begin(args) }
     PageViewport {
         anchors.fill: parent
@@ -1048,8 +1033,20 @@ Item {
                 Layout.topMargin: Theme.space(3)
                 visible: view.listing && (!view.profiles || view.records.length > 0)
                 IconButton { visible: !view.profiles; glyph: "plus"; text: qsTr("New dataset"); sequence: view.keymap["page.import"]?.[0] ?? ""; onClicked: uploadDialog.open() }
-                IconButton { visible: !view.profiles; glyph: "play"; text: qsTr("New run"); ink: Theme.mint; enabled: !!datasetTable.row; onClicked: view.compose({dataset: datasetTable.row.id}) }
-                IconButton { visible: !view.profiles; glyph: "maximize-2"; text: qsTr("Open dataset"); sequence: "Return"; enabled: !!datasetTable.row; onClicked: datasetTable.openDataset(datasetTable.row) }
+                IconButton {
+                    glyph: "play"
+                    text: qsTr("New run")
+                    ink: Theme.mint
+                    enabled: view.profiles ? !!profileTable.row : !!datasetTable.row
+                    onClicked: if (view.profiles) profileTable.begin(profileTable.row); else view.compose({dataset: datasetTable.row.id})
+                }
+                IconButton {
+                    glyph: "maximize-2"
+                    text: view.profiles ? qsTr("Open profile") : qsTr("Open dataset")
+                    sequence: "Return"
+                    enabled: view.profiles ? !!profileTable.row : !!datasetTable.row
+                    onClicked: if (view.profiles) profileTable.openProfile(profileTable.row); else datasetTable.openDataset(datasetTable.row)
+                }
                 ListSearch {
                     id: recordSearch
                     noun: view.profiles ? qsTr("profile") : qsTr("dataset")
@@ -1091,152 +1088,50 @@ Item {
                 onCompose: args => view.compose(args)
                 onNetworkSettings: view.networkSettings()
             }
-            ListView {
+            ProfileTable {
+                id: profileTable
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: view.profiles && view.shownRecords.length > 0
-                clip: true
-                model: view.listedRecords
-                ScrollBar.vertical: ScrollBar {}
-                section.property: view.groupedRecords ? "model_name" : ""
-                section.delegate: Item {
-                    id: group
-                    required property string section
-                    readonly property var first: view.listedRecords.find(r => r.model_name === section)
-                    width: ListView.view.width
-                    height: 44
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.leftMargin: Theme.space(3)
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 10
-                        width: 8
-                        height: 8
-                        color: view.modelTone(group.first?.model_id ?? "")
-                    }
-                    Text {
-                        anchors.left: parent.left
-                        anchors.leftMargin: Theme.space(3) + 8 + Theme.space(2)
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 6
-                        text: group.section
-                        color: Theme.muted
-                        font.pixelSize: Theme.sizeMeta
-                        font.weight: Font.Medium
-                        textFormat: Text.PlainText
-                    }
-                    Meta {
-                        anchors.right: parent.right
-                        anchors.rightMargin: Theme.space(3)
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 6
-                        text: view.listedRecords.filter(r => r.model_name === group.section).length
-                        font.family: "JetBrains Mono"
-                    }
-                }
-                delegate: Row2 {
-                    required property var modelData
-                    width: ListView.view.width
-                    title: modelData.name + (modelData.is_default ? qsTr("  ·  Default") : "")
-                    detail: [view.groupedRecords ? "" : modelData.model_name, Theme.when(modelData.time), modelData.detail, ...(modelData.tags ?? [])].filter(Boolean).join("  ·  ")
-                    onClicked: {
-                        view.openModel(modelData.model_id)
-                        if (view.profiles) profileEditor.selected = modelData.id
-                        else view.showDataset(modelData.id)
-                    }
-                }
-            }
-            ListSearch {
-                id: modelSearch
-                visible: view.place === "models" && view.models.length > 0
                 Layout.topMargin: Theme.space(3)
-                noun: qsTr("model")
-                nouns: qsTr("models")
-                shown: view.shownModels.length
-                total: view.models.length
-                onTextChanged: view.modelQuery = text
+                visible: view.profiles && view.shownRecords.length > 0
+                app: view.app
+                records: view.profiles ? view.shownRecords : []
+                onOpenProfile: record => { view.leaving(); view.openModel(record.model_id); profileEditor.selected = record.id }
+                onCompose: args => view.compose(args)
             }
             RowLayout {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 36
-                visible: view.place === "models" && !view.narrowCatalog
-                spacing: Theme.space(4)
-                Meta { Layout.fillWidth: true; leftPadding: Theme.space(3); text: qsTr("Model") }
-                Meta { Layout.preferredWidth: 260; text: qsTr("Constraints") }
-                Meta { Layout.preferredWidth: 80; text: qsTr("Datasets") }
-                Meta { Layout.preferredWidth: 240; text: qsTr("Latest solve") }
-            }
-            Rule { visible: view.place === "models" }
-            Caption {
                 Layout.topMargin: Theme.space(3)
-                visible: view.place === "models" && view.models.length > 0 && view.shownModels.length === 0
-                text: qsTr("No model matches “%1”.").arg(view.modelQuery.trim())
+                visible: view.place === "models" && view.models.length > 0
+                IconButton { glyph: "play"; text: qsTr("New run"); ink: Theme.mint; enabled: !!modelTable.row; onClicked: view.compose({model: modelTable.row.id}) }
+                IconButton { glyph: "maximize-2"; text: qsTr("Open model"); sequence: "Return"; enabled: !!modelTable.row; onClicked: modelTable.openModel(modelTable.row) }
+                ListSearch {
+                    id: modelSearch
+                    noun: qsTr("model")
+                    nouns: qsTr("models")
+                    shown: view.shownModels.length
+                    total: view.models.length
+                    onTextChanged: view.modelQuery = text
+                }
             }
-            ListView {
-                id: catalog
+            Vacancy {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: view.place === "models" && view.models.length > 0
-                clip: true
-                ScrollBar.vertical: ScrollBar {}
-                model: view.place === "models" ? view.shownModels : []
-                delegate: Rectangle {
-                    id: modelRow
-                    required property var modelData
-                    width: catalog.width
-                    implicitHeight: view.narrowCatalog ? 86 : 52
-                    color: rowHover.hovered ? Theme.hover : Theme.surface
-                    activeFocusOnTab: true
-                    border.color: activeFocus ? Theme.mint : "transparent"
-                    Keys.onReturnPressed: view.openModel(modelRow.modelData.id)
-                    Keys.onEnterPressed: view.openModel(modelRow.modelData.id)
-                    Keys.onSpacePressed: view.openModel(modelRow.modelData.id)
-                    Accessible.role: Accessible.Button
-                    Accessible.name: modelData.name
-                    HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: view.openModel(modelRow.modelData.id) }
-                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.separator }
-                    GridLayout {
-                        anchors.fill: parent
-                        columns: view.narrowCatalog ? 3 : 4
-                        columnSpacing: Theme.space(4)
-                        rowSpacing: 0
-                        Column {
-                            id: nameColumn
-                            Layout.columnSpan: view.narrowCatalog ? 3 : 1
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            Layout.preferredWidth: 0
-                            leftPadding: Theme.space(3)
-                            spacing: 2
-                            Row {
-                                spacing: Theme.space(2)
-                                Rectangle {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 8
-                                    height: 8
-                                    color: view.modelTone(modelRow.modelData.id)
-                                }
-                                Text { width: nameColumn.width - Theme.space(3) - 8 - Theme.space(2); color: Theme.text; font.pixelSize: Theme.sizeUi; font.weight: Font.Medium; elide: Text.ElideRight; textFormat: Text.PlainText; text: modelRow.modelData.name }
-                            }
-                            Text { leftPadding: 8 + Theme.space(2); width: parent.width - Theme.space(3); color: Theme.faint; font.pixelSize: Theme.sizeMeta; elide: Text.ElideRight; textFormat: Text.PlainText; text: modelRow.modelData.summary ?? "" }
-                        }
-                        ConstraintMix {
-                            compact: view.narrowCatalog
-                            Layout.preferredWidth: compact ? 166 : 260
-                            hard: modelRow.modelData.levels.hard
-                            medium: modelRow.modelData.levels.medium
-                            soft: modelRow.modelData.levels.soft
-                        }
-                        Cell { Layout.preferredWidth: view.narrowCatalog ? 108 : 80; text: view.narrowCatalog ? view.count(modelRow.modelData.datasets, qsTr("dataset"), qsTr("datasets")) : modelRow.modelData.datasets }
-                        ScoreReadout {
-                            Layout.fillWidth: false
-                            Layout.preferredWidth: Math.max(240, implicitWidth)
-                            Layout.maximumWidth: Layout.preferredWidth
-                            value: modelRow.modelData.latest_run?.score ?? "—"
-                        }
-                    }
-                }
+                visible: view.place === "models" && view.models.length > 0 && !view.shownModels.length
+                title: qsTr("No matches")
+                actions: [{ text: qsTr("Clear filters"), kind: "primary" }]
+                onTriggered: modelSearch.text = ""
+            }
+            ModelTable {
+                id: modelTable
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.topMargin: Theme.space(3)
+                visible: view.place === "models" && view.shownModels.length > 0
+                active: visible && view.visible
+                app: view.app
+                records: view.place === "models" ? view.shownModels : []
+                onOpenModel: record => { view.leaving(); view.openModel(record.id) }
+                onCompose: args => view.compose(args)
             }
             Vacancy {
                 visible: view.place === "models" && !view.models.length && view.indexed

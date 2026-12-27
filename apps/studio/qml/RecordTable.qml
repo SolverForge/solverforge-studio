@@ -83,26 +83,6 @@ Rectangle {
     color: Theme.surface
     clip: true
 
-    Item {
-        id: heads
-        width: parent.width
-        height: 28
-        Repeater {
-            model: table.columns
-            delegate: ColumnHead {
-                required property var modelData
-                x: table.at[modelData.key]?.x ?? 0
-                width: table.at[modelData.key]?.w ?? 0
-                text: modelData.title ?? ""
-                enabled: !!modelData.title
-                alignEnd: !!modelData.end
-                sorted: table.order === modelData.key
-                descending: table.descending
-                onClicked: table.sortBy(modelData.key)
-            }
-        }
-        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.separator }
-    }
     ListView {
         id: list
         objectName: "recordTable"
@@ -183,6 +163,28 @@ Rectangle {
                 }
             }
         }
+    }
+    // After the rows, so Tab reaches them first.
+    Item {
+        id: heads
+        width: parent.width
+        height: 28
+        Repeater {
+            model: table.columns
+            delegate: ColumnHead {
+                required property var modelData
+                x: table.at[modelData.key]?.x ?? 0
+                width: table.at[modelData.key]?.w ?? 0
+                text: modelData.title ?? ""
+                inset: Theme.space(3)
+                enabled: !!modelData.title
+                alignEnd: !!modelData.end
+                sorted: table.order === modelData.key
+                descending: table.descending
+                onClicked: table.sortBy(modelData.key)
+            }
+        }
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.separator }
     }
     component Slot: Item {
         readonly property var column: (parent as Loader)?.modelData ?? null // qmllint disable missing-property

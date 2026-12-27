@@ -8,6 +8,7 @@ AbstractButton {
     property bool alignEnd: false
     property bool sorted: false
     property bool descending: false
+    property real inset: Theme.space(2)
 
     height: 28
     visible: width > 0
@@ -17,7 +18,7 @@ AbstractButton {
     Accessible.name: text
     Accessible.description: sorted ? (descending ? qsTr("Sorted descending") : qsTr("Sorted ascending")) : ""
     contentItem: Text {
-        leftPadding: Theme.space(2)
+        leftPadding: head.inset
         rightPadding: Theme.space(2)
         text: !head.sorted ? head.text : head.alignEnd ? (head.descending ? "↓ " : "↑ ") + head.text : head.text + (head.descending ? " ↓" : " ↑")
         color: head.hovered || head.sorted || head.visualFocus ? Theme.text : Theme.faint

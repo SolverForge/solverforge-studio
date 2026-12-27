@@ -32,8 +32,9 @@ check, even when it only changes whitespace.
 ## Solve a scheduling or routing problem
 
 Studio comes with four ready models: employee scheduling, task scheduling,
-field service routing, and pick-up and delivery routing. Open **Models** to
-read the rules. No input is selected. Choose a dataset under **Inputs**, or
+field service routing, and pick-up and delivery routing. Select one in
+**Models** to read its rules below the table. **Profiles** compares limits,
+weights and use, and shows everything the selected profile sets. Open the model. No input is selected. Choose a dataset under **Inputs**, or
 use **New dataset**. The dataset shows its origin and input revision. Change
 inputs by selecting another row. **Clear input** returns to the definition.
 

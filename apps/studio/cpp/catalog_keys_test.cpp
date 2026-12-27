@@ -565,14 +565,16 @@ void exercise() {
     key(Qt::Key_Escape);
     if (!view->property("modelQuery").toString().isEmpty() || shown() != 4) qFatal("Escape did not restore the catalog");
     key(Qt::Key_Tab);
-    auto *row = window->activeFocusItem();
-    // Qt can expose a Repeater delegate's modelData as a JS object or a native map.
-    auto data = row ? row->property("modelData") : QVariant();
-    if (data.isValid() && data.metaType() == QMetaType::fromType<QJSValue>())
-        data = data.value<QJSValue>().toVariant();
-    const auto id = data.toMap().value("id").toString();
+    auto *table = window->activeFocusItem();
+    if (!table || table->objectName() != "recordTable") qFatal("Tab did not focus the models: %s", table ? table->metaObject()->className() : "no focus");
+    // Arrows move the selection and the opening key takes the selected row.
+    auto selected = [&] { return table->parentItem()->property("selected").toString(); };
     const auto first = view->property("shownModels").value<QJSValue>().property(0).property("id").toString();
-    if (id.isEmpty() || id != first) qFatal("Tab did not focus the first model row: %s", row ? row->metaObject()->className() : "no focus");
+    key(Qt::Key_Home);
+    if (first.isEmpty() || selected() != first) qFatal("The first model is not selected");
+    key(Qt::Key_Down);
+    const auto id = selected();
+    if (id.isEmpty() || id == first) qFatal("Down did not select the next model");
     const auto button = qEnvironmentVariable("STUDIO_TEST_KEY");
     key(button == "Space" ? Qt::Key_Space : button == "Enter" ? Qt::Key_Enter : Qt::Key_Return);
     if (!QTest::qWaitFor([&] { return view->property("modelId").toString() == id && view->property("card").value<QJSValue>().isObject(); }, 10000))
