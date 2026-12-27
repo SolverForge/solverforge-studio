@@ -1223,6 +1223,7 @@ fn the_index_tells_similar_inputs_apart_without_opening_them() {
     };
     let (imported, copy) = (row(&imported["id"]), row(&copy["id"]));
     assert_eq!(imported["filename"], "tuesday.json");
+    assert_eq!(imported["example"], false);
     assert_eq!(imported["runs"], 1);
     assert_eq!(imported["problems"][0]["name"], "Ghent");
     assert!(imported["parent_name"].is_null());

@@ -22,6 +22,9 @@ Popup {
     property var marked: []
     /// Only this model's inputs can join the ones already chosen.
     property string domain: ""
+    /// Data that is not listed yet can be added from here.
+    property bool adds: false
+    signal add()
     signal chose(var args)
 
     readonly property bool number: column === "limit"
@@ -32,20 +35,21 @@ Popup {
     readonly property var matches: {
         const kept = !query.text.trim() ? choices
             : JSON.parse(app.search(query.text, JSON.stringify(choices.map((c, i) => ({title: c.name, group: [c.detail, c.from].filter(Boolean).join(" "), detail: c.id ?? "", i: i}))))).map(hit => choices[hit.item.i])
-        return kept.filter(c => !c.refused).concat(kept.filter(c => c.refused))
+        return kept.filter(c => !c.refused).concat(kept.filter(c => c.refused), adds && column === "input" ? [{id: "", name: qsTr("New dataset…"), add: true}] : [])
     }
 
     function ask(kind: string, op: string, args: var) {
         app.workbench("cell:" + kind + ":" + serial, op, JSON.stringify(args))
     }
     function listDatasets() {
-        choices = datasets.map(d => ({id: d.id, name: d.name, detail: d.model_name, time: d.time, from: d.filename || d.parent_name || "",
+        choices = datasets.map(d => ({id: d.id, name: d.name, detail: d.model_name, time: d.time, from: d.filename || d.parent_name || (d.example ? qsTr("Example") : ""),
                                       facts: (d.size ?? []).map(s => s.count + " " + (s.count === 1 && s.one ? s.one : s.label)).join("  ·  "), current: d.id === draft?.dataset,
                                       refused: domain ? d.model_id !== domain : !!fits && !fits.includes(d.id), args: {dataset: d.id}}))
     }
     onDomainChanged: if (visible && column === "input") listDatasets()
     function commit(choice: var) {
         if (!choice || choice.refused) return
+        if (choice.add) { close(); add(); return }
         if (many) { chose(choice.args); return }
         close()
         if (!choice.current) chose(choice.args)

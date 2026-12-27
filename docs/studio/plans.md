@@ -119,6 +119,7 @@ Problem, and every cell can change:
 
 1. Click **Input**, or press Enter, and type part of a dataset's name. Each
    shows its origin and contents. Data the optimizer cannot read is dimmed.
+   **New dataset…** adds a file and returns to this run with it.
 2. Press Enter to choose it. An amber edge marks what differs from the original.
 3. Press `Ctrl+Enter` to start.
 

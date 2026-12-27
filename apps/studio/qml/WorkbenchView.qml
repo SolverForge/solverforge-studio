@@ -468,6 +468,10 @@ Item {
                     uploadDialog.problem = reply.error
                 } else if (reply.dataset) {
                     uploadDialog.close()
+                    if (view.everyRun) {
+                        runTable.change({dataset: reply.dataset.id})
+                        return
+                    }
                     if (uploadDialog.finding) {
                         datasetTable.selected = reply.dataset.id
                         view.refreshCatalog()
@@ -489,7 +493,7 @@ Item {
             }
         }
         deck: tools
-        origin: view.card?.name ?? qsTr("Datasets")
+        origin: view.card?.name ?? (view.everyRun ? qsTr("Runs") : qsTr("Datasets"))
         destinationName: qsTr("New dataset")
         guarded: busy
         form: true
@@ -697,7 +701,7 @@ Item {
         FolderDialog {
             id: kitParent
             title: qsTr("Choose a parent folder")
-            onAccepted: kitPath.text = view.app.localPath(selectedFolder).replace(/[\\/]$/, "") + "/" + handoff.saved.model + "-kit"
+            onAccepted: kitPath.text = String(view.app.localPath(selectedFolder)).replace(/[\\/]$/, "") + "/" + handoff.saved.model + "-kit"
         }
         body: ColumnLayout {
             spacing: 14
@@ -939,6 +943,7 @@ Item {
             onOpenProblem: id => view.openProblem(id, "")
             onOpenSource: (digest, name) => view.openSource(digest, name)
             onOpenDataset: (id, model) => view.follow({kind: "dataset", id, model})
+            onNewDataset: uploadDialog.open()
             onNetworkSettings: view.networkSettings()
             onExperiment: seed => view.beginExperiment(seed)
             onCompareRuns: (model, ids) => { view.leaving(); view.openModel(model); view.picked = ids; view.compare() }

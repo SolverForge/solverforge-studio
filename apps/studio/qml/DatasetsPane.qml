@@ -79,7 +79,7 @@ SplitView {
         ]
         rows: pane.records.map(r => Object.assign({}, r, {
             contents: pane.contents(r.size),
-            source: r.filename || r.parent_name || "",
+            source: r.filename || r.parent_name || (r.example ? qsTr("Example") : ""),
             problem: (r.problems ?? []).map(p => p.name).join(", "),
             saved: Theme.when(r.time),
             tails: {name: r.held_out ? qsTr("Held out") : (r.tags ?? []).join("  ")},

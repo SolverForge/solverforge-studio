@@ -537,7 +537,7 @@ impl Service {
                     (SELECT name FROM wb_datasets WHERE id=d.parent),
                     (SELECT i.filename FROM revision_import i JOIN dataset_revision v ON v.id=i.revision
                      WHERE v.dataset=d.id ORDER BY v.ordinal LIMIT 1),
-                    (SELECT count(*) FROM wb_runs WHERE dataset=d.id),d.parent
+                    (SELECT count(*) FROM wb_runs WHERE dataset=d.id),d.parent,d.origin='demo'
              FROM wb_datasets d LEFT JOIN dataset_head h ON h.dataset=d.id WHERE d.id=?1",
         )?;
         Ok(facts.query_row([id], |r| {
@@ -545,7 +545,7 @@ impl Service {
                 "size":parse(r.get(0)?,Value::Null),"held_out":r.get::<_,bool>(1)?,
                 "revision":r.get::<_,Option<i64>>(2)?,"parent_name":r.get::<_,Option<String>>(3)?,
                 "filename":r.get::<_,Option<String>>(4)?,"runs":r.get::<_,i64>(5)?,
-                "parent":r.get::<_,Option<String>>(6)?,"problems":problems,
+                "parent":r.get::<_,Option<String>>(6)?,"example":r.get::<_,bool>(7)?,"problems":problems,
             }))
         })?)
     }

@@ -28,6 +28,8 @@ FocusScope {
     signal openProblem(string id)
     signal openSource(string digest, string name)
     signal openDataset(string id, string model)
+    /// The run being put together waits for data that is not in the library.
+    signal newDataset()
     signal compareRuns(string model, var ids)
     signal experiment(var seed)
     signal answered()
@@ -643,12 +645,13 @@ FocusScope {
                         Accessible.name: [modelData.input || qsTr("No input"), modelData.optimizer, modelData.profile, modelData.score, state.label, ticked ? qsTr("Marked") : ""].filter(Boolean).join(", ")
                         HoverHandler { id: hover }
                         TapHandler {
+                            id: tap
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
                             onTapped: (point, button) => {
                                 table.forceActiveFocus()
                                 pane.select(line.index)
                                 if (button === Qt.RightButton) { menu.popup(); return }
-                                if (point.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) { if (line.modelData.run) pane.pick(line.modelData.id); return }
+                                if (tap.point.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) { if (line.modelData.run) pane.pick(line.modelData.id); return }
                                 if (!line.draft) return
                                 const found = pane.cells.findIndex(key => point.position.x >= pane.columns[key].x && point.position.x < pane.columns[key].x + pane.columns[key].w)
                                 if (found >= 0) { pane.cell = found; pane.edit("") }
@@ -730,6 +733,8 @@ FocusScope {
                     y: rowY
                     cellWidth: pane.columns[column].w - 4
                     rowHeight: table.line
+                    adds: true
+                    onAdd: pane.newDataset()
                     onChose: args => pane.change(args)
                     onClosed: table.forceActiveFocus()
                 }

@@ -1,5 +1,6 @@
 // Test-only Qt bridge loaded by ci/catalog-keys.sh into the real desktop process.
 #include <QGuiApplication>
+#include <QStyleHints>
 #include <QFont>
 #include <QQuickWindow>
 #include <QQuickItem>
@@ -517,6 +518,24 @@ void exerciseRuns(QQuickWindow *window) {
         }, 40000)) qFatal("Ctrl+Return did not run it: %s", qPrintable(pane->property("notice").toString()));
     if (length("runs") < 2) qFatal("The original run is gone");
     if (const auto shot = qEnvironmentVariable("STUDIO_TEST_SHOT"); !shot.isEmpty()) window->grabWindow().save(shot);
+    // Data that is not listed is added from the cell; Back keeps the run waiting.
+    table->forceActiveFocus();
+    QMetaObject::invokeMethod(pane, "begin", Q_ARG(QVariant, QVariant(QVariantMap{})));
+    if (!QTest::qWaitFor([&] { return length("drafts") == 1 && !pane->property("saving").toBool(); }, 15000)) qFatal("No run to add data to");
+    const auto waiting = pane->property("selected").toString();
+    table->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Return);
+    if (!QTest::qWaitFor([&] { return field() != nullptr; }, 5000)) qFatal("The new run's input did not open");
+    for (int n = 0; n < 3; ++n) QTest::keyClick(window, Qt::Key_Q);
+    QTest::qWait(500);
+    QTest::keyClick(window, Qt::Key_Return);
+    if (!QTest::qWaitFor([&] { return button(window->contentItem(), "Check file") != nullptr; }, 5000)) qFatal("The input cell offers no way to add data");
+    QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
+    if (!QTest::qWaitFor([&] { return pane->property("active").toBool(); }, 5000) || pane->property("selected").toString() != waiting)
+        qFatal("Leaving the import lost the run");
+    table->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Delete);
+    if (!QTest::qWaitFor([&] { return length("drafts") == 0; }, 15000)) qFatal("The waiting run was not discarded");
     // Discarding goes on to the next row, and the selected row stays in view.
     auto inView = [&] {
         const auto *row = table->property("currentItem").value<QQuickItem *>();
@@ -545,6 +564,16 @@ void exerciseRuns(QQuickWindow *window) {
     QTest::keyClick(window, Qt::Key_Down);
     QTest::keyClick(window, Qt::Key_Space);
     if (length("comparable") != 2) qFatal("Space and Down did not mark two runs");
+    // Ctrl and a click unmark a row and mark it again.
+    auto ctrlClick = [&] {
+        auto *row = table->property("currentItem").value<QQuickItem *>();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, row->mapToScene(QPointF(16, row->height() / 2)).toPoint());
+    };
+    ctrlClick();
+    if (!QTest::qWaitFor([&] { return length("comparable") == 1; }, 2000)) qFatal("Ctrl and a click did not unmark the run");
+    QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+    ctrlClick();
+    if (!QTest::qWaitFor([&] { return length("comparable") == 2; }, 2000)) qFatal("Ctrl and a click did not mark the run");
     // They also start an experiment, with no model to choose first. Back
     // returns to the same marks.
     auto *trial = button(window->contentItem(), "Experiment with 2 runs");
