@@ -83,7 +83,8 @@ Flickable {
                     readonly property var pick: current ?? eligible.find(s => s.run_id === cell?.best?.run_id) ?? eligible[0]
                     readonly property var pair: cell?.paired
                     readonly property bool onScreen: y + height > grid.contentY && y < grid.contentY + grid.height
-                        && dataset.x + width > grid.contentX && dataset.x < grid.contentX + grid.width
+                        // A tile can outlive its column for one update.
+                        && !!dataset && dataset.x + width > grid.contentX && dataset.x < grid.contentX + grid.width
                     y: grid.header + index * grid.rowHeight
                     width: dataset.width
                     height: grid.rowHeight - 8
