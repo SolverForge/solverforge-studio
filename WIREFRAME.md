@@ -79,7 +79,7 @@ Operations (dispatched by `op`, reads answer current state, never a stored recei
 | `workbench.draft_save` / `workbench.draft_delete` | yes | Start, change or discard a draft run |
 | `workbench.draft_submit` | yes | Turn a draft into the run its preview showed |
 | `workbench.runs` / `workbench.run` / `workbench.view` | no | Run history, score trajectory and plan drawing. A `snapshot_ms` lookup identifies a saved plan within that run. A view downloads missing roads unless `local_only` is set; the tables set it and answer `roads_required` with a notice instead. |
-| `workbench.fill` / `workbench.fill_apply` | no / yes | Rank possible placements, then apply one to a child dataset |
+| `workbench.fill` / `workbench.fill_apply` | no / yes | Rank possible placements, then apply one to a child dataset that records the names shown |
 | `workbench.experiments` / `workbench.experiment` | no | Experiment catalog, individual results and progress |
 | `project.context` / `project.rename` | no / yes | Current directory snapshot; change the display name |
 | `conversation.current` / `conversation.list` | no | Active association and saved sessions |

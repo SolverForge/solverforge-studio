@@ -551,17 +551,22 @@ WorkPage {
                             required property var modelData
                             required property int index
                             Layout.fillWidth: true
+                            Layout.topMargin: option.index ? Theme.space(4) : 0
                             spacing: 12
-                            Meta { text: String(option.index + 1) }
+                            Meta { Layout.preferredWidth: 20; Layout.alignment: Qt.AlignTop; text: String(option.index + 1) }
                             ColumnLayout {
                                 Layout.preferredWidth: 310
-                                Layout.maximumWidth: 340
+                                Layout.minimumWidth: 310
+                                Layout.maximumWidth: 310
+                                Layout.alignment: Qt.AlignTop
                                 Caption { Layout.fillWidth: true; color: Theme.text; font.weight: Font.DemiBold; text: option.modelData.label ?? option.modelData.id }
                                 ScoreReadout { Layout.fillWidth: true; value: option.modelData.score; ink: option.modelData.feasible ? Theme.mint : Theme.amber }
                                 RowLayout { Meta { text: "Δ" } ScoreReadout { value: option.modelData.delta; difference: true } }
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                Layout.preferredWidth: 1
                                 Repeater {
                                     model: option.modelData.changes
                                     delegate: RowLayout {
@@ -569,11 +574,12 @@ WorkPage {
                                         required property var modelData
                                         Layout.fillWidth: true
                                         Caption { Layout.fillWidth: true; text: effect.modelData.constraint; wrapMode: Text.WordWrap; elide: Text.ElideNone }
-                                        Meta { color: Theme.muted; font.family: inspector.app.monoFamily; text: effect.modelData.delta }
+                                        ScoreReadout { value: String(effect.modelData.delta).split("/").filter(p => parseFloat(p) !== 0).join("/") || effect.modelData.delta; difference: true; pixelSize: Theme.sizeMeta }
                                     }
                                 }
                             }
                             StudioButton {
+                                Layout.alignment: Qt.AlignTop
                                 text: qsTr("Save as new dataset")
                                 onClicked: inspector.request("fill_apply", Object.assign(inspector.planSource(), {
                                     item: entry.modelData.id, value: option.modelData.id, profile: inspector.profile,

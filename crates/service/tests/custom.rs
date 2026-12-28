@@ -1082,6 +1082,9 @@ fn a_scalar_project_is_a_model_with_weights_that_solves() {
     let best = &item["options"][0];
     assert!(matches!(best["label"].as_str(), Some("Ada" | "Dario")));
     let copy = wb.call("workbench.fill_apply", json!({"dataset":dataset["id"],"item":"task-0","value":best["id"],"expected_revision":fill["revision"]}));
+    let placed = &copy["dataset"]["patch"][0];
+    assert_eq!(placed["item_label"], item["label"], "{placed}");
+    assert_eq!(placed["value_label"], best["label"], "{placed}");
     assert_eq!(
         wb.call(
             "workbench.evaluate",

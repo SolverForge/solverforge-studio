@@ -654,6 +654,22 @@ impl Service {
             return Err(ServiceError::new("invalid_choice", "No placement returned"));
         }
         let mut patch = json!([{"op": "fill", "item": item, "value": value}]);
+        // Keep the names the ranking showed; ids alone do not say what changed.
+        if let Ok((_, _, _, ranked)) =
+            self.inspect_plan("fill", args, json!({"items":[item],"top":50}))
+        {
+            let named = |list: &Value, id: &str| {
+                list.as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|entry| entry["id"] == id)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let ranked = named(&ranked["items"], item);
+            patch[0]["item_label"] = ranked["label"].clone();
+            patch[0]["value_label"] = named(&ranked["options"], value)["label"].clone();
+        }
         if let Some(run) = args["run"].as_str() {
             patch[0]["from_run"] = json!(run);
         }

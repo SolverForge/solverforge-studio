@@ -73,7 +73,7 @@ ColumnLayout {
         case "patch": return qsTr("an edit of")
         case "copy": return qsTr("a copy of")
         case "run": return qsTr("a replan of a run of")
-        case "fill": return qsTr("open items placed in")
+        case "fill": return qsTr("placing an open item in")
         case "input": return qsTr("input given to")
         case "import": return qsTr("an earlier Workbench")
         }
@@ -159,8 +159,8 @@ ColumnLayout {
     RowLayout {
         visible: pane.renaming
         spacing: Theme.space(2)
-        TextField { id: nameField; Layout.preferredWidth: 260; Accessible.name: qsTr("Dataset name"); onAccepted: if (saveName.enabled) saveName.clicked() }
-        TextField { id: tagsField; Layout.preferredWidth: 220; Accessible.name: qsTr("Tags"); placeholderText: qsTr("tags, comma separated") }
+        TextField { id: nameField; Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 260; Layout.maximumWidth: 260; Accessible.name: qsTr("Dataset name"); onAccepted: if (saveName.enabled) saveName.clicked() }
+        TextField { id: tagsField; Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 220; Layout.maximumWidth: 220; Accessible.name: qsTr("Tags"); placeholderText: qsTr("tags, comma separated") }
         StudioButton {
             id: saveName
             enabled: !pane.conflict
@@ -220,7 +220,7 @@ ColumnLayout {
         wrapMode: Text.WrapAnywhere
         elide: Text.ElideNone
         text: [qsTr("Input r%1").arg(pane.headRevision?.number ?? ""), pane.headRevision?.digest?.slice(0, 12),
-               pane.headRevision?.check?.file, pane.headRevision?.source_run].filter(Boolean).join("  ·  ")
+               pane.headRevision?.check?.file].filter(Boolean).join("  ·  ")
     }
     readonly property var firstRevision: dataset?.revisions?.find(v => v.number === 1) ?? null
     // Size, origin, tags.
@@ -236,13 +236,14 @@ ColumnLayout {
             text: {
                 const d = pane.dataset
                 if (!d) return ""
-                if (d.parent_id) return qsTr("Made as %1 %2").arg(pane.madeFrom(d)).arg(d.parent_name ?? d.parent_id)
+                if (d.parent_id) return (d.origin === "fill" ? qsTr("Made by %1 %2") : qsTr("Made as %1 %2")).arg(pane.madeFrom(d)).arg(d.parent_name ?? d.parent_id)
                 if (pane.firstRevision?.source_dataset)
                     return qsTr("Source removed · %1").arg(pane.firstRevision.parent_label || pane.firstRevision.source_dataset)
                 if (["patch", "copy", "run", "fill", "input"].includes(d.origin)) return qsTr("Earlier source unavailable")
                 return qsTr("Made from %1").arg(pane.madeFrom(d))
             }
         }
+        Crumb { visible: !!pane.headRevision?.source_run; text: qsTr("Source run  ›"); onClicked: pane.follow({kind: "run", id: pane.headRevision.source_run, model: pane.dataset.model}) }
         Meta { text: Theme.when(pane.dataset?.created_at) }
         Repeater {
             model: pane.dataset?.tags ?? []
@@ -362,7 +363,7 @@ ColumnLayout {
         delegate: Caption {
             required property var modelData
             Layout.fillWidth: true
-            text: "·  " + (modelData.op === "edit" ? modelData.summary : qsTr("Placed %1 at %2.").arg(modelData.item).arg(modelData.value))
+            text: "·  " + (modelData.op === "edit" ? modelData.summary : (modelData.item_label ?? modelData.item) + "  →  " + (modelData.value_label ?? modelData.value))
         }
     }
 
