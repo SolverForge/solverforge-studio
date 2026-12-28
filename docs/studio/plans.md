@@ -145,7 +145,7 @@ When the runs used different inputs, builds or scoring, or that was not
 recorded, Studio says they are not comparable and shows no differences.
 
 <p align="center">
-  <img src="../../assets/screens/compare.webp" alt="Two runs of the same roster compared: only the time limit differs, and the costs that changed most are listed first" width="800">
+  <img src="../../assets/screens/compare.webp" alt="Two runs of Monday's roster compared: only the profile differs, and the costs that changed most are listed first" width="800">
 </p>
 
 You can rename a run, cancel one mid-solve and keep the best plan found so

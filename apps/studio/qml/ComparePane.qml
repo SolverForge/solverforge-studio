@@ -21,6 +21,7 @@ ColumnLayout {
         const row = (kind, name, values, deltas) => ({kind, name, values, deltas: deltas ?? [],
             same: values.every(v => v === values[0])})
         const facts = [
+            // Named above each column too, but a run's own name may stand there.
             row("fact", qsTr("Input"), runs.map(r => [r.dataset_name ?? qsTr("Deleted dataset"), r.revision_number ? "r" + r.revision_number : ""].filter(Boolean).join("  "))),
             row("fact", qsTr("Profile"), runs.map(r => [r.profile_name ?? qsTr("Deleted profile"), r.profile_revision ? "v" + r.profile_revision : ""].filter(Boolean).join("  "))),
             row("fact", qsTr("Build"), runs.map(r => r.build_digest ? r.build_digest.slice(0, 8) : "—")),
@@ -87,7 +88,7 @@ ColumnLayout {
         Row {
             id: heads
             x: pane.nameWidth
-            height: 84
+            height: 102
             Repeater {
                 model: pane.runs
                 delegate: AbstractButton {
@@ -99,8 +100,8 @@ ColumnLayout {
                     height: heads.height
                     focusPolicy: Qt.TabFocus
                     hoverEnabled: true
-                    text: modelData.label || Theme.when(modelData.created_at)
-                    Accessible.name: qsTr("Open run %1, %2").arg(text).arg(modelData.score ?? qsTr("no score"))
+                    text: modelData.label || (modelData.dataset_name ?? qsTr("Deleted dataset"))
+                    Accessible.name: qsTr("Open run %1, %2, %3").arg(text).arg(Theme.when(modelData.created_at)).arg(modelData.score ?? qsTr("no score"))
                     onClicked: pane.openRun(modelData.id)
                     Keys.onReturnPressed: clicked()
                     Keys.onEnterPressed: clicked()
@@ -115,6 +116,7 @@ ColumnLayout {
                             Octagon { status: entrant.modelData.status ?? ""; feasible: entrant.modelData.feasible ?? null }
                             Text { Layout.fillWidth: true; Layout.minimumWidth: 0; color: Theme.text; font.pixelSize: Theme.sizeUi; font.weight: Font.DemiBold; elide: Text.ElideRight; textFormat: Text.PlainText; text: entrant.text }
                         }
+                        Meta { text: Theme.when(entrant.modelData.created_at) }
                         ScoreReadout { value: entrant.modelData.score ?? "—"; pixelSize: Theme.sizeMeta }
                         Meta {
                             font.family: "JetBrains Mono"
