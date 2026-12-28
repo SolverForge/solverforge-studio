@@ -731,6 +731,12 @@ void exercise() {
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Check") return exerciseCheckView(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Load") return exerciseLoad(window);
     auto key = [window](Qt::Key k) { QTest::keyClick(window, k); };
+    // Search can open from a page where nothing holds the keyboard.
+    if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Space") {
+        QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, "experiments"));
+        QTest::qWait(500);
+        for (auto *item = window->activeFocusItem(); item && item != window->contentItem(); item = window->activeFocusItem()) item->setFocus(false);
+    }
     QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
     for (auto k : {Qt::Key_M, Qt::Key_O, Qt::Key_D, Qt::Key_E, Qt::Key_L, Qt::Key_S}) key(k);
     key(Qt::Key_Return);
@@ -744,7 +750,11 @@ void exercise() {
     if (!QTest::qWaitFor([&] {
             auto *focus = window->activeFocusItem();
             return !focus || !focus->inherits("QQuickTextInput");
-        }, 3000)) qFatal("The palette kept the keyboard");
+        }, 3000)) {
+        auto *focus = window->activeFocusItem();
+        qFatal("After the palette the keyboard is in %s \"%s\", visible %d", focus->metaObject()->className(),
+               qPrintable(focus->property("placeholderText").toString()), focus->isVisible());
+    }
     key(Qt::Key_Slash);
     key(Qt::Key_Z);
     key(Qt::Key_Z);

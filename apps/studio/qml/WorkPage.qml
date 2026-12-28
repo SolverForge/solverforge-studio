@@ -39,6 +39,8 @@ FocusScope {
         if (!activePage) return
         childDeck.leave()
         deck.current = null
+        // Nothing may have held the keyboard before; a hidden page must not keep it.
+        focus = false
         if (previousFocus?.visible && previousFocus.enabled) previousFocus.forceActiveFocus()
         previousFocus = null
         closed()
