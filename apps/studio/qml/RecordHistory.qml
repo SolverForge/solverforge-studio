@@ -191,6 +191,7 @@ Item {
             visible: !experiment.visible && !view.digest && !view.vacant
             SearchField {
                 id: filter
+                results: trials
                 Layout.fillWidth: true
                 placeholderText: Accessible.name
                 sequences: view.searchKeys

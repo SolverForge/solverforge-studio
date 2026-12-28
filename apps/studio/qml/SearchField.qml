@@ -10,6 +10,8 @@ TextField {
 
     /// Key sequences that focus this field; the first is shown.
     property var sequences: []
+    /// The list being searched, with a `grab()`. Down moves on to it.
+    property var results: null
 
     leftPadding: Theme.space(3) + 14 + Theme.space(2)
     rightPadding: Theme.space(3) + (cap.visible ? cap.width + Theme.space(2) : 0)
@@ -18,6 +20,11 @@ TextField {
     Keys.onEscapePressed: event => {
         if (text === "") { event.accepted = false; return }
         clear()
+    }
+
+    Keys.onDownPressed: event => {
+        if (!results?.visible) { event.accepted = false; return }
+        results.grab()
     }
 
     IconImage {

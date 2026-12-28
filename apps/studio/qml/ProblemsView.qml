@@ -176,6 +176,12 @@ ColumnLayout {
             else view.refresh()
         }
     }
+    readonly property var searchKeys: JSON.parse(view.app.keymap || "{}")["page.search"] ?? []
+    Shortcut {
+        sequences: view.searchKeys
+        enabled: search.visible && !(view.Window.activeFocusItem instanceof TextInput) && !(view.Window.activeFocusItem instanceof TextEdit)
+        onActivated: search.forceActiveFocus()
+    }
     Shortcut {
         sequences: [StandardKey.Save, "Ctrl+Return"]
         enabled: view.visible && view.editing
@@ -331,11 +337,12 @@ ColumnLayout {
             }
             SearchField {
                 id: search
+                results: table
                 Layout.fillWidth: true
                 Layout.minimumWidth: 80
                 placeholderText: view.adding ? qsTr("Find one to use") : qsTr("Search")
                 Accessible.name: placeholderText
-                sequences: JSON.parse(view.app.keymap || "{}")["page.search"] ?? []
+                sequences: view.searchKeys
             }
             ProblemFilter { id: owner; visible: view.files; problems: view.problems }
             StudioButton {
