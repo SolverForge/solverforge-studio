@@ -407,13 +407,14 @@ FocusScope {
     // ---- columns -------------------------------------------------------
     readonly property var columns: {
         const wide = width
-        const list = [["mark", 40], ["input", 0], ["optimizer", wide > 1180 ? 270 : 180], ["profile", wide > 1180 ? 170 : 130], ["limit", 70],
-                      ["score", 290], ["problem", wide > 1380 ? 160 : 0], ["started", wide > 1040 ? 120 : 0]]
+        const tight = wide < 900
+        const list = [["mark", 40], ["input", 0], ["optimizer", wide > 1180 ? 270 : tight ? 130 : 180], ["profile", wide > 1180 ? 170 : tight ? 110 : 130], ["limit", tight ? 52 : 70],
+                      ["score", tight ? 216 : 290], ["problem", wide > 1380 ? 160 : 0], ["started", wide > 1040 ? 120 : 0]]
         const rest = wide - Theme.space(3) - list.reduce((sum, c) => sum + c[1], 0)
         const at = {}
         let x = 0
         for (const [key, size] of list) {
-            const w = key === "input" ? Math.max(170, rest) : size
+            const w = key === "input" ? Math.max(140, rest) : size
             at[key] = {x: x, w: w}
             x += w
         }
@@ -524,10 +525,12 @@ FocusScope {
             IconButton { visible: pane.executionOffset > 0; glyph: "chevron-up"; text: qsTr("Newer formulation results"); onClicked: pane.executionPage(pane.executionOffset - 100) }
             IconButton { visible: pane.moreExecutions; glyph: "chevron-down"; text: qsTr("Older formulation results"); onClicked: pane.executionPage(pane.executionOffset + 100) }
             Meta { visible: search.text.trim() !== "" || owner.value !== ""; font.family: "JetBrains Mono"; text: pane.filteredRuns.length + "/" + pane.runs.length }
-            ProblemFilter { id: owner; problems: pane.problems; Layout.preferredWidth: 160 }
+            // In a small window a message needs the room more than the filter does.
+            ProblemFilter { id: owner; visible: pane.width >= 900 || pane.notice === ""; problems: pane.problems; Layout.preferredWidth: pane.width < 900 ? 130 : 160 }
             SearchField {
                 id: search
-                Layout.preferredWidth: pane.width > 1100 ? 240 : 160
+                objectName: "runSearch"
+                Layout.preferredWidth: pane.width > 1100 ? 240 : pane.width < 900 ? 140 : 160
                 Accessible.name: qsTr("Search runs")
                 sequences: pane.keymap["page.search"] ?? []
                 onTextChanged: if (pane.runs.length > 1000) typed.restart(); else pane.settle()
@@ -805,7 +808,7 @@ FocusScope {
                     Rectangle {
                         visible: pane.costs.length > 0
                         Layout.fillHeight: true
-                        Layout.preferredWidth: pane.width > 1250 ? 400 : 290
+                        Layout.preferredWidth: pane.width > 1250 ? 400 : pane.width < 900 ? 240 : 290
                         color: Theme.surface
                         Rectangle { width: 1; height: parent.height; color: Theme.separator }
                         ListView {

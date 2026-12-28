@@ -904,6 +904,7 @@ Item {
     component ListSearch: RowLayout {
         id: search
         property alias text: searchField.text
+        property alias results: searchField.results
         property int shown
         property int total
         property bool filtered: false
@@ -928,7 +929,7 @@ Item {
     PageViewport {
         anchors.fill: parent
         visible: !tools.current && view.everyRun
-        minimumWidth: 900
+        minimumWidth: 700
         minimumHeight: 480
         RunsPane {
             id: runTable
@@ -1074,6 +1075,7 @@ Item {
                 }
                 ListSearch {
                     id: recordSearch
+                    results: view.profiles ? profileTable : datasetTable
                     noun: view.profiles ? qsTr("profile") : qsTr("dataset")
                     nouns: view.profiles ? qsTr("profiles") : qsTr("datasets")
                     shown: view.shownRecords.length
@@ -1094,10 +1096,11 @@ Item {
                 Layout.fillHeight: true
                 visible: view.listing && !view.shownRecords.length && view.indexed
                 title: view.records.length ? qsTr("No matches") : view.profiles ? qsTr("Profiles") : qsTr("Datasets")
-                actions: [{ text: view.records.length ? qsTr("Clear filters") : qsTr("Browse models"), kind: "primary" }]
+                actions: [{ text: view.records.length ? qsTr("Clear filters") : view.profiles ? qsTr("Browse models") : qsTr("New dataset…"), kind: "primary" }]
                 onTriggered: {
                     if (view.records.length) { recordSearch.text = ""; view.selectedTag = "" }
-                    else view.browseModels()
+                    else if (view.profiles) view.browseModels()
+                    else uploadDialog.open()
                 }
             }
             DatasetsPane {
@@ -1131,6 +1134,7 @@ Item {
                 IconButton { glyph: "maximize-2"; text: qsTr("Open model"); sequence: "Return"; enabled: !!modelTable.row; onClicked: modelTable.openModel(modelTable.row) }
                 ListSearch {
                     id: modelSearch
+                    results: modelTable
                     noun: qsTr("model")
                     nouns: qsTr("models")
                     shown: view.shownModels.length

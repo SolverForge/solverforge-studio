@@ -294,6 +294,18 @@ void exercisePages(QQuickWindow *window) {
         listed++;
     }
     if (measured < 4) qFatal("Only %d pages showed a table", measured);
+    // Find a dataset, choose it and open it without the pointer.
+    auto *view = page(window->contentItem());
+    auto shown = [&] { return view->property("shownRecords").value<QJSValue>().property("length").toInt(); };
+    const int all = shown();
+    QTest::keyClick(window, Qt::Key_Slash);
+    for (const auto key : {Qt::Key_M, Qt::Key_O, Qt::Key_N, Qt::Key_T, Qt::Key_H}) QTest::keyClick(window, key);
+    if (!QTest::qWaitFor([&] { return shown() > 0 && shown() < all; }, 5000)) qFatal("Typing did not narrow the datasets: %d of %d", shown(), all);
+    QTest::keyClick(window, Qt::Key_Down);
+    QTest::keyClick(window, Qt::Key_Return);
+    if (!QTest::qWaitFor([&] { return !view->property("datasetId").toString().isEmpty(); }, 10000)) qFatal("Return did not open the dataset");
+    QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
+    if (!QTest::qWaitFor([&] { return shown() > 0 && shown() < all && visibleNamed(window->contentItem(), "recordTable"); }, 10000)) qFatal("Back lost the search");
     qInfo().noquote() << "Pages steady across" << listed << "visits," << measured << "tables fit";
     QCoreApplication::quit();
 }
@@ -472,6 +484,20 @@ void exerciseRuns(QQuickWindow *window) {
     QQuickItem *pane = table;
     while (pane && !pane->property("draftRows").isValid()) pane = pane->parentItem();
     if (!pane) qFatal("The table has no runs pane");
+    // The whole table and its toolbar fit, down to the smallest window.
+    auto *finder = visibleNamed(pane, "runSearch");
+    const auto size = window->size();
+    for (int width = window->minimumWidth(); width <= 1920; width += 48) {
+        window->resize(width, size.height());
+        if (!QTest::qWaitFor([&] { return window->contentItem()->width() == width; }, 2000)) qFatal("The window stayed at %d", window->width());
+        QTest::qWait(20);
+        const auto last = pane->property("columns").value<QJSValue>().property("started");
+        const auto end = pane->mapToScene(QPointF(last.property("x").toNumber() + last.property("w").toNumber(), 0)).x();
+        const auto tools = finder ? finder->mapToScene(QPointF(finder->width(), 0)).x() : 1e9;
+        if (qMax(end, tools) > width + 0.5) qFatal("Runs loses %.0f px at %d", qMax(end, tools) - width, width);
+    }
+    window->resize(size);
+    QTest::qWait(20);
     auto length = [&](const char *name) { return pane->property(name).value<QJSValue>().property("length").toInt(); };
     if (!QTest::qWaitFor([&] { return pane->property("selected").toString() == original; }, 15000)) qFatal("The newest run is not selected");
     table->forceActiveFocus();
@@ -644,6 +670,9 @@ void exerciseRuns(QQuickWindow *window) {
     if (!QTest::qWaitFor([&] { return offered("New Problem") && visibleNamed(window->contentItem(), "recordTable"); }, 15000))
         qFatal("The Problem is not listed");
     exerciseWidths(window);
+    // It opens again from the list by keyboard.
+    for (const auto key : {Qt::Key_Slash, Qt::Key_D, Qt::Key_E, Qt::Key_P, Qt::Key_Down, Qt::Key_Return}) QTest::keyClick(window, key);
+    if (!QTest::qWaitFor([&] { return offered("New run"); }, 15000)) qFatal("Return did not open the Problem");
     qInfo() << "Repeated on another input by keyboard";
     QCoreApplication::quit();
 }
