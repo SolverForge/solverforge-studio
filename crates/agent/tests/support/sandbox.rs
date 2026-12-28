@@ -28,10 +28,12 @@ impl Drop for Owner {
 
 // Managed launchers choose a runtime per home. Resolve the installed generation
 // once so a fresh HOME neither bootstraps packages nor inherits a profile.
-fn managed_cli(root: &Path) -> Option<std::path::PathBuf> {
+fn managed_cli() -> Option<std::path::PathBuf> {
     use sha2::{Digest, Sha256};
-    let version = isolated(root, Path::new("hermes"))
+    // The launcher needs its own install state even to print where it lives.
+    let version = Command::new("hermes")
         .arg("--version")
+        .stdin(Stdio::null())
         .output()
         .ok()?;
     let text = std::str::from_utf8(&version.stdout).ok()?;
@@ -123,7 +125,7 @@ webapp:
             .unwrap();
         let cli = std::env::var_os("HERMES_CLI")
             .map(std::path::PathBuf::from)
-            .or_else(|| managed_cli(&root))
+            .or_else(managed_cli)
             .unwrap_or_else(|| "hermes".into());
         let child = isolated(&root, &cli)
             .stdout(Stdio::null())
