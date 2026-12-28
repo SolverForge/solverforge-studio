@@ -110,10 +110,52 @@ static void exerciseTrace(QQmlEngine *engine) {
     qInfo() << "Trace 20000 reports, extrema preserved, vertices" << indices.size();
 }
 
+// A running solve replaces the plan while its rows are drawn. Rows leave before
+// their bars do; ci/catalog-keys.sh fails on any script error that logs.
+static void exercisePlanChanges(QQmlEngine *engine) {
+    QQmlComponent component(engine, "ai.solverforge.studio", "PlanDrawing");
+    auto plan = [&](bool board, int rows, int shift) {
+        QVariantList lanes;
+        for (int i = 0; i < rows; ++i) {
+            QVariantList items;
+            for (int j = 0; j < 4; ++j) {
+                const auto id = QString("Shift %1").arg((i * 4 + j + shift) % (rows * 4));
+                items << QVariantMap{{"id", id}, {"label", id}, {"startMinute", j * 300 + shift}, {"endMinute", j * 300 + shift + 200}};
+            }
+            lanes << QVariantMap{{"id", i ? QString("employee:%1").arg(i) : "open"}, {"label", QString("Row %1").arg(i)}, {"items", items}};
+        }
+        if (board) return desktopData(engine, QVariantMap{{"kind", "assignments"}, {"boards", QVariantList{QVariantMap{{"title", "Board"}, {"lanes", lanes}}}}});
+        return desktopData(engine, QVariantMap{{"kind", "timeline"}, {"model", QVariantMap{{"lanes", lanes}}}});
+    };
+    QQuickWindow window;
+    window.resize(1280, 720);
+    auto *drawing = qobject_cast<QQuickItem *>(component.createWithInitialProperties({{"planData", plan(false, 8, 0)}, {"searchKeys", QStringList{}}}));
+    if (!drawing) qFatal("%s", qPrintable(component.errorString()));
+    drawing->setParent(&window);
+    drawing->setParentItem(window.contentItem());
+    drawing->setSize(window.size());
+    window.show();
+    if (!QTest::qWaitForWindowExposed(&window)) qFatal("Changing plan not shown");
+    auto *grid = drawing->findChild<QQuickItem *>("scheduleGrid");
+    for (bool board : {false, true}) {
+        for (int n = 1; n <= 12; ++n) {
+            const int rows = n % 3 ? 8 : 2;
+            drawing->setProperty("planData", plan(board, rows, n));
+            // Every other plan arrives before the last one has settled.
+            if (n % 2) QTest::qWait(30);
+            if (!grid || grid->property("count").toInt() != rows + board) qFatal("Plan %d drew the wrong rows", n);
+        }
+    }
+    drawing->setProperty("planData", desktopData(engine, QVariantMap{}));
+    QTest::qWait(30);
+    qInfo() << "Plans replaced while drawn";
+}
+
 void exerciseSchedule(QQuickWindow *desktop) {
     auto *engine = qmlEngine(desktop);
     if (!engine) qFatal("Desktop QML engine not found");
     exerciseTrace(engine);
+    exercisePlanChanges(engine);
     QQmlComponent component(engine, "ai.solverforge.studio", "PlanDrawing");
     if (!component.isReady()) qFatal("%s", qPrintable(component.errorString()));
     QVariantList lanes;

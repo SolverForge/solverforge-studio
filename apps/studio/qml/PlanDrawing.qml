@@ -415,11 +415,11 @@ ColumnLayout {
                 id: space
                 x: 216; width: Math.max(1, lane.width - x); height: lane.height; clip: true
                 Rectangle {
-                    visible: !!drawing.picked && !drawing.showOriginal && (drawing.hoverRow >= 0 ? drawing.hoverRow === lane.index : drawing.proposedLane === lane.modelData.id)
+                    visible: !!drawing.picked && !drawing.showOriginal && (drawing.hoverRow >= 0 ? drawing.hoverRow === lane?.index : drawing.proposedLane === lane?.modelData.id)
                     z: 2
                     x: Math.max(0, (drawing.picked?.startMinute ?? 0) - drawing.first) * space.width / drawing.span
                     width: Math.max(3, (Math.min(drawing.picked?.endMinute ?? 0, drawing.first + drawing.span) - drawing.first) * space.width / drawing.span - x)
-                    y: 6 + (lane.proposed ? lane.tracks * 31 : 0); height: 27
+                    y: 6 + (lane?.proposed ? lane.tracks * 31 : 0); height: 27
                     color: Theme.raised
                     border.color: Theme.mint; border.width: 2
                     clip: true
@@ -431,11 +431,11 @@ ColumnLayout {
                     delegate: Rectangle { required property int index; x: space.width * index / Math.max(1, ticks.count); width: 1; height: space.height; color: Theme.separator }
                 }
                 Repeater {
-                    model: (lane.modelData.overlays ?? []).filter(o => o.endMinute > drawing.first && o.startMinute < drawing.first + drawing.span)
+                    model: (lane?.modelData.overlays ?? []).filter(o => o.endMinute > drawing.first && o.startMinute < drawing.first + drawing.span)
                     delegate: Rectangle {
                         required property var modelData
-                        x: (modelData.startMinute - drawing.first) * space.width / drawing.span
-                        width: (modelData.endMinute - modelData.startMinute) * space.width / drawing.span
+                        x: (modelData.startMinute - drawing.first) * (space?.width ?? 0) / drawing.span
+                        width: (modelData.endMinute - modelData.startMinute) * (space?.width ?? 0) / drawing.span
                         height: space.height
                         color: modelData.tone === "emerald" ? Theme.raised : Theme.hover
                         Rectangle { width: parent.width; height: 2; color: parent.modelData.tone === "emerald" ? Theme.mint : Theme.faint }
@@ -447,12 +447,13 @@ ColumnLayout {
                     delegate: AbstractButton {
                         id: task
                         focusPolicy: Qt.NoFocus
-                        // A bar can outlive its row for one update while the rows change.
+                        // A bar can outlive its row for one update while the rows change,
+                        // so anything that also follows the drawing must allow for that.
                         readonly property bool selected: drawing.selectedLane === lane?.index && drawing.selectedEntry === index
                         required property var modelData
                         required property int index
                         readonly property var was: drawing.before[drawing.positionKey(drawing.board ? drawing.group.title ?? "" : "", modelData)]
-                        readonly property bool moved: !!was && (was.lane !== (lane.open && drawing.board ? "open" : lane.modelData.id)
+                        readonly property bool moved: !!was && !!lane && (was.lane !== (lane.open && drawing.board ? "open" : lane.modelData.id)
                                                                 || (!drawing.board && was.start !== modelData.startMinute))
                         property real shift: 0
                         transform: Translate { x: task.shift }
@@ -463,10 +464,12 @@ ColumnLayout {
                             shift = (was.start - modelData.startMinute) * space.width / drawing.span
                             slide.start()
                         }
-                        readonly property color ink: lane.open || modelData.tone === "rose" || modelData.broken?.length ? Theme.coral : modelData.tone === "amber" ? Theme.amber : Theme.mint
-                        x: drawing.board ? index % lane.columns * space.width / lane.columns : Math.max(0, modelData.startMinute - drawing.first) * space.width / drawing.span
-                        y: 6 + 31 * (drawing.board ? Math.floor(index / lane.columns) : modelData.track)
-                        width: drawing.board ? space.width / lane.columns - 4 : Math.max(3, (Math.min(modelData.endMinute, drawing.first + drawing.span) - Math.max(drawing.first, modelData.startMinute)) * space.width / drawing.span - 1)
+                        readonly property color ink: lane?.open || modelData.tone === "rose" || modelData.broken?.length ? Theme.coral : modelData.tone === "amber" ? Theme.amber : Theme.mint
+                        readonly property int columns: lane?.columns ?? 1
+                        readonly property real room: space?.width ?? 0
+                        x: drawing.board ? index % columns * room / columns : Math.max(0, modelData.startMinute - drawing.first) * room / drawing.span
+                        y: 6 + 31 * (drawing.board ? Math.floor(index / columns) : modelData.track)
+                        width: drawing.board ? room / columns - 4 : Math.max(3, (Math.min(modelData.endMinute, drawing.first + drawing.span) - Math.max(drawing.first, modelData.startMinute)) * room / drawing.span - 1)
                         height: 27
                         text: modelData.label ?? String(modelData.id)
                         Accessible.name: text
