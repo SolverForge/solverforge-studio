@@ -586,8 +586,14 @@ void exerciseRuns(QQuickWindow *window) {
     // and the solve among the model's others.
     const auto solved = pane->property("selected").toString();
     table->forceActiveFocus();
+    if (!QTest::qWaitFor([&] { return pane->property("shown").value<QJSValue>().property("id").toString() == solved; }, 15000)) qFatal("The solve was not shown");
     QTest::keyClick(window, Qt::Key_Space);
     QTest::keyClick(window, Qt::Key_Down);
+    // The next run never stands above the evidence of the one before.
+    QMetaObject::invokeMethod(pane, "load");
+    if (const auto left = pane->property("shown").value<QJSValue>().property("id"); left.isString() && left.toString() == solved)
+        qFatal("The run before is still shown");
+    if (pane->property("drawing").value<QJSValue>().isObject()) qFatal("The plan before is still drawn");
     QTest::keyClick(window, Qt::Key_Space);
     if (length("comparable") != 2) qFatal("Space and Down did not mark two runs");
     // Ctrl and a click unmark a row and mark it again.

@@ -197,8 +197,20 @@ FocusScope {
     /// What the drawing is of. Only two plans of one run show what moved.
     property string subject: ""
     property int replayed: -1
+    property string loadedFor: ""
+    /// Nothing of the row before stays under this one, however late it answers.
+    function clear() {
+        loadedFor = ""
+        shown = null
+        drawing = null
+        drawn = ""
+        execution = null
+        latest.view = ++serial
+    }
     function load() {
-        if (!active || !row) { shown = null; drawing = null; drawn = ""; execution = null; return }
+        if (!active || !row || loadedFor !== row.id) clear()
+        if (!active || !row) return
+        loadedFor = row.id
         execution = null
         if (row.execution) {
             shown = null
@@ -357,7 +369,7 @@ FocusScope {
                 break
             case "stop": pane.refresh(); break
             case "run":
-                if (reply.execution) { pane.execution = reply.execution; break }
+                if (reply.execution) { if (reply.execution.id === pane.selected) pane.execution = reply.execution; break }
                 if (reply.run?.id !== pane.selected) break
                 pane.shown = reply.run
                 pane.draw(reply.run.plan_digest ? {run: reply.run.id} : {dataset: reply.run.dataset}, reply.run.plan_digest)
@@ -408,7 +420,7 @@ FocusScope {
     readonly property var columns: {
         const wide = width
         const tight = wide < 900
-        const list = [["mark", 40], ["input", 0], ["optimizer", wide > 1180 ? 270 : tight ? 130 : 180], ["profile", wide > 1180 ? 170 : tight ? 110 : 130], ["limit", tight ? 52 : 70],
+        const list = [["mark", 40], ["input", 0], ["optimizer", wide > 1180 ? 300 : tight ? 130 : 180], ["profile", wide > 1180 ? 170 : tight ? 110 : 130], ["limit", tight ? 52 : 70],
                       ["score", tight ? 216 : 290], ["problem", wide > 1380 ? 160 : 0], ["started", wide > 1040 ? 120 : 0]]
         const rest = wide - Theme.space(3) - list.reduce((sum, c) => sum + c[1], 0)
         const at = {}
@@ -433,6 +445,8 @@ FocusScope {
         property bool mono: false
         property bool alignEnd: false
         property string tail: ""
+        /// Room kept at the end for something drawn beside the words.
+        property real inset: 0
         property color ink: Theme.text
         readonly property var changes: entry.changes?.[key] ?? null
         readonly property bool fault: !!entry.fault && entry.fault === key
@@ -458,7 +472,7 @@ FocusScope {
             id: words
             anchors.fill: parent
             leftPadding: Theme.space(2)
-            rightPadding: Theme.space(2) + (rest.visible ? rest.width : 0)
+            rightPadding: Theme.space(2) + value.inset + (rest.visible ? rest.width : 0)
             verticalAlignment: Text.AlignVCenter
             horizontalAlignment: value.alignEnd ? Text.AlignRight : Text.AlignLeft
             color: value.ink
@@ -683,8 +697,9 @@ FocusScope {
                             font.weight: Font.DemiBold
                             text: "✓"
                         }
-                        RunCell { entry: line.modelData; current: line.current; key: "optimizer"; text: line.modelData.optimizer ?? "" }
+                        RunCell { entry: line.modelData; current: line.current; key: "optimizer"; text: line.modelData.optimizer ?? ""; inset: build.visible ? build.width + Theme.space(2) : 0 }
                         Digest {
+                            id: build
                             visible: pane.columns.optimizer.w > 250 && !!line.modelData.build
                             x: pane.columns.optimizer.x + pane.columns.optimizer.w - width - Theme.space(2)
                             anchors.verticalCenter: parent.verticalCenter
