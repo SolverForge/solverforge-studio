@@ -195,8 +195,15 @@ fn fill_ranks_each_open_shift_and_applying_one_makes_a_child_dataset() {
     );
     assert_eq!(
         child["patch"],
-        json!([{"op": "fill", "item": "Shift#0", "value": best["id"]}])
+        json!([{
+            "op": "fill",
+            "item": "Shift#0",
+            "item_label": options["items"][0]["label"],
+            "value": best["id"],
+            "value_label": best["label"],
+        }])
     );
+    assert!(best["label"].is_string(), "{best}");
     let plan = wb.call(
         "workbench.dataset",
         json!({"dataset": child["id"], "include_plan": true}),
