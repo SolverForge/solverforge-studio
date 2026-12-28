@@ -107,7 +107,13 @@ make a plan pass. [See a mapping worked through](docs/studio/case/export.md#chec
 Start with a question a run can answer. Say: does a new move cut driving time on
 long routes without hurting the short ones?
 
-![Milan delivery routes with the search history above the map](assets/screens/milan.webp)
+![Delivery routes through Milan, with the search history above the map](assets/screens/milan.webp)
+
+Solved Monday and need Tuesday? In [Runs](docs/studio/plans.md#run-it-again-on-other-data),
+press `Ctrl+D` on Monday's run and change its input. The build, profile and time
+limit stay the same.
+
+![Monday's run repeated in Runs: only its input changed, to Tuesday's roster](assets/screens/repeat.webp)
 
 In [Experiments](docs/studio/plans.md#compare-optimizer-versions), pick the builds
 and profiles, preview the cost and start. Studio runs them side by side on the
@@ -115,10 +121,7 @@ same datasets under one CPU budget, sized to the cores it finds. Each plan goes
 through the same check. Hold one dataset back for a final run, then export the
 results as Markdown.
 
-![An experiment on Windows: two runs side by side, their budget and score history](assets/screens/windows-experiment.webp)
-
-*The same app on Windows. Two runs shared the budget here, and both
-found a feasible roster.*
+![Two profiles tried on Monday's and Tuesday's rosters, with each plan's score and how both searched Monday's](assets/screens/measurements.webp)
 
 ## Take the optimizer with you
 
@@ -152,11 +155,11 @@ A model defines rules. A dataset supplies one starting plan. Opening a model
 shows its rules without choosing an input. A run records the selected revision,
 profile and result. Experiments compare versions on explicitly selected inputs.
 
-No agent or account needed for a first look. Open **Datasets → A month of
-shifts**, set a time limit and press **Solve**. Then **Inspect plan → Hold view**
-lets you study one shift while the search keeps going.
+No agent or account needed for a first look. In **Datasets**, select
+**A month of shifts**, choose **New run** and press **Solve**. Open the run, then
+**Inspect plan → Hold view** lets you study one shift while the search keeps going.
 
-![Factory tasks waiting to be scheduled on Windows, with one selected](assets/screens/windows-schedule.webp)
+![A roster held partway through its search: two support shifts are still open on Monday](assets/screens/roster.webp)
 
 [Installation, backups and rollback](docs/studio/installation.md) · [Replay a roster or follow a delivery](docs/studio/plans.md)
 

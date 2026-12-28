@@ -86,7 +86,7 @@ the first snapshot and pins the second. **Back to replay** leaves the
 original pin in place.
 
 <p align="center">
-  <img src="../../assets/screens/roster.webp" alt="A roster held at 8.622 seconds. Search continued past the white marker. Two early shifts are flagged and two support shifts remain open on Monday." width="960">
+  <img src="../../assets/screens/roster.webp" alt="A roster held at 12.720 seconds. Search continued past the white marker. Two support shifts remain open on Monday." width="960">
 </p>
 
 Choose **Find a flagged shift** to jump to a rule violation on the roster.
