@@ -2830,6 +2830,14 @@ fn a_solve_orphaned_by_a_dead_service_fails_as_interrupted() {
 fn roads_follow_the_network_setting() {
     let mut f = fixture("road-network");
     let args = json!({"dataset": f.first_demo_dataset("field-service-routing")});
+    // A copy changes nothing to measure, so it waits for no road map.
+    let copy = f.call(
+        "copy",
+        "workbench.dataset_patch",
+        json!({"dataset": args["dataset"], "operations": []}),
+    );
+    assert_eq!(copy["dataset"]["parent_id"], args["dataset"]);
+    assert!(!f.dir.join("roads").exists(), "a copy fetched roads");
     // Downloads are allowed here, and a list preview still starts none.
     let preview = json!({"dataset": args["dataset"], "local_only": true});
     let refused = f

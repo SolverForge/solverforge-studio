@@ -774,7 +774,12 @@ impl Service {
                 .map_err(|e| ServiceError::new("invalid_patch", e.0))?
         };
         let described = described(self, &parent.model)?;
-        let measured = self.measured_change(&described, &plan)?;
+        // A copy changes nothing to measure; a run measures what it still needs.
+        let measured = if all.is_empty() {
+            None
+        } else {
+            self.measured_change(&described, &plan)?
+        };
         let prepared = measured.as_ref().unwrap_or(&plan);
         let retain = |service: &Service, key: &str| -> Result<(), ServiceError> {
             if let Some(value) = measured.as_ref() {
