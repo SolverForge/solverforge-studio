@@ -26,5 +26,8 @@ void apply_controls_style(const QString& uri);
 // Sets the icon every window and the task bar use.
 void set_application_icon();
 bool save_clipboard_image(const QString& path);
+void copy_text(const QString& text);
+// Shows a local folder in the file manager.
+bool open_folder(const QString& path);
 
 } // namespace studio

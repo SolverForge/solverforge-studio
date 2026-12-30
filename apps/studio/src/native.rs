@@ -24,5 +24,9 @@ pub mod ffi {
         fn set_application_icon();
         #[namespace = "studio"]
         fn save_clipboard_image(path: &QString) -> bool;
+        #[namespace = "studio"]
+        fn copy_text(text: &QString);
+        #[namespace = "studio"]
+        fn open_folder(path: &QString) -> bool;
     }
 }

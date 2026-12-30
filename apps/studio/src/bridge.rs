@@ -161,6 +161,15 @@ pub mod qobject {
         fn clipboard_image(self: &Self) -> QString;
 
         #[qinvokable]
+        #[cxx_name = "copyText"]
+        fn copy_text(self: &Self, text: &QString);
+
+        /// Shows a local folder in the file manager.
+        #[qinvokable]
+        #[cxx_name = "openFolder"]
+        fn open_folder(self: &Self, path: &QString) -> bool;
+
+        #[qinvokable]
         #[cxx_name = "localPath"]
         fn local_path(self: &Self, url: &QUrl) -> QString;
 
@@ -375,6 +384,14 @@ impl qobject::AppController {
         } else {
             QString::default()
         }
+    }
+
+    pub fn copy_text(&self, text: &QString) {
+        crate::native::ffi::copy_text(text);
+    }
+
+    pub fn open_folder(&self, path: &QString) -> bool {
+        crate::native::ffi::open_folder(path)
     }
 
     pub fn local_path(&self, url: &cxx_qt_lib::QUrl) -> QString {

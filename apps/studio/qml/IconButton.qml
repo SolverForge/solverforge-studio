@@ -6,8 +6,13 @@ import ai.solverforge.studio
 // A toolbar action: an icon, its name and key on hover and to screen readers.
 AbstractButton {
     id: control
-    required property string glyph
-    property string sequence: ""
+    /// The action it stands for, shared with the record's menu; see ActionMenu.
+    property var act: null
+    property string glyph: act?.icon ?? ""
+    property string sequence: act?.sequence ?? ""
+    text: act?.text ?? ""
+    enabled: !act || (act.applies !== false && act.enabled !== false)
+    onClicked: act?.run()
     property color ink: Theme.muted
 
     implicitWidth: Theme.control

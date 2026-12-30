@@ -85,6 +85,11 @@ QtObject {
         return sequence.replace(/Ctrl\+/g, "⌘").replace(/Meta\+/g, "⌃").replace(/Alt\+/g, "⌥").replace(/Shift\+/g, "⇧")
     }
 
+    /// Whether a key press asks for the record's menu, on any platform.
+    function asksForMenu(event: var): bool {
+        return event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && !!(event.modifiers & Qt.ShiftModifier))
+    }
+
     function actorLabel(actor: var): string {
         switch (actor) {
         case "ui": return qsTr("Desktop")

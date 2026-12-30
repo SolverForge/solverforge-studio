@@ -9,6 +9,8 @@
 #include <QtGui/QIcon>
 #include <QtQuickControls2/QQuickStyle>
 #include <QtGui/QClipboard>
+#include <QtGui/QDesktopServices>
+#include <QtCore/QUrl>
 #include <QtGui/QImage>
 #include <QtCore/QSaveFile>
 #ifdef Q_OS_WIN
@@ -59,6 +61,16 @@ bool save_clipboard_image(const QString& path)
     return !image.isNull() && file.open(QIODevice::WriteOnly)
         && file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
         && image.save(&file, "PNG") && file.commit();
+}
+
+void copy_text(const QString& text)
+{
+    QGuiApplication::clipboard()->setText(text);
+}
+
+bool open_folder(const QString& path)
+{
+    return QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 
 int register_bundled_fonts()

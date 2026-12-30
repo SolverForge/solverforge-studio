@@ -178,8 +178,8 @@ qmltest:
 	printf '%s\n' 'module ai.solverforge.studio' 'singleton Theme 1.0 Theme.qml' > "$$m/qmldir"
 	cp apps/studio/qml/Theme.qml "$$m/"
 	mkdir -p "$$m/../assets/icons"
-	cp apps/studio/assets/icons/level-*.svg "$$m/../assets/icons/"
-	for component in ScoreLevel ScoreReadout EquationText InspectorSplit PageViewport ExperimentMatrix Octagon Caption Meta Digest Sigil StudioButton ChatMessage ToolActivity; do
+	cp apps/studio/assets/icons/*.svg "$$m/../assets/icons/"
+	for component in ScoreLevel ScoreReadout EquationText InspectorSplit PageViewport ExperimentMatrix Octagon Caption Meta Digest Sigil StudioButton ChatMessage ToolActivity ActionMenu ActionItem ContextArea Keycap; do
 	    cp "apps/studio/qml/$$component.qml" "$$m/"
 	    printf '%s 1.0 %s.qml\n' "$$component" "$$component" >> "$$m/qmldir"
 	done
