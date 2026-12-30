@@ -37,6 +37,7 @@ ColumnLayout {
                 HoverHandler { id: hover }
                 ToolTip.visible: hover.hovered && (truncated || text !== field.value)
                 ToolTip.text: field.value
+                ContextArea { actions: () => [{text: qsTr("Copy %1").arg(field.modelData[0]), icon: "copy", applies: !!field.modelData[1], run: () => Theme.desktop.copyText(field.value)}] }
             }
         }
     }

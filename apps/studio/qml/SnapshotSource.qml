@@ -99,6 +99,8 @@ ColumnLayout {
                     text: entry.modelData.text
                     Accessible.name: qsTr("Source line %1").arg(entry.number)
                     onActiveFocusChanged: if (activeFocus) lines.currentIndex = entry.index
+                    Keys.forwardTo: [lineMenu]
+                    TextActions { id: lineMenu; editor: parent as TextEdit }
                 }
                 StudioButton {
                     visible: !!entry.decision

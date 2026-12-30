@@ -281,6 +281,16 @@ ApplicationWindow {
         }
         resumeChat(s.project ?? "", s.path ?? "", s.request_id, false, true, s.address, s.harness === "pi")
     }
+    /// What a session offers wherever it is listed.
+    function sessionActions(s: var): var {
+        const pinned = hasSetting("pin:" + s.request_id)
+        const place = projects.find(p => p.id === s.project)?.data_dir ?? ""
+        return [{text: qsTr("Open"), icon: "maximize-2", sequence: "Return", run: () => openSession(s)}, "-",
+                {text: pinned ? qsTr("Unpin") : qsTr("Pin"), icon: pinned ? "pin-off" : "pin", run: () => controller.pinSession(s.request_id, !pinned)},
+                {text: qsTr("Show folder"), icon: "folder-open", applies: place !== "", run: () => controller.openFolder(place)},
+                ...problems.filter(p => (s.problems ?? []).includes(p.id)).slice(0, 4).map(p => ({text: qsTr("Open %1").arg(p.name), icon: "folder",
+                    run: () => { globalPages.leave(); openProblem(p.id, "") }}))]
+    }
     function newSession(usePi = root.preferPi) {
         if (switcher.visible) {
             const project = root.projects.find(p => p.id === root.sessionFilter)
@@ -776,8 +786,8 @@ ApplicationWindow {
         const space = workspaces.find(w => w.projectId === project.id)
         const action = (kind, title, icon) => ({title: title, icon: icon, detail: project.name, group: qsTr("Directory"), action: {kind: kind, project: project}})
         const actions = [action("newChat", qsTr("New session"), "messages-square"),
-                         action("rename", qsTr("Rename directory"), "folder"),
-                         action("reveal", qsTr("Show in file manager"), "hard-drive")]
+                         action("rename", qsTr("Rename directory"), "pencil"),
+                         action("reveal", qsTr("Show in file manager"), "folder-open")]
         if (space) actions.push(action("refreshFolder", qsTr("Refresh files"), "folder"), action("close", qsTr("Close directory"), "panel-left-close"))
         return actions
     }
@@ -807,22 +817,8 @@ ApplicationWindow {
             return entries
         }
         onActivated: action => root.go(action)
-        onContextRequested: project => {
-            contextMenu.project = project
-            contextMenu.popup()
-        }
-        Menu {
-            id: contextMenu
-            property var project: null
-            Repeater {
-                model: contextMenu.project ? root.projectActions(contextMenu.project) : []
-                delegate: MenuItem {
-                    required property var modelData
-                    text: modelData.title
-                    onTriggered: { finder.close(); root.go(modelData.action) }
-                }
-            }
-        }
+        offers: action => action.kind !== "project" ? [] : [{text: qsTr("Open"), icon: "maximize-2", sequence: "Return", run: () => { finder.close(); root.go(action) }}, "-"]
+            .concat(root.projectActions(action.project).map(a => ({text: a.title, icon: a.icon, run: () => { finder.close(); root.go(a.action) }})))
     }
     FolderDialog {
         id: location
@@ -1011,6 +1007,7 @@ ApplicationWindow {
                 font.pixelSize: Theme.sizeBody
                 color: engineInfo.failed ? Theme.coral : Theme.text
                 text: engineInfo.message
+                TextActions { editor: parent as TextEdit }
             }
             StudioButton { Layout.alignment: Qt.AlignRight; text: qsTr("Close"); onClicked: engineInfo.close() }
         }
@@ -1027,11 +1024,7 @@ ApplicationWindow {
         case "new": naming.begin(null); break
         case "newModel": naming.begin(null, true); break
         case "rename": naming.begin(action.project); break
-        case "reveal": {
-            const path = action.project.data_dir.replace(/\\/g, "/")
-            Qt.openUrlExternally("file://" + (path.startsWith("/") ? "" : "/") + encodeURI(path).replace(/#/g, "%23").replace(/\?/g, "%3F"))
-            break
-        }
+        case "reveal": controller.openFolder(action.project.data_dir); break
         case "refreshFolder": workspaces.find(w => w.projectId === action.project.id)?.refreshFolder(); break
         case "close": {
             const space = workspaces.find(w => w.projectId === action.project.id)
@@ -1144,6 +1137,7 @@ ApplicationWindow {
             modelFilter.currentIndex = 0
         }
         onClosed: clearFilters()
+        ActionMenu { id: sessionMenu }
         function groupFor(s: var): string {
             if (root.hasSetting("pin:" + s.request_id)) return qsTr("Pinned")
             const day = new Date()
@@ -1179,6 +1173,13 @@ ApplicationWindow {
                     Keys.onDownPressed: history.incrementCurrentIndex()
                     Keys.onUpPressed: history.decrementCurrentIndex()
                     onAccepted: if (history.currentIndex >= 0) root.openSession(history.model[history.currentIndex])
+                    Keys.onPressed: event => {
+                        event.accepted = Theme.asksForMenu(event) && history.currentIndex >= 0
+                        if (!event.accepted) return
+                        history.positionViewAtIndex(history.currentIndex, ListView.Contain)
+                        const row = history.currentItem
+                        sessionMenu.show(root.sessionActions(history.model[history.currentIndex]), history, Theme.space(8), row.y + row.height - history.contentY, true)
+                    }
                 }
                 HarnessPicker {
                     id: harnessFilter
@@ -1280,6 +1281,8 @@ ApplicationWindow {
                             leftPadding: 32
                             HarnessIcon { x: 10; anchors.verticalCenter: parent.verticalCenter; pi: result.modelData.harness === "pi" }
                             onClicked: root.openSession(result.modelData)
+                            Keys.forwardTo: [resultMenu]
+                            ContextArea { id: resultMenu; actions: () => root.sessionActions(result.modelData); onOpening: history.currentIndex = result.index }
                             background: Rectangle {
                                 color: choose.hovered || choose.visualFocus || history.currentIndex === result.index ? Theme.hover : "transparent"
                                 Rectangle { width: 2; height: parent.height; visible: result.live === root.activeChat; color: Theme.mint }
@@ -1619,6 +1622,8 @@ ApplicationWindow {
                                 ToolTip.visible: hovered
                                 ToolTip.text: [root.harnessName(modelData.harness === "pi"), text, modelData.profile, modelData.path, Theme.when(modelData.created_at)].filter(Boolean).join("\n")
                                 onClicked: root.openSession(modelData)
+                                Keys.forwardTo: [recentMenu]
+                                ContextArea { id: recentMenu; actions: () => root.sessionActions(recent.modelData) }
                             }
                         }
                     }
@@ -2253,6 +2258,7 @@ ApplicationWindow {
                                         mono: controller.monoFamily
                                         typeface: controller.bodyFamily
                                         streaming: entry.streaming
+                                        written: entry.shown
                                         blocks: entry.kind === "assistant" ? JSON.parse(root.activeChat.messageBlocks(entry.shown))
                                             : [{kind: "plain", text: entry.shown}]
                                     }
@@ -2334,6 +2340,7 @@ ApplicationWindow {
                                     font.pixelSize: Theme.sizeUi
                                     text: qsTr("Approval needed · %1").arg(root.activeChat.pendingApproval)
                                     onTextChanged: cursorPosition = 0
+                                    TextActions { editor: approvalDetails }
                                 }
                             }
 

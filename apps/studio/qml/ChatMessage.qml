@@ -10,6 +10,16 @@ Column {
     required property string typeface
     required property string roleName
     required property bool streaming
+    /// The message as it was written, for copying whole.
+    property string written: blocks?.map(b => b.text).join("\n\n") ?? ""
+    function copyActions(kind: string, text: string, picked: string, link: string): var {
+        const copy = what => Theme.desktop?.copyText(what)
+        return [{text: qsTr("Copy selection"), icon: "copy", sequence: "Ctrl+C", applies: picked !== "", run: () => copy(picked)},
+                {text: qsTr("Open link"), icon: "external-link", applies: /^https?:\/\//.test(link), run: () => Qt.openUrlExternally(link)},
+                {text: qsTr("Copy link"), icon: "link", applies: link !== "", run: () => copy(link)}, "-",
+                {text: qsTr("Copy code"), icon: "copy", applies: kind === "code", run: () => copy(text)},
+                {text: qsTr("Copy message"), icon: "messages-square", run: () => copy(written)}]
+    }
     spacing: Theme.space(2)
     // Changing a numeric Repeater model recreates even unchanged delegates.
     // Patch the model in place to keep selection and horizontal scroll offsets.
@@ -67,6 +77,7 @@ Column {
                     width: block.wide ? viewport.contentWidth : viewport.width
                     readOnly: true
                     selectByMouse: true
+                    Keys.forwardTo: [offered]
                     selectedTextColor: Theme.mintInk
                     selectionColor: Theme.mint
                     color: message.roleName === "reasoning" ? Theme.faint
@@ -90,6 +101,13 @@ Column {
                     width: 2
                     height: Theme.sizeUi
                     color: Theme.mint
+                }
+            }
+            ContextArea {
+                id: offered
+                actions: at => {
+                    const spot = mapToItem(paragraph, at.x, at.y)
+                    return message.copyActions(block.kind, block.text, paragraph.selectedText, at.x < 0 ? "" : paragraph.linkAt(spot.x, spot.y))
                 }
             }
         }

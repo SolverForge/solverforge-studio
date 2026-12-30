@@ -103,6 +103,13 @@ ColumnLayout {
                     text: modelData.label || (modelData.dataset_name ?? qsTr("Deleted dataset"))
                     Accessible.name: qsTr("Open run %1, %2, %3").arg(text).arg(Theme.when(modelData.created_at)).arg(modelData.score ?? qsTr("no score"))
                     onClicked: pane.openRun(modelData.id)
+                    Keys.forwardTo: [offered]
+                    ContextArea {
+                        id: offered
+                        actions: () => [{text: qsTr("Open run"), icon: "maximize-2", sequence: "Return", run: () => pane.openRun(entrant.modelData.id)},
+                                        {text: qsTr("Copy ID"), icon: "copy", run: () => Theme.desktop.copyText(entrant.modelData.id)}]
+                        onOpening: entrant.forceActiveFocus(Qt.TabFocusReason)
+                    }
                     Keys.onReturnPressed: clicked()
                     Keys.onEnterPressed: clicked()
                     background: Rectangle {

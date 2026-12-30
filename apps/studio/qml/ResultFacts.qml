@@ -88,7 +88,7 @@ ColumnLayout {
         RowLayout {
             Layout.fillWidth: true
             Caption { color: Theme.text; text: facts.run?.model === facts.card?.id ? facts.card?.name ?? "" : facts.run?.model ?? "" }
-            Digest { digest: facts.run?.build_digest ?? "" }
+            Digest { digest: facts.run?.build_digest ?? ""; copyable: true }
             Caption { visible: !!facts.run && !facts.run.build_digest; text: qsTr("build not recorded") }
             Item { Layout.fillWidth: true }
         }
@@ -319,6 +319,8 @@ ColumnLayout {
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.WrapAnywhere
                 text: stored.digest || qsTr("Not recorded")
+                Keys.forwardTo: [storedMenu]
+                TextActions { id: storedMenu; editor: parent as TextEdit }
             }
             IconButton { visible: stored.opens && !!stored.digest; glyph: "maximize-2"; text: qsTr("Open %1").arg(stored.label); onClicked: facts.openSource(stored.digest, "") }
         }

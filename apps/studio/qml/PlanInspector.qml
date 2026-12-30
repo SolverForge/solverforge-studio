@@ -480,6 +480,7 @@ WorkPage {
                                 visible: setting.hash
                                 digest: setting.hash ? setting.raw : ""
                                 color: Theme.text
+                                copyable: true
                             }
                             TextEdit {
                                 visible: !setting.hash
@@ -492,6 +493,7 @@ WorkPage {
                                 textFormat: TextEdit.PlainText
                                 text: setting.raw === null || setting.raw === undefined ? "—"
                                     : typeof setting.raw === "string" ? setting.raw : JSON.stringify(setting.raw)
+                                TextActions { editor: parent as TextEdit }
                             }
                         }
                     }

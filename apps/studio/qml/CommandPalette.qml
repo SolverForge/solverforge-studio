@@ -16,7 +16,8 @@ WorkPage {
     property var commands: []
     property bool localOnly: false
     property string prompt: qsTr("Search everything")
-    signal contextRequested(var project)
+    /// An entry's own actions, by the action that opens it; see ActionMenu.
+    property var offers: () => []
     property var models: []
     property var datasets: []
     property var constraints: []
@@ -151,6 +152,14 @@ WorkPage {
                 Keys.onReturnPressed: palette.choose(list.currentIndex)
                 Keys.onEnterPressed: palette.choose(list.currentIndex)
                 Keys.onEscapePressed: palette.close()
+                Keys.onPressed: event => {
+                    const row = list.currentItem
+                    event.accepted = Theme.asksForMenu(event) && !!row
+                    if (!event.accepted) return
+                    list.positionViewAtIndex(list.currentIndex, ListView.Contain)
+                    entryMenu.show(palette.offers(palette.results[list.currentIndex].item.action), list, Theme.space(8), row.y + row.height - list.contentY, true)
+                }
+                ActionMenu { id: entryMenu }
             }
 
             Text {
@@ -191,11 +200,7 @@ WorkPage {
 
                 HoverHandler { id: hover }
                 TapHandler { onTapped: palette.choose(entry.index) }
-                TapHandler {
-                    enabled: palette.localOnly && entry.modelData.item.action.kind === "project"
-                    acceptedButtons: Qt.RightButton
-                    onTapped: palette.contextRequested(entry.modelData.item.action.project)
-                }
+                ContextArea { actions: () => palette.offers(entry.modelData.item.action); onOpening: list.currentIndex = entry.index }
 
                 Rectangle { width: 2; height: parent.height; color: Theme.mint; visible: entry.current }
 
