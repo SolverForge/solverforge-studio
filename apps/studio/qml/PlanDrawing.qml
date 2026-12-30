@@ -30,6 +30,15 @@ ColumnLayout {
     property string detail: ""
     property int selectedLane: -1
     property int selectedEntry: -1
+    /// What an item of the plan offers; the board's and the timeline's menu.
+    function itemActions(row: int, item: var): var {
+        const waiting = ["open", "unplanned", "unscheduled", "unassigned"].includes(visibleLanes[row]?.id)
+        return [{text: qsTr("Find a place"), icon: "search", sequence: "Return", applies: waiting && canRank, run: () => rank(String(item.id))},
+                {text: qsTr("Show on map"), icon: "map-pin", applies: planData.kind === "routes", run: () => { mapMode = true; routeMap.revealStop(String(item.id)) }}, "-",
+                {text: qsTr("Copy details"), icon: "copy", sequence: "Ctrl+C", run: () => copyItem(item)}]
+    }
+    function laneAt(row: int): var { return grid.itemAtIndex(row) }
+    function copyItem(item: var) { Theme.desktop?.copyText(describe(item) || String(item.id)) }
     function clearSelection() {
         selectedLane = -1
         selectedEntry = -1
@@ -370,6 +379,32 @@ ColumnLayout {
         Keys.onReturnPressed: drawing.activateSelection()
         Keys.onEnterPressed: drawing.activateSelection()
         Keys.onSpacePressed: drawing.activateSelection()
+        Keys.onPressed: event => {
+            const copying = event.matches(StandardKey.Copy)
+            event.accepted = !!drawing.picked && (copying || Theme.asksForMenu(event))
+            if (!event.accepted) return
+            if (copying) { drawing.copyItem(drawing.picked); return }
+            drawing.revealEntry(drawing.selectedLane, drawing.selectedEntry)
+            const task = drawing.laneAt(drawing.selectedLane)?.taskFor(drawing.selectedEntry)
+            const at = task ? task.mapToItem(grid, 0, task.height) : Qt.point(216, 0)
+            itemMenu.show(drawing.itemActions(drawing.selectedLane, drawing.picked), grid, Math.max(216, at.x), at.y, true)
+        }
+        // One handler for every bar: a plan can hold thousands.
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            gesturePolicy: TapHandler.ReleaseWithinBounds
+            onTapped: point => {
+                const at = grid.contentItem.mapFromItem(null, point.scenePosition.x, point.scenePosition.y)
+                const row = grid.indexAt(at.x, at.y)
+                const task = drawing.laneAt(row)?.taskAt(point.scenePosition)
+                if (!task) return
+                grid.forceActiveFocus(Qt.MouseFocusReason)
+                drawing.selectEntry(row, task.index, task.modelData)
+                const spot = grid.mapFromItem(null, point.scenePosition.x, point.scenePosition.y)
+                itemMenu.show(drawing.itemActions(row, task.modelData), grid, spot.x, spot.y)
+            }
+        }
+        ActionMenu { id: itemMenu }
         Keys.onEscapePressed: event => {
             if (drawing.windowIndex < 0 || drawing.board) { event.accepted = false; return }
             drawing.windowIndex = -1
@@ -382,6 +417,14 @@ ColumnLayout {
         ScrollBar.vertical: ScrollBar {}
         delegate: Rectangle {
             id: lane
+            function taskFor(entry: int): var { return bars.itemAt(entry) }
+            function taskAt(scene: point): var {
+                for (let i = bars.count - 1; i >= 0; --i) {
+                    const bar = bars.itemAt(i)
+                    if (bar?.contains(bar.mapFromItem(null, scene.x, scene.y))) return bar
+                }
+                return null
+            }
             required property var modelData
             required property int index
             readonly property var entries: drawing.spans(modelData)
@@ -443,6 +486,7 @@ ColumnLayout {
                     }
                 }
                 Repeater {
+                    id: bars
                     model: lane.entries
                     delegate: AbstractButton {
                         id: task

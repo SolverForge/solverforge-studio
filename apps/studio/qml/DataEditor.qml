@@ -389,7 +389,20 @@ ColumnLayout {
                     Keys.onSpacePressed: toggle()
                     Accessible.onPressAction: toggle()
                     TapHandler { onTapped: line.toggle() }
+                    Keys.forwardTo: [lineMenu]
+                    ContextArea {
+                        id: lineMenu
+                        actions: at => {
+                            // The value under the pointer, or the record's name.
+                            const value = at.x < 0 ? "" : (values.childAt(at.x, values.height / 2) as Text)?.text ?? ""
+                            const words = value || line.modelData.title
+                            return [{text: line.isOpen ? qsTr("Close") : qsTr("Edit"), icon: "pencil", sequence: "Return", run: () => line.toggle()}, "-",
+                                    {text: qsTr("Copy “%1”").arg(words), icon: "copy", run: () => editor.app.copyText(words)}]
+                        }
+                        onOpening: line.forceActiveFocus()
+                    }
                     RowLayout {
+                        id: values
                         anchors.fill: parent
                         spacing: Theme.space(3)
                         Text {

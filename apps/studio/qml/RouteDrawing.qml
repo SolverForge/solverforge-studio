@@ -135,7 +135,8 @@ ColumnLayout {
         cx = mx(p.lon); cy = my(p.lat)
         surface.requestPaint()
     }
-    function pick(x: real, y: real) {
+    /// The stop under a point of the map, or null.
+    function stopAt(x: real, y: real): var {
         let best = 144, route = -1, index = -1
         function test(p, i, j) {
             const dx = map.px(p.lon) - x, dy = map.py(p.lat) - y
@@ -148,11 +149,26 @@ ColumnLayout {
                 if (!selected || focusRoute === i) vehicles[i].stops.forEach((p, j) => test(p, i, j))
             }
         }
-        if (index < 0) return
+        if (index < 0) return null
+        return {route, index, stop: route < 0 ? unplanned[index] : vehicles[route].stops[index]}
+    }
+    function pick(x: real, y: real) {
+        const hit = stopAt(x, y)
+        if (!hit) return
+        const {route, index} = hit
         if (focusRoute !== route) selectRoute(route)
         stopId = stops.model[index]?.id ?? ""
         stops.positionViewAtIndex(index, ListView.Contain)
         surface.requestPaint()
+    }
+    /// What a stop offers on the map and in the list under it.
+    function stopActions(stop: var, route: int): var {
+        const vehicle = vehicles[route]
+        return [{text: qsTr("Find a place"), icon: "search", applies: !vehicle && canRank, run: () => rank(String(stop.id))},
+                {text: qsTr("Show %1").arg(stop.label), icon: "map-pin", run: () => revealStop(String(stop.id))},
+                {text: qsTr("Focus %1").arg(vehicle?.label ?? ""), icon: "maximize-2", applies: !!vehicle && focusRoute !== route, run: () => selectRoute(route)}, "-",
+                {text: qsTr("Copy details"), icon: "copy", run: () => Theme.desktop?.copyText(
+                    [stop.label, vehicle?.label, stop.late ? qsTr("Late · %1").arg(stop.arrival ?? "") : stop.arrival].filter(Boolean).join("   "))}]
     }
     readonly property bool original: styleIndex === 0
     readonly property bool mono: styleIndex === 2
@@ -489,6 +505,14 @@ ColumnLayout {
             }
             onDoubleClicked: mouse => map.zoomBy(2, mouse.x, mouse.y)
         }
+        // The map stays where it is: a menu never moves what it is about.
+        ContextArea {
+            marks: false
+            actions: at => {
+                const hit = at.x < 0 ? null : map.stopAt(at.x, at.y)
+                return hit ? map.stopActions(hit.stop, hit.route) : []
+            }
+        }
     }
     RowLayout {
         Layout.fillWidth: true
@@ -525,6 +549,8 @@ ColumnLayout {
                     color: map.activeStop === row.index ? Theme.amber : locateStop.visualFocus || locateStop.hovered ? Theme.mint : Theme.text
                 }
                 onClicked: map.locate(row.index)
+                Keys.forwardTo: [stopMenu]
+                ContextArea { id: stopMenu; actions: () => map.stopActions(row.modelData, map.focusRoute) }
             }
             Meta {
                 readonly property var road: map.selected?.access?.[row.index + 1]

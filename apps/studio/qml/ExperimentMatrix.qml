@@ -20,6 +20,10 @@ Flickable {
     signal dropVersion(int index)
     signal selectRun(string key)
     signal inspect(string model, string run)
+    function runActions(model: string, sample: var): var {
+        return !sample ? [] : [{text: qsTr("Open run"), icon: "maximize-2", run: () => inspect(model, sample.run_id)},
+                               {text: qsTr("Copy ID"), icon: "copy", run: () => Theme.desktop?.copyText(sample.run_id)}]
+    }
     readonly property int addWidth: report ? 0 : 124
     readonly property int labelWidth: Math.min(256, Math.floor(width * 0.33))
     readonly property int pitch: Math.max(284, Math.floor((width - labelWidth - 12 - addWidth) / Math.max(1, datasets.length)))
@@ -97,6 +101,8 @@ Flickable {
                                                  : qsTr("%1, version %2 · %3 × %4 s").arg(dataset.modelData.name).arg(index + 1).arg(grid.repeats).arg(grid.seconds)
                     onClicked: if (grid.report && pick) grid.selectRun(pick.run_id)
                     Keys.onReturnPressed: if (grid.report) click()
+                    Keys.forwardTo: [tileMenu]
+                    ContextArea { id: tileMenu; actions: () => grid.report ? grid.runActions(tile.cell?.version.model ?? "", tile.pick) : []; onOpening: tile.click() }
                     background: Rectangle {
                         color: grid.report && tile.hovered ? Theme.hover : tile.selected ? Theme.raised : Theme.surface
                         border.color: tile.visualFocus || tile.selected ? Theme.seriesColor(tile.index) : Theme.separator
@@ -124,6 +130,11 @@ Flickable {
                                     }
                                     Rectangle { visible: !!tick.sample && tick.sample.run_id === grid.selectedRun; y: 24; width: parent.width; height: 2; color: Theme.text }
                                     TapHandler { enabled: !!tick.sample && (!grid.frontierOnly || !!tick.sample.frontier); onTapped: grid.selectRun(tick.sample.run_id); gesturePolicy: TapHandler.WithinBounds }
+                                    ContextArea {
+                                        visible: !!tick.sample
+                                        actions: () => grid.runActions(tile.cell?.version.model ?? "", tick.sample)
+                                        onOpening: if (!grid.frontierOnly || tick.sample.frontier) grid.selectRun(tick.sample.run_id)
+                                    }
                                 }
                             }
                         }
@@ -162,6 +173,8 @@ Flickable {
                                         }
                                     }
                                     onClicked: grid.inspect(tile.cell.version.model, modelData.run_id)
+                                    Keys.forwardTo: [dotMenu]
+                                    ContextArea { id: dotMenu; actions: () => grid.runActions(tile.cell.version.model, dot.modelData); onOpening: grid.selectRun(dot.modelData.run_id) }
                                 }
                             }
                         }
@@ -180,6 +193,10 @@ Flickable {
             }
             Rectangle {
                 width: parent.width; height: grid.header; y: grid.contentY; color: Theme.surface
+                ContextArea {
+                    visible: !grid.report
+                    actions: () => [{text: qsTr("Remove dataset"), icon: "trash-2", run: () => grid.dropDataset(dataset.modelData.id)}]
+                }
                 Rectangle {
                     visible: dataset.held
                     width: 3; height: 34
@@ -223,6 +240,14 @@ Flickable {
     }
     Rectangle {
         x: grid.contentX; width: grid.labelWidth; height: grid.contentHeight; color: Theme.surface
+        ContextArea {
+            visible: !grid.report
+            marks: false
+            actions: at => {
+                const row = Math.floor((at.y - grid.header) / grid.rowHeight)
+                return row < 0 || row >= grid.versions.length ? [] : [{text: qsTr("Remove version"), icon: "trash-2", run: () => grid.dropVersion(row)}]
+            }
+        }
         Repeater {
             model: grid.versions
             delegate: RowLayout {

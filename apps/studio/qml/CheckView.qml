@@ -142,6 +142,14 @@ ScrollView {
             + (issue.limit == null ? "" : (issue.quantity > issue.limit ? " > " : issue.quantity < issue.limit ? " < " : " = ") + issue.limit)
         return [issue.constraint, issue.detail?.bin ?? issue.resource, issue.contributors.join(", ")].filter(Boolean).join(" · ") + measure
     }
+    function pin(id: string) { pins = pins.includes(id) ? pins.filter(p => p !== id) : pins.concat([id]) }
+    /// What the selected assignment offers; `words` is the row as text.
+    function rowActions(id: string, words: string): var {
+        const open = !record.child && !preview
+        return [{text: qsTr("Preview move to %1").arg(target.currentText), icon: "play", sequence: "Return", applies: canMove && selection === id, run: () => move()},
+                {text: pins.includes(id) ? qsTr("Unpin") : qsTr("Pin"), icon: pins.includes(id) ? "pin-off" : "pin", applies: open && ready && decisions.some(d => d.id === id), run: () => pin(id)}, "-",
+                {text: qsTr("Copy details"), icon: "copy", run: () => app.copyText(words)}]
+    }
     function move() {
         if (canMove) act("check.preview", {parent: record.active, item: selection, destination: target.currentText, pins: pins})
     }
@@ -246,7 +254,7 @@ ScrollView {
             spacing: Theme.space(3)
             RowLayout {
                 Layout.fillWidth: true
-                Digest { prefix: qsTr("plan"); digest: view.plan?.digest ?? "" }
+                Digest { prefix: qsTr("plan"); digest: view.plan?.digest ?? ""; copyable: true }
                 Digest { visible: !!view.preview; prefix: qsTr("preview"); digest: view.preview?.diff.plan.digest ?? ""; color: Theme.mint }
                 Item { Layout.fillWidth: true }
                 Caption { visible: view.files.length < 2; text: view.file; elide: Text.ElideMiddle; Layout.fillWidth: true }
@@ -449,6 +457,7 @@ ScrollView {
                 Repeater {
                     model: view.failures
                     delegate: RecordRow {
+                        id: issue
                         required property int index
                         required property var modelData
                         objectName: "violation-" + index
@@ -460,6 +469,8 @@ ScrollView {
                         reading: modelData.quantity == null ? "" : modelData.quantity + (modelData.limit == null ? "" : (modelData.quantity > modelData.limit ? " > " : modelData.quantity < modelData.limit ? " < " : " = ") + modelData.limit)
                         Accessible.name: view.describe(modelData)
                         onClicked: view.choose(modelData.contributors[0] ?? "", index)
+                        Keys.forwardTo: [issueMenu]
+                        ContextArea { id: issueMenu; actions: () => view.rowActions(view.selection, view.describe(issue.modelData)); onOpening: issue.click() }
                     }
                 }
                 Flow {
@@ -483,7 +494,7 @@ ScrollView {
                         visible: !view.record.child && !view.preview && !!view.mapping
                         enabled: view.ready
                         text: (view.pinned ? qsTr("Unpin %1") : qsTr("Pin %1")).arg(view.selection)
-                        onClicked: view.pins = view.pinned ? view.pins.filter(id => id !== view.selection) : view.pins.concat([view.selection])
+                        onClicked: view.pin(view.selection)
                     }
                     StudioButton { visible: !view.record.child && !view.preview; enabled: view.canMove; kind: "primary"; text: qsTr("Preview move"); onClicked: view.move() }
                     StudioButton { visible: !!view.preview; enabled: view.canApply; kind: "primary"; text: qsTr("Apply"); onClicked: view.finish("check.apply") }
@@ -585,6 +596,7 @@ ScrollView {
                     Repeater {
                         model: view.decisions
                         delegate: RecordRow {
+                            id: decision
                             required property var modelData
                             readonly property bool locked: view.record.child ? Object.keys(view.record.child.plan.candidate.pins).includes(modelData.id) : view.pins.includes(modelData.id)
                             readonly property var best: view.applied || locked ? null : view.dossier?.repairs?.[modelData.id]
@@ -596,6 +608,8 @@ ScrollView {
                             readingTone: best && !best.destination ? Theme.faint : Theme.text
                             Accessible.name: [lead, subject, reading, note].filter(Boolean).join(", ")
                             onClicked: view.choose(modelData.id, -1)
+                            Keys.forwardTo: [decisionMenu]
+                            ContextArea { id: decisionMenu; actions: () => view.rowActions(decision.modelData.id, decision.Accessible.name); onOpening: decision.click() }
                         }
                     }
                 }
