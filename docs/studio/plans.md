@@ -130,7 +130,8 @@ Problem, and every cell can change:
 The original run stays as it was. An unfinished row waits for you, also after a
 restart; press Delete to discard it. If the build that made the old run is gone,
 its cell is marked and Studio asks you to choose another. **New run** also starts
-from an open model, dataset or profile.
+from an open model, dataset or profile. Right-click a run to rename it, mark it
+for comparison, open its dataset or export its plan.
 
 ## Compare two runs
 

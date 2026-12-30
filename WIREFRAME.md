@@ -281,6 +281,11 @@ bindings open the same destinations. `WorkbenchView.qml` requests indexes and
 opens a specific model, dataset, profile or run. `AppController::workbench`
 returns tagged replies off the GUI thread. `RecordHistory.qml` owns the
 experiment and artifact lists. `SettingsView.qml` owns user preferences.
+A page describes each action of a record once, as `{text, icon, sequence, run}`
+with optional `applies`, `enabled`, `checked` and `danger`. `IconButton.act` shows
+one in a toolbar; `RecordTable.actions` and `ContextArea.actions` offer them in an
+`ActionMenu`, which leaves out what does not apply. `RemovalBar.qml` asks before a
+listed record is deleted, without opening it: opening held-out data is recorded.
 `WorkbenchView.qml` opens the model definition without selecting a dataset or
 run. Only an explicit input enables inspection and execution. Fresh experiment
 and candidate selectors start empty. **Check** can open the directory picker.
