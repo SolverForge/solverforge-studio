@@ -108,6 +108,8 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         name: qsTr("Solves")
+        actions: [{text: qsTr("Open run"), icon: "maximize-2", sequence: "Return", run: () => table.activated(table.row)},
+                  {text: qsTr("Copy ID"), icon: "copy", sequence: "Ctrl+C", run: () => Theme.desktop.copyText(table.row.id)}]
         columns: [
             {key: "status", title: "", width: 40, kind: "state"},
             {key: "dataset", title: qsTr("Input"), width: 170, fill: true},

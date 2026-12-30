@@ -44,6 +44,7 @@ Item {
     property bool more: false
     property int offset: 0
     property string error: ""
+    property string mishap: ""
     property string pending: ""
     signal request(string operation, string args)
     signal inspect(string modelId, string runId, var point)
@@ -63,6 +64,30 @@ Item {
         return (bytes / 1048576).toFixed(1) + " MiB"
     }
     property bool detail: false
+    /// What the selected experiment offers, for its menu and its keys.
+    readonly property var act: {
+        const r = trials.row
+        const going = !!r && r.finished < r.runs
+        return {
+            open: {text: qsTr("Open"), icon: "maximize-2", sequence: "Return", run: () => trials.activated(r)},
+            owner: {text: qsTr("Open Problem"), icon: "folder", applies: !!r?.problem, run: () => openProblem(r.problem, "")},
+            stop: {text: qsTr("Stop"), icon: "square", applies: going, run: () => change("experiment_cancel", {experiment: r.id})},
+            copy: {text: qsTr("Copy ID"), icon: "copy", sequence: "Ctrl+C", run: () => app.copyText(r.id)},
+            remove: {text: qsTr("Delete…"), icon: "trash-2", sequence: "Del", danger: true, applies: !!r && !going,
+                     run: () => removal.ask(r.id, qsTr("Delete the experiment “%1” and its runs?").arg(r.name))}
+        }
+    }
+    function artifactActions(r: var): var {
+        return [{text: qsTr("Open"), icon: "maximize-2", sequence: "Return", run: () => inspectArtifact(r.sha256)},
+                {text: qsTr("Copy SHA-256"), icon: "copy", sequence: "Ctrl+C", run: () => app.copyText(r.sha256)}]
+    }
+    /// Change a listed experiment without opening it; the list is read again.
+    property string changing: ""
+    property int changes: 0
+    function change(op: string, args: var) {
+        changing = "trial-row:" + (++changes)
+        app.workbench(changing, "workbench." + op, JSON.stringify(args))
+    }
     function openExperiment(id: string, run: string, seed: var) {
         chosen = null
         detail = true
@@ -82,6 +107,7 @@ Item {
         preview = null
         offset = start
         error = ""
+        mishap = ""
         request(artifacts ? "artifact.list" : "workbench.experiments",
                 JSON.stringify({offset: start, query: filter.text.trim()}))
     }
@@ -114,6 +140,13 @@ Item {
         target: view.app
         function onWorkbenchReply(tag: string, text: string) {
             if (tag === view.pending) view.receive(text)
+            if (!view.changing || tag !== view.changing) return
+            view.changing = ""
+            const reply = JSON.parse(text)
+            view.resting = trials.contentY
+            view.load(0)
+            // Loading clears the last error; this one is new.
+            if (!reply.ok) view.mishap = reply.error
         }
     }
     PageViewport {
@@ -200,6 +233,30 @@ Item {
             }
             ProblemFilter { id: ownerFilter; visible: !view.artifacts; problems: view.problems }
         }
+        RemovalBar {
+            id: removal
+            Layout.fillWidth: true
+            app: view.app
+            kind: "experiment"
+            readonly property bool listed: trials.visible
+            onListedChanged: if (!listed) subject = ""
+            onKept: trials.grab()
+            onFollow: link => view.follow(link)
+            onConfirmed: token => {
+                view.change("experiment_delete", {experiment: subject, confirmed: true, impact_token: token})
+                leave()
+            }
+        }
+        Caption {
+            visible: text !== "" && trials.visible
+            Layout.fillWidth: true
+            color: Theme.coral
+            wrapMode: Text.Wrap
+            elide: Text.ElideNone
+            text: view.mishap
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
+        }
         // Keep loading and filter feedback distinct from an empty collection.
         Caption {
             visible: !experiment.visible && !view.digest && (view.artifacts ? history.count : trials.rows.length) === 0 && !view.vacant
@@ -218,7 +275,7 @@ Item {
         RowLayout {
             visible: !!view.digest
             StudioButton { visible: !view.title; text: qsTr("Back to artifacts"); onClicked: view.load(view.offset) }
-            Digest { digest: view.digest; color: Theme.text }
+            Digest { digest: view.digest; color: Theme.text; copyable: true }
             Item { Layout.fillWidth: true }
             Caption {
                 text: view.error || (!view.preview ? qsTr("Verifying…") : view.preview.truncated
@@ -279,12 +336,7 @@ Item {
                 }))
             }
             onActivated: record => { view.leaving(); view.openExperiment(record.id, "", null) }
-            onMenuRequested: menu.popup()
-            Menu {
-                id: menu
-                MenuItem { text: qsTr("Open"); onTriggered: trials.activated(trials.row) }
-                MenuItem { text: qsTr("Open Problem"); visible: !!trials.row?.problem; height: visible ? implicitHeight : 0; onTriggered: view.openProblem(trials.row.problem, "") }
-            }
+            actions: [view.act.open, view.act.owner, view.act.stop, view.act.copy, "-", view.act.remove]
         }
         ListView {
             id: history
@@ -304,6 +356,12 @@ Item {
                 Accessible.name: qsTr("Inspect %1, %2").arg(modelData.sha256).arg(view.size(modelData.size))
                 onClicked: view.inspectArtifact(row.modelData.sha256)
                 Keys.onReturnPressed: click()
+                Keys.forwardTo: [offered]
+                Keys.onPressed: event => {
+                    event.accepted = event.matches(StandardKey.Copy)
+                    if (event.accepted) view.app.copyText(modelData.sha256)
+                }
+                ContextArea { id: offered; actions: () => view.artifactActions(row.modelData); onOpening: row.forceActiveFocus(Qt.TabFocusReason) }
                 background: Rectangle {
                     color: row.hovered ? Theme.hover : Theme.surface
                     border.color: row.visualFocus ? Theme.mint : "transparent"

@@ -96,6 +96,44 @@ ColumnLayout {
             request(record ? "problem.update" : "problem.create",
                     {problem: record?.id, problem_revision: record?.revision, name: titleField.text, definition: definition.text})
     }
+    /// What to do with a Problem once it has been read.
+    property string intent: ""
+    function readFor(id: string, purpose: string) {
+        leaving()
+        intent = purpose
+        request("problem.get", {problem: id})
+    }
+    function showVersions(file: var) {
+        leaving()
+        source = file
+        rows = []
+        resting = 0
+        refresh()
+    }
+    function useLatest(row: var) { request("problem.prefer", {problem: record.id, model: row.id, profile: row.profile}) }
+    /// What the picked row is: the lists mix kinds, and versions have their own.
+    readonly property string sort: !picked ? "" : source ? "version" : index ? "problem" : kind === "activity" ? picked.kind ?? "" : kind
+    /// What the picked row offers, shared by the toolbar, its menu and keys.
+    readonly property var act: {
+        const r = picked, sort = view.sort, idle = !pending
+        const folder = sort === "formulation" ? r?.path || r?.detail || "" : ""
+        const compose = args => inspect("compose", args, index ? r : record)
+        return {
+            open: {text: qsTr("Open"), icon: "maximize-2", sequence: "Return", applies: !!r && !adding, enabled: idle, run: () => table.activated(r)},
+            begin: {text: qsTr("New run"), icon: "play", applies: ["problem", "model", "dataset"].includes(sort),
+                    run: () => compose(sort === "model" ? {model: r.id} : sort === "dataset" ? {dataset: r.id} : {})},
+            repeat: {text: qsTr("Repeat"), icon: "copy", applies: sort === "run", run: () => compose({from_run: r.id})},
+            edit: {text: qsTr("Edit"), icon: "pencil", sequence: "F2", applies: sort === "problem", enabled: idle, run: () => readFor(r.id, "edit")},
+            versions: {text: qsTr("Versions"), icon: "history", applies: sort === "formulation" && kind === "formulation" && (r?.version ?? 0) > 0, run: () => showVersions(r)},
+            owner: {text: qsTr("Open Problem"), icon: "folder", applies: files && !!r?.problem, run: () => openProblem(r.problem)},
+            file: {text: qsTr("File in Problem…"), icon: "folder", applies: files && !source && !!r && !r.problem, run: () => filing.ask()},
+            reveal: {text: qsTr("Show folder"), icon: "folder-open", applies: folder !== "", run: () => app.openFolder(folder)},
+            latest: {text: qsTr("Use v%1").arg(r?.profile_latest ?? ""), icon: "star", applies: sort === "model" && (r?.profile_latest ?? 0) > (r?.profile_revision ?? 0), enabled: idle, run: () => useLatest(r)},
+            link: {text: r?.linked ? qsTr("Unlink") : qsTr("Link"), icon: r?.linked ? "unlink" : "link", applies: !!record && shared && !!r, enabled: idle, run: () => link(r)},
+            copy: {text: sort === "version" ? qsTr("Copy SHA-256") : qsTr("Copy ID"), icon: "copy", sequence: "Ctrl+C", run: () => app.copyText(sort === "version" ? r.digest : r.id)},
+            remove: {text: qsTr("Archive…"), icon: "archive", sequence: "Del", danger: true, applies: sort === "problem", enabled: idle, run: () => readFor(r.id, "archive")}
+        }
+    }
     function openRow(row: var) {
         if (index) { leaving(); request("problem.get", {problem: row.id}) }
         else if (adding) link(row)
@@ -160,6 +198,8 @@ ColumnLayout {
             if (tag !== view.pending) return
             view.pending = ""
             const reply = JSON.parse(text)
+            const purpose = view.intent
+            view.intent = ""
             if (!reply.ok) { view.failure = reply.error; return }
             const rows = reply.items ?? reply.versions
             if (rows) {
@@ -174,6 +214,8 @@ ColumnLayout {
             if (reply.problem) view.browse(reply.problem, view.record?.id === reply.problem.id ? view.kind : "activity")
             else if (view.operation === "problem.delete") view.browse(null)
             else view.refresh()
+            if (purpose === "edit" && reply.problem) view.editDefinition()
+            else if (purpose === "archive" && reply.problem) view.confirming = true
         }
     }
     readonly property var searchKeys: JSON.parse(view.app.keymap || "{}")["page.search"] ?? []
@@ -346,13 +388,14 @@ ColumnLayout {
             }
             ProblemFilter { id: owner; visible: view.files; problems: view.problems }
             StudioButton {
-                visible: view.kind === "formulation" && (view.picked?.version ?? 0) > 0
-                text: qsTr("Versions")
-                onClicked: { const file = view.picked; view.leaving(); view.source = file; view.rows = []; view.resting = 0; view.refresh() }
+                visible: view.act.versions.applies
+                text: view.act.versions.text
+                onClicked: view.act.versions.run()
             }
-            StudioButton { visible: view.files && !!view.picked?.problem; text: qsTr("Open Problem"); onClicked: view.openProblem(view.picked.problem) }
+            StudioButton { visible: view.act.owner.applies; text: view.act.owner.text; onClicked: view.act.owner.run() }
             ProblemPicker {
-                visible: view.files && !!view.picked && !view.picked.problem
+                id: filing
+                visible: view.act.file.applies
                 Layout.fillWidth: false
                 Layout.preferredWidth: 200
                 app: view.app
@@ -361,17 +404,17 @@ ColumnLayout {
                 onChosen: view.refresh()
             }
             StudioButton {
-                visible: view.kind === "model" && (view.picked?.profile_latest ?? 0) > (view.picked?.profile_revision ?? 0)
-                text: qsTr("Use v%1").arg(view.picked?.profile_latest ?? "")
+                visible: view.act.latest.applies
+                text: view.act.latest.text
                 Accessible.name: qsTr("Use version %1 of %2").arg(view.picked?.profile_latest ?? "").arg(view.picked?.profile_name ?? "")
-                onClicked: view.request("problem.prefer", {problem: view.record.id, model: view.picked.id, profile: view.picked.profile})
+                onClicked: view.act.latest.run()
             }
             StudioButton {
-                visible: !!view.record && view.shared && !!view.picked
-                enabled: !view.pending
-                text: view.picked?.linked ? qsTr("Unlink") : qsTr("Link")
+                visible: view.act.link.applies
+                enabled: view.act.link.enabled
+                text: view.act.link.text
                 Accessible.name: text + " " + (view.picked?.name ?? "")
-                onClicked: view.link(view.picked)
+                onClicked: view.act.link.run()
             }
             StudioButton {
                 visible: !!view.record && ["activity", "run"].includes(view.kind) && table.rows.length > 0
@@ -403,6 +446,8 @@ ColumnLayout {
                 settled: !view.pending
                 columns: view.columns
                 rows: view.found.map(r => view.entry(r))
+                actions: [view.act.open, view.act.begin, view.act.repeat, "-", view.act.edit, view.act.versions, view.act.latest, view.act.link, "-",
+                          view.act.owner, view.act.file, view.act.reveal, view.act.copy, "-", view.act.remove]
                 onActivated: row => { if (!view.pending) view.openRow(view.found.find(r => (r.id ?? r.digest) === row.id)) }
             }
             Vacancy {

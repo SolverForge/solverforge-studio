@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import ai.solverforge.studio
 
@@ -34,6 +35,59 @@ FocusScope {
     signal experiment(var seed)
     signal answered()
     signal networkSettings()
+
+    /// What the selected row offers, shared by the toolbar, its menu and keys.
+    readonly property var act: {
+        const r = row, run = r?.run ?? null, draft = r?.draft ?? null
+        const pairable = comparable.length > 1 && comparable.every(c => c.model === comparable[0].model)
+        return {
+            begin: {text: qsTr("New run"), icon: "plus", sequence: keymap["run.new"]?.[0] ?? "", enabled: !saving, run: () => begin({})},
+            start: {text: draft?.evaluate ? qsTr("Evaluate") : qsTr("Solve"), icon: "play", sequence: keymap["run.start"]?.[0] ?? "",
+                    applies: !!draft, enabled: startable, run: () => start()},
+            open: {text: qsTr("Open"), icon: "maximize-2", sequence: "Return", applies: !!run, run: () => open()},
+            repeat: {text: qsTr("Repeat"), icon: "copy", sequence: keymap["run.repeat"]?.[0] ?? "", applies: !!run, enabled: !saving, run: () => repeat()},
+            stop: {text: qsTr("Stop"), icon: "square", applies: !!r?.running, run: () => stop()},
+            rename: {text: qsTr("Rename"), icon: "pencil", sequence: "F2", applies: !!run, run: () => rename()},
+            mark: {text: qsTr("Mark to compare"), checked: picked.includes(selected), sequence: "Space", applies: !!run, run: () => pick(r.id)},
+            compare: {text: comparable.length > 1 ? qsTr("Compare %1 runs").arg(comparable.length) : qsTr("Compare"), icon: "columns-2",
+                      applies: pairable, run: () => compareRuns(comparable[0].model, comparable.map(c => c.id))},
+            trial: {text: experimentLabel, icon: "flask-conical", applies: repeatable.length > 0, run: () => beginExperiment()},
+            dataset: {text: qsTr("Open dataset"), icon: "database", applies: !!run?.dataset && !!run.dataset_name, run: () => openDataset(run.dataset, run.model)},
+            owner: {text: qsTr("Open Problem"), icon: "folder", applies: !!r?.problem, run: () => openProblem(r.problem)},
+            save: {text: qsTr("Export plan…"), icon: "download", applies: !!run?.score && !r.running, run: () => planExport.begin(r.id)},
+            copy: {text: qsTr("Copy ID"), icon: "copy", sequence: "Ctrl+C", applies: !!r && !draft, run: () => app.copyText(r.id)},
+            discard: {text: qsTr("Discard"), icon: "trash-2", sequence: "Del", danger: true, applies: !!draft, enabled: !saving, run: () => discard()}
+        }
+    }
+    readonly property var actions: [act.start, act.open, act.repeat, act.stop, "-", act.mark, act.compare, act.trial, "-",
+                                    act.rename, act.save, act.dataset, act.owner, act.copy, "-", act.discard]
+    /// A printable character. Escape and Backspace arrive as text too.
+    function typed(text: string): bool { return /^[^\s\/\x00-\x1f\x7f]$/.test(text) }
+    function perform(sequence: string): bool {
+        const action = actions.find(a => a.sequence === sequence)
+        if (!action || action.applies === false || action.enabled === false) return false
+        action.run()
+        return true
+    }
+    function openMenu(x: real, y: real, keyboard: bool) { menu.show(actions, table, x, y - table.contentY, keyboard) }
+    function rename() {
+        if (!row?.run) return
+        table.positionViewAtIndex(table.currentIndex, ListView.Contain)
+        naming.x = columns.input.x + 2
+        naming.y = heads.height + (table.currentItem?.y ?? 0) - table.contentY
+        naming.width = Math.min(480, columns.input.w - 4)
+        naming.height = table.line
+        naming.begin(row, row.label ?? "")
+    }
+    FileDialog {
+        id: planExport
+        property string run
+        fileMode: FileDialog.SaveFile
+        nameFilters: [qsTr("JSON (*.json)")]
+        title: qsTr("Export solved plan")
+        function begin(id: string) { run = id; open() }
+        onAccepted: pane.call("export", "workbench.export", {run: run, path: pane.app.localPath(selectedFile)})
+    }
 
     // ---- records -------------------------------------------------------
     property int serial: 0
@@ -236,6 +290,9 @@ FocusScope {
 
     // ---- the run being put together ------------------------------------
     property string notice: ""
+    /// The notice says what was done, not what went wrong.
+    property bool done: false
+    onNoticeChanged: if (!notice) done = false
     property bool saving: false
     property string submitted: ""
     /// Choices are named by the column that shows them.
@@ -315,6 +372,7 @@ FocusScope {
                     if (reply.code === "roads_required" && !pane.row?.draft && pane.shown) pane.askRoads(pane.shown.dataset)
                     return
                 }
+                pane.done = false
                 pane.notice = reply.error ?? qsTr("The service did not answer")
                 if (["save", "submit", "discard"].includes(kind)) pane.refresh()
                 return
@@ -368,6 +426,8 @@ FocusScope {
                 pane.call("drafts", "workbench.drafts", {})
                 break
             case "stop": pane.refresh(); break
+            case "rename": pane.notice = ""; pane.known = ""; pane.refresh(); break
+            case "export": pane.done = true; pane.notice = qsTr("Exported to %1").arg(reply.path); break
             case "run":
                 if (reply.execution) { if (reply.execution.id === pane.selected) pane.execution = reply.execution; break }
                 if (reply.run?.id !== pane.selected) break
@@ -498,34 +558,25 @@ FocusScope {
         spacing: 0
 
         PageHeader {
-            IconButton { glyph: "plus"; text: qsTr("New run"); sequence: pane.keymap["run.new"]?.[0] ?? ""; enabled: !pane.saving; onClicked: pane.begin({}) }
-            IconButton { glyph: "copy"; text: qsTr("Repeat run"); sequence: pane.keymap["run.repeat"]?.[0] ?? ""; enabled: !!pane.row?.run && !pane.saving; onClicked: pane.repeat() }
+            IconButton { act: pane.act.begin }
+            IconButton { act: pane.act.repeat; text: qsTr("Repeat run") }
             Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 18; color: Theme.separator }
             IconButton {
                 objectName: "startRun"
-                glyph: "play"
-                text: pane.row?.draft?.evaluate ? qsTr("Evaluate") : qsTr("Solve")
-                sequence: pane.keymap["run.start"]?.[0] ?? ""
+                act: pane.act.start
                 ink: Theme.mint
-                enabled: pane.startable
-                onClicked: pane.start()
             }
-            IconButton { glyph: "square"; text: qsTr("Stop"); enabled: !!pane.row?.running; onClicked: pane.stop() }
-            IconButton { glyph: "trash-2"; text: qsTr("Discard"); sequence: "Del"; enabled: !!pane.row?.draft && !pane.saving; onClicked: pane.discard() }
+            IconButton { act: pane.act.stop }
+            IconButton { act: pane.act.discard }
             Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 18; color: Theme.separator }
-            IconButton { glyph: "maximize-2"; text: qsTr("Open run"); sequence: "Return"; enabled: !!pane.row?.run; onClicked: pane.openRun(pane.row.run) }
-            IconButton {
-                glyph: "columns-2"
-                text: pane.comparable.length > 1 ? qsTr("Compare %1 runs").arg(pane.comparable.length) : qsTr("Compare")
-                enabled: pane.comparable.length > 1 && pane.comparable.every(r => r.model === pane.comparable[0].model)
-                onClicked: pane.compareRuns(pane.comparable[0].model, pane.comparable.map(r => r.id))
-            }
-            IconButton { glyph: "flask-conical"; text: pane.experimentLabel; enabled: pane.repeatable.length > 0; onClicked: pane.beginExperiment() }
+            IconButton { act: pane.act.open; text: qsTr("Open run") }
+            IconButton { act: pane.act.compare }
+            IconButton { act: pane.act.trial }
             Text {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.leftMargin: Theme.space(2)
-                color: Theme.coral
+                color: pane.done ? Theme.mint : Theme.coral
                 font.pixelSize: Theme.sizeUi
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
@@ -615,7 +666,7 @@ FocusScope {
 
                     // Typing on a run being put together goes to its cell, ahead of single-key shortcuts.
                     Keys.onShortcutOverride: event => {
-                        event.accepted = !!pane.row?.draft && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) && /^[^\s\/]$/.test(event.text)
+                        event.accepted = !!pane.row?.draft && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) && pane.typed(event.text)
                     }
                     Keys.onPressed: event => {
                         const page = Math.max(1, Math.floor(height / line) - 1)
@@ -640,8 +691,13 @@ FocusScope {
                             break
                         case Qt.Key_Space: if (pane.row?.run) pane.pick(pane.row.id); break
                         case Qt.Key_Delete: pane.discard(); break
+                        case Qt.Key_F2: pane.perform("F2"); break
                         default:
-                            if (plain && pane.row?.draft && /^[^\s\/]$/.test(event.text)) pane.edit(event.text)
+                            if (Theme.asksForMenu(event) && pane.row) {
+                                positionViewAtIndex(currentIndex, ListView.Contain)
+                                pane.openMenu(Theme.space(3), (currentItem?.y ?? 0) + line, true)
+                            } else if (event.matches(StandardKey.Copy)) pane.perform("Ctrl+C")
+                            else if (plain && pane.row?.draft && pane.typed(event.text)) pane.edit(event.text)
                             else { event.accepted = false; return }
                         }
                         event.accepted = true
@@ -667,7 +723,7 @@ FocusScope {
                             onTapped: (point, button) => {
                                 table.forceActiveFocus()
                                 pane.select(line.index)
-                                if (button === Qt.RightButton) { menu.popup(); return }
+                                if (button === Qt.RightButton) { pane.openMenu(point.position.x, line.y + point.position.y, false); return }
                                 if (tap.point.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) { if (line.modelData.run) pane.pick(line.modelData.id); return }
                                 if (!line.draft) return
                                 const found = pane.cells.findIndex(key => point.position.x >= pane.columns[key].x && point.position.x < pane.columns[key].x + pane.columns[key].w)
@@ -729,16 +785,10 @@ FocusScope {
                         RunCell { entry: line.modelData; current: line.current; key: "started"; alignEnd: true; ink: Theme.muted; text: Theme.when(line.modelData.created) }
                     }
                 }
-                Menu {
-                    id: menu
-                    MenuItem { text: pane.row?.draft?.evaluate ? qsTr("Evaluate") : qsTr("Solve"); visible: !!pane.row?.draft; height: visible ? implicitHeight : 0; enabled: pane.startable; onTriggered: pane.start() }
-                    MenuItem { text: qsTr("Open"); visible: !!pane.row?.run; height: visible ? implicitHeight : 0; onTriggered: pane.open() }
-                    MenuItem { text: qsTr("Repeat"); visible: !!pane.row?.run; height: visible ? implicitHeight : 0; onTriggered: pane.repeat() }
-                    MenuItem { text: qsTr("Stop"); visible: !!pane.row?.running; height: visible ? implicitHeight : 0; onTriggered: pane.stop() }
-                    MenuItem { text: pane.picked.includes(pane.selected) ? qsTr("Unmark") : qsTr("Mark to compare"); visible: !!pane.row?.run; height: visible ? implicitHeight : 0; onTriggered: pane.pick(pane.selected) }
-                    MenuItem { text: pane.experimentLabel; visible: pane.repeatable.length > 0; height: visible ? implicitHeight : 0; onTriggered: pane.beginExperiment() }
-                    MenuItem { text: qsTr("Open Problem"); visible: !!pane.row?.problem; height: visible ? implicitHeight : 0; onTriggered: pane.openProblem(pane.row.problem) }
-                    MenuItem { text: qsTr("Discard"); visible: !!pane.row?.draft; height: visible ? implicitHeight : 0; onTriggered: pane.discard() }
+                ActionMenu { id: menu }
+                NameEditor {
+                    id: naming
+                    onRenamed: (record, name) => pane.call("rename", "workbench.run_update", {run: record.id, label: name, expected_label: record.label ?? ""})
                 }
                 CellEditor {
                     id: editor

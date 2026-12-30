@@ -77,6 +77,8 @@ Item {
     property var run: null
     property var status: null
     property string notice: ""
+    /// Whether the notice says what went wrong, not what was done.
+    property bool mishap: true
     /// Runs ticked for comparison, and the comparison when one is open.
     property var picked: []
     property var comparison: null
@@ -351,7 +353,45 @@ Item {
     function explain(args: var) {
         call("explained", "workbench.explain", Object.assign({run: runId, limit: 200}, args))
     }
-    function fail(reply: var) { notice = reply.error ?? qsTr("The service did not answer") }
+    function fail(reply: var) {
+        mishap = true
+        notice = reply.error ?? qsTr("The service did not answer")
+    }
+    function told(words: string) {
+        mishap = false
+        notice = words
+    }
+    /// Change a listed record without opening it.
+    function change(tag: string, op: string, args: var) {
+        notice = ""
+        call(tag, op, op === "workbench.dataset_patch" ? Object.assign({}, args, origin) : args)
+    }
+    function removeRecord(record: var) {
+        const uses = record.runs ?? 0
+        removal.model = record.model_id
+        removal.uses = uses
+        removal.ask(record.id, profiles ? qsTr("Delete the profile “%1”?").arg(record.name)
+            : uses === 0 ? qsTr("Delete the dataset “%1”?").arg(record.name)
+            : uses === 1 ? qsTr("Delete the dataset “%1” and its 1 run?").arg(record.name)
+            : qsTr("Delete the dataset “%1” and its %2 runs?").arg(record.name).arg(uses))
+    }
+    function turnTo(record: var, page: string) {
+        if (page === "rebuild") {
+            registerPopup.path = record.source
+            registerPopup.modelId = record.id
+            registerPopup.open()
+            return
+        }
+        leaving()
+        openModel(record.id)
+        if (page === "profiles") pane = "profiles"
+        else if (page === "dataset") uploadDialog.open()
+        else if (page === "remove") {
+            purge.checked = !record.build
+            removing = true
+            modelSplit.inspecting = true
+        }
+    }
 
     Component.onCompleted: {
         arrive()
@@ -414,7 +454,9 @@ Item {
                 }
                 break
             case "changed": view.refresh(); break
-            case "exported": view.notice = qsTr("Exported to %1").arg(reply.path); break
+            case "exported": view.told(qsTr("Exported to %1").arg(reply.path)); break
+            case "catalog": view.refreshCatalog(); break
+            case "copied": datasetTable.selected = reply.dataset.id; view.refreshCatalog(); break
             case "compared": view.comparison = reply; break
             case "explained": if (reply.run_id === view.runId) view.explained = reply; break
             case "removed": view.arrive(); break
@@ -800,6 +842,21 @@ Item {
         }
     }
 
+    FileDialog {
+        id: rowExport
+        property string op
+        property var args
+        fileMode: FileDialog.SaveFile
+        nameFilters: [qsTr("JSON (*.json)")]
+        onAccepted: view.call("exported", op, Object.assign({path: view.app.localPath(selectedFile)}, args))
+        function begin(words: string, operation: string, what: var) {
+            title = words
+            op = operation
+            args = what
+            open()
+        }
+    }
+
     component Row2: Rectangle {
         id: row2
         property bool selected
@@ -815,6 +872,10 @@ Item {
         signal ownerClicked
         signal clicked
         signal pickToggled
+        /// The row's own actions; see ActionMenu.
+        property var offers: () => []
+        Keys.forwardTo: [offered]
+        ContextArea { id: offered; actions: () => row2.offers(); onOpening: row2.forceActiveFocus() }
         Layout.fillWidth: true
         implicitHeight: 52
         color: selected ? Theme.raised : hover.hovered ? Theme.hover : "transparent"
@@ -1060,18 +1121,12 @@ Item {
                 visible: view.listing && (!view.profiles || view.records.length > 0)
                 IconButton { visible: !view.profiles; glyph: "plus"; text: qsTr("New dataset"); sequence: view.keymap["page.import"]?.[0] ?? ""; onClicked: uploadDialog.open() }
                 IconButton {
-                    glyph: "play"
-                    text: qsTr("New run")
+                    act: view.profiles ? profileTable.act.begin : datasetTable.act.begin
                     ink: Theme.mint
-                    enabled: view.profiles ? !!profileTable.row : !!datasetTable.row
-                    onClicked: if (view.profiles) profileTable.begin(profileTable.row); else view.compose({dataset: datasetTable.row.id})
                 }
                 IconButton {
-                    glyph: "maximize-2"
+                    act: view.profiles ? profileTable.act.open : datasetTable.act.open
                     text: view.profiles ? qsTr("Open profile") : qsTr("Open dataset")
-                    sequence: "Return"
-                    enabled: view.profiles ? !!profileTable.row : !!datasetTable.row
-                    onClicked: if (view.profiles) profileTable.openProfile(profileTable.row); else datasetTable.openDataset(datasetTable.row)
                 }
                 ListSearch {
                     id: recordSearch
@@ -1090,6 +1145,36 @@ Item {
                     currentIndex: view.datasetTags.indexOf(view.selectedTag) + 1
                     onActivated: index => view.selectedTag = index ? view.datasetTags[index - 1] : ""
                 }
+            }
+            RemovalBar {
+                id: removal
+                property string model: ""
+                /// The number of runs the question named.
+                property int uses: 0
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.space(3)
+                app: view.app
+                kind: view.profiles ? "profile" : "dataset"
+                onKindChanged: subject = ""
+                onKept: if (view.profiles) profileTable.grab(); else datasetTable.grab()
+                onFollow: link => view.follow(link)
+                onConfirmed: token => {
+                    const args = {confirmed: true, impact_token: token}
+                    if (view.profiles) view.change("catalog", "workbench.profile_delete", Object.assign({model, profile: subject}, args))
+                    else view.change("catalog", "workbench.dataset_delete", Object.assign({dataset: subject, expected_runs: uses}, args))
+                    leave()
+                }
+            }
+            Caption {
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.space(3)
+                visible: view.notice !== ""
+                wrapMode: Text.WrapAnywhere
+                elide: Text.ElideNone
+                color: view.mishap ? Theme.coral : Theme.mint
+                text: view.notice
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
             }
             Vacancy {
                 Layout.fillWidth: true
@@ -1115,6 +1200,11 @@ Item {
                 onOpenDataset: record => { view.leaving(); view.openModel(record.model_id); view.showDataset(record.id) }
                 onCompose: args => view.compose(args)
                 onNetworkSettings: view.networkSettings()
+                onExperiment: seed => view.beginExperiment(seed)
+                onOpenProblem: id => view.openProblem(id, "")
+                onChange: (tag, op, args) => view.change(tag, op, args)
+                onExportTo: (title, op, args) => rowExport.begin(title, op, args)
+                onRemove: record => view.removeRecord(record)
             }
             ProfileTable {
                 id: profileTable
@@ -1126,12 +1216,15 @@ Item {
                 records: view.profiles ? view.shownRecords : []
                 onOpenProfile: record => { view.leaving(); view.openModel(record.model_id); profileEditor.selected = record.id }
                 onCompose: args => view.compose(args)
+                onChange: (tag, op, args) => view.change(tag, op, args)
+                onExportTo: (title, op, args) => rowExport.begin(title, op, args)
+                onRemove: record => view.removeRecord(record)
             }
             RowLayout {
                 Layout.topMargin: Theme.space(3)
                 visible: view.place === "models" && view.models.length > 0
-                IconButton { glyph: "play"; text: qsTr("New run"); ink: Theme.mint; enabled: !!modelTable.row; onClicked: view.compose({model: modelTable.row.id}) }
-                IconButton { glyph: "maximize-2"; text: qsTr("Open model"); sequence: "Return"; enabled: !!modelTable.row; onClicked: modelTable.openModel(modelTable.row) }
+                IconButton { act: modelTable.act.begin; ink: Theme.mint }
+                IconButton { act: modelTable.act.open; text: qsTr("Open model") }
                 ListSearch {
                     id: modelSearch
                     results: modelTable
@@ -1160,6 +1253,7 @@ Item {
                 app: view.app
                 records: view.place === "models" ? view.shownModels : []
                 onOpenModel: record => { view.leaving(); view.openModel(record.id) }
+                onTurnTo: (record, page) => view.turnTo(record, page)
                 onCompose: args => view.compose(args)
             }
             Vacancy {
@@ -1201,7 +1295,7 @@ Item {
                         visible: view.notice !== "" && !!view.runId
                         wrapMode: Text.WordWrap
                         elide: Text.ElideNone
-                        color: Theme.coral
+                        color: view.mishap ? Theme.coral : Theme.mint
                         text: view.notice
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
@@ -1329,6 +1423,9 @@ Item {
                                     title: modelData.name
                                     detail: (modelData.size ?? []).map(s => s.count + " " + (s.count === 1 && s.one ? s.one : s.label)).join("  ·  ")
                                     onClicked: { view.leaving(); view.showDataset(modelData.id) }
+                                    offers: () => [{text: qsTr("Open"), icon: "maximize-2", sequence: "Return", run: () => clicked()},
+                                                   {text: qsTr("New run"), icon: "play", run: () => view.compose({model: view.modelId, dataset: modelData.id, problem: view.origin.problem})}, "-",
+                                                   {text: qsTr("Copy ID"), icon: "copy", run: () => view.app.copyText(modelData.id)}]
                                 }
                             }
                             RoadNotice { Layout.fillWidth: true; roads: view.roads; onNetworkSettings: view.networkSettings() }
@@ -1347,7 +1444,7 @@ Item {
                                 onChosen: problem => view.chosen = problem
                             }
                         }
-                        Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: Theme.coral; text: view.notice; visible: view.notice !== "" }
+                        Caption { Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone; color: view.mishap ? Theme.coral : Theme.mint; text: view.notice; visible: view.notice !== "" }
                         Rule { visible: !view.comparison }
                         RowLayout {
                             Layout.fillWidth: true
@@ -1402,6 +1499,10 @@ Item {
                                 score: modelData.score ?? ""
                                 detail: view.runDetail(modelData, !showScore)
                                 onClicked: view.openRun(modelData.id)
+                                offers: () => [{text: qsTr("Open"), icon: "maximize-2", sequence: "Return", run: () => clicked()},
+                                               {text: qsTr("Repeat"), icon: "copy", run: () => view.compose({from_run: modelData.id, problem: view.problem?.id})},
+                                               {text: qsTr("Mark to compare"), checked: picked, applies: pickable, run: () => pickToggled()}, "-",
+                                               {text: qsTr("Copy ID"), icon: "copy", run: () => view.app.copyText(modelData.id)}]
                             }
                         }
                         Item { Layout.preferredHeight: Theme.space(4) }

@@ -540,9 +540,10 @@ impl Service {
                     (SELECT count(*) FROM wb_runs WHERE dataset=d.id),d.parent,d.origin='demo'
              FROM wb_datasets d LEFT JOIN dataset_head h ON h.dataset=d.id WHERE d.id=?1",
         )?;
+        let edit = self.dataset_record(id)?.edit_token();
         Ok(facts.query_row([id], |r| {
             Ok(json!({
-                "size":parse(r.get(0)?,Value::Null),"held_out":r.get::<_,bool>(1)?,
+                "edit_token":edit,"size":parse(r.get(0)?,Value::Null),"held_out":r.get::<_,bool>(1)?,
                 "revision":r.get::<_,Option<i64>>(2)?,"parent_name":r.get::<_,Option<String>>(3)?,
                 "filename":r.get::<_,Option<String>>(4)?,"runs":r.get::<_,i64>(5)?,
                 "parent":r.get::<_,Option<String>>(6)?,"example":r.get::<_,bool>(7)?,"problems":problems,

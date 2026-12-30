@@ -13,6 +13,20 @@ SplitView {
     readonly property var row: table.row
     signal openProfile(var record)
     signal compose(var args)
+    signal change(string tag, string op, var args)
+    signal exportTo(string title, string op, var args)
+    signal remove(var record)
+    readonly property var act: {
+        const r = row, which = {model: r?.model_id, profile: r?.id}
+        return {
+            open: {text: qsTr("Open"), icon: "maximize-2", sequence: "Return", applies: !!r, run: () => openProfile(r)},
+            begin: {text: qsTr("New run"), icon: "play", applies: !!r, run: () => begin(r)},
+            prefer: {text: qsTr("Make default"), icon: "star", applies: !r?.is_default, run: () => change("catalog", "workbench.profile_default", which)},
+            save: {text: qsTr("Export…"), icon: "download", run: () => exportTo(qsTr("Export profile"), "workbench.profile_export", which)},
+            copy: {text: qsTr("Copy ID"), icon: "copy", sequence: "Ctrl+C", run: () => app.copyText(r.id)},
+            remove: {text: qsTr("Delete…"), icon: "trash-2", sequence: "Del", danger: true, applies: !!r && !r.read_only, run: () => remove(r)}
+        }
+    }
 
     orientation: Qt.Vertical
     function grab() { table.grab() }
@@ -46,12 +60,7 @@ SplitView {
             tails: {name: ["v" + r.revision, r.is_default ? qsTr("Default") : ""].filter(Boolean).join("  ")}
         }))
         onActivated: record => pane.openProfile(record)
-        onMenuRequested: menu.popup()
-        Menu {
-            id: menu
-            MenuItem { text: qsTr("Open"); onTriggered: pane.openProfile(pane.row) }
-            MenuItem { text: qsTr("New run"); onTriggered: pane.begin(pane.row) }
-        }
+        actions: [pane.act.open, pane.act.begin, "-", pane.act.prefer, pane.act.save, pane.act.copy, "-", pane.act.remove]
     }
     Rectangle {
         SplitView.fillHeight: true

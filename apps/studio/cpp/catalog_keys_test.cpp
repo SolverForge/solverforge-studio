@@ -1,4 +1,5 @@
 // Test-only Qt bridge loaded by ci/catalog-keys.sh into the real desktop process.
+#include <QClipboard>
 #include <QGuiApplication>
 #include <QStyleHints>
 #include <QFont>
@@ -750,6 +751,198 @@ void exerciseFinishedPlan(QQuickWindow *window) {
     QCoreApplication::quit();
 }
 
+// The rows of the menu that is open, top to bottom.
+void offered(QQuickItem *item, QList<QQuickItem *> &rows) {
+    if (!item->isVisible()) return;
+    if (item->property("act").isValid() && item->property("parted").isValid()) rows << item;
+    for (auto *child : item->childItems()) offered(child, rows);
+}
+
+// What the page says about the last change.
+QString catalogNotice(QQuickItem *item) {
+    while (item && !item->property("notice").isValid()) {
+        QQuickItem *next = nullptr;
+        for (auto *child : item->childItems()) if (child->isVisible() && !catalogNotice(child).isEmpty()) next = child;
+        item = next;
+    }
+    return item ? item->property("notice").toString() : QString();
+}
+
+// Every table answers a right-click and the Menu key with the same actions,
+// for the row it is about. A right-click selects and starts nothing.
+void exerciseMenus(QQuickWindow *window) {
+    auto rows = [&] { QList<QQuickItem *> found; offered(window->contentItem(), found); return found; };
+    auto names = [&] { QStringList found; for (auto *row : rows()) found << row->property("text").toString(); return found; };
+    auto opened = [&](const char *what) {
+        if (!QTest::qWaitFor([&] { return !rows().isEmpty(); }, 3000)) qFatal("%s opened no menu", what);
+        QTest::qWait(250);
+        for (auto *row : rows()) if (row->height() < 20 || row->property("text").toString().isEmpty()) qFatal("%s opened a menu with an empty stop", what);
+    };
+    auto closed = [&](const char *what) {
+        if (!QTest::qWaitFor([&] { return rows().isEmpty(); }, 3000)) qFatal("%s left the menu open", what);
+        QTest::qWait(50);
+    };
+    auto choose = [&](const QString &name) {
+        const auto shown = rows();
+        const auto at = names().indexOf(name);
+        if (at < 0) qFatal("The menu does not offer %s: %s", qPrintable(name), qPrintable(names().join(", ")));
+        // Opened by the pointer, nothing is current until the first press.
+        const bool resting = std::none_of(shown.begin(), shown.end(), [](auto *row) { return row->property("highlighted").toBool(); });
+        for (int i = resting ? -1 : 0; i < at; ++i) QTest::keyClick(window, Qt::Key_Down);
+        if (!rows().at(at)->property("highlighted").toBool()) qFatal("%d presses of Down did not reach %s", int(at), qPrintable(name));
+        QTest::keyClick(window, Qt::Key_Return);
+        closed("Return");
+    };
+    QQuickItem *table = nullptr;
+    auto visit = [&](const char *section) {
+        QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, QString::fromLatin1(section)));
+        if (!QTest::qWaitFor([&] {
+                table = visibleNamed(window->contentItem(), "recordTable");
+                return table && table->property("count").toInt() > 1;
+            }, 15000)) qFatal("%s lists nothing", section);
+        QTest::qWait(300);
+        table->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Home);
+    };
+    auto pane = [&] { return table->parentItem(); };
+    auto selected = [&] { return pane()->property("selected").toString(); };
+    auto count = [&] { return table->property("count").toInt(); };
+    for (const auto *section : {"models", "datasets", "profiles"}) {
+        visit(section);
+        const auto first = selected();
+        // From the keyboard it opens at the row, wherever the pointer rests.
+        QTest::mouseMove(window, QPoint(window->width() - 40, window->height() - 60));
+        QStringList spoken;
+        for (const auto &keys : {std::pair{Qt::Key_Menu, Qt::NoModifier}, std::pair{Qt::Key_F10, Qt::ShiftModifier}}) {
+            QTest::keyClick(window, keys.first, keys.second);
+            opened("The keyboard");
+            auto *current = qvariant_cast<QQuickItem *>(table->property("currentItem"));
+            const auto under = current->mapToScene(QPointF(0, current->height()));
+            const auto top = rows().first()->mapToScene(QPointF(0, 0));
+            if (qAbs(top.x() - under.x()) > 40 || qAbs(top.y() - under.y()) > 40) qFatal("The menu of %s opened away from its row", section);
+            if (!rows().first()->property("highlighted").toBool()) qFatal("The first action of %s is not current", section);
+            spoken = names();
+            QTest::keyClick(window, Qt::Key_Escape);
+            closed("Escape");
+            if (!table->hasActiveFocus()) qFatal("Escape did not return to the %s", section);
+        }
+        // The pointer: the second row is selected, offered and not opened.
+        QTest::keyClick(window, Qt::Key_Down);
+        const auto second = selected();
+        QTest::keyClick(window, Qt::Key_Home);
+        if (second == first || selected() != first) qFatal("Arrows did not move in %s", section);
+        auto *row = qvariant_cast<QQuickItem *>(table->property("currentItem"));
+        const auto at = row->mapToScene(QPointF(200, row->height() * 1.5)).toPoint();
+        QTest::mouseClick(window, Qt::RightButton, {}, at);
+        opened("A right-click");
+        if (selected() != second) qFatal("A right-click did not select its row in %s", section);
+        if (window->property("section").toString() != section) qFatal("A right-click opened a record of %s", section);
+        if (names().first() != spoken.first()) qFatal("Mouse and keyboard offer different actions in %s", section);
+        QTest::keyClick(window, Qt::Key_Escape);
+        closed("Escape");
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+        if (QGuiApplication::clipboard()->text() != second) qFatal("Ctrl+C did not copy the ID in %s", section);
+    }
+    // Rename, copy and hold out where the record is listed.
+    visit("datasets");
+    const auto source = selected();
+    const int before = count();
+    QTest::keyClick(window, Qt::Key_Menu);
+    opened("Menu");
+    choose("Duplicate");
+    if (!QTest::qWaitFor([&] { return count() == before + 1 && selected() != source; }, 20000)) qFatal("Duplicate made no copy");
+    const auto copy = selected();
+    auto field = [&](const char *name) { return pane()->property("row").value<QJSValue>().property(name); };
+    if (!QTest::qWaitFor([&] { return field("id").toString() == copy; }, 5000)) qFatal("The copy is not listed");
+    QTest::keyClick(window, Qt::Key_F2);
+    if (!QTest::qWaitFor([&] { auto *f = window->activeFocusItem(); return f && f->objectName() == "nameEditor"; }, 3000)) qFatal("F2 did not edit the name");
+    for (auto k : {Qt::Key_Q, Qt::Key_X}) QTest::keyClick(window, k);
+    QTest::keyClick(window, Qt::Key_Return);
+    if (!QTest::qWaitFor([&] { return field("name").toString() == "qx" && field("id").toString() == copy; }, 10000)) qFatal("The name was not saved");
+    if (!QTest::qWaitFor([&] { return table->hasActiveFocus(); }, 3000)) qFatal("Renaming did not return to the table");
+    QTest::keyClick(window, Qt::Key_Menu);
+    opened("Menu");
+    choose("Hold out for final runs");
+    if (!QTest::qWaitFor([&] { return field("held_out").toBool(); }, 10000)) qFatal("The input was not held out");
+    // Delete only asks; keeping it changes nothing, confirming removes it.
+    auto confirm = [&] { return button(window->contentItem(), "Delete"); };
+    QTest::keyClick(window, Qt::Key_Delete);
+    if (!QTest::qWaitFor([&] { return confirm() && confirm()->isEnabled(); }, 10000)) qFatal("Delete did not ask");
+    QTest::keyClick(window, Qt::Key_Escape);
+    if (!QTest::qWaitFor([&] { return !confirm() && table->hasActiveFocus(); }, 3000) || count() != before + 1) qFatal("Escape did not keep the dataset");
+    QTest::keyClick(window, Qt::Key_Menu);
+    opened("Menu");
+    choose(QStringLiteral("Delete\u2026"));
+    if (!QTest::qWaitFor([&] { return confirm() && confirm()->isEnabled(); }, 10000)) qFatal("The menu's Delete did not ask");
+    QMetaObject::invokeMethod(confirm(), "click");
+    if (!QTest::qWaitFor([&] { return count() == before; }, 10000)) qFatal("The dataset was not deleted: %s", qPrintable(catalogNotice(window->contentItem())));
+    // A run being put together offers what applies to it, and Escape is not text.
+    visit("datasets");
+    QTest::keyClick(window, Qt::Key_End);
+    const auto wanted = selected();
+    QTest::keyClick(window, Qt::Key_Menu);
+    opened("Menu");
+    choose("New run");
+    QQuickItem *runs = nullptr, *board = nullptr;
+    if (!QTest::qWaitFor([&] {
+            runs = visibleNamed(window->contentItem(), "runTable");
+            if (!runs) return false;
+            for (board = runs; board && !board->property("draftRows").isValid();) board = board->parentItem();
+            return board && !board->property("saving").toBool()
+                && board->property("row").value<QJSValue>().property("draft").property("dataset").toString() == wanted;
+        }, 30000)) qFatal("New run put nothing together");
+    QTest::qWait(300);
+    runs->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTest::qWait(200);
+    if (auto *f = window->activeFocusItem(); f && f->objectName() == "cellQuery") qFatal("Escape opened an editor");
+    QTest::keyClick(window, Qt::Key_Menu);
+    opened("Menu on a run");
+    if (!names().contains("Discard") || names().contains("Repeat") || names().contains("Rename")) qFatal("A draft offers %s", qPrintable(names().join(", ")));
+    // Another run may be waiting to be started; only this one goes.
+    auto waiting = [&] { return board->property("drafts").value<QJSValue>().property("length").toInt(); };
+    const int drafts = waiting();
+    choose("Discard");
+    if (!QTest::qWaitFor([&] { return waiting() == drafts - 1; }, 10000)) qFatal("The draft was not discarded");
+    // A finished run is renamed where it is listed.
+    QTest::qWait(300);
+    runs->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_End);
+    const auto chosen = board->property("selected").toString();
+    QTest::keyClick(window, Qt::Key_F10, Qt::ShiftModifier);
+    opened("Shift+F10 on a run");
+    if (names().contains("Discard") || names().contains("Stop")) qFatal("A finished run offers %s", qPrintable(names().join(", ")));
+    choose("Rename");
+    if (!QTest::qWaitFor([&] { auto *f = window->activeFocusItem(); return f && f->objectName() == "nameEditor"; }, 3000)) qFatal("The menu did not edit the run's name");
+    for (auto k : {Qt::Key_Z, Qt::Key_Q}) QTest::keyClick(window, k);
+    QTest::keyClick(window, Qt::Key_Return);
+    if (!QTest::qWaitFor([&] {
+            const auto row = board->property("row").value<QJSValue>();
+            return row.property("id").toString() == chosen && row.property("label").toString() == "zq";
+        }, 10000)) qFatal("The run was not renamed: %s", qPrintable(board->property("notice").toString()));
+    // Records that are not in a table have the same menu.
+    QMetaObject::invokeMethod(window, "navigate", Q_ARG(QString, QStringLiteral("artifacts")));
+    QQuickItem *listed = nullptr;
+    if (!QTest::qWaitFor([&] {
+            listed = nullptr;
+            QList<QQuickItem *> open{window->contentItem()};
+            while (!open.isEmpty() && !listed) {
+                auto *item = open.takeFirst();
+                if (!item->isVisible()) continue;
+                if (item->inherits("QQuickAbstractButton") && item->property("modelData").value<QJSValue>().hasProperty("sha256")) listed = item;
+                else if (item->property("modelData").toMap().contains("sha256")) listed = item;
+                open << item->childItems();
+            }
+            return listed != nullptr;
+        }, 15000)) qFatal("No artifact is listed");
+    QTest::mouseClick(window, Qt::RightButton, {}, listed->mapToScene(QPointF(200, listed->height() / 2)).toPoint());
+    opened("A right-click on an artifact");
+    choose("Copy SHA-256");
+    if (QGuiApplication::clipboard()->text().size() != 64) qFatal("The digest was not copied");
+    qInfo() << "Menus ok";
+    QCoreApplication::quit();
+}
+
 void exercise() {
     auto *window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());
     if (!window) qFatal("Desktop has no active window");
@@ -757,6 +950,7 @@ void exercise() {
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "FinishedPlan") return exerciseFinishedPlan(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Back") return exerciseBack(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Runs") return exerciseRuns(window);
+    if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Menus") return exerciseMenus(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Pages") return exercisePages(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Experiments") return exerciseExperimentCells(window);
     if (qEnvironmentVariable("STUDIO_TEST_KEY") == "Schedule") return exerciseSchedule(window);

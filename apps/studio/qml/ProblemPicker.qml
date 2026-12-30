@@ -34,6 +34,12 @@ ColumnLayout {
         target = problem
         send(filing.op, Object.assign({problem: problem.id}, filing.args))
     }
+    /// Open the list, for an action that chooses from it elsewhere.
+    function ask() {
+        naming = false
+        choice.forceActiveFocus()
+        choice.popup.open()
+    }
     spacing: Theme.space(1)
 
     Connections {

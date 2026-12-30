@@ -26,10 +26,35 @@ Rectangle {
     /// Selection follows the rows; a page that loads later keeps its own.
     property bool settled: true
 
+    /// What the selected row offers, for its menu and its keys; see ActionMenu.
+    /// An action's own `sequence` works here when it is Del, F2 or Ctrl+C.
+    property var actions: []
+
     signal activated(var row)
-    signal menuRequested(var row)
     signal markToggled(var row)
-    signal removed(var row)
+    /// The name of a row was changed where it stands.
+    signal renamed(var row, string name)
+
+    function perform(sequence: string): bool {
+        const action = actions.find(a => a?.sequence === sequence)
+        if (!action || action.applies === false || action.enabled === false) return false
+        action.run()
+        return true
+    }
+    function openMenu(x: real, y: real, keyboard: bool) {
+        menu.show(actions, list, x, y - list.contentY, keyboard)
+    }
+    /// Edit the selected row's name in place.
+    function rename() {
+        const place = at.name
+        if (!row || !place) return
+        list.positionViewAtIndex(list.currentIndex, ListView.Contain)
+        naming.x = place.x + Theme.space(1)
+        naming.y = heads.height + (list.currentItem?.y ?? 0) - list.contentY
+        naming.width = Math.min(480, place.w - Theme.space(2))
+        naming.height = line
+        naming.begin(row, row.name)
+    }
 
     function grab() { list.forceActiveFocus() }
     function select(index: int) {
@@ -102,6 +127,7 @@ Rectangle {
         Accessible.name: table.name
         Accessible.description: table.row ? table.columns.map(c => table.words(table.row, c)).filter(Boolean).join(", ") : ""
         Keys.onPressed: event => {
+            if (event.matches(StandardKey.Copy)) { event.accepted = table.perform("Ctrl+C"); return }
             if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) { event.accepted = false; return }
             const page = Math.max(1, Math.floor(height / table.line) - 1)
             switch (event.key) {
@@ -114,9 +140,15 @@ Rectangle {
             case Qt.Key_Return:
             case Qt.Key_Enter: if (table.row) table.activated(table.row); break
             case Qt.Key_Space: if (table.row) table.markToggled(table.row); break
-            case Qt.Key_Delete: if (table.row) table.removed(table.row); break
-            case Qt.Key_Menu: if (table.row) table.menuRequested(table.row); break
-            default: event.accepted = false; return
+            case Qt.Key_Delete: event.accepted = table.perform("Del"); return
+            case Qt.Key_F2: event.accepted = table.perform("F2"); return
+            default:
+                event.accepted = Theme.asksForMenu(event) && !!table.row
+                if (event.accepted) {
+                    positionViewAtIndex(currentIndex, ListView.Contain)
+                    table.openMenu(Theme.space(3), (currentItem?.y ?? 0) + table.line, true)
+                }
+                return
             }
             event.accepted = true
         }
@@ -139,7 +171,7 @@ Rectangle {
                 onTapped: (point, button) => {
                     list.forceActiveFocus()
                     table.select(item.index)
-                    if (button === Qt.RightButton) table.menuRequested(item.modelData)
+                    if (button === Qt.RightButton) table.openMenu(point.position.x, item.y + point.position.y, false)
                     else if (tap.point.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) table.markToggled(item.modelData)
                 }
                 onDoubleTapped: table.activated(item.modelData)
@@ -167,6 +199,8 @@ Rectangle {
             }
         }
     }
+    ActionMenu { id: menu }
+    NameEditor { id: naming; onRenamed: (record, name) => table.renamed(record, name) }
     // After the rows, so Tab reaches them first.
     Item {
         id: heads

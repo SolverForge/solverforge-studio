@@ -140,10 +140,10 @@ ApplicationWindow {
             openVersion(row.digest, row.file + "  ·  v" + row.version, problem)
         } else if (kind === "experiment") {
             openExperiment(row?.id ?? "", "", problem, null)
-        } else if (kind === "run" && !row) {
+        } else if (kind === "compose" || (kind === "run" && !row)) {
             leave()
             show("runs");
-            (workbench.item as WorkbenchView).begin({problem: problem.id})
+            (workbench.item as WorkbenchView).begin(Object.assign({problem: problem.id}, row))
         } else {
             leave()
             show(kind + "s")

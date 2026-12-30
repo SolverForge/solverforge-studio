@@ -15,6 +15,22 @@ SplitView {
     readonly property var row: table.row
     signal openModel(var record)
     signal compose(var args)
+    /// Another page of the model: its "profiles", a "dataset" to add, or its
+    /// project to "rebuild" or "remove".
+    signal turnTo(var record, string page)
+    readonly property var act: {
+        const r = row, custom = r?.kind === "custom"
+        return {
+            open: {text: qsTr("Open"), icon: "maximize-2", sequence: "Return", applies: !!r, run: () => openModel(r)},
+            begin: {text: qsTr("New run"), icon: "play", applies: !!r, run: () => compose({model: r.id})},
+            profiles: {text: qsTr("Profiles"), icon: "sliders-horizontal", run: () => turnTo(r, "profiles")},
+            dataset: {text: qsTr("New dataset…"), icon: "database", run: () => turnTo(r, "dataset")},
+            reveal: {text: qsTr("Show project folder"), icon: "folder-open", applies: custom && !!r.source, run: () => app.openFolder(r.source)},
+            rebuild: {text: qsTr("Build again…"), icon: "box", applies: custom && !!r.source, run: () => turnTo(r, "rebuild")},
+            copy: {text: qsTr("Copy ID"), icon: "copy", sequence: "Ctrl+C", run: () => app.copyText(r.id)},
+            remove: {text: qsTr("Remove…"), icon: "trash-2", sequence: "Del", danger: true, applies: custom, run: () => turnTo(r, "remove")}
+        }
+    }
 
     orientation: Qt.Vertical
     function grab() { table.grab() }
@@ -58,12 +74,8 @@ SplitView {
         }))
         onActivated: record => pane.openModel(record)
         onMarkToggled: record => pane.openModel(record)
-        onMenuRequested: menu.popup()
-        Menu {
-            id: menu
-            MenuItem { text: qsTr("Open"); onTriggered: pane.openModel(pane.row) }
-            MenuItem { text: qsTr("New run"); onTriggered: pane.compose({model: pane.row.id}) }
-        }
+        actions: [pane.act.open, pane.act.begin, "-", pane.act.profiles, pane.act.dataset, "-",
+                  pane.act.reveal, pane.act.rebuild, pane.act.copy, "-", pane.act.remove]
     }
     Rectangle {
         SplitView.fillHeight: true

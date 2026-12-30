@@ -1234,6 +1234,10 @@ fn the_index_tells_similar_inputs_apart_without_opening_them() {
     assert_eq!(copy["size"], imported["size"]);
     // Listing a held-out input is not opening it.
     assert_eq!(copy["held_out"], true);
+    // A list can rename what it shows, unless it changed since.
+    let rename = json!({"dataset":copy["id"],"name":"Ward 2","expected_edit":copy["edit_token"]});
+    wb.call("workbench.dataset_update", rename.clone());
+    assert_eq!(wb.refused("workbench.dataset_update", rename), "stale");
     let opened: Option<String> = rusqlite::Connection::open(wb.dir.join("service.db"))
         .unwrap()
         .query_row(
