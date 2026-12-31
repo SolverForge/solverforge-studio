@@ -57,25 +57,41 @@ WorkPage {
             model: panel.entries
             spacing: 8
             ScrollBar.vertical: ScrollBar {}
-            delegate: ColumnLayout {
+            delegate: Item {
                 id: row
                 required property var modelData
                 width: turns.width - 12
-                RowLayout {
-                    Caption { Layout.fillWidth: true; text: row.modelData.role === "user" ? qsTr("You") : qsTr("Hermes") }
-                    StudioButton { kind: "quiet"; text: qsTr("Edit"); visible: row.modelData.editable; onClicked: panel.choose(row.modelData, "edit") }
-                    StudioButton { kind: "quiet"; text: qsTr("Regenerate"); visible: row.modelData.editable; onClicked: panel.choose(row.modelData, "retry") }
-                    StudioButton { kind: "quiet"; text: qsTr("Rewind"); visible: row.modelData.role === "user"; onClicked: panel.choose(row.modelData, "rewind") }
-                    StudioButton { text: qsTr("Branch"); onClicked: panel.choose(row.modelData, "branch") }
+                implicitHeight: lines.implicitHeight
+                Keys.forwardTo: [offered]
+                ColumnLayout {
+                    id: lines
+                    width: parent.width
+                    RowLayout {
+                        Caption { Layout.fillWidth: true; text: row.modelData.role === "user" ? qsTr("You") : qsTr("Hermes") }
+                        StudioButton { kind: "quiet"; text: qsTr("Edit"); visible: row.modelData.editable; onClicked: panel.choose(row.modelData, "edit") }
+                        StudioButton { kind: "quiet"; text: qsTr("Regenerate"); visible: row.modelData.editable; onClicked: panel.choose(row.modelData, "retry") }
+                        StudioButton { kind: "quiet"; text: qsTr("Rewind"); visible: row.modelData.role === "user"; onClicked: panel.choose(row.modelData, "rewind") }
+                        StudioButton { text: qsTr("Branch"); onClicked: panel.choose(row.modelData, "branch") }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        color: Theme.text
+                        text: row.modelData.text
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 4
+                        elide: Text.ElideRight
+                    }
                 }
-                Label {
-                    Layout.fillWidth: true
-                    color: Theme.text
-                    text: row.modelData.text
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 4
-                    elide: Text.ElideRight
+                // Each of these asks before it changes the conversation.
+                ContextArea {
+                    id: offered
+                    actions: () => [
+                        {text: qsTr("Edit…"), icon: "pencil", applies: !!row.modelData.editable, run: () => panel.choose(row.modelData, "edit")},
+                        {text: qsTr("Regenerate…"), icon: "play", applies: !!row.modelData.editable, run: () => panel.choose(row.modelData, "retry")},
+                        {text: qsTr("Rewind…"), icon: "history", applies: row.modelData.role === "user", run: () => panel.choose(row.modelData, "rewind")},
+                        {text: qsTr("Branch…"), icon: "external-link", run: () => panel.choose(row.modelData, "branch")}, "-",
+                        {text: qsTr("Copy message"), icon: "copy", run: () => Theme.desktop?.copyText(row.modelData.text)}]
                 }
             }
         }

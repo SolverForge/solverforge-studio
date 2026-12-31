@@ -55,6 +55,17 @@ ColumnLayout {
             next[key] = value
         pane[section] = next
     }
+    /// What a profile offers. Opening one drops unsaved settings, so the menu
+    /// itself never does.
+    function profileActions(p: var): var {
+        const current = selected === p.id
+        const which = {model: card.id, profile: p.id}
+        return [{text: qsTr("Open"), icon: "maximize-2", sequence: "Return", applies: !current, run: () => selected = p.id},
+                {text: qsTr("Make default"), icon: "star", applies: !p.is_default, run: () => call("default", "workbench.profile_default", which)},
+                {text: qsTr("Export…"), icon: "download", run: () => { exportDialog.which = which; exportDialog.open() }},
+                {text: qsTr("Copy ID"), icon: "copy", run: () => app.copyText(p.id)}, "-",
+                {text: qsTr("Delete…"), icon: "trash-2", danger: true, applies: !p.read_only, run: () => { selected = p.id; confirming = true }}]
+    }
     function settings(): var { return {weights: weights, params: params, solve: solve} }
     function source(word: string): string {
         switch (word) {
@@ -100,10 +111,11 @@ ColumnLayout {
 
     FileDialog {
         id: exportDialog
+        property var which
         fileMode: FileDialog.SaveFile
         nameFilters: [qsTr("JSON (*.json)")]
         title: qsTr("Export profile")
-        onAccepted: pane.call("exported", "workbench.profile_export", {model: pane.card.id, profile: pane.selected, path: pane.app.localPath(selectedFile)})
+        onAccepted: pane.call("exported", "workbench.profile_export", Object.assign({path: pane.app.localPath(selectedFile)}, which))
     }
     FileDialog {
         id: importDialog
@@ -134,18 +146,28 @@ ColumnLayout {
             model: pane.card?.profiles ?? []
             delegate: Rectangle {
                 id: chip
+                objectName: "profileChip"
                 required property var modelData
                 readonly property bool current: pane.selected === modelData.id
                 implicitWidth: chipText.implicitWidth + Theme.space(5)
                 implicitHeight: 30
                 color: current ? Theme.raised : chipHover.hovered ? Theme.hover : "transparent"
-                border.color: current ? Theme.mint : Theme.separator
+                border.color: current || activeFocus ? Theme.mint : Theme.separator
+                border.width: activeFocus ? 2 : 1
+                activeFocusOnTab: true
                 radius: Theme.radius
                 Accessible.role: Accessible.RadioButton
                 Accessible.checked: current
                 Accessible.name: modelData.name
+                function choose() { pane.selected = modelData.id }
+                Accessible.onPressAction: choose()
+                Keys.onReturnPressed: choose()
+                Keys.onEnterPressed: choose()
+                Keys.onSpacePressed: choose()
+                Keys.forwardTo: [chipMenu]
+                ContextArea { id: chipMenu; actions: () => pane.profileActions(chip.modelData); onOpening: chip.forceActiveFocus() }
                 HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: pane.selected = chip.modelData.id }
+                TapHandler { onTapped: chip.choose() }
                 Text {
                     id: chipText
                     anchors.centerIn: parent
@@ -192,7 +214,7 @@ ColumnLayout {
             text: qsTr("Make default")
             onClicked: pane.call("default", "workbench.profile_default", {model: pane.card.id, profile: pane.selected})
         }
-        StudioButton { kind: "quiet"; text: qsTr("Export…"); onClicked: exportDialog.open() }
+        StudioButton { kind: "quiet"; text: qsTr("Export…"); onClicked: { exportDialog.which = {model: pane.card.id, profile: pane.selected}; exportDialog.open() } }
         StudioButton {
             visible: !pane.profile?.read_only
             kind: "quiet"

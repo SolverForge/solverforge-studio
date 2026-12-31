@@ -1400,6 +1400,8 @@ ApplicationWindow {
                     selectionColor: Theme.mint
                     selectedTextColor: Theme.canvas
                     clip: true
+                    Keys.forwardTo: [archiveMenu]
+                    ContextArea { id: archiveMenu; actions: () => [{text: qsTr("Copy path"), icon: "copy", run: () => controller.copyText(root.archivePath)}] }
                 }
                 StudioButton {
                     text: qsTr("Dismiss")

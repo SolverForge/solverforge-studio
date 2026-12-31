@@ -28,6 +28,12 @@ ColumnLayout {
         })
         return result
     }
+    function copy(row: var) { app.copyText([row.group, row.title, row.detail].join("   ")) }
+    function rowActions(row: var): var {
+        return [{text: row.category === 3 ? qsTr("Show in first snapshot") : qsTr("Show in second snapshot"), icon: "maximize-2", sequence: "Return",
+                 applies: replay, run: () => list.activate()},
+                {text: qsTr("Copy details"), icon: "copy", sequence: "Ctrl+C", run: () => copy(row)}]
+    }
     onReportChanged: { query.clear(); category.currentIndex = 0 }
     Caption {
         Layout.fillWidth: true
@@ -84,6 +90,15 @@ ColumnLayout {
         Keys.onReturnPressed: activate()
         Keys.onEnterPressed: activate()
         Keys.onSpacePressed: activate()
+        ActionMenu { id: menu }
+        Keys.onPressed: event => {
+            const row = model[currentIndex], copying = event.matches(StandardKey.Copy)
+            event.accepted = !!row && (copying || Theme.asksForMenu(event))
+            if (!event.accepted) return
+            if (copying) { changes.copy(row); return }
+            positionViewAtIndex(currentIndex, ListView.Contain)
+            menu.show(changes.rowActions(row), list, Theme.space(3), currentItem.y + currentItem.height - contentY, true)
+        }
         delegate: ItemDelegate {
             id: rowDelegate
             required property var modelData
@@ -98,6 +113,10 @@ ColumnLayout {
                 list.currentIndex = index
                 list.forceActiveFocus(Qt.MouseFocusReason)
                 list.activate()
+            }
+            ContextArea {
+                actions: () => changes.rowActions(rowDelegate.modelData)
+                onOpening: { list.currentIndex = rowDelegate.index; list.forceActiveFocus(Qt.MouseFocusReason) }
             }
             background: Rectangle {
                 color: rowDelegate.ListView.isCurrentItem ? Theme.raised : rowDelegate.hovered ? Theme.hover : Theme.surface

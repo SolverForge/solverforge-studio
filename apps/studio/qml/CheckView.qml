@@ -255,7 +255,7 @@ ScrollView {
             RowLayout {
                 Layout.fillWidth: true
                 Digest { prefix: qsTr("plan"); digest: view.plan?.digest ?? ""; copyable: true }
-                Digest { visible: !!view.preview; prefix: qsTr("preview"); digest: view.preview?.diff.plan.digest ?? ""; color: Theme.mint }
+                Digest { visible: !!view.preview; prefix: qsTr("preview"); digest: view.preview?.diff.plan.digest ?? ""; color: Theme.mint; copyable: true }
                 Item { Layout.fillWidth: true }
                 Caption { visible: view.files.length < 2; text: view.file; elide: Text.ElideMiddle; Layout.fillWidth: true }
                 ComboBox {
@@ -404,7 +404,7 @@ ScrollView {
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
                     }
-                    Digest { visible: !!view.imported && !view.record.import_error && !view.record.import_violations; prefix: qsTr("Imported · objective %1").arg(view.imported?.objective ?? ""); digest: view.imported?.digest ?? "" }
+                    Digest { visible: !!view.imported && !view.record.import_error && !view.record.import_violations; prefix: qsTr("Imported · objective %1").arg(view.imported?.objective ?? ""); digest: view.imported?.digest ?? ""; copyable: true }
                 }
                 // The two authorities and the objective, side by side: each
                 // verdict keeps its own plate so they are never read as one.

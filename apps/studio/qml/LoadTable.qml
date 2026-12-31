@@ -31,6 +31,11 @@ ColumnLayout {
         }
         return result
     }
+    function copy(entry: var) { Theme.desktop?.copyText(columns.map((name, i) => name + ": " + entry.cells[i]).join("; ")) }
+    function rowActions(entry: var): var {
+        return [{text: qsTr("Select"), icon: "check", sequence: "Return", applies: selection !== entry.id, run: () => picked(entry.bin, entry.id)},
+                {text: qsTr("Copy details"), icon: "copy", sequence: "Ctrl+C", run: () => copy(entry)}]
+    }
     function reveal() {
         const index = entries.findIndex(entry => entry.id === selection)
         rows.currentIndex = Math.max(0, index)
@@ -85,6 +90,15 @@ ColumnLayout {
         Keys.onReturnPressed: activate()
         Keys.onEnterPressed: activate()
         Keys.onSpacePressed: activate()
+        ActionMenu { id: menu }
+        Keys.onPressed: event => {
+            const row = table.entries[currentIndex], copying = event.matches(StandardKey.Copy)
+            event.accepted = !!row && (copying || Theme.asksForMenu(event))
+            if (!event.accepted) return
+            if (copying) { table.copy(row); return }
+            positionViewAtIndex(currentIndex, ListView.Contain)
+            menu.show(table.rowActions(row), rows, Theme.space(3), currentItem.y + currentItem.height - contentY, true)
+        }
         delegate: AbstractButton {
             id: row
             required property int index
@@ -101,6 +115,10 @@ ColumnLayout {
                 rows.currentIndex = index
                 rows.forceActiveFocus()
                 table.picked(modelData.bin, modelData.id)
+            }
+            ContextArea {
+                actions: () => table.rowActions(row.modelData)
+                onOpening: { rows.currentIndex = row.index; rows.forceActiveFocus(Qt.MouseFocusReason) }
             }
             background: Rectangle {
                 color: row.hovered || row.ListView.isCurrentItem ? Theme.hover : Theme.canvas
