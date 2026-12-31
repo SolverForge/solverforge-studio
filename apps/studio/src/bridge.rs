@@ -164,10 +164,10 @@ pub mod qobject {
         #[cxx_name = "copyText"]
         fn copy_text(self: &Self, text: &QString);
 
-        /// Shows a local folder in the file manager.
+        /// Shows a local folder in the file manager, or answers `folderMissing`.
         #[qinvokable]
         #[cxx_name = "openFolder"]
-        fn open_folder(self: &Self, path: &QString) -> bool;
+        fn open_folder(self: Pin<&mut Self>, path: &QString);
 
         #[qinvokable]
         #[cxx_name = "localPath"]
@@ -276,6 +276,11 @@ pub mod qobject {
         /// match a title, group or detail. Answers `[{item, score, hits}]`.
         #[qinvokable]
         fn search(self: &Self, query: &QString, items: &QString) -> QString;
+
+        /// The folder is gone, or no file manager took it.
+        #[qsignal]
+        #[cxx_name = "folderMissing"]
+        fn folder_missing(self: Pin<&mut Self>, path: QString);
 
         #[qsignal]
         #[cxx_name = "projectLoaded"]
@@ -390,8 +395,10 @@ impl qobject::AppController {
         crate::native::ffi::copy_text(text);
     }
 
-    pub fn open_folder(&self, path: &QString) -> bool {
-        crate::native::ffi::open_folder(path)
+    pub fn open_folder(self: Pin<&mut Self>, path: &QString) {
+        if !crate::native::ffi::open_folder(path) {
+            self.folder_missing(path.clone());
+        }
     }
 
     pub fn local_path(&self, url: &cxx_qt_lib::QUrl) -> QString {

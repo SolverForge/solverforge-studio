@@ -330,6 +330,8 @@ ApplicationWindow {
     readonly property bool hasProject: focused !== controller
     property string listError: ""
     property string archivePath: ""
+    /// A folder that "Show folder" could not open.
+    property string lostFolder: ""
     property int listGeneration: 0
     property int historyGeneration: 0
     function refreshProjects() {
@@ -698,6 +700,7 @@ ApplicationWindow {
     AppController {
         id: controller
         onUserSettingsChanged: root.syncConnections()
+        onFolderMissing: path => root.lostFolder = path
         onWorkbenchReply: (replyTag, text) => {
             const tag = String(replyTag)
             if (tag === "archive:dismiss") {
@@ -1408,6 +1411,27 @@ ApplicationWindow {
                     text: qsTr("Dismiss")
                     onClicked: controller.workbench("archive:dismiss", "settings.dismiss_archive", JSON.stringify({path:root.archivePath}))
                 }
+            }
+        }
+
+        Rectangle {
+            visible: !!root.lostFolder
+            Layout.fillWidth: true
+            implicitHeight: lostRow.implicitHeight + Theme.space(4)
+            color: Theme.raised
+            RowLayout {
+                id: lostRow
+                anchors.centerIn: parent
+                width: parent.width - Theme.space(8)
+                Caption {
+                    Layout.fillWidth: true
+                    color: Theme.coral
+                    elide: Text.ElideMiddle
+                    text: qsTr("Could not open the folder %1").arg(root.lostFolder)
+                    Accessible.role: Accessible.AlertMessage
+                    Accessible.name: text
+                }
+                StudioButton { text: qsTr("Dismiss"); onClicked: root.lostFolder = "" }
             }
         }
 

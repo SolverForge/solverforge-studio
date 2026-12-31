@@ -10,6 +10,7 @@
 #include <QtQuickControls2/QQuickStyle>
 #include <QtGui/QClipboard>
 #include <QtGui/QDesktopServices>
+#include <QtCore/QFileInfo>
 #include <QtCore/QUrl>
 #include <QtGui/QImage>
 #include <QtCore/QSaveFile>
@@ -70,7 +71,7 @@ void copy_text(const QString& text)
 
 bool open_folder(const QString& path)
 {
-    return QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    return QFileInfo(path).isDir() && QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 
 int register_bundled_fonts()
