@@ -102,6 +102,14 @@ variable in the original file. Studio points out anything unmapped. HiGHS can
 fill in auxiliary values such as arrival times, but it never moves a crate to
 make a plan pass. [See a mapping worked through](docs/studio/case/export.md#check-a-solverforge-run-with-auxiliary-variables).
 
+Right-click a model to start a run. Once it finishes, right-click the run to
+export its plan or mark it for comparison. From the keyboard, select a row and
+press **Shift+F10** or the **Menu** key.
+
+| Models | Runs |
+|:---|:---|
+| ![Context menu for Crew Tasks with New run and Show project folder](assets/screens/menu-model.webp) | ![Run menu with Mark to compare, Experiment with this run and Export plan](assets/screens/menu-run.webp) |
+
 ## Compare search strategies
 
 Start with a question a run can answer. Say: does a new move cut driving time on
