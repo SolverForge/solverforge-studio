@@ -875,7 +875,7 @@ Item {
         /// The row's own actions; see ActionMenu.
         property var offers: () => []
         Keys.forwardTo: [offered]
-        ContextArea { id: offered; actions: () => row2.offers(); onOpening: row2.forceActiveFocus() }
+        ContextArea { id: offered; actions: () => row2.offers.call(row2); onOpening: row2.forceActiveFocus() }
         Layout.fillWidth: true
         implicitHeight: 52
         color: selected ? Theme.raised : hover.hovered ? Theme.hover : "transparent"

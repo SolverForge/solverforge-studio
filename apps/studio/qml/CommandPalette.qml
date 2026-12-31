@@ -157,7 +157,7 @@ WorkPage {
                     event.accepted = Theme.asksForMenu(event) && !!row
                     if (!event.accepted) return
                     list.positionViewAtIndex(list.currentIndex, ListView.Contain)
-                    entryMenu.show(palette.offers(palette.results[list.currentIndex].item.action), list, Theme.space(8), row.y + row.height - list.contentY, true)
+                    entryMenu.show(palette.offers.call(palette, palette.results[list.currentIndex].item.action), list, Theme.space(8), row.y + row.height - list.contentY, true)
                 }
                 ActionMenu { id: entryMenu }
             }
@@ -200,7 +200,7 @@ WorkPage {
 
                 HoverHandler { id: hover }
                 TapHandler { onTapped: palette.choose(entry.index) }
-                ContextArea { actions: () => palette.offers(entry.modelData.item.action); onOpening: list.currentIndex = entry.index }
+                ContextArea { actions: () => palette.offers.call(palette, entry.modelData.item.action); onOpening: list.currentIndex = entry.index }
 
                 Rectangle { width: 2; height: parent.height; color: Theme.mint; visible: entry.current }
 

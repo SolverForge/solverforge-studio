@@ -23,7 +23,7 @@ Item {
     function open(at: point) {
         opening()
         const keyboard = at.x < 0
-        const list = actions(at)
+        const list = actions.call(area, at)
         // Made for this opening alone: a page can hold thousands of records.
         const menu = made.createObject(area) as ActionMenu
         menu.show(list, area, keyboard ? Theme.space(3) : at.x, keyboard ? Math.min(height, Theme.space(8)) : at.y, keyboard)
