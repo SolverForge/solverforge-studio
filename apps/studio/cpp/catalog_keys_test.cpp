@@ -1,4 +1,5 @@
 // Test-only Qt bridge loaded by ci/catalog-keys.sh into the real desktop process.
+#include <functional>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QStyleHints>
@@ -939,6 +940,30 @@ void exerciseMenus(QQuickWindow *window) {
     opened("A right-click on an artifact");
     choose("Copy SHA-256");
     if (QGuiApplication::clipboard()->text().size() != 64) qFatal("The digest was not copied");
+    // Text answers the keyboard too, at its cursor.
+    visit("datasets");
+    std::function<QQuickItem *(QQuickItem *)> editor = [&](QQuickItem *item) -> QQuickItem * {
+        if (!item->isVisible()) return nullptr;
+        if (item->inherits("QQuickTextField") && item->isEnabled()) return item;
+        for (auto *child : item->childItems()) if (auto *found = editor(child)) return found;
+        return nullptr;
+    };
+    auto *field2 = editor(pane()->parentItem());
+    for (auto *up = pane()->parentItem(); !field2 && up; up = up->parentItem()) field2 = editor(up);
+    if (!field2) qFatal("No search field over the datasets");
+    field2->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_A);
+    QTest::keyClick(window, Qt::Key_F10, Qt::ShiftModifier);
+    std::function<QQuickItem *(QQuickItem *, const QString &)> entry = [&](QQuickItem *item, const QString &text) -> QQuickItem * {
+        if (!item->isVisible()) return nullptr;
+        if (item->inherits("QQuickMenuItem") && item->property("text").toString() == text) return item;
+        for (auto *child : item->childItems()) if (auto *found = entry(child, text)) return found;
+        return nullptr;
+    };
+    if (!QTest::qWaitFor([&] { return entry(window->contentItem(), "Select all") != nullptr; }, 3000)) qFatal("Shift+F10 opened no menu in a text field");
+    QTest::qWait(250);
+    QTest::keyClick(window, Qt::Key_Escape);
+    if (!QTest::qWaitFor([&] { return !entry(window->contentItem(), "Select all") && field2->hasActiveFocus(); }, 3000)) qFatal("Escape did not return to the text field");
     qInfo() << "Menus ok";
     QCoreApplication::quit();
 }

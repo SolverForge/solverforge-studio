@@ -47,6 +47,10 @@ T.SpinBox {
         }
     }
 
+    // The record or page around the text may answer the key with its own menu,
+    // which then has the keyboard.
+    function offerEditing() { if (contentItem.activeFocus) (editMenu.createObject(control, { editor: control.contentItem }) as EditMenu).openAtCursor() }
+    Keys.onPressed: event => { if (Theme.asksForMenu(event)) Qt.callLater(control.offerEditing) }
     Component { id: editMenu; EditMenu {} }
 
     up.indicator: Item {

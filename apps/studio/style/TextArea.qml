@@ -29,6 +29,10 @@ T.TextArea {
         acceptedButtons: Qt.RightButton
         onTapped: (editMenu.createObject(control, { editor: control }) as EditMenu).popup()
     }
+    // The record or page around the text may answer the key with its own menu,
+    // which then has the keyboard.
+    function offerEditing() { if (activeFocus) (editMenu.createObject(control, { editor: control }) as EditMenu).openAtCursor() }
+    Keys.onPressed: event => { if (Theme.asksForMenu(event)) Qt.callLater(control.offerEditing) }
     Component { id: editMenu; EditMenu {} }
 
     PlaceholderText {
