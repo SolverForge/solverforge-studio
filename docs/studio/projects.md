@@ -199,10 +199,11 @@ owning Problem and filter by it, or by **Unfiled**.
 
 Right-click a record for everything you can do with it: open it, start a run
 from it, rename, duplicate, export or delete it. Bars in a plan, stops on a map,
-chat messages and digests answer too. `Shift+F10` or the Menu key opens the same
-menu beside the selected row. A right-click never starts or removes anything by
-itself, and **Delete…** first shows what would go with the record. In a table,
-`F2` renames, `Ctrl+C` copies the ID and Delete asks to remove.
+chat messages, plan changes and digests answer too. `Shift+F10` or the Menu key
+opens the same menu beside the selected row, and the edit menu in a text field.
+A right-click never starts or removes anything by itself, and **Delete…** first
+shows what would go with the record. In a table, `F2` renames, `Ctrl+C` copies
+the ID and Delete asks to remove.
 
 Under **Artifacts**, paste part of a SHA-256 digest and click
 **Inspect**. Studio verifies the whole file before showing the first 32 KiB.
