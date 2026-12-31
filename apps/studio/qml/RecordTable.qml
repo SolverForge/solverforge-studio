@@ -36,6 +36,7 @@ Rectangle {
     signal renamed(var row, string name)
 
     function perform(sequence: string): bool {
+        if (!row) return false
         const action = actions.find(a => a?.sequence === sequence)
         if (!action || action.applies === false || action.enabled === false) return false
         action.run()
