@@ -49,6 +49,7 @@ RowLayout {
             anchors.leftMargin: -parent.x
             active: digestTag.copyable
             sourceComponent: ContextArea {
+                home: digestTag
                 actions: () => [{text: qsTr("Copy full SHA-256"), icon: "copy", sequence: "Ctrl+C", run: () => digestTag.copy()}]
                 onOpening: digestTag.forceActiveFocus(Qt.TabFocusReason)
             }

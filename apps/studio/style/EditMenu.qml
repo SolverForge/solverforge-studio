@@ -21,7 +21,11 @@ Menu {
         removeItem(cut)
         removeItem(paste)
     }
-    onClosed: destroy()
+    // Qt may give the keyboard to what had it before a tooltip opened.
+    onClosed: {
+        editor.forceActiveFocus(Qt.PopupFocusReason)
+        destroy()
+    }
 
     MenuItem {
         id: cut

@@ -17,6 +17,8 @@ Item {
     /// While its menu is open the record is tinted, so it is plain what the
     /// menu is about. Off where the area holds many things.
     property bool marks: true
+    /// What has the keyboard again when the menu closes.
+    property Item home: parent
     property ActionMenu current: null
 
     anchors.fill: parent
@@ -27,7 +29,7 @@ Item {
         // Made for this opening alone: a page can hold thousands of records.
         const menu = made.createObject(area) as ActionMenu
         menu.show(list, area, keyboard ? Theme.space(3) : at.x, keyboard ? Math.min(height, Theme.space(8)) : at.y, keyboard)
-        menu.home = parent
+        if (!keyboard) menu.home = home
         if (menu.visible) current = menu
         else menu.destroy()
     }

@@ -33,7 +33,8 @@ Menu {
         const rows = tidy(actions)
         if (!rows.length) return
         chosen = null
-        home = at
+        // From the keyboard it is wherever the keyboard is, such as a search field.
+        home = (keyboard ? at.Window.activeFocusItem : null) ?? at
         byKeyboard = keyboard
         shown = rows
         let widest = 0
@@ -46,14 +47,15 @@ Menu {
     // Opening under a resting pointer must not move the keyboard's place.
     onOpened: if (byKeyboard && (itemAt(currentIndex) as ActionItem)?.hovered) currentIndex = 0
 
+    // Qt gives the keyboard to whatever had it before the first popup, and a
+    // tooltip counts as one. A click elsewhere takes it only after this.
+    onClosed: {
+        home?.forceActiveFocus(Qt.PopupFocusReason)
+        Qt.callLater(sheet.finish)
+    }
     // An action runs once the menu has gone and the record has the keyboard
     // again, so what it opens can take the focus.
-    onClosed: Qt.callLater(sheet.finish)
     function finish() {
-        // A record redrawn under its open menu cannot take the keyboard back.
-        const focus = home?.Window.activeFocusItem ?? null
-        if (home && (!focus || focus === home.Window.contentItem || focus === home.ApplicationWindow.contentItem))
-            home.forceActiveFocus(Qt.PopupFocusReason)
         const action = chosen
         chosen = null
         action?.run()
