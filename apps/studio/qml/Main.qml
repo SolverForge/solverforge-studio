@@ -1394,6 +1394,7 @@ ApplicationWindow {
                     readOnly: true
                     selectByMouse: true
                     text: root.archivePath
+                    activeFocusOnTab: true
                     font.family: controller.monoFamily
                     font.pixelSize: Theme.sizeUi
                     color: Theme.text
