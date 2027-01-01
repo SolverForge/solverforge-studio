@@ -1,4 +1,5 @@
-//! Static browser bundle host. No project data or service socket is exposed.
+//! Studio browser host. The instrument build needs no workspace.
+mod workspace;
 use axum::{Router, response::Redirect, routing::get};
 use std::{io, path::PathBuf};
 
@@ -11,7 +12,7 @@ async fn main() -> io::Result<()> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: studio-web SITE [--container] | studio-web --check-pi",
+            "usage: studio-web SITE [--container [--workspace]] | studio-web --check-pi",
         )
     };
     let root = PathBuf::from(args.next().ok_or_else(usage)?);
@@ -23,7 +24,7 @@ async fn main() -> io::Result<()> {
     }
     let address = match args.next() {
         None => "127.0.0.1:8087",
-        Some(flag) if flag == "--container" && args.next().is_none() => "0.0.0.0:8080",
+        Some(flag) if flag == "--container" => "0.0.0.0:8080",
         _ => return Err(usage()),
     };
     let (entry, assets) = bundle::routes(&root)?;
@@ -34,6 +35,11 @@ async fn main() -> io::Result<()> {
         .route("/", latest.clone())
         .route("/ui/{build}/", latest)
         .merge(assets);
+    let app = match args.next() {
+        None => app,
+        Some(flag) if flag == "--workspace" && args.next().is_none() => workspace::attach(app)?,
+        _ => return Err(usage()),
+    };
     let listener = tokio::net::TcpListener::bind(address).await?;
     eprintln!("studio-web: serving UI on {}", listener.local_addr()?);
     #[cfg(unix)]

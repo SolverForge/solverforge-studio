@@ -1,0 +1,262 @@
+//! Private, single-owner appliance. Never proxy arbitrary IPC or Pi RPC.
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Request, State},
+    http::{StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::post,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use studio_project::RequestId;
+use studio_service::client;
+use subtle::ConstantTimeEq;
+use tokio::sync::Semaphore;
+
+const HOST: &str = "127.0.0.1:8087";
+const ORIGIN: &str = "http://127.0.0.1:8087";
+const DATA: &str = "/data";
+
+pub fn attach(app: Router) -> io::Result<Router> {
+    let secret = std::fs::read_to_string("/run/secrets/studio-owner")?;
+    let token = secret.trim_end();
+    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(io::Error::other("Expected a 32-byte hex owner token"));
+    }
+    let expected = format!("Basic {}", STANDARD.encode(format!("studio:{token}")));
+    let socket = client::ensure_service(Path::new(DATA))?;
+    let studio = Arc::new(Studio {
+        socket,
+        slots: Arc::new(Semaphore::new(8)),
+    });
+    Ok(app
+        .merge(
+            Router::new()
+                .route("/api/ui", post(dispatch))
+                .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
+                .with_state(studio),
+        )
+        .layer(middleware::from_fn_with_state(expected, authorize)))
+}
+
+async fn authorize(State(expected): State<String>, req: Request, next: Next) -> Response {
+    let h = req.headers();
+    if h.get(header::HOST).is_none_or(|v| v != HOST)
+        || (req.method() == "POST" && h.get(header::ORIGIN).is_none_or(|v| v != ORIGIN))
+        || h.get("sec-fetch-site")
+            .is_some_and(|s| s != "same-origin" && s != "none")
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if !h
+        .get(header::AUTHORIZATION)
+        .is_some_and(|v| bool::from(v.as_bytes().ct_eq(expected.as_bytes())))
+    {
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(header::WWW_AUTHENTICATE, "Basic realm=\"Studio\"")],
+        )
+            .into_response();
+    }
+    let mut response = next.run(req).await;
+    response
+        .headers_mut()
+        .insert(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
+    response
+}
+
+struct Studio {
+    socket: PathBuf,
+    slots: Arc<Semaphore>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Action {
+    id: RequestId,
+    op: String,
+    project: Option<String>,
+    revision: Option<String>,
+    args: Value,
+}
+
+async fn dispatch(State(studio): State<Arc<Studio>>, Json(action): Json<Action>) -> Response {
+    let Ok(slot) = studio.slots.clone().try_acquire_owned() else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
+    let reply = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        studio
+            .execute(action)
+            .unwrap_or_else(|e| json!({"ok":false,"error":e.to_string()}))
+    })
+    .await
+    .unwrap_or_else(|_| json!({"ok":false,"error":"Worker stopped"}));
+    ([(header::CACHE_CONTROL, "no-store")], Json(reply)).into_response()
+}
+
+fn project_path(data: &Path, name: &str, create: bool) -> io::Result<PathBuf> {
+    let root = data.join("projects");
+    std::fs::create_dir_all(&root)?;
+    if root.canonicalize()? != root {
+        return Err(io::Error::other("Invalid projects root"));
+    }
+    if create {
+        if matches!(name, "" | "." | "..")
+            || name.contains(['/', ':', '\\'])
+            || name.chars().any(char::is_control)
+        {
+            return Err(io::Error::other("Expected a project name"));
+        }
+        let folder = root.join(name);
+        std::fs::create_dir(&folder)?;
+        return Ok(folder);
+    }
+    let folder = Path::new(name).canonicalize()?;
+    if !folder.starts_with(root) || !folder.is_dir() {
+        return Err(io::Error::other("Choose a folder in /data/projects"));
+    }
+    Ok(folder)
+}
+
+impl Studio {
+    fn execute(&self, action: Action) -> io::Result<Value> {
+        let Action {
+            id,
+            op,
+            project,
+            revision,
+            args,
+        } = action;
+        let data = Path::new(DATA);
+        if !id
+            .as_str()
+            .strip_prefix("req-")
+            .is_some_and(|s| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+            || !args.is_object()
+        {
+            return Err(io::Error::other("Invalid UI request"));
+        }
+        match op.as_str() {
+            "project.sample" => client::open_sample(data),
+            "project.open" | "project.create" => {
+                let folder = project_path(
+                    data,
+                    args["path"].as_str().unwrap_or_default(),
+                    op == "project.create",
+                )?;
+                client::open_project(data, &folder)
+            }
+            op if client::is_investigation(op) => client::investigate(
+                &self.socket,
+                &id,
+                project.as_deref().unwrap_or_default(),
+                revision.as_deref().unwrap_or_default(),
+                op,
+                &args,
+            ),
+            "project.list"
+            | "project.rename"
+            | "conversation.list"
+            | "formulation.list"
+            | "formulation.versions"
+            | "formulation.link"
+            | "artifact.list"
+            | "artifact.get"
+            | "problem.list"
+            | "problem.get"
+            | "problem.create"
+            | "problem.update"
+            | "problem.delete"
+            | "problem.activity"
+            | "problem.link"
+            | "problem.unlink"
+            | "problem.prefer"
+            | "problem.targets"
+            | "settings.get"
+            | "settings.set"
+            | "settings.reset"
+            | "settings.keyboard"
+            | "settings.dismiss_archive"
+            | "settings.set_map_style"
+            | "settings.map_style"
+            | "workbench.status"
+            | "workbench.watch"
+            | "workbench.models"
+            | "workbench.model"
+            | "workbench.runs"
+            | "workbench.run"
+            | "workbench.run_update"
+            | "workbench.solve"
+            | "workbench.cancel"
+            | "workbench.datasets"
+            | "workbench.dataset"
+            | "workbench.dataset_table"
+            | "workbench.dataset_check"
+            | "workbench.dataset_update"
+            | "workbench.dataset_delete"
+            | "workbench.dataset_patch"
+            | "workbench.explain"
+            | "workbench.impact"
+            | "workbench.compare"
+            | "workbench.compatible"
+            | "workbench.related"
+            | "workbench.trends"
+            | "workbench.settings"
+            | "workbench.view"
+            | "workbench.draft_save"
+            | "workbench.draft_delete"
+            | "workbench.drafts"
+            | "workbench.draft_submit"
+            | "workbench.experiments"
+            | "workbench.experiment"
+            | "workbench.experiment_plan"
+            | "workbench.experiment_create"
+            | "workbench.experiment_cancel"
+            | "workbench.experiment_delete"
+            | "workbench.profile_default"
+            | "workbench.profile_save"
+            | "workbench.profile_delete"
+            | "workbench.fill"
+            | "workbench.fill_apply"
+            | "workbench.move_apply"
+            | "workbench.move_preview"
+            | "workbench.changes"
+            | "workbench.edits"
+            | "workbench.evaluate" => client::ui_call(&self.socket, &id, &op, None, None, &args),
+            _ => Err(io::Error::other("Unavailable in this browser workspace")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn projects_stay_under_the_volume() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().canonicalize().unwrap();
+        for path in ["", "..", "/etc", "../a", "a/b"] {
+            assert!(project_path(&data, path, true).is_err())
+        }
+        let folder = project_path(&data, "Vans", true).unwrap();
+        assert_eq!(
+            project_path(&data, folder.to_str().unwrap(), false).unwrap(),
+            folder
+        );
+        assert!(project_path(&data, "Vans", true).is_err());
+        assert!(project_path(&data, data.to_str().unwrap(), false).is_err());
+        #[cfg(unix)]
+        {
+            let escape = folder.join("link");
+            std::os::unix::fs::symlink(&data, &escape).unwrap();
+            assert!(project_path(&data, escape.to_str().unwrap(), false).is_err());
+        }
+    }
+}

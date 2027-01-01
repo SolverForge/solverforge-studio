@@ -6,7 +6,12 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+base64 = "0.23"
+serde.workspace = true
+studio-project = { path = "../../crates/project" }
+studio-service = { path = "../../crates/service" }
+subtle = "2"
 serde_json.workspace = true
 sha2.workspace = true
 studio-agent = { path = "../../crates/agent" }
