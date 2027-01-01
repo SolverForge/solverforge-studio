@@ -35,3 +35,6 @@ mkdir -p "$out/site"
 install -m 644 apps/studio/assets/brand/studio.ico "$out/site/favicon.ico"
 install -m 644 "$out/instruments/instruments.html" "$out/site/index.html"
 install -m 644 "$out/instruments/"{instruments.js,instruments.wasm,qtlogo.svg,qtloader.js} "$out/site/"
+for asset in "$out/site/"{instruments.js,instruments.wasm,qtloader.js,qtlogo.svg,index.html,favicon.ico}; do
+    gzip -n -6 -c "$asset" >"$asset.gz"
+done

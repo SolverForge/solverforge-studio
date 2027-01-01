@@ -13,17 +13,18 @@ source /path/to/emsdk/emsdk_env.sh
 export QT_WASM=/path/to/Qt/6.11.3/wasm_singlethread
 export QT_HOST_PATH=/path/to/Qt/6.11.3/gcc_64
 make web-instruments
-podman run --rm --user 1000:1000 --read-only --cap-drop=all \
-    --security-opt=no-new-privileges -p 127.0.0.1:8087:8080 \
-    -v "${CARGO_TARGET_DIR:-$PWD/target}/web/site:/srv:ro" \
-    docker.io/library/caddy@sha256:fc9cbc100585871d18d4e451cca7021785c90a7006087427ae5ceb3e4efe6424 \
-    caddy file-server --root /srv --listen :8080
+cargo build --locked -p studio-web
+out=${CARGO_TARGET_DIR:-target}
+"$out/debug/studio-web" "$out/web/site"
 ```
 
+In another terminal, run `bash ci/web-assets.sh` with the same target directory.
 Open <http://127.0.0.1:8087/> in a WebGL 2 browser. Click a crate. Check that
 it is highlighted and the console reports `studio: picked Truck Crate-` followed
 by its index. Drag to rotate and confirm the selection follows the crate.
-The static server above is for this local test only.
+The static server listens on loopback by default. It hashes the runtime files
+at launch and serves only these files, with precompressed gzip alternatives.
+Stop it before rebuilding the site. Restart it to get a new bundle URL.
 
 Cargo builds the shared CXX-Qt module as a static library. Qt’s CMake toolchain
 links the browser entry point and imports the static plugins. The single-thread

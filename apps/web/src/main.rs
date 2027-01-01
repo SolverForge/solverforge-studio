@@ -1,0 +1,45 @@
+//! Static browser bundle host. No project data or service socket is exposed.
+use axum::{Router, response::Redirect, routing::get};
+use std::{io, path::PathBuf};
+
+mod bundle;
+
+#[tokio::main]
+async fn main() -> io::Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    let usage = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "usage: studio-web SITE [--container]",
+        )
+    };
+    let root = PathBuf::from(args.next().ok_or_else(usage)?);
+    let address = match args.next() {
+        None => "127.0.0.1:8087",
+        Some(flag) if flag == "--container" && args.next().is_none() => "0.0.0.0:8080",
+        _ => return Err(usage()),
+    };
+    let (entry, assets) = bundle::routes(&root)?;
+    // A bookmarked entry from an older image can reload. Missing scripts or
+    // WASM must still return 404 rather than silently mixing two builds.
+    let latest = get(move || async move { Redirect::temporary(&entry) });
+    let app = Router::new()
+        .route("/", latest.clone())
+        .route("/ui/{build}/", latest)
+        .merge(assets);
+    let listener = tokio::net::TcpListener::bind(address).await?;
+    eprintln!("studio-web: serving UI on {}", listener.local_addr()?);
+    #[cfg(unix)]
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            #[cfg(unix)]
+            tokio::select! {
+                _ = term.recv() => (),
+                _ = tokio::signal::ctrl_c() => (),
+            }
+            #[cfg(not(unix))]
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await
+}

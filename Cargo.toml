@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["docs/studio/case", "crates/project", "crates/service", "apps/studio", "workers/highs", "crates/validation", "crates/agent", "samples/van-loading/optimizer"]
+members = ["docs/studio/case", "crates/project", "crates/service", "apps/studio", "apps/web", "workers/highs", "crates/validation", "crates/agent", "samples/van-loading/optimizer"]
 # The engine builds independently and ships as source for user models.
 # Custom-model fixtures are solverforge-cli projects of their own.
 exclude = ["engine", "crates/service/tests/fixtures"]
