@@ -217,12 +217,31 @@ pub fn ensure_service(data: &Path) -> io::Result<PathBuf> {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()?;
+        #[cfg(feature = "container-worker")]
+        let (exit, exited) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
+            #[cfg(feature = "container-worker")]
+            let _ = exit.send(child.wait());
+            #[cfg(not(feature = "container-worker"))]
             let _ = child.wait();
+        });
+        // Initial SQLite syncs on a cold container volume can outlast the
+        // desktop startup window. Wait for this child, never start a second.
+        let timeout = Duration::from_secs(if cfg!(feature = "container-worker") {
+            60
+        } else {
+            3
         });
         let start = std::time::Instant::now();
         while server::probe(&socket).as_deref() != Some(build) {
-            if start.elapsed() > Duration::from_secs(3) {
+            #[cfg(feature = "container-worker")]
+            if let Ok(status) = exited.try_recv() {
+                return Err(io::Error::other(format!(
+                    "Project service exited before startup: {}",
+                    status?
+                )));
+            }
+            if start.elapsed() > timeout {
                 eprintln!(
                     "studio: service did not answer on {} (last handshake: {:?})",
                     socket.display(),
