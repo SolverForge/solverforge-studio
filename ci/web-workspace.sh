@@ -12,8 +12,11 @@ openssl rand -hex -out "$tmp/owner" 32
 # Parent directory stays private; the rootless container maps uid 1000.
 chmod 444 "$tmp/owner"
 printf 'user = "studio:%s"\n' "$(<"$tmp/owner")" > "$tmp/auth"
+# Docker defaults tmpfs to noexec. Cargo runs build scripts under /data/state.
+data_exec=noexec
+if [[ ${STUDIO_WEB_CUSTOM:-0} == 1 ]]; then data_exec=exec; fi
 id=$("$runtime" run -d --rm --pids-limit=64 --read-only --tmpfs /tmp:rw,nosuid,nodev,size=256m \
-    --tmpfs /data:rw,nosuid,nodev,mode=1777,size=${STUDIO_WEB_DATA_SIZE:-512m} \
+    --tmpfs "/data:rw,$data_exec,nosuid,nodev,mode=1777,size=${STUDIO_WEB_DATA_SIZE:-512m}" \
     --cap-drop=ALL --security-opt=no-new-privileges \
     -v "$fixture:/pi-contract:ro" \
     -v "$tmp/owner:/run/secrets/studio-owner:ro" -p 127.0.0.1::8080 \
