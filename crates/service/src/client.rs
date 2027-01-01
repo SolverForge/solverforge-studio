@@ -232,10 +232,27 @@ pub fn ensure_service(data: &Path) -> io::Result<PathBuf> {
 /// One command to the project service, with a fresh idempotency key.
 pub fn request(data: &Path, op: &str, project: Option<&str>, args: Value) -> io::Result<Value> {
     let socket = ensure_service(data)?;
-    call(
-        &socket,
-        &serde_json::json!({"v": 1, "actor": "ui", "op": op, "id": RequestId::generate(), "project": project, "args": args}),
-    )
+    ui_call(&socket, &RequestId::generate(), op, project, None, &args)
+}
+
+/// Send an owner UI operation to an already selected service. A retry must
+/// retain both the request identity and the original revision, not the current
+/// selection. This is local IPC, not an allowlist for network callers.
+pub fn ui_call(
+    socket: &Path,
+    id: &RequestId,
+    op: &str,
+    project: Option<&str>,
+    revision: Option<&str>,
+    args: &Value,
+) -> io::Result<Value> {
+    let mut command = serde_json::json!({
+        "v": 1, "actor": "ui", "op": op, "id": id, "project": project, "args": args
+    });
+    if let Some(revision) = revision {
+        command["expected_revision"] = Value::from(revision);
+    }
+    call(socket, &command)
 }
 
 /// Local user commands shared by the console, command palette and composer.

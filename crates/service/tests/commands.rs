@@ -121,6 +121,30 @@ fn invalid_input_and_retired_server_never_launch_a_service() {
 }
 
 #[test]
+fn retrying_a_ui_write_does_not_overwrite_a_later_edit() {
+    let bench = Catalog::new("ui-retry");
+    let socket = client::ensure_service(&bench.data).unwrap();
+    let write = studio_project::RequestId::generate();
+    let read = studio_project::RequestId::generate();
+    let rename = |name: &str| json!({"id":bench.id,"name":name});
+    let send = |name: &str| {
+        client::ui_call(&socket, &write, "project.rename", None, None, &rename(name)).unwrap()
+    };
+    let current = || {
+        let list = client::ui_call(&socket, &read, "project.list", None, None, &json!({})).unwrap();
+        list["projects"][0]["name"].clone()
+    };
+    let first = send("First");
+    assert_eq!(first["ok"], true, "{first}");
+    assert_eq!(current(), "First");
+    let second = client::request(&bench.data, "project.rename", None, rename("Second")).unwrap();
+    assert_eq!(second["ok"], true, "{second}");
+    assert_eq!(send("First"), first);
+    assert_eq!(send("Changed")["code"], "conflict");
+    assert_eq!(current(), "Second");
+}
+
+#[test]
 fn a_session_without_a_project_lists_and_opens_projects() {
     let bench = Catalog::new("unbound");
     let cli = Cli::new(&bench.data, "");
