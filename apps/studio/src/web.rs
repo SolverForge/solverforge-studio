@@ -16,7 +16,7 @@ struct Callback(Box<dyn FnOnce(Value)>);
 unsafe extern "C" {
     fn studio_pick(callback: *mut std::ffi::c_void, mode: i32);
     fn studio_download(bytes: *const u8, size: usize, name: *const u8, count: usize);
-    fn studio_request(callback: *mut std::ffi::c_void, data: *const u8, len: usize);
+    fn studio_request(callback: *mut std::ffi::c_void, data: *const u8, len: usize, poll: i32);
 }
 pub fn request(
     op: &str,
@@ -48,10 +48,11 @@ pub fn request(
     unsafe { studio_pick(callback.cast(), mode) };
 }
 fn send(body: Value, done: impl FnOnce(Value) + 'static) {
+    let poll = i32::from(body["op"] == "pi.events");
     let body = body.to_string();
     let callback = Box::into_raw(Box::new(Callback(Box::new(done))));
     // The bridge copies body synchronously and returns ownership once, on finished.
-    unsafe { studio_request(callback.cast(), body.as_ptr(), body.len()) };
+    unsafe { studio_request(callback.cast(), body.as_ptr(), body.len(), poll) };
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn studio_complete(callback: *mut std::ffi::c_void, data: *const u8, len: usize) {

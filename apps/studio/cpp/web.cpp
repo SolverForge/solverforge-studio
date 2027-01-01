@@ -1,6 +1,7 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QUrl>
+#include <QTimer>
 
 #include <emscripten.h>
 #include <QNetworkAccessManager>
@@ -12,19 +13,33 @@ extern "C" void studio_complete(void *, const char *, size_t);
 
 // Rust owns the callback until this one-shot reply is delivered. Never
 // block the browser thread or put workspace credentials in the WASM heap.
-extern "C" void studio_request(void *callback, const char *data, size_t size)
+static void postRequest(void *callback, const QByteArray &body, unsigned retries)
 {
     static QNetworkAccessManager network;
     const auto origin = emscripten::val::global("location")["origin"].as<std::string>();
     QNetworkRequest request(QUrl(QString::fromStdString(origin) + "/api/ui"));
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    auto *reply = network.post(request, QByteArray(data, size));
-    QObject::connect(reply, &QNetworkReply::finished, reply, [reply, callback] {
+    auto *reply = network.post(request, body);
+    QObject::connect(reply, &QNetworkReply::finished, reply, [reply, callback, body, retries] {
+        const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        // Retry only cursor reads. Never replay a prompt or a project write.
+        if (retries && (!status || status == 429 || status >= 500)) {
+            reply->deleteLater();
+            QTimer::singleShot(250 << (5 - retries), [callback, body, retries] {
+                postRequest(callback, body, retries - 1);
+            });
+            return;
+        }
         const auto bytes = reply->readAll();
         studio_complete(callback, bytes.constData(), bytes.size());
         reply->deleteLater();
     });
+}
+
+extern "C" void studio_request(void *callback, const char *data, size_t size, int poll)
+{
+    postRequest(callback, QByteArray(data, size), poll ? 5 : 0);
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE void studio_picker_reply(void *callback, const char *data, size_t size)

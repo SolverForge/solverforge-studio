@@ -42,6 +42,25 @@ fn claim(data: &Path) -> io::Result<std::fs::File> {
     Ok(file)
 }
 
+// Created under the exclusive lock. This public identifier is not a credential.
+fn volume_id(data: &Path) -> io::Result<String> {
+    let path = data.join("volume.id");
+    if !path.try_exists()? {
+        let mut file = tempfile::NamedTempFile::new_in(data)?;
+        std::io::Write::write_all(&mut file, RequestId::generate().as_str().as_bytes())?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(&path).map_err(|e| e.error)?;
+    }
+    let id = std::fs::read_to_string(path)?;
+    if !id
+        .strip_prefix("req-")
+        .is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(io::Error::other("Invalid volume identity"));
+    }
+    Ok(id)
+}
+
 pub fn attach(app: Router) -> io::Result<Router> {
     let secret = std::fs::read_to_string("/run/secrets/studio-owner")?;
     let token = secret.trim_end();
@@ -50,6 +69,7 @@ pub fn attach(app: Router) -> io::Result<Router> {
     }
     let expected = format!("Basic {}", STANDARD.encode(format!("studio:{token}")));
     let lock = claim(Path::new(DATA))?;
+    let volume = volume_id(Path::new(DATA))?;
     let socket = client::ensure_service(Path::new(SERVICE))?;
     let studio = Arc::new(Studio {
         _lock: lock,
@@ -60,6 +80,12 @@ pub fn attach(app: Router) -> io::Result<Router> {
     Ok(app
         .merge(
             Router::new()
+                .route(
+                    "/api/volume",
+                    axum::routing::get(move || async move {
+                        ([(header::CACHE_CONTROL, "no-store")], volume)
+                    }),
+                )
                 .route("/api/ui", post(dispatch))
                 .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
                 .with_state(studio),
@@ -326,6 +352,14 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn browser_storage_follows_the_volume() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let id = volume_id(a.path()).unwrap();
+        assert_eq!(id, volume_id(a.path()).unwrap());
+        assert_ne!(id, volume_id(b.path()).unwrap());
+    }
     #[test]
     fn exclusive_volume_until_last_owner_exits() {
         let root = tempfile::tempdir().unwrap();
