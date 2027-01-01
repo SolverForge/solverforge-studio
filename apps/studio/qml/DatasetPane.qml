@@ -129,7 +129,7 @@ ColumnLayout {
         Caption { visible: pane.dataset?.held_out === true; color: Theme.heldOut; text: qsTr("Held out") }
         StudioButton { kind: "quiet"; text: qsTr("Rename"); onClicked: pane.beginRename() }
         StudioButton { kind: "quiet"; text: qsTr("Duplicate"); onClicked: pane.call("copied", "workbench.dataset_patch", {dataset: pane.datasetId, operations: []}) }
-        StudioButton { kind: "quiet"; text: qsTr("Export…"); onClicked: exportDialog.open() }
+        StudioButton { kind: "quiet"; text: qsTr("Export…"); onClicked: Qt.platform.os === "wasm" ? exportDialog.accepted() : exportDialog.open() }
         StudioButton { kind: "quiet"; text: qsTr("Delete…"); onClicked: { pane.notice = ""; pane.confirming = true } }
     }
     RowLayout {

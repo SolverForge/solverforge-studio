@@ -1161,6 +1161,8 @@ impl qobject::AppController {
         {
             let op = match path.as_ref() {
                 None => "project.sample",
+                Some(p) if p.as_os_str() == "studio:folder" => "project.upload",
+                Some(p) if p.as_os_str() == "studio:files" => "project.files",
                 Some(p) if p.is_relative() => "project.create",
                 _ => "project.open",
             };

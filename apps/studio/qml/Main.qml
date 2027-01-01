@@ -815,7 +815,7 @@ ApplicationWindow {
                               action: {kind: "project", project: project}})
             }
             entries.push({title: qsTr("New directory"), detail: qsTr("Create an empty folder"), icon: "folder", group: qsTr("Create"), action: {kind: "new"}},
-                         {title: qsTr("Open folder"), shortcut: root.keys("project.open")[0] ?? "", icon: "hard-drive", group: qsTr("Open"), action: {kind: "open"}},
+                         {title: Qt.platform.os === "wasm" ? qsTr("Upload folder copy") : qsTr("Open folder"), shortcut: root.keys("project.open")[0] ?? "", icon: "hard-drive", group: qsTr("Open"), action: {kind: "open"}},
                          {title: qsTr("Van loading sample"), detail: qsTr("Van loading · 100 per van"), icon: "box", group: qsTr("Example"), action: {kind: "dispatch"}})
             if (root.hasProject) entries.push(...root.projectActions({id: root.focused.projectId, name: root.workspaceName, data_dir: root.focused.projectPath}))
             return entries
@@ -936,6 +936,14 @@ ApplicationWindow {
         }
     }
 
+    function chooseProject(files: bool) {
+        if (Qt.platform.os === "wasm") {
+            (workspaceFactory.createObject(root) as AppController).selectFolder(files ? "studio:files" : "studio:folder")
+        } else if (files) {
+            sourceDialog.problem = null
+            sourceDialog.open()
+        } else folder.open()
+    }
     FolderDialog {
         id: chatFolder
         title: qsTr("Directory")
@@ -949,7 +957,7 @@ ApplicationWindow {
     FolderDialog {
         id: folder
 
-        title: qsTr("Open folder")
+        title: Qt.platform.os === "wasm" ? qsTr("Upload folder copy") : qsTr("Open folder")
         onAccepted: (workspaceFactory.createObject(root) as AppController).openProject(selectedFolder)
     }
 
@@ -1036,7 +1044,7 @@ ApplicationWindow {
             break
         }
         case "newChat": root.resumeChat(action.project?.id ?? "", action.project?.data_dir ?? "", "", true, true); root.chatMode = "hud"; break
-        case "open": folder.open(); break
+        case "open": root.chooseProject(false); break
         case "project": root.selectProject(action.project); break
         case "session": root.openSession(action.session); break
         case "dispatch": (workspaceFactory.createObject(root) as AppController).openSample(); break
@@ -1105,7 +1113,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequences: root.keys("project.open")
-        onActivated: folder.open()
+        onActivated: root.chooseProject(false)
     }
 
     Shortcut {
@@ -1359,7 +1367,7 @@ ApplicationWindow {
                 entries.push({title: project.name, group: qsTr("Directories"), detail: project.data_dir,
                               icon: "folder", action: {kind: "project", project: project}})
             return entries.concat([
-                command("open", qsTr("Open folder…"), "folder", root.keys("project.open")[0]),
+                command("open", Qt.platform.os === "wasm" ? qsTr("Upload folder copy…") : qsTr("Open folder…"), "folder", root.keys("project.open")[0]),
                 command("newProblem", qsTr("New Problem"), "folder"),
                 command("new", qsTr("New directory"), "folder"),
                 command("newModel", qsTr("New model with %1").arg(root.harnessName(root.preferPi)), "shapes"),
@@ -1737,7 +1745,7 @@ ApplicationWindow {
                         }
                         Item { Layout.fillWidth: true }
                         StudioButton { text: qsTr("Refresh"); kind: "quiet"; onClicked: root.focused.refreshFolder() }
-                        StudioButton { text: qsTr("Open file…"); onClicked: { sourceDialog.problem = null; sourceDialog.open() } }
+                        StudioButton { text: qsTr("Open file…"); onClicked: { root.chooseProject(true) } }
                         StudioButton {
                             visible: !!root.currentAnalysis
                             text: root.detachedAnalysis === root.currentAnalysis ? qsTr("Dock analysis") : qsTr("Detach analysis")
@@ -1811,7 +1819,7 @@ ApplicationWindow {
                             onLeaving: root.leave()
                             files: true
                             visible: root.section === "files"
-                            onOpenFile: { sourceDialog.problem = null; sourceDialog.open() }
+                            onOpenFile: { root.chooseProject(true) }
                             onInspect: (kind, row, problem) => root.inspectResource(kind, row, problem)
                         }
                         RecordHistory {

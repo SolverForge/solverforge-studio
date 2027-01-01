@@ -502,6 +502,14 @@ Item {
         Connections {
             target: view.app
             function onWorkbenchReply(tag: string, text: string) {
+                if (tag === "browser:dataset") {
+                    const file = JSON.parse(text)
+                    if (!file.ok) { uploadDialog.problem = file.error; return }
+                    sourcePicker.currentIndex = 1
+                    pastedPlan.text = file.text
+                    uploadDialog.submit(false)
+                    return
+                }
                 if (!uploadDialog.busy || tag !== uploadDialog.pending) return
                 uploadDialog.pending = ""
                 const reply = JSON.parse(text)
@@ -601,7 +609,7 @@ Item {
                     onTextChanged: uploadDialog.clearReport()
                     onAccepted: if (text.trim()) uploadDialog.submit(false)
                 }
-                StudioButton { text: qsTr("Choose…"); enabled: !uploadDialog.busy; onClicked: jsonChooser.open() }
+                StudioButton { text: qsTr("Choose…"); enabled: !uploadDialog.busy; onClicked: Qt.platform.os === "wasm" ? view.app.workbench("browser:dataset", "workbench.browser_file", "{}") : jsonChooser.open() }
             }
             Caption {
                 Layout.fillWidth: true
@@ -853,7 +861,7 @@ Item {
             title = words
             op = operation
             args = what
-            open()
+            if (Qt.platform.os === "wasm") accepted(); else open()
         }
     }
 
@@ -1569,7 +1577,7 @@ Item {
                             onClicked: exports.popup(this, 0, height)
                             Menu {
                                 id: exports
-                                MenuItem { text: qsTr("Plan…"); onTriggered: exportDialog.open() }
+                                MenuItem { text: qsTr("Plan…"); onTriggered: Qt.platform.os === "wasm" ? exportDialog.accepted() : exportDialog.open() }
                                 MenuItem {
                                     text: qsTr("Optimizer…")
                                     enabled: view.run?.status === "completed"

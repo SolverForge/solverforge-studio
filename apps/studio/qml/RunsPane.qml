@@ -85,7 +85,7 @@ FocusScope {
         fileMode: FileDialog.SaveFile
         nameFilters: [qsTr("JSON (*.json)")]
         title: qsTr("Export solved plan")
-        function begin(id: string) { run = id; open() }
+        function begin(id: string) { run = id; if (Qt.platform.os === "wasm") accepted(); else open() }
         onAccepted: pane.call("export", "workbench.export", {run: run, path: pane.app.localPath(selectedFile)})
     }
 

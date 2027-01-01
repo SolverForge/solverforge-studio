@@ -315,7 +315,7 @@ ScrollView {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: !kit.result
+                    visible: !kit.result && Qt.platform.os !== "wasm"
                     enabled: !kit.busy
                     TextField {
                         id: destination
@@ -342,7 +342,7 @@ ScrollView {
                     StudioButton {
                         id: exportButton
                         visible: !kit.result
-                        enabled: !kit.busy && !!destination.text.trim()
+                        enabled: !kit.busy && (Qt.platform.os === "wasm" || !!destination.text.trim())
                         text: kit.busy ? qsTr("Exporting…") : qsTr("Export source")
                         kind: "primary"
                         onClicked: {
@@ -378,14 +378,19 @@ ScrollView {
                         Layout.fillWidth: true
                         TextField {
                             id: planFile
+                            visible: Qt.platform.os !== "wasm"
                             Layout.fillWidth: true
                             placeholderText: qsTr("Full path to request.json")
                             Accessible.name: placeholderText
                             onAccepted: if (checkPlan.enabled) checkPlan.click()
                         }
-                        StudioButton { text: qsTr("Browse…"); onClicked: planPicker.open() }
+                        StudioButton {
+                            text: Qt.platform.os === "wasm" ? qsTr("Check and import JSON…") : qsTr("Browse…")
+                            onClicked: Qt.platform.os === "wasm" ? view.act("check.import", {}) : planPicker.open()
+                        }
                         StudioButton {
                             id: checkPlan
+                            visible: Qt.platform.os !== "wasm"
                             text: qsTr("Check and import")
                             kind: "primary"
                             enabled: !!planFile.text.trim()

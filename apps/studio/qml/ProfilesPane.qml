@@ -62,7 +62,7 @@ ColumnLayout {
         const which = {model: card.id, profile: p.id}
         return [{text: qsTr("Open"), icon: "maximize-2", sequence: "Return", applies: !current, run: () => selected = p.id},
                 {text: qsTr("Make default"), icon: "star", applies: !p.is_default, run: () => call("default", "workbench.profile_default", which)},
-                {text: qsTr("Export…"), icon: "download", run: () => { exportDialog.which = which; exportDialog.open() }},
+                {text: qsTr("Export…"), icon: "download", run: () => { exportDialog.which = which; Qt.platform.os === "wasm" ? exportDialog.accepted() : exportDialog.open() }},
                 {text: qsTr("Copy ID"), icon: "copy", run: () => app.copyText(p.id)}, "-",
                 {text: qsTr("Delete…"), icon: "trash-2", danger: true, applies: !p.read_only, run: () => { selected = p.id; confirming = true }}]
     }
@@ -135,7 +135,7 @@ ColumnLayout {
             text: !pane.profile ? "" : ["v" + pane.profile.revision, pane.profile.is_default ? qsTr("Default") : "",
                 pane.profile.read_only ? qsTr("Read-only") : Theme.when(pane.profile.updated_at)].filter(Boolean).join("  ")
         }
-        StudioButton { kind: "quiet"; text: qsTr("Import…"); onClicked: importDialog.open() }
+        StudioButton { kind: "quiet"; text: qsTr("Import…"); onClicked: Qt.platform.os === "wasm" ? importDialog.accepted() : importDialog.open() }
     }
 
     // Every profile; the default carries a mark.
@@ -214,7 +214,7 @@ ColumnLayout {
             text: qsTr("Make default")
             onClicked: pane.call("default", "workbench.profile_default", {model: pane.card.id, profile: pane.selected})
         }
-        StudioButton { kind: "quiet"; text: qsTr("Export…"); onClicked: { exportDialog.which = {model: pane.card.id, profile: pane.selected}; exportDialog.open() } }
+        StudioButton { kind: "quiet"; text: qsTr("Export…"); onClicked: { exportDialog.which = {model: pane.card.id, profile: pane.selected}; Qt.platform.os === "wasm" ? exportDialog.accepted() : exportDialog.open() } }
         StudioButton {
             visible: !pane.profile?.read_only
             kind: "quiet"

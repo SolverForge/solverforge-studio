@@ -62,6 +62,12 @@ echo 'Workspace: discarded, saved, applied, retried and replayed the same sample
 call project.list | jq -e '.ok and (.projects | length == 1)' >/dev/null
 call workbench.models | jq -e '.ok and (.models | length > 0)' >/dev/null
 echo 'Workspace: owner, origin, operation filter, sample and catalog passed'
+call project.upload '{"files":[{"name":"../outside","data":"YQ=="}]}' | jq -e '.ok == false' >/dev/null
+upload=$(jq -nc --rawfile lp docs/studio/case/crew.lp '{files:[{name:"crew.lp",data:($lp|@base64)}]}')
+call project.upload "$upload" | jq -e '.ok and .project.id and .revision.id' >/dev/null
+call workbench.export_dispatch | jq -er .download | base64 -d | tar -tf - > "$tmp/kit-list"
+grep -Fxq 'dispatch-kit/MODEL.md' "$tmp/kit-list"
+echo 'Workspace: uploaded LP and downloaded source archive'
 created=$(call workbench.dataset_create '{"model":"employee-scheduling","demo":"","name":"Browser shift plan"}')
 dataset=$(jq -er '.dataset.id' <<<"$created") || { jq '{error,code}' <<<"$created"; exit 1; }
 queued=$(call workbench.solve "$(jq -nc --arg dataset "$dataset" '{dataset:$dataset,overrides:{solve:{seconds:1}}}')")
@@ -75,6 +81,7 @@ for _ in {1..120}; do
     esac
 done
 jq -e '.ok and .run.status == "completed" and .run.check_pending != true and .run.score != null and .run.judged_score == .run.score and .run.judged_feasible == .run.feasible' <<<"$result" >/dev/null
+call workbench.export "$(jq -nc --arg run "$run" '{run:$run}')" | jq -er .download | base64 -d | jq -e 'type == "object"' >/dev/null
 echo 'Workspace: created a dataset and completed a native solve'
 "$runtime" exec -d "$id" /pi-contract --serve-fixture >/dev/null
 for _ in {1..50}; do

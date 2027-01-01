@@ -74,6 +74,7 @@ async fn authorize(State(expected): State<String>, req: Request, next: Next) -> 
 }
 
 mod chat;
+mod transfer;
 struct Studio {
     chats: chat::Chats,
     socket: PathBuf,
@@ -154,6 +155,22 @@ impl Studio {
             "workbench.dataset_create" | "workbench.dataset_check" if args["path"].is_null() => {
                 client::ui_call(&self.socket, &id, &op, None, None, &args)
             }
+            "project.upload" => client::open_project(data, &transfer::upload(data, &args)?),
+            "directory.select" => {
+                let folder = transfer::upload(data, &args)?;
+                client::ui_call(&self.socket, &id, &op, None, None, &json!({"path":folder}))
+            }
+            "workbench.export_dispatch" | "workbench.profile_export" | "workbench.export" => {
+                transfer::export(&self.socket, &id, &op, args)
+            }
+            "check.import" | "workbench.profile_import" => transfer::import(
+                &self.socket,
+                &id,
+                &op,
+                project.as_deref(),
+                revision.as_deref(),
+                args,
+            ),
             "project.sample" => client::open_sample(data),
             "project.open" | "project.create" => {
                 let folder = project_path(
