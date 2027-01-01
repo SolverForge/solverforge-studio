@@ -399,6 +399,12 @@ tags show above the composer, and the text is sent ahead of the next message.
 
 ## Service contracts
 
+The [browser build](apps/studio/web/README.md) runs the shared interface in
+WebAssembly. `apps/web` authenticates the local owner and checks the origin
+before forwarding UI operations to the same native project service inside the
+container. The browser sends revision and request IDs with writes. Pi is the
+only web harness. Desktop keeps local IPC and both harnesses.
+
 **One authority for each fact.**
 
 - Each harness owns its sessions, permissions, approvals, isolation and model access.

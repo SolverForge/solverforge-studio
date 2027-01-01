@@ -187,6 +187,7 @@ make install  # installs it for you, with a menu entry (make rollback undoes it)
 
 | Read | When you want to |
 |:--|:--|
+| [Studio Web](apps/studio/web/README.md) | Run the WebAssembly interface with Pi in one local container. |
 | [Schedules and routes](docs/studio/plans.md) | Compare snapshots, explain a score, find a rule with Ctrl+P. |
 | [Formulations](docs/studio/formulations.md) | Tell feasible, bounded and proven-optimal apart. |
 | [Packing](docs/studio/case/packing.md) | Trace a broken rule back to the items that break it. |
