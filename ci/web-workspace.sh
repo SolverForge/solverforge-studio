@@ -16,20 +16,49 @@ id=$("$runtime" run -d --rm --pids-limit=64 --read-only --tmpfs /tmp:rw,nosuid,n
     --tmpfs /data:rw,nosuid,nodev,mode=1777,size=512m \
     --cap-drop=ALL --security-opt=no-new-privileges \
     -v "$fixture:/pi-contract:ro" \
-    -v "$tmp/owner:/run/secrets/studio-owner:ro" -p 127.0.0.1:8087:8080 \
+    -v "$tmp/owner:/run/secrets/studio-owner:ro" -p 127.0.0.1::8080 \
     "$image")
 url=http://127.0.0.1:8087
-status=$(curl --retry 5 --retry-all-errors -sS -o /dev/null -w '%{http_code}' "$url/") || { "$runtime" logs "$id"; exit 1; }
+# Exercise the public origin without contending with a running workspace.
+address=$("$runtime" port "$id" 8080/tcp)
+[[ $address == 127.0.0.1:* ]]
+http=(curl --connect-to "127.0.0.1:8087:$address")
+status=$("${http[@]}" --retry 5 --retry-all-errors -sS -o /dev/null -w '%{http_code}' "$url/") || { "$runtime" logs "$id"; exit 1; }
 [[ $status == 401 ]]
-request=(curl -fsS --config "$tmp/auth" "$url/api/ui")
-[[ $(curl -s --config "$tmp/auth" -o /dev/null -w '%{http_code}' -H 'Origin: https://untrusted.invalid' --json '{}' "$url/api/ui") == 403 ]]
+request=("${http[@]}" -fsS --config "$tmp/auth" "$url/api/ui")
+[[ $("${http[@]}" -s --config "$tmp/auth" -o /dev/null -w '%{http_code}' -H 'Origin: https://untrusted.invalid' --json '{}' "$url/api/ui") == 403 ]]
 call() {
     local args='{}'
     if [[ $# -ge 2 ]]; then args=$2; fi
     jq -nc --argjson args "$args" --arg id "req-$(openssl rand -hex 16)" --arg op "$1" '{id:$id,op:$op,args:$args}' | "${request[@]}" -H "Origin: $url" --json @-
 }
 call service.shutdown | jq -e '.ok == false' >/dev/null
-call project.sample | jq -e '.ok and .project.id and .revision.id' >/dev/null
+opened=$(call project.sample)
+project=$(jq -er '.project.id' <<<"$opened")
+revision=$(jq -er '.revision.id' <<<"$opened")
+check() {
+    jq -nc --arg project "$project" --arg revision "$revision" --arg op "check.$1" \
+        --argjson args "$2" --arg id "${3:-req-$(openssl rand -hex 16)}" \
+        '{id:$id,op:$op,project:$project,revision:$revision,args:$args}' | "${request[@]}" -H "Origin: $url" --json @-
+}
+initial=$(check inspect '{}')
+move=$(jq -ce '{parent:.active,item:"C-101",destination:"van-2",pins:["C-100"]}' <<<"$initial")
+preview() {
+    check preview "$move" | jq -ce '.proposal | select(.diff.plan.objective == 6 and
+        (.diff.plan.report.capacity_check.resources | any(.id=="van-3" and .load==100))) | {preview,digest}'
+}
+parent=$(jq -er '.active' <<<"$initial")
+check discard "$(preview)" | jq -e --arg p "$parent" '.active==$p' >/dev/null
+receipt=req-$(openssl rand -hex 16)
+regression=$(check capture '{}' "$receipt" | jq -er .regression)
+child=$(check apply "$(preview)" | jq -er .active)
+[[ $child != "$parent" ]]
+check capture '{}' "$receipt" | jq -e --arg c "$child" --arg r "$regression" '.regression==$r and .active==$c' >/dev/null
+check correct_sample "$(jq -nc --arg r "$regression" '{regression:$r}')" | jq -e \
+    --arg digest "$(jq -er .dossier.digest <<<"$initial")" '.dossier.digest==$digest and
+    .comparison.before.replay.hard==0 and .comparison.after.replay.hard<0 and
+    .comparison.before.free.check.valid==false and .comparison.after.free.check.valid==true' >/dev/null
+echo 'Workspace: discarded, saved, applied, retried and replayed the same sample regression'
 call project.list | jq -e '.ok and (.projects | length == 1)' >/dev/null
 call workbench.models | jq -e '.ok and (.models | length > 0)' >/dev/null
 echo 'Workspace: owner, origin, operation filter, sample and catalog passed'

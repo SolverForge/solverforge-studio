@@ -12,10 +12,22 @@ async fn main() -> io::Result<()> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: studio-web SITE [--container [--workspace]] | studio-web --check-pi",
+            "usage: studio-web SITE [--container [--workspace]] | studio-web --check-pi | studio-web --export-sample DIR",
         )
     };
     let root = PathBuf::from(args.next().ok_or_else(usage)?);
+    if root == std::path::Path::new("--export-sample") {
+        let destination = args.next().ok_or_else(usage)?;
+        if args.next().is_some() {
+            return Err(usage());
+        }
+        return studio_service::optimizer::export_dispatch(
+            destination.to_str().ok_or_else(usage)?,
+            None,
+        )
+        .map(|_| ())
+        .map_err(|e| io::Error::other(e.message));
+    }
     if root == std::path::Path::new("--check-pi") {
         if args.next().is_some() {
             return Err(usage());

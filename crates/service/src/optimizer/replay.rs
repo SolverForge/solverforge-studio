@@ -29,16 +29,13 @@ fn require(ok: bool, reason: &str) -> io::Result<()> {
 
 fn invoke(
     dir: &Path,
-    binary: &str,
+    binary: &Path,
     args: &[&str],
     input: &Value,
     success: bool,
 ) -> io::Result<Value> {
-    let exe = dir
-        .join("target/debug")
-        .join(format!("{binary}{}", std::env::consts::EXE_SUFFIX));
     let output = dir.join("answer.json");
-    let mut child = background(exe)
+    let mut child = background(binary)
         .current_dir(dir)
         .args(args)
         .stdin(Stdio::piped())
@@ -54,7 +51,18 @@ fn invoke(
     Ok(serde_json::from_slice(&fs::read(output)?)?)
 }
 
-fn measure(dir: &Path, seeded: bool, items: &Value) -> io::Result<Value> {
+fn binaries(dir: &Path, seeded: bool) -> io::Result<(PathBuf, PathBuf)> {
+    if cfg!(feature = "container-worker") {
+        let installed = std::env::current_exe()?.with_file_name("replay");
+        require(
+            fs::read(installed.join("SHA256SUMS"))? == fs::read(dir.join("SHA256SUMS"))?,
+            "Sample build does not match the installed source kit",
+        )?;
+        return Ok((
+            installed.join(if seeded { "seeded" } else { "corrected" }),
+            installed.join("dispatch-check"),
+        ));
+    }
     let mut cargo = background("cargo");
     cargo
         .current_dir(dir)
@@ -84,10 +92,18 @@ fn measure(dir: &Path, seeded: bool, items: &Value) -> io::Result<Value> {
                 .unwrap_or("Sample build failed"),
         ));
     }
+    let exe = |name: &str| {
+        dir.join("target/debug")
+            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+    };
+    Ok((exe("dispatch-service"), exe("dispatch-check")))
+}
+fn measure(dir: &Path, seeded: bool, items: &Value) -> io::Result<Value> {
+    let (model, judge) = binaries(dir, seeded)?;
     let call = |op: Value| -> io::Result<Value> {
         let reply = invoke(
             dir,
-            "dispatch-service",
+            &model,
             &[],
             &json!({"version":1,"id":"sample","operation":op}),
             true,
@@ -105,7 +121,7 @@ fn measure(dir: &Path, seeded: bool, items: &Value) -> io::Result<Value> {
         let plan = call(json!({"op":"solve","pin_c101":pinned}))?["plan"].take();
         let valid = pinned || !seeded;
         let flags: &[&str] = if pinned { &["--pin-c101"] } else { &[] };
-        let check = invoke(dir, "dispatch-check", flags, &plan, valid)?;
+        let check = invoke(dir, &judge, flags, &plan, valid)?;
         require(
             check["valid"] == valid
                 && check["report"]["verdict"] == if valid { "pass" } else { "fail" },
