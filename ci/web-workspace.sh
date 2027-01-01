@@ -2,7 +2,7 @@
 # Disposable, local-only workspace. Keep the owner token out of argv and logs.
 set -euo pipefail
 runtime=${CONTAINER_RUNTIME:-docker}
-image=${1:-localhost/studio-web:instruments}
+image=${1:-localhost/studio-web:local}
 fixture=$(realpath "${CARGO_TARGET_DIR:-target}/release/examples/pi_contract")
 test -x "$fixture"
 tmp=$(mktemp -d)
@@ -17,7 +17,7 @@ id=$("$runtime" run -d --rm --pids-limit=64 --read-only --tmpfs /tmp:rw,nosuid,n
     --cap-drop=ALL --security-opt=no-new-privileges \
     -v "$fixture:/pi-contract:ro" \
     -v "$tmp/owner:/run/secrets/studio-owner:ro" -p 127.0.0.1:8087:8080 \
-    "$image" /srv --container --workspace)
+    "$image")
 url=http://127.0.0.1:8087
 status=$(curl --retry 5 --retry-all-errors -sS -o /dev/null -w '%{http_code}' "$url/") || { "$runtime" logs "$id"; exit 1; }
 [[ $status == 401 ]]

@@ -2,9 +2,9 @@
 # Exercise the exact local CLI that Pi uses, with no gateway or outside network.
 set -euo pipefail
 runtime=${CONTAINER_RUNTIME:-docker}
-image=${1:-localhost/studio-web:instruments}
+image=${1:-localhost/studio-web:local}
 id=$("$runtime" run -d --rm --network=none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=256m \
-    --cap-drop=ALL --security-opt=no-new-privileges "$image")
+    --cap-drop=ALL --security-opt=no-new-privileges "$image" /srv --container)
 trap '"$runtime" stop -t 5 "$id" >/dev/null' EXIT
 call() {
     "$runtime" exec -i "$id" studio-service --data-dir /tmp/data call "$1" <<<"$2"

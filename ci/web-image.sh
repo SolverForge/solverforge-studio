@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package the local browser test without sending either SDK to the runtime.
+# Package the browser workspace without sending either SDK to the runtime.
 set -euo pipefail
 runtime=${CONTAINER_RUNTIME:-docker}
 out=$(realpath "${CARGO_TARGET_DIR:-target}")
@@ -27,4 +27,5 @@ image=$("$runtime" build --quiet --network=none "$stage")
 "$runtime" run --rm --network=none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=128m \
     --cap-drop=ALL --security-opt=no-new-privileges "$image" --check-pi
 bash ci/web-runtime.sh "$image"
-"$runtime" tag "$image" localhost/studio-web:instruments
+bash ci/web-workspace.sh "$image"
+"$runtime" tag "$image" localhost/studio-web:local
