@@ -2,7 +2,7 @@
 
 This target loads Studio’s `CapacityVolume` and `LoadSurface` with a synthetic
 1,000-crate load. It exercises rendering and selection only. It has no project
-service, agent or solver connection. Do not publish this debug build.
+service, agent or solver connection. Do not publish this test image.
 
 On Linux, use Rust 1.98.1 with the `wasm32-unknown-emscripten` standard library,
 Emscripten 4.0.7, CMake 3.24 or newer, Ninja, and Qt 6.11.3 with matching

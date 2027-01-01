@@ -23,11 +23,11 @@ printf '#!/bin/sh\nexec "%s/bin/qmake" -qtconf "%s/qt.conf" "$@"\n' "$host" "$ou
 chmod +x "$out/qmake" "$out/libexec/rcc"
 export QMAKE="$out/qmake"
 export CXXFLAGS_wasm32_unknown_emscripten=-DRUST_CXX_NO_EXCEPTIONS
-cargo rustc --locked -p studio --lib --crate-type staticlib --target "$target" --target-dir "$out"
+cargo rustc --release --locked -p studio --lib --crate-type staticlib --target "$target" --target-dir "$out"
 cmake -S apps/studio/web -B "$out/instruments" -GNinja \
     -DCMAKE_TOOLCHAIN_FILE="$qt/lib/cmake/Qt6/qt.toolchain.cmake" \
-    -DQT_HOST_PATH="$host" -DCMAKE_BUILD_TYPE=Debug \
-    -DSTUDIO_ARCHIVE="$out/$target/debug/libstudio.a"
+    -DQT_HOST_PATH="$host" -DCMAKE_BUILD_TYPE=Release \
+    -DSTUDIO_ARCHIVE="$out/$target/release/libstudio.a"
 cmake --build "$out/instruments"
 
 # Only serve the runtime files, never the build tree or host-tool symlinks.
