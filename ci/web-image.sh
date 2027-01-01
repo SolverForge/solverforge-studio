@@ -31,3 +31,6 @@ image=$("$runtime" build --quiet --network=none "$stage")
 bash ci/web-runtime.sh "$image"
 bash ci/web-workspace.sh "$image"
 "$runtime" tag "$image" localhost/studio-web:local
+if [[ ${STUDIO_WEB_PACKAGE:-0} == 1 ]]; then
+    bash ci/release/web.sh "$image"
+fi
