@@ -24,6 +24,24 @@ const HOST: &str = "127.0.0.1:8087";
 const ORIGIN: &str = "http://127.0.0.1:8087";
 const DATA: &str = "/data";
 
+const SERVICE: &str = "/data/state";
+
+fn claim(data: &Path) -> io::Result<std::fs::File> {
+    let file = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(data.join("studio.lock"))?;
+    file.try_lock()
+        .map_err(|e| io::Error::other(format!("Cannot claim workspace: {e}")))?;
+    if data.join("service.db").try_exists()? {
+        return Err(io::Error::other(
+            "Pre-release database detected. Keep this volume intact and choose a new STUDIO_WEB_VOLUME.",
+        ));
+    }
+    Ok(file)
+}
+
 pub fn attach(app: Router) -> io::Result<Router> {
     let secret = std::fs::read_to_string("/run/secrets/studio-owner")?;
     let token = secret.trim_end();
@@ -31,8 +49,10 @@ pub fn attach(app: Router) -> io::Result<Router> {
         return Err(io::Error::other("Expected a 32-byte hex owner token"));
     }
     let expected = format!("Basic {}", STANDARD.encode(format!("studio:{token}")));
-    let socket = client::ensure_service(Path::new(DATA))?;
+    let lock = claim(Path::new(DATA))?;
+    let socket = client::ensure_service(Path::new(SERVICE))?;
     let studio = Arc::new(Studio {
+        _lock: lock,
         socket,
         chats: chat::Chats::default(),
         slots: Arc::new(Semaphore::new(16)),
@@ -76,6 +96,7 @@ async fn authorize(State(expected): State<String>, req: Request, next: Next) -> 
 mod chat;
 mod transfer;
 struct Studio {
+    _lock: std::fs::File,
     chats: chat::Chats,
     socket: PathBuf,
     slots: Arc<Semaphore>,
@@ -155,14 +176,55 @@ impl Studio {
             "workbench.dataset_create" | "workbench.dataset_check" if args["path"].is_null() => {
                 client::ui_call(&self.socket, &id, &op, None, None, &args)
             }
-            "project.upload" => client::open_project(data, &transfer::upload(data, &args)?),
+            "workbench.model_upload" => {
+                let folder = transfer::upload(data, &args)?;
+                Ok(json!({"ok":true,"path":folder}))
+            }
+            "workbench.model_register" | "workbench.model_preview" => {
+                let mut args = args;
+                let folder = project_path(data, args["path"].as_str().unwrap_or_default(), false)?;
+                args["path"] = json!(folder);
+                client::ui_call(&self.socket, &id, &op, None, None, &args)
+            }
+            "workbench.variant_create" => {
+                let mut args = args;
+                let name = args["path"].as_str().unwrap_or_default();
+                let root = data.join("projects");
+                if root.canonicalize()? != root
+                    || name.is_empty()
+                    || name.starts_with('.')
+                    || name.contains(['/', ':', '\\'])
+                    || name.chars().any(char::is_control)
+                {
+                    return Err(io::Error::other(
+                        "Choose a new folder name in this workspace",
+                    ));
+                }
+                args["path"] = json!(root.join(name));
+                client::ui_call(&self.socket, &id, &op, None, None, &args)
+            }
+            "workbench.model_build"
+            | "workbench.model_remove"
+            | "workbench.variant_source"
+            | "workbench.variant_draft_save"
+            | "workbench.variant_drafts"
+            | "workbench.variant_draft_discard"
+            | "workbench.variant_review"
+            | "workbench.variant_check"
+            | "workbench.optimizer_preview"
+            | "workbench.tile"
+            | "workbench.roads" => client::ui_call(&self.socket, &id, &op, None, None, &args),
+            "project.upload" => {
+                client::open_project(Path::new(SERVICE), &transfer::upload(data, &args)?)
+            }
             "directory.select" => {
                 let folder = transfer::upload(data, &args)?;
                 client::ui_call(&self.socket, &id, &op, None, None, &json!({"path":folder}))
             }
-            "workbench.export_dispatch" | "workbench.profile_export" | "workbench.export" => {
-                transfer::export(&self.socket, &id, &op, args)
-            }
+            "workbench.export_dispatch"
+            | "workbench.export_optimizer"
+            | "workbench.profile_export"
+            | "workbench.export" => transfer::export(&self.socket, &id, &op, args),
             "check.import" | "workbench.profile_import" => transfer::import(
                 &self.socket,
                 &id,
@@ -171,14 +233,14 @@ impl Studio {
                 revision.as_deref(),
                 args,
             ),
-            "project.sample" => client::open_sample(data),
+            "project.sample" => client::open_sample_in(Path::new(SERVICE), &data.join("projects")),
             "project.open" | "project.create" => {
                 let folder = project_path(
                     data,
                     args["path"].as_str().unwrap_or_default(),
                     op == "project.create",
                 )?;
-                client::open_project(data, &folder)
+                client::open_project(Path::new(SERVICE), &folder)
             }
             op if client::is_investigation(op) => client::investigate(
                 &self.socket,
@@ -264,6 +326,16 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exclusive_volume_until_last_owner_exits() {
+        let root = tempfile::tempdir().unwrap();
+        let owner = claim(root.path()).unwrap();
+        assert!(claim(root.path()).is_err());
+        drop(owner);
+        assert!(claim(root.path()).is_ok());
+        std::fs::write(root.path().join("service.db"), b"legacy").unwrap();
+        assert!(claim(root.path()).is_err());
+    }
     #[test]
     fn projects_stay_under_the_volume() {
         let dir = tempfile::tempdir().unwrap();

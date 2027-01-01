@@ -799,7 +799,7 @@ Item {
                 text: qsTr("Include private dataset, saved plan and effective settings")
             }
             RowLayout {
-                visible: !handoff.result
+                visible: !handoff.result && Qt.platform.os !== "wasm"
                 enabled: !handoff.busy
                 TextField {
                     id: kitPath
@@ -829,7 +829,7 @@ Item {
                     text: sharePlan.checked ? qsTr("Export with data") : qsTr("Export source only")
                     kind: "primary"
                     visible: !handoff.result
-                    enabled: !handoff.busy && !!kitPath.text.trim() && !handoff.result && (!handoff.customModel || (!!handoff.review && shareSource.checked))
+                    enabled: !handoff.busy && (Qt.platform.os === "wasm" || !!kitPath.text.trim()) && !handoff.result && (!handoff.customModel || (!!handoff.review && shareSource.checked))
                     onClicked: {
                         handoff.problem = ""
                         handoff.busy = true

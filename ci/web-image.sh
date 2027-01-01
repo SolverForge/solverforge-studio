@@ -15,6 +15,7 @@ bash packaging/pi.sh "$stage"
 bash packaging/modeling.sh "$stage"
 bash packaging/sample.sh "$stage/samples"
 mkdir "$stage/bin"
+bash packaging/model-host.sh "$stage/bin/workbench"
 bash packaging/web-replay.sh "$out" "$stage/bin/replay"
 install -m 755 "$out/release/"{studio-web,studio-service,studio-check} \
     target/workbench/solverforge-workbench "$stage/bin/"

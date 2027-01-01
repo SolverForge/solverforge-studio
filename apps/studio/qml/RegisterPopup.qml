@@ -92,7 +92,10 @@ WorkPage {
                 popup.notice = reply.error ?? qsTr("The service did not answer")
                 return
             }
-            if (tag === "register:preview") {
+            if (tag === "register:upload") {
+                pathField.text = reply.path
+                popup.notice = qsTr("Working on a copy in this workspace")
+            } else if (tag === "register:preview") {
                 popup.review = reply.review
                 popup.warnings = reply.warnings ?? []
             } else if (tag === "register:started") {
@@ -133,7 +136,10 @@ WorkPage {
             enabled: !popup.locked && !popup.review
             Layout.fillWidth: true
             TextField { id: pathField; Layout.fillWidth: true; Accessible.name: qsTr("Project folder"); placeholderText: qsTr("Folder containing solverforge.app.toml") }
-            StudioButton { text: qsTr("Choose…"); onClicked: folder.open() }
+            StudioButton {
+                text: Qt.platform.os === "wasm" ? qsTr("Upload copy…") : qsTr("Choose…")
+                onClicked: Qt.platform.os === "wasm" ? popup.call("upload", "workbench.model_upload", {}) : folder.open()
+            }
         }
         RowLayout {
             enabled: !popup.locked && !popup.review

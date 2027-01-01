@@ -32,7 +32,7 @@ impl qobject::AppController {
         });
     }
     pub fn model_brief_for(&self, problem: &QString) -> QString {
-        QString::from(format!("Build a SolverForge model using the solverforge-modeling skill for this project: {problem}").as_str())
+        QString::from(format!("Build a SolverForge model using the bundled solverforge CLI and solverforge-modeling skill. Use /usr/local/bin/studio-service --data-dir /data/state for Studio operations. Project: {problem}").as_str())
     }
     pub fn configure_pi(mut self: Pin<&mut Self>, provider: &QString, key: &QString, logout: bool) {
         if self.pi_busy {

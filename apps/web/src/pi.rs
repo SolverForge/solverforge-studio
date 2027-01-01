@@ -29,7 +29,7 @@ pub fn check() -> io::Result<()> {
     let result = session
         .call(json!({
             "type": "bash",
-            "command": "solverforge --version && /usr/local/bin/studio-service --data-dir /tmp/studio-probe catalog > tools.json",
+            "command": "cargo -V && rustc -V && solverforge --version && /usr/local/bin/studio-service --data-dir /tmp/studio-probe catalog > tools.json",
             "excludeFromContext": true
         }))
         .map_err(io::Error::other)?;

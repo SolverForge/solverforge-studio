@@ -98,6 +98,7 @@ pub(super) fn export(
 ) -> io::Result<Value> {
     let stage = tempfile::Builder::new().prefix("export-").tempdir()?;
     let name = match op {
+        "workbench.export_optimizer" => "optimizer-kit",
         "workbench.export_dispatch" => "dispatch-kit",
         "workbench.profile_export" => "profile.json",
         _ => "plan.json",
@@ -108,8 +109,16 @@ pub(super) fn export(
     if reply["ok"] != true {
         return Ok(reply);
     }
-    let (download, source) = if op == "workbench.export_dispatch" {
-        let archive = stage.path().join("dispatch-kit.tar");
+    let (download, source) = if matches!(
+        op,
+        "workbench.export_dispatch" | "workbench.export_optimizer"
+    ) {
+        let filename = if op == "workbench.export_dispatch" {
+            "dispatch-kit.tar"
+        } else {
+            "optimizer-kit.tar"
+        };
+        let archive = stage.path().join(filename);
         if !Command::new("/usr/bin/tar")
             .env_clear()
             .current_dir(stage.path())
@@ -121,7 +130,7 @@ pub(super) fn export(
         {
             return Err(io::Error::other("Could not archive source"));
         }
-        ("dispatch-kit.tar", archive)
+        (filename, archive)
     } else {
         (name, path)
     };

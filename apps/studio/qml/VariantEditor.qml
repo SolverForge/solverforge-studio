@@ -98,7 +98,7 @@ WorkPage {
         drafts = []
         draftId = ""
         afterSave = ""
-        folder.text = path + "-variant"
+        folder.text = (Qt.platform.os === "wasm" ? editor.original : path) + "-variant"
         modelId.text = original.slice(0, 40) + "-variant"
         open()
         send("variant_source", {model})
@@ -376,7 +376,7 @@ WorkPage {
                 validator: RegularExpressionValidator { regularExpression: /[a-z][a-z0-9-]{1,47}/ }
             }
             TextField { id: folder; Layout.fillWidth: true; Accessible.name: qsTr("New project folder") }
-            StudioButton { text: qsTr("Choose parent…"); onClicked: destination.open() }
+            StudioButton { visible: Qt.platform.os !== "wasm"; text: qsTr("Choose parent…"); onClicked: destination.open() }
             StudioButton {
                 text: qsTr("Accept")
                 enabled: !!folder.text.trim() && modelId.acceptableInput && modelId.text !== editor.original

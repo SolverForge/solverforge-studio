@@ -38,7 +38,7 @@ fn field<'a>(args: &'a Value, key: &str) -> io::Result<&'a str> {
         .ok_or_else(|| io::Error::other(format!("Missing {key}")))
 }
 fn service(project: Option<&str>, op: &str, args: Value) -> io::Result<Value> {
-    let reply = client::request(Path::new(DATA), op, project, args)?;
+    let reply = client::request(Path::new(SERVICE), op, project, args)?;
     if reply["ok"] != true {
         return Err(io::Error::other(
             reply["error"]

@@ -27,7 +27,7 @@ pub fn request(
 ) {
     let mut body = json!({"id":studio_project::RequestId::generate(),"op":op,"project":project,"revision":revision,"args":args});
     let mode = match op {
-        "project.upload" | "directory.select" => 1,
+        "project.upload" | "directory.select" | "workbench.model_upload" => 1,
         "check.import" | "workbench.profile_import" => 2,
         "workbench.browser_file" => 3,
         "project.files" => {

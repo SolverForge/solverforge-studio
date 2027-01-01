@@ -13,7 +13,7 @@ openssl rand -hex -out "$tmp/owner" 32
 chmod 444 "$tmp/owner"
 printf 'user = "studio:%s"\n' "$(<"$tmp/owner")" > "$tmp/auth"
 id=$("$runtime" run -d --rm --pids-limit=64 --read-only --tmpfs /tmp:rw,nosuid,nodev,size=256m \
-    --tmpfs /data:rw,nosuid,nodev,mode=1777,size=512m \
+    --tmpfs /data:rw,nosuid,nodev,mode=1777,size=${STUDIO_WEB_DATA_SIZE:-512m} \
     --cap-drop=ALL --security-opt=no-new-privileges \
     -v "$fixture:/pi-contract:ro" \
     -v "$tmp/owner:/run/secrets/studio-owner:ro" -p 127.0.0.1::8080 \
@@ -83,6 +83,38 @@ done
 jq -e '.ok and .run.status == "completed" and .run.check_pending != true and .run.score != null and .run.judged_score == .run.score and .run.judged_feasible == .run.feasible' <<<"$result" >/dev/null
 call workbench.export "$(jq -nc --arg run "$run" '{run:$run}')" | jq -er .download | base64 -d | jq -e 'type == "object"' >/dev/null
 echo 'Workspace: created a dataset and completed a native solve'
+# Optional qualification: compile a real generated project in this image.
+if [[ ${STUDIO_WEB_CUSTOM:-0} == 1 ]]; then
+    src=crates/service/tests/fixtures/custom/crew-tasks
+    git -C "$src" ls-files -z -- Cargo.toml Cargo.lock README.md solver.toml solverforge.app.toml src |
+        while IFS= read -r -d '' name; do
+            jq -nc --arg name "$name" --rawfile source "$src/$name" '{name:$name,data:($source|@base64)}'
+        done | jq -sc --arg id "req-$(openssl rand -hex 16)" '{id:$id,op:"workbench.model_upload",args:{files:.}}' |
+        "${request[@]}" -H "Origin: $url" --json @- > "$tmp/upload"
+    path=$(jq -er .path "$tmp/upload")
+    model=$(jq -nc --arg path "$path" '{path:$path,model:"crew-tasks"}')
+    review=$(call workbench.model_preview "$model")
+    jq -e '.ok and .review.version' <<<"$review" >/dev/null || { jq '{error,code}' <<<"$review"; exit 1; }
+    started=$(call workbench.model_register "$(jq -c --argjson m "$model" '$m + {review:.review}' <<<"$review")")
+    build=$(jq -ec '{build:.build.id} | select(.build)' <<<"$started") || { jq '{error,code}' <<<"$started"; exit 1; }
+    for _ in {1..900}; do
+        progress=$(call workbench.model_build "$build")
+        case $(jq -r '.build.status' <<<"$progress") in
+            done) break ;;
+            queued|building) sleep 2 ;;
+            *) jq '{error,build:(.build|{status,error,log:.log[-1400:]})}' <<<"$progress"; exit 1 ;;
+        esac
+    done
+    jq -e '.build.status == "done" and .build.build_identity' <<<"$progress" >/dev/null
+    source=$(call workbench.variant_source '{"model":"crew-tasks"}')
+    edit=$(jq -ec 'select(.ok) | "src/constraints/spread_hours.rs" as $f | {model:"crew-tasks",revision,edits:{($f):(.sources[$f]+"\n")}}' <<<"$source")
+    variant=$(call workbench.variant_review "$edit" | jq -er .variant)
+    draft=$(call workbench.variant_draft_save "$edit" | jq -er .id)
+    call workbench.variant_create "$(jq -c --arg id "$draft" '.+{id:$id,path:"alternate"}' <<<"$edit")" |
+        jq -e --arg v "$variant" '.ok and .record.variant == $v and .record.accepted_by == "ui"' >/dev/null
+    call workbench.model '{"model":"crew-tasks"}' | jq -e .ok >/dev/null
+    echo 'Workspace: compiled a custom model, inspected it and accepted a reviewed source variant'
+fi
 "$runtime" exec -d "$id" /pi-contract --serve-fixture >/dev/null
 for _ in {1..50}; do
     if "$runtime" exec "$id" test -s /data/pi/models.json; then break; fi

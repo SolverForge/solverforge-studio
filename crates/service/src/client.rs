@@ -16,7 +16,11 @@ use studio_project::RequestId;
 
 /// Only the explicit sample action installs data. Reopening preserves local edits.
 pub fn open_sample(data: &Path) -> io::Result<Value> {
-    let projects = data.join("projects");
+    open_sample_in(data, &data.join("projects"))
+}
+
+/// The container keeps user sources outside the protected service directory.
+pub fn open_sample_in(data: &Path, projects: &Path) -> io::Result<Value> {
     let folder = projects.join("van-loading");
     if !folder.try_exists()? {
         let exe = std::env::current_exe()?;
@@ -31,7 +35,7 @@ pub fn open_sample(data: &Path) -> io::Result<Value> {
         .into_iter()
         .find(|dir| dir.is_dir())
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Sample project not installed"))?;
-        std::fs::create_dir_all(&projects)?;
+        std::fs::create_dir_all(projects)?;
         let stage = projects.join(format!(".sample-{}", RequestId::generate()));
         std::fs::create_dir(&stage)?;
         let install = || -> io::Result<()> {
