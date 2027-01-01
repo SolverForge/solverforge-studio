@@ -34,8 +34,11 @@ done < packaging/web-qt.sha256
 (cd "$src/qt" && sha256sum --strict -c ../studio/packaging/web-qt.sha256)
 cargo tree --locked -p studio --target wasm32-unknown-emscripten -e normal,build --prefix none --format '{p}' |
     awk '$3 !~ /^\(\// {print $1 "-" substr($2,2) ".crate"}' | LC_ALL=C sort -u > "$work/crates"
+awk -F '"' '/^name = / {name=$2} /^version = "/ {version=$2} /^checksum = / {print $2 "  " name "-" version ".crate"}' Cargo.lock > "$work/locked"
 while read -r crate; do
-    cp "${CARGO_HOME:-$HOME/.cargo}"/registry/cache/index.crates.io-*/"$crate" "$src/crates/"
+    copies=("${CARGO_HOME:-$HOME/.cargo}"/registry/cache/index.crates.io-*/"$crate")
+    cp "${copies[0]}" "$src/crates/"
+    (cd "$src/crates" && sha256sum "$crate") | grep -Fx -f "$work/locked" >> "$src/crates/SHA256SUMS"
 done < "$work/crates"
 if "$runtime" image inspect "$ref" >/dev/null 2>&1; then
     echo "Refusing to overwrite $ref; use a clean packaging runner" >&2
