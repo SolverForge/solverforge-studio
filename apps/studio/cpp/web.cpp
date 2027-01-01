@@ -54,7 +54,8 @@ EM_JS(void, studio_pick, (void *callback, int mode), {
     input.type = 'file';
     input.hidden = true;
     input.webkitdirectory = mode === 1;
-    input.multiple = mode === 4;
+    input.multiple = mode === 4 || mode === 5;
+    if (mode === 5) input.accept = '.png,.jpeg,.jpg,.gif,.webp';
     if (mode === 2 || mode === 3) input.accept = '.json';
     document.body.append(input);
     function finish(value) {
@@ -74,11 +75,14 @@ EM_JS(void, studio_pick, (void *callback, int mode), {
             for (const file of input.files) {
                 const parts = mode === 1 ? file.webkitRelativePath.split('/').slice(1) : [file.name];
                 if (parts.some(s => s.startsWith('.') || ['target','node_modules'].includes(s))) continue;
-                if (!/[.](json|lp|mps|toml|rs|md|txt|csv|sol|lock)$/i.test(file.name) ||
+                if (mode === 5) {
+                    if (!/[.](png|jpeg|jpg|gif|webp)$/i.test(file.name)) throw Error('Choose PNG, JPEG, GIF or WebP');
+                } else if (!/[.](json|lp|mps|toml|rs|md|txt|csv|sol|lock)$/i.test(file.name) ||
                     /^(credentials|secrets?|auth|tokens?)[.]/i.test(file.name)) continue;
                 size += file.size;
                 files.push({file, name:parts.join('/')});
             }
+            if (mode === 5 && files.length > 10) throw Error('Attach up to ten images');
             if (!files.length || files.length > 512 || size > 10485760)
                 throw Error('Choose 1–512 project files, up to 10 MiB total');
             if (mode === 3) return finish({ok:true, text:await files[0].file.text()});

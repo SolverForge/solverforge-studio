@@ -17,5 +17,8 @@ cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml"] }
 studio-service = { path = "../../crates/service" }
 studio-agent = { path = "../../crates/agent" }
 
+[target.'cfg(target_os = "emscripten")'.dependencies]
+base64 = "0.23"
+
 [build-dependencies]
 cxx-qt-build = "0.10"

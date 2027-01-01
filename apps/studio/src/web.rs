@@ -30,6 +30,7 @@ pub fn request(
         "project.upload" | "directory.select" | "workbench.model_upload" => 1,
         "check.import" | "workbench.profile_import" => 2,
         "workbench.browser_file" => 3,
+        "workbench.browser_images" => 5,
         "project.files" => {
             body["op"] = json!("project.upload");
             4
@@ -40,6 +41,12 @@ pub fn request(
         if reply["ok"] != true || mode == 3 {
             return done(reply);
         }
+        if mode == 5 {
+            return done(match save_images(&reply) {
+                Ok(files) => json!({"ok":true,"files":files}),
+                Err(error) => json!({"ok":false,"error":error.to_string()}),
+            });
+        }
         body["args"]["files"] = reply["files"].take();
         send(body, done);
     };
@@ -47,6 +54,51 @@ pub fn request(
     // Selection, cancellation and read errors each deliver one callback.
     unsafe { studio_pick(callback.cast(), mode) };
 }
+fn save_images(reply: &Value) -> std::io::Result<Vec<std::path::PathBuf>> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let root = crate::bridge::launcher_options().0.join("draft-images");
+    let mut paths = Vec::new();
+    for file in reply["files"].as_array().into_iter().flatten() {
+        let name = file["name"].as_str().unwrap_or_default();
+        if std::path::Path::new(name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            != Some(name)
+        {
+            return Err(std::io::Error::other("Invalid image name"));
+        }
+        let dir = root.join(studio_project::RequestId::generate().as_str());
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(name);
+        let bytes = STANDARD
+            .decode(file["data"].as_str().unwrap_or_default())
+            .map_err(std::io::Error::other)?;
+        std::fs::write(&path, bytes)?;
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+pub fn images(files: &[String]) -> std::io::Result<Vec<String>> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let root = crate::bridge::launcher_options().0.join("draft-images");
+    let mut total = 0;
+    files
+        .iter()
+        .map(|name| {
+            let path = std::fs::canonicalize(name)?;
+            if !path.starts_with(&root) || files.len() > 10 {
+                return Err(std::io::Error::other("Select up to ten local images"));
+            }
+            total += path.metadata()?.len();
+            if total > 10 * 1024 * 1024 {
+                return Err(std::io::Error::other("Attachments exceed 10 MiB"));
+            }
+            Ok(STANDARD.encode(std::fs::read(path)?))
+        })
+        .collect()
+}
+
 fn send(body: Value, done: impl FnOnce(Value) + 'static) {
     let poll = i32::from(body["op"] == "pi.events");
     let body = body.to_string();

@@ -37,6 +37,40 @@ fn field<'a>(args: &'a Value, key: &str) -> io::Result<&'a str> {
         .as_str()
         .ok_or_else(|| io::Error::other(format!("Missing {key}")))
 }
+fn images(args: &Value) -> io::Result<Vec<Value>> {
+    let Some(value) = args.get("images") else {
+        return Ok(Vec::new());
+    };
+    let files = value
+        .as_array()
+        .filter(|v| v.len() <= 10)
+        .ok_or_else(|| io::Error::other("Attach up to ten images"))?;
+    let mut total = 0;
+    files
+        .iter()
+        .map(|file| {
+            let bytes = STANDARD
+                .decode(file.as_str().unwrap_or_default())
+                .map_err(io::Error::other)?;
+            total += bytes.len();
+            if total > 10 * 1024 * 1024 {
+                return Err(io::Error::other("Attachments exceed 10 MiB"));
+            }
+            pi::image(&bytes).map_err(io::Error::other)
+        })
+        .collect()
+}
+
+#[test]
+fn attachments_use_pi_content_detection_not_paths() {
+    assert!(images(&json!({"images":["YWJj"]})).is_err());
+    assert!(images(&json!({"images":vec!["R0lGODlh";11]})).is_err());
+    assert_eq!(
+        images(&json!({"images":["R0lGODlh"]})).unwrap()[0]["mimeType"],
+        "image/gif"
+    );
+}
+
 fn service(project: Option<&str>, op: &str, args: Value) -> io::Result<Value> {
     let reply = client::request(Path::new(SERVICE), op, project, args)?;
     if reply["ok"] != true {
@@ -251,7 +285,7 @@ impl Owner {
                 } else {
                     "followUp"
                 };
-                self.rpc(json!({"type":"prompt","message":message,"streamingBehavior":behavior}))?;
+                self.rpc(json!({"type":"prompt","message":message,"images":images(&args)?,"streamingBehavior":behavior}))?;
             }
             "pi.advance"
                 if args["previous"] == self.revision

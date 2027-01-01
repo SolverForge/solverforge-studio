@@ -704,6 +704,13 @@ ApplicationWindow {
         onFolderMissing: path => root.lostFolder = path
         onWorkbenchReply: (replyTag, text) => {
             const tag = String(replyTag)
+            if (tag === "browser:images") {
+                const result = JSON.parse(text)
+                if (!result.ok) { filePicker.issue = result.error; return }
+                if (filePicker.ownerChat === root.activeChat)
+                    root.activeChat.files = root.pendingFiles.concat(result.files)
+                return
+            }
             if (tag === "archive:dismiss") {
                 const result = JSON.parse(text)
                 if (result.ok) root.archivePath = ""
@@ -831,6 +838,8 @@ ApplicationWindow {
     }
     FileDialog {
         id: filePicker
+        property var ownerChat: null
+        property string issue: ""
         title: qsTr("Attach files")
         fileMode: FileDialog.OpenFiles
         nameFilters: ["Images (*.png *.jpg *.jpeg *.gif *.webp)"]
@@ -2591,6 +2600,11 @@ ApplicationWindow {
                         Accessible.name: qsTr("Queued messages")
                     }
 
+                    Caption {
+                        visible: filePicker.issue !== "" && filePicker.ownerChat === root.activeChat
+                        text: filePicker.issue
+                        color: Theme.coral
+                    }
                     RowLayout {
                         id: recoveryRow
                         readonly property var item: root.activeChat.recovery[0]
@@ -2783,7 +2797,13 @@ ApplicationWindow {
                                     color: Theme.muted
                                 }
                             }
-                            onClicked: filePicker.open()
+                            onClicked: {
+                                if (Qt.platform.os === "wasm") {
+                                    filePicker.ownerChat = root.activeChat
+                                    filePicker.issue = ""
+                                    controller.workbench("browser:images", "workbench.browser_images", "{}")
+                                } else filePicker.open()
+                            }
                         }
 
                         AbstractButton {
@@ -2812,7 +2832,10 @@ ApplicationWindow {
                                 id: folderOptions
                                 width: Math.min(310, chatSurface.width - 80)
                                 height: Math.min(root.height * 0.5, implicitHeight)
-                                MenuItem { text: qsTr("Choose directory…"); onTriggered: chatFolder.open() }
+                                MenuItem {
+                                    text: Qt.platform.os === "wasm" ? qsTr("Upload directory copy…") : qsTr("Choose directory…")
+                                    onTriggered: Qt.platform.os === "wasm" ? chatFolder.accepted() : chatFolder.open()
+                                }
                                 MenuItem { text: qsTr("No directory"); enabled: !!root.activeChat.owner; onTriggered: root.chatIn("", "") }
                                 MenuSeparator { visible: root.projects.length > 0 }
                                 Repeater {

@@ -18,23 +18,42 @@ fn failure(mut conv: Pin<&mut qobject::Conversation>, reply: &Value) {
 }
 impl Sender {
     pub(super) fn send(&self, command: Command) -> Result<(), ()> {
+        let mut recovery = None;
         let (op, mut args) = match command {
             Command::Send {
                 text,
                 submission_id,
                 attachments,
-            } if attachments.is_empty() => (
-                "pi.prompt",
-                json!({"message":text,"submission":submission_id}),
-            ),
+            } => {
+                let mut record =
+                    json!({"id":submission_id,"text":text,"files":attachments,"unknown":false});
+                let images = match crate::web::images(&attachments) {
+                    Ok(images) => images,
+                    Err(e) => {
+                        record["reason"] = json!(e.to_string());
+                        post(&self.thread, move |conv| {
+                            conv.delivery_failed(QString::from(record.to_string().as_str()))
+                        });
+                        return Err(());
+                    }
+                };
+                recovery = Some(record);
+                (
+                    "pi.prompt",
+                    json!({"message":text,"submission":submission_id,"images":images}),
+                )
+            }
             Command::Correct {
                 text,
                 submission_id,
                 steer,
-            } => (
-                "pi.prompt",
-                json!({"message":text,"submission":submission_id,"steer":steer}),
-            ),
+            } => {
+                recovery = Some(json!({"id":submission_id,"text":text,"files":[]}));
+                (
+                    "pi.prompt",
+                    json!({"message":text,"submission":submission_id,"steer":steer}),
+                )
+            }
             Command::Stop => ("pi.stop", json!({})),
             Command::SetModel(pick) => ("pi.model", pick),
             Command::Rename { title } => ("pi.rename", json!({"title":title})),
@@ -62,6 +81,13 @@ impl Sender {
                 }
                 if reply["ok"] != true {
                     conv.as_mut().set_busy(false);
+                    if let Some(mut record) = recovery {
+                        record["unknown"] = json!(true);
+                        record["reason"] =
+                            json!("Pi did not confirm delivery. Check history before resending.");
+                        conv.as_mut()
+                            .delivery_failed(QString::from(record.to_string().as_str()));
+                    }
                     conv.notice(
                         reply["error"]
                             .as_str()
