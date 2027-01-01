@@ -13,7 +13,8 @@ jobs:
   linux:
     runs-on: rust
     container: ubuntu:24.04
-    timeout-minutes: 60
+    # Cold builds can reach archive creation at the one-hour mark.
+    timeout-minutes: 120
     steps:
       - name: Install build and desktop dependencies
         run: |
