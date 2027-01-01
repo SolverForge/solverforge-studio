@@ -151,6 +151,9 @@ impl Studio {
             | "pi.advance" | "pi.stop" | "pi.rename" | "pi.model" => {
                 self.chats.call(op, project, args)
             }
+            "workbench.dataset_create" | "workbench.dataset_check" if args["path"].is_null() => {
+                client::ui_call(&self.socket, &id, &op, None, None, &args)
+            }
             "project.sample" => client::open_sample(data),
             "project.open" | "project.create" => {
                 let folder = project_path(
@@ -205,7 +208,6 @@ impl Studio {
             | "workbench.datasets"
             | "workbench.dataset"
             | "workbench.dataset_table"
-            | "workbench.dataset_check"
             | "workbench.dataset_update"
             | "workbench.dataset_delete"
             | "workbench.dataset_patch"

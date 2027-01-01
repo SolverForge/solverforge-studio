@@ -6,7 +6,7 @@ use std::{io, path::PathBuf};
 mod bundle;
 mod pi;
 
-#[tokio::main]
+#[tokio::main(worker_threads = 2)]
 async fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let usage = || {

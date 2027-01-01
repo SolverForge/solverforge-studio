@@ -54,27 +54,39 @@ pub(super) fn spawn(
         .map(usize::to_string)
         .collect::<Vec<_>>()
         .join(",");
-    let mut child = manager("/usr/bin/systemd-run")?
-        .args([
-            "--user",
-            "--scope",
-            "--quiet",
-            "--collect",
-            "--expand-environment=no",
-            "-p",
-            &format!("AllowedCPUs={mask}"),
-            "-p",
-            &format!("CPUQuota={}%", cpus.len() * 100),
-            "-p",
-            &format!("MemoryMax={memory_mb}M"),
-            "-p",
-            "MemorySwapMax=0",
-            "-p",
-            "TasksMax=64",
-            "-p",
-            &format!("RuntimeMaxSec={}ms", timeout.as_millis().max(1)),
-        ])
-        .arg(helper)
+    // The appliance runs with its own immutable cgroup limit. The helper
+    // verifies pids.max before exec in either launch mode. No user bus or
+    // runtime socket is mounted into the container.
+    let mut launch = if cfg!(feature = "container-worker") {
+        let mut command = Command::new(&helper);
+        command.env_clear();
+        command
+    } else {
+        let mut scope = manager("/usr/bin/systemd-run")?;
+        scope
+            .args([
+                "--user",
+                "--scope",
+                "--quiet",
+                "--collect",
+                "--expand-environment=no",
+                "-p",
+                &format!("AllowedCPUs={mask}"),
+                "-p",
+                &format!("CPUQuota={}%", cpus.len() * 100),
+                "-p",
+                &format!("MemoryMax={memory_mb}M"),
+                "-p",
+                "MemorySwapMax=0",
+                "-p",
+                "TasksMax=64",
+                "-p",
+                &format!("RuntimeMaxSec={}ms", timeout.as_millis().max(1)),
+            ])
+            .arg(&helper);
+        scope
+    };
+    let mut child = launch
         .arg("--engine-scope")
         .arg(std::process::id().to_string())
         .arg(mask)
@@ -84,6 +96,12 @@ pub(super) fn spawn(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    #[cfg(feature = "container-worker")]
+    if let Err(error) = enforce_deadline(&child, timeout) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(error);
+    }
     let mut line = String::new();
     let mut diagnostic = io::BufReader::new(child.stderr.take().unwrap());
     // Bound a stalled manager before the scope (and its timer) exists.
@@ -111,6 +129,43 @@ pub(super) fn spawn(
         }));
     }
     Ok(child)
+}
+
+// A pidfd always refers to this worker, even after wait() and PID reuse.
+// A blocking poll consumes no CPU, and returns at once on cancellation.
+#[cfg(feature = "container-worker")]
+fn enforce_deadline(child: &Child, timeout: Duration) -> io::Result<()> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let millis = i32::try_from(timeout.as_millis().max(1))
+        .map_err(|_| io::Error::other("Worker deadline is too long"))?;
+    // SAFETY: the PID is an unreaped direct child; flags are zero.
+    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id(), 0) };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: pidfd_open returned a new descriptor owned by this scope.
+    let pid = unsafe { OwnedFd::from_raw_fd(raw as i32) };
+    std::thread::Builder::new().spawn(move || {
+        let mut p = libc::pollfd {
+            fd: pid.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: pid owns the descriptor throughout both syscalls; a null
+        // siginfo pointer requests the normal kernel-generated signal.
+        unsafe {
+            if libc::poll(&mut p, 1, millis) <= 0 {
+                libc::syscall(
+                    libc::SYS_pidfd_send_signal,
+                    p.fd,
+                    libc::SIGKILL,
+                    std::ptr::null::<libc::siginfo_t>(),
+                    0,
+                );
+            }
+        }
+    })?;
+    Ok(())
 }
 
 /// Linux user managers may accept CPU and memory properties without the
@@ -191,6 +246,15 @@ pub fn enter() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(feature = "container-worker")]
+    fn deadline_terminates_only_the_owned_worker() {
+        use std::os::unix::process::ExitStatusExt;
+        let mut child = Command::new("/bin/sleep").arg("3").spawn().unwrap();
+        enforce_deadline(&child, Duration::from_millis(20)).unwrap();
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+    }
 
     #[test]
     fn helper_lookup_is_bounded_to_the_install_or_cargo_profile() {

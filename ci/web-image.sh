@@ -5,7 +5,7 @@ runtime=${CONTAINER_RUNTIME:-docker}
 out=$(realpath "${CARGO_TARGET_DIR:-target}")
 site=$out/web/site
 test -s "$site/instruments.wasm.gz" || { echo 'Run make web-instruments first' >&2; exit 1; }
-cargo build --locked --release -p studio-web -p studio-service
+cargo build --locked --release -p studio-web -p studio-service --features studio-service/container-worker
 cargo build --locked --release -p studio-agent --example pi_contract
 cargo build --locked --release -p studio-validation --bin studio-check
 stage=$(mktemp -d "$out/web/image.XXXXXXXX")
