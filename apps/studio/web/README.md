@@ -52,7 +52,10 @@ docker run --rm --network=none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=128
 
 This checks the harness, not a model provider. Pi is the web harness; no
 Hermes gateway is needed. The instrument page cannot send prompts or access
-project data. The image does not yet include a compiler or solver workers.
+project data. The same image bundles the native service, model engine, sample,
+HiGHS and judge. `bash ci/web-runtime.sh` repeats the offline catalog and
+sample repair checks using the CLI available to Pi. It requires `jq` on the
+host. It does not qualify queued solves, custom builds or provider access.
 
 ## Build and distribution
 

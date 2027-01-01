@@ -279,7 +279,7 @@ web-instruments: banner
 	bash ci/web-instruments.sh
 
 .PHONY: web-image
-web-image: web-instruments
+web-image: web-instruments $(HIGHS_LIB)/pkgconfig/highs.pc $(WORKBENCH_EXE)
 	@$(call step,Package the local browser instrument test)
 	bash ci/web-image.sh
 

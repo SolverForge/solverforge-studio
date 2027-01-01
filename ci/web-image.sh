@@ -5,13 +5,18 @@ runtime=${CONTAINER_RUNTIME:-docker}
 out=$(realpath "${CARGO_TARGET_DIR:-target}")
 site=$out/web/site
 test -s "$site/instruments.wasm.gz" || { echo 'Run make web-instruments first' >&2; exit 1; }
-cargo build --locked --release -p studio-web
+cargo build --locked --release -p studio-web -p studio-service
+cargo build --locked --release -p studio-validation --bin studio-check
 stage=$(mktemp -d "$out/web/image.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/site"
 bash packaging/pi.sh "$stage"
 bash packaging/modeling.sh "$stage"
-install -m 755 "$out/release/studio-web" "$stage/"
+bash packaging/sample.sh "$stage/samples"
+mkdir "$stage/bin"
+install -m 755 "$out/release/"{studio-web,studio-service,studio-check} \
+    target/workbench/solverforge-workbench "$stage/bin/"
+cp -P "${HIGHS_LIB_DIR:-target/highs/lib}"/libhighs.so* "$stage/bin/"
 install -m 644 apps/web/Dockerfile "$stage/"
 for name in index.html instruments.js instruments.wasm qtloader.js qtlogo.svg favicon.ico; do
     gzip -dc "$site/$name.gz" | cmp - "$site/$name"
@@ -20,4 +25,5 @@ done
 image=$("$runtime" build --quiet --network=none "$stage")
 "$runtime" run --rm --network=none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=128m \
     --cap-drop=ALL --security-opt=no-new-privileges "$image" --check-pi
+bash ci/web-runtime.sh "$image"
 "$runtime" tag "$image" localhost/studio-web:instruments
