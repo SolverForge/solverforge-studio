@@ -1,17 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-pub mod bridge;
-pub mod conversation;
-pub mod fonts;
-mod gateways;
-pub mod keys;
-mod markdown;
-pub mod native;
-pub mod settings;
-
 use cxx_qt::casting::Upcast;
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQmlEngine, QUrl};
 use std::pin::Pin;
+use studio::{bridge, fonts, native, settings};
 
 fn main() {
     // Qt reads its scale factor once, when the application is created.
