@@ -25,7 +25,7 @@ SplitView {
             begin: {text: qsTr("New run"), icon: "play", applies: !!r, run: () => compose({model: r.id})},
             profiles: {text: qsTr("Profiles"), icon: "sliders-horizontal", run: () => turnTo(r, "profiles")},
             dataset: {text: qsTr("New dataset…"), icon: "database", run: () => turnTo(r, "dataset")},
-            reveal: {text: qsTr("Show project folder"), icon: "folder-open", applies: custom && !!r.source, run: () => app.openFolder(r.source)},
+            reveal: {text: Qt.platform.os === "wasm" ? qsTr("Download project copy…") : qsTr("Show project folder"), icon: "folder-open", applies: custom && !!r.source, run: () => app.openFolder(r.source)},
             rebuild: {text: qsTr("Build again…"), icon: "box", applies: custom && !!r.source, run: () => turnTo(r, "rebuild")},
             copy: {text: qsTr("Copy ID"), icon: "copy", sequence: "Ctrl+C", run: () => app.copyText(r.id)},
             remove: {text: qsTr("Remove…"), icon: "trash-2", sequence: "Del", danger: true, applies: custom, run: () => turnTo(r, "remove")}

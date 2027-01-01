@@ -119,6 +119,8 @@ async fn authorize(State(expected): State<String>, req: Request, next: Next) -> 
     response
 }
 
+#[cfg(target_os = "linux")]
+mod archive;
 mod chat;
 mod transfer;
 struct Studio {
@@ -170,7 +172,7 @@ fn project_path(data: &Path, name: &str, create: bool) -> io::Result<PathBuf> {
         return Ok(folder);
     }
     let folder = Path::new(name).canonicalize()?;
-    if !folder.starts_with(root) || !folder.is_dir() {
+    if folder == root || !folder.starts_with(root) || !folder.is_dir() {
         return Err(io::Error::other("Choose a folder in /data/projects"));
     }
     Ok(folder)
@@ -240,6 +242,8 @@ impl Studio {
             | "workbench.optimizer_preview"
             | "workbench.tile"
             | "workbench.roads" => client::ui_call(&self.socket, &id, &op, None, None, &args),
+            #[cfg(target_os = "linux")]
+            "project.download" => archive::project(data, args["path"].as_str().unwrap_or_default()),
             "project.upload" => {
                 client::open_project(Path::new(SERVICE), &transfer::upload(data, &args)?)
             }

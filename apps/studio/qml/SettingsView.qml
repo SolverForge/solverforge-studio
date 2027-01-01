@@ -603,7 +603,7 @@ Item {
                     }
 
                     SettingRow {
-                        detail: settings.app.dataDir + (settings.service
+                        detail: (Qt.platform.os === "wasm" ? "/data/state" : settings.app.dataDir) + (settings.service
                                 ? " · " + settings.bytes(settings.service.storage.data.bytes)
                                   + " · " + qsTr("database %1 · artifacts %2").arg(settings.bytes(settings.service.storage.database_bytes)).arg(settings.bytes(settings.service.storage.artifacts.bytes))
                                 : "")
@@ -613,6 +613,7 @@ Item {
 
                         StudioButton {
                             kind: "secondary"
+                            visible: Qt.platform.os !== "wasm"
                             text: qsTr("Show folder")
                             onClicked: Qt.openUrlExternally("file://" + settings.app.dataDir)
                         }

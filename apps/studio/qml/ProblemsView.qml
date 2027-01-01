@@ -127,7 +127,7 @@ ColumnLayout {
             versions: {text: qsTr("Versions"), icon: "history", applies: sort === "formulation" && kind === "formulation" && (r?.version ?? 0) > 0, run: () => showVersions(r)},
             owner: {text: qsTr("Open Problem"), icon: "folder", applies: files && !!r?.problem, run: () => openProblem(r.problem)},
             file: {text: qsTr("File in Problem…"), icon: "folder", applies: files && !source && !!r && !r.problem, run: () => filing.ask()},
-            reveal: {text: qsTr("Show folder"), icon: "folder-open", applies: folder !== "", run: () => app.openFolder(folder)},
+            reveal: {text: Qt.platform.os === "wasm" ? qsTr("Download project copy…") : qsTr("Show folder"), icon: "folder-open", applies: folder !== "", run: () => app.openFolder(folder)},
             latest: {text: qsTr("Use v%1").arg(r?.profile_latest ?? ""), icon: "star", applies: sort === "model" && (r?.profile_latest ?? 0) > (r?.profile_revision ?? 0), enabled: idle, run: () => useLatest(r)},
             link: {text: r?.linked ? qsTr("Unlink") : qsTr("Link"), icon: r?.linked ? "unlink" : "link", applies: !!record && shared && !!r, enabled: idle, run: () => link(r)},
             copy: {text: sort === "version" ? qsTr("Copy SHA-256") : qsTr("Copy ID"), icon: "copy", sequence: "Ctrl+C", run: () => app.copyText(sort === "version" ? r.digest : r.id)},

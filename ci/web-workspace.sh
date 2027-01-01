@@ -64,7 +64,9 @@ call workbench.models | jq -e '.ok and (.models | length > 0)' >/dev/null
 echo 'Workspace: owner, origin, operation filter, sample and catalog passed'
 call project.upload '{"files":[{"name":"../outside","data":"YQ=="}]}' | jq -e '.ok == false' >/dev/null
 upload=$(jq -nc --rawfile lp docs/studio/case/crew.lp '{files:[{name:"crew.lp",data:($lp|@base64)}]}')
-call project.upload "$upload" | jq -e '.ok and .project.id and .revision.id' >/dev/null
+copy=$(call project.upload "$upload")
+jq -e '.ok and .project.id and .revision.id' <<<"$copy" >/dev/null
+call project.download "$(jq -c '{path:.project.path}' <<<"$copy")" | jq -er .download | base64 -d | tar -xOf - project/crew.lp | cmp - docs/studio/case/crew.lp
 call workbench.export_dispatch | jq -er .download | base64 -d | tar -tf - > "$tmp/kit-list"
 grep -Fxq 'dispatch-kit/MODEL.md' "$tmp/kit-list"
 echo 'Workspace: uploaded LP and downloaded source archive'

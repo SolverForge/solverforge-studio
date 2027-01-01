@@ -2680,6 +2680,7 @@ version = "0.2.5"
 dependencies = [
  "axum",
  "base64",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

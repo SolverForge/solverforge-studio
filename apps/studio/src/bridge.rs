@@ -404,6 +404,26 @@ impl qobject::AppController {
     }
 
     pub fn open_folder(self: Pin<&mut Self>, path: &QString) {
+        #[cfg(target_os = "emscripten")]
+        {
+            let qt = self.qt_thread();
+            crate::web::request(
+                "project.download",
+                "",
+                "",
+                serde_json::json!({"path":path.to_string()}),
+                move |reply| {
+                    if reply["ok"] != true {
+                        let _ = qt.queue(move |app| {
+                            app.set_project_status(QString::from(
+                                reply["error"].as_str().unwrap_or("Download failed"),
+                            ))
+                        });
+                    }
+                },
+            );
+        }
+        #[cfg(not(target_os = "emscripten"))]
         if !crate::native::ffi::open_folder(path) {
             self.folder_missing(path.clone());
         }

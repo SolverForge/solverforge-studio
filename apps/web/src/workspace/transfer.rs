@@ -3,7 +3,7 @@ use super::*;
 use std::{fs, io::Write, process::Command};
 
 const MAX: usize = 10 * 1024 * 1024;
-fn relative(name: &str) -> io::Result<PathBuf> {
+pub(super) fn relative(name: &str) -> io::Result<PathBuf> {
     if name.len() > 512
         || name.split('/').count() > 20
         || name.split('/').any(|p| {
@@ -90,6 +90,22 @@ pub(super) fn import(
     )
 }
 
+pub(super) fn archive(stage: &Path, name: &str, filename: &str) -> io::Result<PathBuf> {
+    let archive = stage.join(filename);
+    if !Command::new("/usr/bin/tar")
+        .env_clear()
+        .current_dir(stage)
+        .arg("-cf")
+        .arg(&archive)
+        .arg(name)
+        .status()?
+        .success()
+    {
+        return Err(io::Error::other("Could not archive source"));
+    }
+    Ok(archive)
+}
+
 pub(super) fn export(
     socket: &Path,
     id: &RequestId,
@@ -118,19 +134,7 @@ pub(super) fn export(
         } else {
             "optimizer-kit.tar"
         };
-        let archive = stage.path().join(filename);
-        if !Command::new("/usr/bin/tar")
-            .env_clear()
-            .current_dir(stage.path())
-            .arg("-cf")
-            .arg(&archive)
-            .arg(name)
-            .status()?
-            .success()
-        {
-            return Err(io::Error::other("Could not archive source"));
-        }
-        (filename, archive)
+        (filename, archive(stage.path(), name, filename)?)
     } else {
         (name, path)
     };

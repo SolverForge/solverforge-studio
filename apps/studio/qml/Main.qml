@@ -287,7 +287,7 @@ ApplicationWindow {
         const place = projects.find(p => p.id === s.project)?.data_dir ?? ""
         return [{text: qsTr("Open"), icon: "maximize-2", sequence: "Return", run: () => openSession(s)}, "-",
                 {text: pinned ? qsTr("Unpin") : qsTr("Pin"), icon: pinned ? "pin-off" : "pin", run: () => controller.pinSession(s.request_id, !pinned)},
-                {text: qsTr("Show folder"), icon: "folder-open", applies: place !== "", run: () => controller.openFolder(place)},
+                {text: Qt.platform.os === "wasm" ? qsTr("Download project copy…") : qsTr("Show folder"), icon: "folder-open", applies: place !== "", run: () => controller.openFolder(place)},
                 ...problems.filter(p => (s.problems ?? []).includes(p.id)).slice(0, 4).map(p => ({text: qsTr("Open %1").arg(p.name), icon: "folder",
                     run: () => { globalPages.leave(); openProblem(p.id, "") }}))]
     }
@@ -798,7 +798,7 @@ ApplicationWindow {
         const action = (kind, title, icon) => ({title: title, icon: icon, detail: project.name, group: qsTr("Directory"), action: {kind: kind, project: project}})
         const actions = [action("newChat", qsTr("New session"), "messages-square"),
                          action("rename", qsTr("Rename directory"), "pencil"),
-                         action("reveal", qsTr("Show in file manager"), "folder-open")]
+                         action("reveal", Qt.platform.os === "wasm" ? qsTr("Download project copy…") : qsTr("Show in file manager"), "folder-open")]
         if (space) actions.push(action("refreshFolder", qsTr("Refresh files"), "folder"), action("close", qsTr("Close directory"), "panel-left-close"))
         return actions
     }
