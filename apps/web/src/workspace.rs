@@ -34,7 +34,8 @@ pub fn attach(app: Router) -> io::Result<Router> {
     let socket = client::ensure_service(Path::new(DATA))?;
     let studio = Arc::new(Studio {
         socket,
-        slots: Arc::new(Semaphore::new(8)),
+        chats: chat::Chats::default(),
+        slots: Arc::new(Semaphore::new(16)),
     });
     Ok(app
         .merge(
@@ -72,7 +73,9 @@ async fn authorize(State(expected): State<String>, req: Request, next: Next) -> 
     response
 }
 
+mod chat;
 struct Studio {
+    chats: chat::Chats,
     socket: PathBuf,
     slots: Arc<Semaphore>,
 }
@@ -144,6 +147,10 @@ impl Studio {
             return Err(io::Error::other("Invalid UI request"));
         }
         match op.as_str() {
+            "pi.attach" | "pi.modeling" | "pi.configure" | "pi.prompt" | "pi.events"
+            | "pi.advance" | "pi.stop" | "pi.rename" | "pi.model" => {
+                self.chats.call(op, project, args)
+            }
             "project.sample" => client::open_sample(data),
             "project.open" | "project.create" => {
                 let folder = project_path(

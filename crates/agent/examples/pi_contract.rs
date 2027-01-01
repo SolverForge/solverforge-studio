@@ -67,6 +67,20 @@ fn provider() -> String {
 }
 
 fn main() {
+    // CI mounts this example only in a disposable browser workspace. Keep
+    // the provider on the container's own loopback and out of the image.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--serve-fixture")
+    {
+        let model = json!({"providers":{"fixture":{"baseUrl":provider(),"api":"openai-completions","apiKey":"fixture","models":[{"id":"local"}]}}});
+        fs::create_dir_all("/data/pi").unwrap();
+        let mut file = fs::File::create_new("/data/pi/models.json").unwrap();
+        file.write_all(model.to_string().as_bytes()).unwrap();
+        drop(file);
+        thread::park();
+        return;
+    }
     let executable = std::env::args_os()
         .nth(1)
         .expect("supply the path to the standalone Pi executable");

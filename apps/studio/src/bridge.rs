@@ -346,6 +346,9 @@ pub struct AppControllerRust {
     data_path: Option<PathBuf>,
 }
 
+#[cfg(target_os = "emscripten")]
+mod browser;
+
 impl qobject::AppController {
     pub fn initialize(mut self: Pin<&mut Self>) -> QString {
         let (data_dir, project) = launcher_options();
@@ -358,7 +361,12 @@ impl qobject::AppController {
             .set_mono_family(QString::from(crate::fonts::MONO));
         self.as_mut().set_font_families(crate::fonts::families());
         self.as_mut().show_settings();
-        self.as_mut().set_execution_host(QString::from("local"));
+        self.as_mut()
+            .set_execution_host(QString::from(if cfg!(target_os = "emscripten") {
+                "Container"
+            } else {
+                "local"
+            }));
         QString::from(project.unwrap_or_default().to_string_lossy().as_ref())
     }
 
@@ -413,6 +421,7 @@ impl qobject::AppController {
             self.remember(&format!("pi:{project}"), enabled.into());
         }
     }
+    #[cfg(not(target_os = "emscripten"))]
     pub fn check_modeling(mut self: Pin<&mut Self>, pi: bool) {
         use studio_agent::modeling::{RUST, Toolkit};
         if self.checking_model {
@@ -444,6 +453,7 @@ impl qobject::AppController {
             });
         });
     }
+    #[cfg(not(target_os = "emscripten"))]
     pub fn model_brief_for(&self, problem: &QString) -> QString {
         let Ok(tools) = studio_agent::modeling::Toolkit::installed() else {
             return QString::default();
@@ -457,6 +467,7 @@ impl qobject::AppController {
                 .as_str(),
         )
     }
+    #[cfg(not(target_os = "emscripten"))]
     pub fn configure_pi(mut self: Pin<&mut Self>, provider: &QString, key: &QString, logout: bool) {
         if self.pi_busy {
             return;
@@ -484,6 +495,7 @@ impl qobject::AppController {
             });
         });
     }
+    #[cfg(not(target_os = "emscripten"))]
     pub fn forget_gateway(mut self: Pin<&mut Self>) {
         if self.gateway_busy || !self.gateway_remembered {
             return;
@@ -510,6 +522,7 @@ impl qobject::AppController {
             });
         });
     }
+    #[cfg(not(target_os = "emscripten"))]
     pub fn choose_gateway(
         mut self: Pin<&mut Self>,
         host: &QString,
@@ -608,6 +621,7 @@ impl qobject::AppController {
         self.remember("workspace", value);
     }
 
+    #[cfg(not(target_os = "emscripten"))]
     pub fn create_folder(
         self: Pin<&mut Self>,
         name: &QString,
@@ -643,6 +657,7 @@ impl qobject::AppController {
         self.load(Some(PathBuf::from(path.to_string())));
     }
 
+    #[cfg(not(target_os = "emscripten"))]
     pub fn resume_address(&self, project: &QString) -> QString {
         let Some(data) = self.data_path.as_deref() else {
             return self.gateway_host.clone();
@@ -679,6 +694,7 @@ impl qobject::AppController {
             return;
         };
         let settings = crate::settings::read(&data);
+        #[cfg(not(target_os = "emscripten"))]
         self.as_mut()
             .set_gateway_host(QString::from(crate::gateways::selected(&settings)));
         self.as_mut()
@@ -878,10 +894,17 @@ impl qobject::AppController {
     }
 
     pub fn about(&self) -> QString {
+        #[cfg(not(target_os = "emscripten"))]
+        let identity = (
+            studio_service::server::BUILD,
+            studio_service::store::SCHEMA_VERSION,
+        );
+        #[cfg(target_os = "emscripten")]
+        let identity = ("WebAssembly", "Container");
         let about = serde_json::json!({
             "version": env!("CARGO_PKG_VERSION"),
-            "service": studio_service::server::BUILD,
-            "schema": studio_service::store::SCHEMA_VERSION,
+            "service": identity.0,
+            "schema": identity.1,
             "data_dir_option": std::env::args().any(|a| a == "--data-dir"),
             "license": include_str!("../../../LICENSE"),
             "notice": include_str!("../../../NOTICE"),
@@ -917,19 +940,24 @@ impl qobject::AppController {
     }
 
     pub fn investigate(mut self: Pin<&mut Self>, operation: &QString, args: &QString) {
-        use serde_json::{Value, json};
+        use serde_json::Value;
+        #[cfg(not(target_os = "emscripten"))]
+        use serde_json::json;
+        #[cfg(not(target_os = "emscripten"))]
         use studio_service::client;
         let op = operation.to_string();
         let review = op.starts_with("formulation.");
         if self.inspecting || (!review && !self.dispatch_case) {
             return;
         }
+        #[cfg(not(target_os = "emscripten"))]
         if !client::is_investigation(&op) {
             return;
         }
         let Ok(args) = serde_json::from_str::<Value>(&args.to_string()) else {
             return;
         };
+        #[cfg(not(target_os = "emscripten"))]
         let Some(data) = self.data_path.as_deref().map(std::path::Path::to_path_buf) else {
             return;
         };
@@ -942,22 +970,11 @@ impl qobject::AppController {
             self.as_mut().set_review(QString::default());
         }
         let thread = self.qt_thread();
-        std::thread::spawn(move || {
-            let mut response = client::ensure_service(&data)
-                .and_then(|socket| {
-                    client::investigate(
-                        &socket,
-                        &studio_project::RequestId::generate(),
-                        &project,
-                        &revision,
-                        &op,
-                        &args,
-                    )
-                })
-                .unwrap_or_else(|e| json!({"error":e.to_string()}));
+        let file = args["file"].clone();
+        let finish = move |mut response: Value| {
             if !review && response["ok"] != true {
                 response["mapped_files"] = mapped_files;
-                response["file"] = args["file"].clone();
+                response["file"] = file;
             }
             let response = response.to_string();
             let _ = thread.queue(move |mut app| {
@@ -971,11 +988,30 @@ impl qobject::AppController {
                     app.set_inspecting(false);
                 }
             });
+        };
+        #[cfg(target_os = "emscripten")]
+        crate::web::request(&op, &project, &revision, args, finish);
+        #[cfg(not(target_os = "emscripten"))]
+        std::thread::spawn(move || {
+            let response = client::ensure_service(&data)
+                .and_then(|socket| {
+                    client::investigate(
+                        &socket,
+                        &studio_project::RequestId::generate(),
+                        &project,
+                        &revision,
+                        &op,
+                        &args,
+                    )
+                })
+                .unwrap_or_else(|e| json!({"error":e.to_string()}));
+            finish(response);
         });
     }
 
     pub fn workbench(self: Pin<&mut Self>, tag: &QString, operation: &QString, args: &QString) {
         use serde_json::{Value, json};
+        #[cfg(not(target_os = "emscripten"))]
         use studio_service::client;
         let op = operation.to_string();
         if !(matches!(
@@ -995,23 +1031,17 @@ impl qobject::AppController {
         {
             return;
         }
+        #[cfg(not(target_os = "emscripten"))]
         let Some(data) = self.data_path.as_deref().map(std::path::Path::to_path_buf) else {
             return;
         };
         let args = args.to_string();
         let tag = tag.to_string();
         let thread = self.qt_thread();
-        std::thread::spawn(move || {
-            let reply = match workbench_args(&op, &args) {
-                Err(message) => Ok(json!({"ok":false,"code":"invalid_argument","error":message})),
-                Ok(body @ Value::Object(_)) => client::request(&data, &op, None, body),
-                _ => Ok(
-                    json!({"ok":false,"code":"invalid_argument","error":"Expected a JSON object"}),
-                ),
-            }
-            .unwrap_or_else(|e| json!({"ok":false,"code":"service","error":e.to_string()}));
+        let watching = op == "workbench.watch";
+        let finish = move |reply: Value| {
             // The status bar's job count follows the Workbench queue.
-            let jobs = (op == "workbench.watch")
+            let jobs = watching
                 .then(|| {
                     let status = &reply["status"];
                     Some((status["solving"].as_i64()?, status["queued"].as_i64()?))
@@ -1025,6 +1055,25 @@ impl qobject::AppController {
                 }
                 app.workbench_reply(QString::from(tag.as_str()), QString::from(reply.as_str()));
             });
+        };
+        #[cfg(target_os = "emscripten")]
+        match workbench_args(&op, &args) {
+            Ok(body) if body.is_object() => crate::web::request(&op, "", "", body, finish),
+            other => finish(
+                json!({"ok":false,"code":"invalid_argument","error":other.err().unwrap_or_else(||"Expected a JSON object".into())}),
+            ),
+        }
+        #[cfg(not(target_os = "emscripten"))]
+        std::thread::spawn(move || {
+            let reply = match workbench_args(&op, &args) {
+                Err(message) => Ok(json!({"ok":false,"code":"invalid_argument","error":message})),
+                Ok(body @ Value::Object(_)) => client::request(&data, &op, None, body),
+                _ => Ok(
+                    json!({"ok":false,"code":"invalid_argument","error":"Expected a JSON object"}),
+                ),
+            }
+            .unwrap_or_else(|e| json!({"ok":false,"code":"service","error":e.to_string()}));
+            finish(reply);
         });
     }
 
@@ -1037,6 +1086,7 @@ impl qobject::AppController {
     }
 
     fn load(mut self: Pin<&mut Self>, path: Option<PathBuf>) {
+        #[cfg(not(target_os = "emscripten"))]
         let Some(data) = self.data_path.as_deref().map(std::path::Path::to_path_buf) else {
             return;
         };
@@ -1047,11 +1097,7 @@ impl qobject::AppController {
         self.as_mut()
             .set_project_status(QString::from("Opening directory…"));
         let thread = self.qt_thread();
-        std::thread::spawn(move || {
-            let result = match path {
-                Some(folder) => studio_service::client::open_project(&data, &folder),
-                None => studio_service::client::open_sample(&data),
-            };
+        let finish = move |result: std::io::Result<serde_json::Value>| {
             let _ = thread.queue(move |mut app| {
                 if app.generation != generation {
                     return;
@@ -1110,6 +1156,25 @@ impl qobject::AppController {
                     .set_project_status(QString::from(message.as_str()));
                 app.project_loaded(message.is_empty());
             });
+        };
+        #[cfg(target_os = "emscripten")]
+        {
+            let op = match path.as_ref() {
+                None => "project.sample",
+                Some(p) if p.is_relative() => "project.create",
+                _ => "project.open",
+            };
+            crate::web::request(op, "", "", serde_json::json!({"path":path}), move |v| {
+                finish(Ok(v))
+            });
+        }
+        #[cfg(not(target_os = "emscripten"))]
+        std::thread::spawn(move || {
+            let result = match path {
+                Some(folder) => studio_service::client::open_project(&data, &folder),
+                None => studio_service::client::open_sample(&data),
+            };
+            finish(result);
         });
     }
 }

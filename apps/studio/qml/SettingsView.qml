@@ -67,7 +67,7 @@ Item {
         ]
         for (const a of settings.actions)
             all.push(row("key:" + a.id, "keyboard", a.title, a.group + " " + a.sequences.join(" ")))
-        return all
+        return Qt.platform.os === "wasm" ? all.filter(r => r.key !== "hermes" && r.key !== "approvals") : all
     }
     readonly property var matched: {
         if (query.trim() === "")
@@ -76,6 +76,7 @@ Item {
     }
 
     function shows(key: string): bool {
+        if (Qt.platform.os === "wasm" && (key === "hermes" || key === "approvals")) return false
         return matched === null || matched.includes(key)
     }
     function sectionShown(section: string): bool {
@@ -635,7 +636,7 @@ Item {
 
                     SettingRow {
                         title: qsTr("New sessions")
-                        visible: settings.sectionShown("connections") && settings.shows("pi")
+                        visible: Qt.platform.os !== "wasm" && settings.sectionShown("connections") && settings.shows("pi")
                         detail: qsTr("Existing conversations stay with their original harness.")
                         source: defaultOwner.currentIndex === 1 ? "user" : "default"
                         onReset: settings.app.preferPi(false)
@@ -647,10 +648,11 @@ Item {
                         }
                     }
                     SettingRow {
-                        title: qsTr("Pi · this computer")
+                        title: Qt.platform.os === "wasm" ? qsTr("Pi · container") : qsTr("Pi · this computer")
                         visible: settings.sectionShown("connections") && settings.shows("pi")
                         detail: (settings.app.piDetail ? settings.app.piDetail + "\n" : "")
-                            + qsTr("Pi stores the key. Its tools run as your account and can change files outside the directory.")
+                            + (Qt.platform.os === "wasm" ? qsTr("Pi stores the key in the workspace volume. Its tools can change files across the container.")
+                               : qsTr("Pi stores the key. Its tools run as your account and can change files outside the directory."))
                         ColumnLayout {
                             enabled: !settings.app.piBusy
                             Layout.preferredWidth: 260

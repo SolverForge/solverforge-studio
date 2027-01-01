@@ -224,10 +224,15 @@ use cxx_qt_lib::{
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
+#[cfg(not(target_os = "emscripten"))]
 use std::sync::mpsc;
+#[cfg(not(target_os = "emscripten"))]
 use std::time::Duration;
+#[cfg(not(target_os = "emscripten"))]
 use studio_agent::{Admission, AgentError, Fences, Gateway, SessionEvent, undelivered_correction};
 
+#[cfg(target_os = "emscripten")]
+mod browser;
 #[path = "pi_chat.rs"]
 mod pi_chat;
 
@@ -297,7 +302,10 @@ pub struct ConversationRust {
     usage: QString,
     guarded_pick: Option<Value>,
     drafts: PathBuf,
+    #[cfg(not(target_os = "emscripten"))]
     commands: Option<mpsc::Sender<Command>>,
+    #[cfg(target_os = "emscripten")]
+    commands: Option<browser::Sender>,
     generation: u64,
     /// Turns this conversation has started, as the UI saw them.
     turns: u64,
@@ -343,6 +351,7 @@ enum Command {
     Disconnect,
 }
 
+#[cfg(not(target_os = "emscripten"))]
 fn stage_images(
     gateway: &mut Gateway,
     sid: &str,
@@ -350,6 +359,7 @@ fn stage_images(
 ) -> Result<Vec<(String, String)>, AgentError> {
     map_images(files, |bytes| gateway.stage_image(sid, bytes))
 }
+#[cfg(not(target_os = "emscripten"))]
 fn map_images<T>(
     files: &[String],
     mut encode: impl FnMut(&[u8]) -> Result<T, AgentError>,
@@ -511,6 +521,7 @@ impl qobject::Conversation {
         self.push(Row::new("notice", text));
     }
 
+    #[cfg(not(target_os = "emscripten"))]
     pub fn connect_backend(
         mut self: Pin<&mut Self>,
         data_dir: &QString,
@@ -758,6 +769,7 @@ impl qobject::Conversation {
         }
     }
 
+    #[cfg(not(target_os = "emscripten"))]
     fn confirmed_answer(mut self: Pin<&mut Self>, text: String) {
         if !text.is_empty() {
             // The reply so far stops streaming; the turn continues below it.
@@ -919,6 +931,7 @@ impl qobject::Conversation {
     }
 }
 
+#[cfg(not(target_os = "emscripten"))]
 struct Link {
     modeling: bool,
     address: String,
@@ -930,6 +943,7 @@ struct Link {
     fresh: bool,
 }
 
+#[cfg(not(target_os = "emscripten"))]
 impl Link {
     // Capture once, including across transport reconnects. A changed project
     // must not silently become the context for an already composed message.
@@ -970,6 +984,7 @@ impl Link {
     }
 }
 
+#[cfg(not(target_os = "emscripten"))]
 #[test]
 fn stale_revision_is_refused_without_writing() {
     let folder = std::env::current_dir().unwrap();
@@ -1028,6 +1043,7 @@ fn message_text(message: &Value) -> String {
     }
 }
 
+#[cfg(not(target_os = "emscripten"))]
 fn history_entries(snapshot: &Value) -> Vec<Value> {
     snapshot["messages"]
         .as_array()
@@ -1093,6 +1109,7 @@ fn snapshot_row(message: &Value) -> Row {
     row
 }
 
+#[cfg(not(target_os = "emscripten"))]
 fn snapshot_rows(snapshot: &Value) -> Vec<Row> {
     snapshot["messages"]
         .as_array()
@@ -1108,6 +1125,7 @@ fn snapshot_rows(snapshot: &Value) -> Vec<Row> {
         .collect()
 }
 
+#[cfg(not(target_os = "emscripten"))]
 fn service(link: &Link, op: &str, args: Value) -> Result<Value, AgentError> {
     let reply = studio_service::client::request(
         &link.data,
@@ -1126,6 +1144,7 @@ fn service(link: &Link, op: &str, args: Value) -> Result<Value, AgentError> {
 }
 
 /// Explicit selections never fall back to another session or gateway profile.
+#[cfg(not(target_os = "emscripten"))]
 fn project_session(
     gateway: &mut Gateway,
     link: &mut Link,
@@ -1184,6 +1203,7 @@ fn approval_text(prompt: &Value) -> String {
     }
 }
 
+#[cfg(not(target_os = "emscripten"))]
 fn run(
     thread: &Thread,
     commands: &mpsc::Receiver<Command>,
@@ -1248,11 +1268,13 @@ fn run(
     }
 }
 
+#[cfg(not(target_os = "emscripten"))]
 fn unsent(thread: &Thread, id: &str, text: &str, files: &[String]) {
     let err = AgentError::Protocol("Disconnected before sending.".into());
     failed_delivery(thread, &err, id, text, files);
 }
 
+#[cfg(not(target_os = "emscripten"))]
 fn failed_delivery(thread: &Thread, err: &AgentError, id: &str, text: &str, files: &[String]) {
     let unknown = matches!(err, AgentError::Timeout(_) | AgentError::Transport(_));
     let record = json!({"id":id,"unknown":unknown,"text":text,"files":files,"reason":refusal(err)})
@@ -1262,6 +1284,7 @@ fn failed_delivery(thread: &Thread, err: &AgentError, id: &str, text: &str, file
     });
 }
 
+#[cfg(not(target_os = "emscripten"))]
 fn run_attached(
     thread: &Thread,
     commands: &mpsc::Receiver<Command>,
@@ -1835,6 +1858,7 @@ fn run_attached(
 }
 
 /// Post the queue as the owner currently reports it.
+#[cfg(not(target_os = "emscripten"))]
 fn refresh_queue(gateway: &mut Gateway, sid: &str, thread: &Thread) {
     let Ok(snapshot) = gateway.resume(sid) else {
         return;
@@ -1846,6 +1870,7 @@ fn refresh_queue(gateway: &mut Gateway, sid: &str, thread: &Thread) {
 }
 
 /// The open prompt of one kind (`approval` or `clarify`) in a snapshot.
+#[cfg(not(target_os = "emscripten"))]
 fn prompt_of(snapshot: &Value, kind: &str) -> Option<Value> {
     snapshot["prompts"]
         .as_array()
@@ -1853,6 +1878,7 @@ fn prompt_of(snapshot: &Value, kind: &str) -> Option<Value> {
         .cloned()
 }
 
+#[cfg(not(target_os = "emscripten"))]
 fn refresh_prompts(
     gateway: &mut Gateway,
     sid: &str,
@@ -1872,6 +1898,7 @@ fn refresh_prompts(
 }
 
 /// The owner's typed refusals in the user's words; anything else as is.
+#[cfg(not(target_os = "emscripten"))]
 fn refusal(err: &AgentError) -> String {
     match err {
         AgentError::Rpc { data, .. } => match data["reason"].as_str() {
@@ -1894,6 +1921,7 @@ fn question_json(prompt: &Value) -> String {
 }
 
 /// Every advertised skill name, from the catalog grouped by category.
+#[cfg(not(target_os = "emscripten"))]
 fn skill_names(catalog: &Value) -> Value {
     let mut names: Vec<&str> = catalog
         .as_object()
@@ -1908,6 +1936,7 @@ fn skill_names(catalog: &Value) -> Value {
     json!(names)
 }
 
+#[cfg(not(target_os = "emscripten"))]
 enum Input {
     Prompt {
         message: String,
@@ -1918,6 +1947,7 @@ enum Input {
 
 /// Resolve the command before staging anything. Only an advertised skill can
 /// take images: a slash command may execute immediately without a prompt.
+#[cfg(not(target_os = "emscripten"))]
 fn prepare_input(
     gateway: &mut Gateway,
     sid: &str,
@@ -1962,6 +1992,7 @@ fn prepare_input(
     Ok(Input::Prompt { message, images })
 }
 
+#[cfg(not(target_os = "emscripten"))]
 fn resolve_command(gateway: &mut Gateway, sid: &str, text: &str) -> Result<Value, AgentError> {
     let mut words = text.split_whitespace();
     if words.next() == Some("/reload") && words.next() == Some("mcp") {
@@ -1998,6 +2029,7 @@ fn resolve_command(gateway: &mut Gateway, sid: &str, text: &str) -> Result<Value
     Ok(reply)
 }
 
+#[cfg(not(target_os = "emscripten"))]
 fn reload_result(reply: &Value) -> Result<String, AgentError> {
     let message = reply["message"].as_str().unwrap_or_default();
     match reply["status"].as_str() {
@@ -2031,6 +2063,7 @@ fn reload_result(reply: &Value) -> Result<String, AgentError> {
     }
 }
 
+#[cfg(not(target_os = "emscripten"))]
 fn remember_model(link: &Link, harness: &str, profile: &str, sid: &str, model: &str) {
     if !model.is_empty() {
         let _ = service(
@@ -2042,6 +2075,7 @@ fn remember_model(link: &Link, harness: &str, profile: &str, sid: &str, model: &
 }
 
 /// Keeps the session's title beside Studio's record, for the Sessions list.
+#[cfg(not(target_os = "emscripten"))]
 fn remember_title(link: &Link, profile: &str, request: &str, title: &str) {
     if title.is_empty() {
         return;
@@ -2063,6 +2097,7 @@ fn tool_row_text(name: &str, args_text: Option<&str>) -> String {
 
 /// A finished tool call's line: the summary where the owner gave one, else
 /// the name and how long it took.
+#[cfg(not(target_os = "emscripten"))]
 fn tool_done_text(name: &str, summary: Option<&str>, duration_s: Option<f64>) -> String {
     if let Some(summary) = summary.map(str::trim).filter(|s| !s.is_empty()) {
         return summary.to_owned();
@@ -2073,6 +2108,7 @@ fn tool_done_text(name: &str, summary: Option<&str>, duration_s: Option<f64>) ->
     }
 }
 
+#[cfg(not(target_os = "emscripten"))]
 fn queued_id(receipt: &Value) -> Option<String> {
     if receipt["status"] != "queued" {
         return None;
@@ -2084,6 +2120,7 @@ fn queued_id(receipt: &Value) -> Option<String> {
 }
 /// Delivery reconciliation includes a claimed input. Only waiting inputs
 /// may appear in the removable FIFO; the first idle admission is starting.
+#[cfg(not(target_os = "emscripten"))]
 fn queue_of(snapshot: &Value) -> Value {
     let held = snapshot["queue_held"] == true;
     let pending = snapshot["pending"]
@@ -2112,6 +2149,7 @@ fn queue_of(snapshot: &Value) -> Value {
     json!({"held":held,"rows":rows,"delivered":delivered})
 }
 
+#[cfg(not(target_os = "emscripten"))]
 fn apply(thread: &Thread, event: SessionEvent) {
     let payload = event.payload;
     match event.kind.as_str() {
@@ -2296,6 +2334,7 @@ fn apply(thread: &Thread, event: SessionEvent) {
     }
 }
 
+#[cfg(not(target_os = "emscripten"))]
 #[cfg(test)]
 mod tests {
     use super::*;

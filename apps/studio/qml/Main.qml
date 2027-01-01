@@ -271,7 +271,7 @@ ApplicationWindow {
             controller.rememberWorkspace(focused.projectId, place)
         }
     }
-    readonly property bool preferPi: hasSetting("prefer_pi")
+    readonly property bool preferPi: Qt.platform.os === "wasm" || hasSetting("prefer_pi")
     function harnessName(pi: bool): string { return pi ? "Pi" : "Hermes" }
     function openSession(s: var) {
         globalPages.leave()
@@ -363,6 +363,7 @@ ApplicationWindow {
         space.destroy()
     }
     function resumeChat(projectId: string, path: string, binding: string, fresh: bool, show: bool, originalHost = null, usePi = root.preferPi, modeling = false) {
+        if (Qt.platform.os === "wasm") usePi = true
         const host = usePi ? "" : (originalHost ?? controller.gatewayHost)
         let chat = fresh ? null : chats.find(c => c.pi === usePi && c.host === host && c.owner === projectId && (!binding || c.bindingId === binding || c.request === binding))
         if (!chat) {
@@ -1157,6 +1158,7 @@ ApplicationWindow {
             RowLayout {
                 Heading { text: qsTr("Conversation history"); Layout.fillWidth: true }
                 HarnessPicker {
+                    visible: Qt.platform.os !== "wasm"
                     currentIndex: root.preferPi ? 1 : 0
                     Accessible.name: qsTr("Harness for new sessions")
                     onActivated: index => controller.preferPi(index === 1)
@@ -1185,6 +1187,7 @@ ApplicationWindow {
                     }
                 }
                 HarnessPicker {
+                    visible: Qt.platform.os !== "wasm"
                     id: harnessFilter
                     filter: true
                     Accessible.name: qsTr("Filter by harness")

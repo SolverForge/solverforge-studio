@@ -5,10 +5,7 @@ fn main() {
         println!("cargo:rustc-link-lib=dxgi");
         windows_resources();
     }
-    let mut bridges = vec!["src/native.rs"];
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("emscripten") {
-        bridges.extend(["src/bridge.rs", "src/conversation.rs"]);
-    }
+    let bridges = ["src/native.rs", "src/bridge.rs", "src/conversation.rs"];
     let builder = CxxQtBuilder::new_qml_module(
         QmlModule::new("ai.solverforge.studio")
             // Conversation derives QAbstractListModel, declared by QtQml.Models.

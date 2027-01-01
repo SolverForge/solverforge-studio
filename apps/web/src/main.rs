@@ -27,7 +27,15 @@ async fn main() -> io::Result<()> {
         Some(flag) if flag == "--container" => "0.0.0.0:8080",
         _ => return Err(usage()),
     };
-    let (entry, assets) = bundle::routes(&root)?;
+    let workspace = match args.next() {
+        None => false,
+        Some(flag) if flag == "--workspace" && args.next().is_none() => true,
+        _ => return Err(usage()),
+    };
+    let (mut entry, assets) = bundle::routes(&root)?;
+    if workspace {
+        entry.push_str("?workspace");
+    }
     // A bookmarked entry from an older image can reload. Missing scripts or
     // WASM must still return 404 rather than silently mixing two builds.
     let latest = get(move || async move { Redirect::temporary(&entry) });
@@ -35,10 +43,10 @@ async fn main() -> io::Result<()> {
         .route("/", latest.clone())
         .route("/ui/{build}/", latest)
         .merge(assets);
-    let app = match args.next() {
-        None => app,
-        Some(flag) if flag == "--workspace" && args.next().is_none() => workspace::attach(app)?,
-        _ => return Err(usage()),
+    let app = if workspace {
+        workspace::attach(app)?
+    } else {
+        app
     };
     let listener = tokio::net::TcpListener::bind(address).await?;
     eprintln!("studio-web: serving UI on {}", listener.local_addr()?);

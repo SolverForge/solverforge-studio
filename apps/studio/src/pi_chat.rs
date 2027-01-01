@@ -1,11 +1,14 @@
 //! Pi's owner and wire vocabulary stay separate from the gateway's admission fences.
 use super::*;
 use std::collections::BTreeMap;
+#[cfg(not(target_os = "emscripten"))]
 use studio_agent::pi::{self, Session};
 
+#[cfg(not(target_os = "emscripten"))]
 fn owner(link: &Link) -> Value {
     json!({"harness":"pi","gateway_profile":"local","request_id":link.binding})
 }
+#[cfg(not(target_os = "emscripten"))]
 fn reserve(link: &mut Link) -> Result<(), AgentError> {
     let profile = json!({"harness":"pi","gateway_profile":"local"});
     let mut row = Value::Null;
@@ -34,7 +37,7 @@ fn reserve(link: &mut Link) -> Result<(), AgentError> {
     }
     Ok(())
 }
-fn model_menu(data: &Value) -> String {
+pub(super) fn model_menu(data: &Value) -> String {
     let mut groups = BTreeMap::<&str, Vec<&str>>::new();
     for item in data["models"].as_array().into_iter().flatten() {
         if let (Some(provider), Some(id)) = (item["provider"].as_str(), item["id"].as_str()) {
@@ -50,6 +53,7 @@ fn model_menu(data: &Value) -> String {
 fn text(v: &Value) -> String {
     v.as_str().unwrap_or_default().into()
 }
+#[cfg(not(target_os = "emscripten"))]
 fn update(thread: &Thread, link: &Link, session: &mut Session) -> Result<(), AgentError> {
     let state = session.call(json!({"type":"get_state"}))?;
     let model = text(&state["model"]["id"]);
@@ -99,7 +103,7 @@ fn update(thread: &Thread, link: &Link, session: &mut Session) -> Result<(), Age
     });
     Ok(())
 }
-fn history(message: &Value) -> Option<Row> {
+pub(super) fn history(message: &Value) -> Option<Row> {
     match message["role"].as_str()? {
         "user" => Some(snapshot_row(message)),
         "assistant" => {
@@ -126,7 +130,7 @@ fn history(message: &Value) -> Option<Row> {
         _ => None,
     }
 }
-fn event(thread: &Thread, frame: Value) {
+pub(super) fn event(thread: &Thread, frame: Value) {
     post(thread, move |mut conv| {
         let msg = &frame["message"];
         match frame["type"].as_str().unwrap_or_default() {
@@ -195,6 +199,7 @@ fn event(thread: &Thread, frame: Value) {
         }
     });
 }
+#[cfg(not(target_os = "emscripten"))]
 fn send(
     session: &mut Session,
     link: &mut Link,
@@ -234,6 +239,7 @@ fn send(
     }
     Ok(())
 }
+#[cfg(not(target_os = "emscripten"))]
 pub(super) fn run(
     thread: &Thread,
     commands: &mpsc::Receiver<Command>,
