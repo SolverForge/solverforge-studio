@@ -8,12 +8,14 @@ license.workspace = true
 [dependencies]
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 serde_json.workspace = true
-studio-service = { path = "../../crates/service" }
-studio-agent = { path = "../../crates/agent" }
 studio-project = { path = "../../crates/project" }
 cxx = "1"
 cxx-qt = "0.10"
 cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml"] }
+
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+studio-service = { path = "../../crates/service" }
+studio-agent = { path = "../../crates/agent" }
 
 [build-dependencies]
 cxx-qt-build = "0.10"

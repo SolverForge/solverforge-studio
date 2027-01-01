@@ -87,6 +87,7 @@ help: banner
 	item stage 'Build the runnable Linux application in dist/'
 	item package 'Build the Linux archive and checksum'
 	item windows 'Cross-build for Windows with LLVM-MinGW'
+	item web-instruments 'Build the Qt WebAssembly volume interaction test'
 	item win-test 'Run Windows IPC tests under Wine'
 	item msi 'Create the Windows installer and ZIP  WIN_STAGE=<dir>'
 	printf '\n'
@@ -270,6 +271,11 @@ acceptance-extra: case workbench pi-runtime
 	# Share Cargo artifacts, not service data. Print failures before the suite ends.
 	cargo test --locked -p studio-service --test custom -- --ignored --test-threads 1 --nocapture
 	STUDIO_CUSTOM_TARGET="$(CURDIR)/target/custom-models" cargo test --locked -p studio-service --test commands -- --ignored --test-threads 1 --nocapture
+
+.PHONY: web-instruments
+web-instruments: banner
+	@$(call step,Build the Qt WebAssembly volume interaction test)
+	bash ci/web-instruments.sh
 
 # Windows build from Linux (exercised under Wine). Needs:
 #   rustup target add x86_64-pc-windows-gnullvm
