@@ -3,6 +3,7 @@ use axum::{Router, response::Redirect, routing::get};
 use std::{io, path::PathBuf};
 
 mod bundle;
+mod pi;
 
 #[tokio::main]
 async fn main() -> io::Result<()> {
@@ -10,10 +11,16 @@ async fn main() -> io::Result<()> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: studio-web SITE [--container]",
+            "usage: studio-web SITE [--container] | studio-web --check-pi",
         )
     };
     let root = PathBuf::from(args.next().ok_or_else(usage)?);
+    if root == std::path::Path::new("--check-pi") {
+        if args.next().is_some() {
+            return Err(usage());
+        }
+        return pi::check();
+    }
     let address = match args.next() {
         None => "127.0.0.1:8087",
         Some(flag) if flag == "--container" && args.next().is_none() => "0.0.0.0:8080",

@@ -40,8 +40,19 @@ docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
     -p 127.0.0.1:8087:8080 localhost/studio-web:instruments
 ```
 
-Run the same `bash ci/web-assets.sh` and browser checks. The image contains
-only the host and instrument assets. It has no project volume or worker access.
+Run the same `bash ci/web-assets.sh` and browser checks. Before tagging the
+image, the build starts the pinned Pi runtime without networking and checks
+that Studio can open a private RPC session and find the bundled modeling
+skill. To repeat the check without starting HTTP:
+
+```sh
+docker run --rm --network=none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+    --cap-drop=ALL --security-opt=no-new-privileges localhost/studio-web:instruments --check-pi
+```
+
+This checks the harness, not a model provider. Pi is the web harness; no
+Hermes gateway is needed. The instrument page cannot send prompts or access
+project data. The image does not yet include a compiler or solver workers.
 
 ## Build and distribution
 

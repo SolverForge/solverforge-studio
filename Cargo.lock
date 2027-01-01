@@ -2665,7 +2665,10 @@ name = "studio-web"
 version = "0.2.5"
 dependencies = [
  "axum",
+ "serde_json",
  "sha2",
+ "studio-agent",
+ "tempfile",
  "tokio",
  "tower-http",
 ]
