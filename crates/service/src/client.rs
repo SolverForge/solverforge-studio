@@ -1,6 +1,9 @@
 //! Thin client over the local socket. The desktop app and the agent
 //! adapter are both clients of the same operations.
 
+mod investigation;
+pub use investigation::{investigate, is_investigation};
+
 use crate::server;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};

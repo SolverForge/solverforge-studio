@@ -924,24 +924,7 @@ impl qobject::AppController {
         if self.inspecting || (!review && !self.dispatch_case) {
             return;
         }
-        if !matches!(
-            op.as_str(),
-            "formulation.review"
-                | "formulation.current"
-                | "formulation.save_candidate"
-                | "formulation.source"
-                | "formulation.capture"
-                | "formulation.replay"
-                | "formulation.compare"
-                | "check.inspect"
-                | "check.import"
-                | "check.current"
-                | "check.preview"
-                | "check.apply"
-                | "check.discard"
-                | "check.capture"
-                | "check.correct_sample"
-        ) {
+        if !client::is_investigation(&op) {
             return;
         }
         let Ok(args) = serde_json::from_str::<Value>(&args.to_string()) else {
@@ -960,72 +943,18 @@ impl qobject::AppController {
         }
         let thread = self.qt_thread();
         std::thread::spawn(move || {
-            let run = || -> std::io::Result<Value> {
-                let socket = client::ensure_service(&data)?;
-                let request = |name: &str, body: &Value| {
-                    client::call(
+            let mut response = client::ensure_service(&data)
+                .and_then(|socket| {
+                    client::investigate(
                         &socket,
-                        &json!({"v":1,"actor":"ui","op":name,"project":project,"expected_revision":revision,"id":studio_project::RequestId::generate(),"args":body}),
+                        &studio_project::RequestId::generate(),
+                        &project,
+                        &revision,
+                        &op,
+                        &args,
                     )
-                };
-                let context = args
-                    .get("file")
-                    .map_or_else(|| json!({}), |file| json!({"file":file}));
-                if op == "check.correct_sample" {
-                    let current = request("check.current", &context)?;
-                    if current["ok"] != true || current["regression"] != args["regression"] {
-                        return Ok(current);
-                    }
-                    let result = studio_service::optimizer::replay::compare(&current);
-                    let mut now = request("check.current", &context)?;
-                    if now["ok"] == true
-                        && now["regression"] == current["regression"]
-                        && now["revision"] == current["revision"]
-                    {
-                        match result {
-                            Ok(report) => now["comparison"] = report,
-                            Err(error) => now["comparison_error"] = json!(error.to_string()),
-                        }
-                    }
-                    return Ok(now);
-                }
-                let reply = request(&op, &args)?;
-                if op == "check.import" && reply["ok"] != true {
-                    let mut now = request("check.current", &context)?;
-                    if let Some(violations) = reply["error"]
-                        .as_str()
-                        .and_then(|text| serde_json::from_str::<Vec<Value>>(text).ok())
-                        .filter(|rows| {
-                            rows.iter().all(|row| {
-                                row["contributors"].is_array() && row["constraint"].is_string()
-                            })
-                        })
-                    {
-                        now["import_violations"] = Value::Array(violations);
-                    } else {
-                        now["import_error"] = reply["error"].clone();
-                    }
-                    return Ok(now);
-                }
-                if op == "formulation.current" && reply["restored"] == false {
-                    return request(
-                        "formulation.review",
-                        &json!({"file":args["file"],"mode":"inspect"}),
-                    );
-                }
-                if review
-                    || reply["ok"] != true
-                    || matches!(op.as_str(), "check.inspect" | "check.current")
-                {
-                    return Ok(reply);
-                }
-                let mut now = request("check.current", &context)?;
-                if op == "check.preview" && reply["diff"]["parent"] == now["active"] {
-                    now["proposal"] = reply;
-                }
-                Ok(now)
-            };
-            let mut response = run().unwrap_or_else(|e| json!({"error":e.to_string()}));
+                })
+                .unwrap_or_else(|e| json!({"error":e.to_string()}));
             if !review && response["ok"] != true {
                 response["mapped_files"] = mapped_files;
                 response["file"] = args["file"].clone();

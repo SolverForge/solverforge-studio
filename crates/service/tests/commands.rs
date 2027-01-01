@@ -1357,6 +1357,46 @@ fn check_preview_takes_the_destination_from_the_caller() {
 }
 
 #[test]
+fn native_investigation_refreshes_state_without_reapplying_a_retry() {
+    use studio_project::RequestId;
+    let bench = Catalog::new("native-view");
+    let opened = client::open_sample(&bench.data).unwrap();
+    let project = opened["project"]["id"].as_str().unwrap();
+    let revision = opened["revision"]["id"].as_str().unwrap();
+    let socket = client::ensure_service(&bench.data).unwrap();
+    let send = |id: &RequestId, op: &str, body: &Value| {
+        client::investigate(&socket, id, project, revision, op, body).unwrap()
+    };
+    let call = |op: &str, body: &Value| send(&RequestId::generate(), op, body);
+    let check = call("check.inspect", &json!({}));
+    assert_eq!(check["ok"], true, "{check}");
+    let args =
+        json!({"parent":check["active"],"item":"C-101","destination":"van-2","pins":["C-100"]});
+    let preview = || call("check.preview", &args)["proposal"].clone();
+    let receipt = |p: &Value| json!({"preview":p["preview"],"digest":p["digest"]});
+    let first = preview();
+    assert_eq!(first["diff"]["plan"]["objective"], 6.0, "{first}");
+    let cancelled = call("check.discard", &receipt(&first));
+    assert_eq!(cancelled["active"], check["active"]);
+    let key = RequestId::generate();
+    let saved = send(&key, "check.capture", &json!({}));
+    assert!(saved["regression"].is_string(), "{saved}");
+    let second = preview();
+    let applied = call("check.apply", &receipt(&second));
+    assert_eq!(
+        applied["active"], second["diff"]["plan"]["digest"],
+        "{applied}"
+    );
+    assert_ne!(applied["active"], saved["active"]);
+    let retry = send(&key, "check.capture", &json!({}));
+    assert_eq!(retry["active"], applied["active"]);
+    assert_eq!(retry["regression"], saved["regression"]);
+    let stale = call("check.correct_sample", &json!({"regression":"different"}));
+    assert_eq!(stale, retry);
+    assert!(!client::is_investigation("service.shutdown"));
+}
+
+#[test]
 fn sample_tools_and_desktop_share_preview_and_child_receipts() {
     let bench = Catalog::new("sample");
     let folder = bench.data.join("projects/van-loading");
