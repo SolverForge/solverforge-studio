@@ -24,6 +24,37 @@ pub fn check() -> io::Result<()> {
             "Pi did not load the bundled modeling skill",
         ));
     }
-    println!("PASS: Pi RPC verified session identity and loaded solverforge-modeling");
+    // Only the offline image check runs this fixed command. The catalog can
+    // exceed Pi's terminal output limit, so parse the file in our private cwd.
+    let result = session
+        .call(json!({
+            "type": "bash",
+            "command": "solverforge --version && /usr/local/bin/studio-service --data-dir /tmp/studio-probe catalog > tools.json",
+            "excludeFromContext": true
+        }))
+        .map_err(io::Error::other)?;
+    if result["exitCode"] != 0 || result["cancelled"] != false {
+        return Err(io::Error::other(
+            "Pi could not run the bundled Studio tools",
+        ));
+    }
+    let catalog: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(project.join("tools.json"))?)?;
+    for name in [
+        "project_open_folder",
+        "check_inspect",
+        "check_preview",
+        "solve",
+    ] {
+        if !catalog["tools"]
+            .as_array()
+            .is_some_and(|tools| tools.iter().any(|tool| tool["name"] == name))
+        {
+            return Err(io::Error::other(format!("Missing Studio tool: {name}")));
+        }
+    }
+    println!(
+        "PASS: Pi verified session identity, loaded solverforge-modeling and ran both packaged CLIs"
+    );
     Ok(())
 }

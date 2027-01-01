@@ -43,7 +43,8 @@ docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
 Run the same `bash ci/web-assets.sh` and browser checks. Before tagging the
 image, the build starts the pinned Pi runtime without networking and checks
 that Studio can open a private RPC session and find the bundled modeling
-skill. To repeat the check without starting HTTP:
+skill. Pi then runs the bundled SolverForge CLI and reads the Studio service
+catalog from inside the container. To repeat the check without starting HTTP:
 
 ```sh
 docker run --rm --network=none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=128m \
