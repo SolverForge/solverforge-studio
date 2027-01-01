@@ -88,6 +88,7 @@ help: banner
 	item package 'Build the Linux archive and checksum'
 	item windows 'Cross-build for Windows with LLVM-MinGW'
 	item web-instruments 'Build the Qt WebAssembly volume interaction test'
+	item web-image 'Package the browser instrument test as a local image'
 	item win-test 'Run Windows IPC tests under Wine'
 	item msi 'Create the Windows installer and ZIP  WIN_STAGE=<dir>'
 	printf '\n'
@@ -276,6 +277,11 @@ acceptance-extra: case workbench pi-runtime
 web-instruments: banner
 	@$(call step,Build the Qt WebAssembly volume interaction test)
 	bash ci/web-instruments.sh
+
+.PHONY: web-image
+web-image: web-instruments
+	@$(call step,Package the local browser instrument test)
+	bash ci/web-image.sh
 
 # Windows build from Linux (exercised under Wine). Needs:
 #   rustup target add x86_64-pc-windows-gnullvm

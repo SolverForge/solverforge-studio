@@ -26,6 +26,25 @@ The static server listens on loopback by default. It hashes the runtime files
 at launch and serves only these files, with precompressed gzip alternatives.
 Stop it before rebuilding the site. Restart it to get a new bundle URL.
 
+## Local container
+
+Instead of starting the host directly, build the local test image from the same
+Linux shell. The Dockerfile uses a pinned Debian runtime. The Rust executable
+is built on the host for the same architecture and must be compatible with
+Debian trixie’s glibc. For rootless Podman use `CONTAINER_RUNTIME=podman make
+web-image` and `podman run`.
+
+```sh
+make web-image
+docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+    -p 127.0.0.1:8087:8080 localhost/studio-web:instruments
+```
+
+Run the same `bash ci/web-assets.sh` and browser checks. The image contains
+only the host and instrument assets. It has no project volume or worker access.
+
+## Build and distribution
+
 Cargo builds the shared CXX-Qt module as a static library. Qt’s CMake toolchain
 links the browser entry point and imports the static plugins. The single-thread
 build uses `RUST_CXX_NO_EXCEPTIONS` and the target’s default Rust panic strategy.
