@@ -7,6 +7,13 @@ The project service, SolverForge, HiGHS, independent judge and Pi run natively
 in the container. No Hermes gateway or separate server installation is needed.
 The tab needs the container while it is open. It is not an offline static site.
 
+## Start a release
+
+On Linux x86-64, verify the `web-x86_64.tar.gz` download against the signed
+`SHA256SUMS`, extract it and enter the extracted directory. Run
+`docker load -i image.tar` and `bash run.sh`. See the bundled
+[instructions](../../../packaging/web-README.md) for Podman and source details.
+
 ## Build and start
 
 Use the [native Linux build prerequisites](../../../docs/studio/installation.md),
@@ -95,7 +102,6 @@ The generated host tool wrappers live under `target/web`; no SDK edits are neede
 Use a fresh target directory when switching SDKs.
 
 The repository’s Apache-2.0 license and NOTICE remain in place. The browser
-binary statically links Qt. Before distribution, verify the [Qt WebAssembly
-terms](https://doc.qt.io/qt-6/wasm.html#licensing), include all applicable
-notices and supply corresponding source and build instructions for a GPLv3
-combined distribution, or qualify a commercial Qt build.
+binary statically links [Qt WebAssembly](https://doc.qt.io/qt-6/wasm.html#licensing).
+The release archive includes the combined client under GPLv3 with its
+corresponding source, notices and build instructions.
