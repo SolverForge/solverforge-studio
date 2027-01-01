@@ -2,63 +2,6 @@
 
 All notable changes to this project will be documented in this file. See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
-## [0.3.0](https://github.com/SolverForge/solverforge-studio/compare/v0.2.5...v0.3.0) (2027-01-01)
-
-
-### Features
-
-* **chat:** copy messages, links and digests from a menu ([29cc869](https://github.com/SolverForge/solverforge-studio/commit/29cc869862df81c4c4be3fbff78cd292316703dc))
-* **menus:** cover plan changes, loads, profiles and past messages ([a065bbf](https://github.com/SolverForge/solverforge-studio/commit/a065bbf528b95a3cf931ae964bfe86099092d8dc))
-* **menus:** describe a record's actions once for every surface ([c3a5ff7](https://github.com/SolverForge/solverforge-studio/commit/c3a5ff794ad9e35b5b7def5e9c57d11e679a9ce2))
-* **menus:** open the edit menu of a text field from the keyboard ([083318a](https://github.com/SolverForge/solverforge-studio/commit/083318a4679704031d4b0c0344c16d9943863936))
-* **plans:** answer a right-click on plans, maps and grids ([7cb8357](https://github.com/SolverForge/solverforge-studio/commit/7cb835743759d050bd532d63f9314718263912a8))
-* **tables:** offer every record's actions where it is listed ([677eced](https://github.com/SolverForge/solverforge-studio/commit/677eced876ce90decf719106ed6ac73197005c44))
-* **web:** bind owner-only UI actions to the in-container project service ([240f969](https://github.com/SolverForge/solverforge-studio/commit/240f969eebcb3f96bf22acc6a41191d19fc95d1e))
-* **web:** build and review generated models inside the appliance ([e490bc0](https://github.com/SolverForge/solverforge-studio/commit/e490bc0a716a6704190d76748decf5103cf72735))
-* **web:** bundle Pi and verify its private RPC session before tagging ([cd76a9b](https://github.com/SolverForge/solverforge-studio/commit/cd76a9be0dc9a3080973b7071acb3d494ad0144f))
-* **web:** download changed project copies from directory actions ([0efb975](https://github.com/SolverForge/solverforge-studio/commit/0efb9755b3e8aeb2b04722c1aa42b013f46ce717))
-* **web:** launch a private persistent workspace with make web-run ([99cbf2d](https://github.com/SolverForge/solverforge-studio/commit/99cbf2d4430c554c534ee7dd87b9e65c4205f424))
-* **web:** open the Studio QML workspace and stream local Pi turns ([36cc797](https://github.com/SolverForge/solverforge-studio/commit/36cc7970d8449b9fd0e2dae9a2e2f7a0180541a2))
-* **web:** recover browser drafts and interrupted Pi event reads ([887c6db](https://github.com/SolverForge/solverforge-studio/commit/887c6db7d72a236574d346236fbd1dc70728d528))
-* **web:** replay both sample optimizers against one packaged judge ([22dd153](https://github.com/SolverForge/solverforge-studio/commit/22dd153fd6868c33e75b3e8d6fcb3a7ca66e0d10))
-* **web:** run resource-limited native solves without a host user bus ([126a70b](https://github.com/SolverForge/solverforge-studio/commit/126a70b7487e544cf9c220fd0afb7d992cbdc00e))
-* **web:** send image attachments to Pi and recover unconfirmed input ([6844961](https://github.com/SolverForge/solverforge-studio/commit/6844961ab57e57962c76db02ba45236a4fac5402))
-* **web:** serve versioned Qt assets from a native Rust host ([419b100](https://github.com/SolverForge/solverforge-studio/commit/419b100ebd0285e9ab367e1ac88e42c617760f14))
-* **web:** transfer project copies, plans, profiles and source through the browser ([29db5cc](https://github.com/SolverForge/solverforge-studio/commit/29db5cc5661c324ecc103e4d399d7b86e158ae91))
-
-
-### Bug Fixes
-
-* **archive:** reach the archive path with Tab ([31668ac](https://github.com/SolverForge/solverforge-studio/commit/31668acc613d9ef03ea284ce21e6a0defcbdb0a0))
-* **datasets:** copy a dataset without measuring its roads ([5464591](https://github.com/SolverForge/solverforge-studio/commit/5464591573e212d033cf57e83aeccc139ea6efd8))
-* **menus:** give the keyboard back to the record ([33fe203](https://github.com/SolverForge/solverforge-studio/commit/33fe203173b4ea4347097e9aca29a2157ac0f40c))
-* **menus:** pass qmllint on Qt 6.9 ([b1833f4](https://github.com/SolverForge/solverforge-studio/commit/b1833f4277e0b77f3e5937758903e9c3b5b7ea70))
-* **projects:** say when a folder cannot be opened ([96fd40d](https://github.com/SolverForge/solverforge-studio/commit/96fd40d1434f2e993dcfd3818eaf98917285ef9e))
-* **tables:** ignore a record shortcut when no row is selected ([d8add9c](https://github.com/SolverForge/solverforge-studio/commit/d8add9c72602fb46ddd0bb72761ef0325f655ac7))
-* **web:** verify bundled crate sources against Cargo.lock across registry caches ([08d8f6b](https://github.com/SolverForge/solverforge-studio/commit/08d8f6b4edf13b5210c07ecf88a33f3e91ffbfbe))
-* **web:** wait for first service startup on slow volumes ([f1ebed0](https://github.com/SolverForge/solverforge-studio/commit/f1ebed03d99eb6b0a4adb0a0f833d7a303f996a5))
-
-
-### Performance Improvements
-
-* **web:** optimize both sides of the WebAssembly link ([20b7908](https://github.com/SolverForge/solverforge-studio/commit/20b79080be1effbe2e7d674b0041cb3c94c9fc4d))
-
-
-### Code Refactoring
-
-* **service:** preserve request identity across UI retries ([07eba57](https://github.com/SolverForge/solverforge-studio/commit/07eba579ae5b7160a6014ccdb2911e11e7fd23c5))
-* **service:** share native investigation orchestration across UI clients ([1394d2c](https://github.com/SolverForge/solverforge-studio/commit/1394d2c38903e9c0ffaa4a3b4bc5a45f60fd419f))
-* **studio:** separate the Qt library from desktop startup ([e3578d6](https://github.com/SolverForge/solverforge-studio/commit/e3578d652937deceb5c103a48899ef3a2fc37df0))
-
-
-### Documentation
-
-* describe record menus and record their rules ([a6398e9](https://github.com/SolverForge/solverforge-studio/commit/a6398e964cf83504ca74899409d4cdeedb5d7919))
-* **readme:** show the model and run context menus ([cbd7913](https://github.com/SolverForge/solverforge-studio/commit/cbd7913d500bcf6ca14608b651d5689a630d588d))
-* say where the menus answer the keyboard ([3390745](https://github.com/SolverForge/solverforge-studio/commit/33907455cb5dbda63f9f394a267b693817330857))
-* **web:** explain the local Pi workspace and its trust boundary ([f057b4b](https://github.com/SolverForge/solverforge-studio/commit/f057b4b19e7df33cfc4fd6405c132ca9065c134d))
-
-
 ## [0.2.5](https://github.com/SolverForge/solverforge-studio/compare/v0.2.2...v0.2.5) (2026-12-28)
 
 
