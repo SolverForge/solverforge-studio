@@ -33,11 +33,12 @@ runs() {
 }
 if [[ $1 == development ]]; then
     for _ in {1..120}; do
-        statuses=$(runs | jq -sc '[.[]|select(.event=="push" and (.workflow_id=="ci.yml" or .workflow_id=="windows.yml"))] | group_by(.workflow_id) | map(max_by(.id).status)')
-        echo "Forgejo development: $statuses"
-        case $statuses in
-            *failure*|*cancel*) exit 1 ;;
-            '["success","success"]') exit 0 ;;
+        status=$(runs | jq -sr '[.[] | select(.event=="push" and .workflow_id=="ci.yml")] | max_by(.id).status // "waiting"')
+        echo "Forgejo Linux development: $status"
+        case $status in
+            success) exit 0 ;;
+            waiting|running|pending|queued|blocked) ;;
+            *) exit 1 ;;
         esac
         sleep 30
     done

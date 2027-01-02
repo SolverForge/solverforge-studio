@@ -13,8 +13,11 @@ release commit without a tag, pushes it and checks development CI. GitHub builds
 Linux, Windows and the [browser workspace](../../apps/studio/web/README.md) in
 parallel. The web job runs Pi and the native workers, builds a custom model,
 reloads the tested image and packs it with source, notices and a launcher.
-Local `make pre-release` and Forgejo
-Linux and Windows qualification run sequentially to avoid competing for disk.
+Local `make pre-release` and Forgejo Linux qualification run sequentially to
+avoid competing for disk. GitHub must pass the native Windows build, MSI and
+installed Windows checks. Forgejo's Windows push checks are advisory. To test
+a specific candidate on the local Windows runner, dispatch `windows-distribution.yml`
+with its full commit ID. Neither Forgejo Windows workflow blocks publication.
 GitHub signs the tested downloads and a manifest identifying the source.
 Only after verification does csemver tag that commit. The publisher checks
 each draft asset against its local SHA-256 before making the release public.

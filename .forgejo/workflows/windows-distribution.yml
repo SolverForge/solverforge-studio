@@ -1,0 +1,52 @@
+name: Optional Windows distribution
+run-name: Check Windows ${{ inputs.candidate }}
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Full release commit on master
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-native
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require an immutable candidate in the workflow history
+        shell: cmd
+        env:
+          CANDIDATE: ${{ github.event.inputs.candidate }}
+        run: |
+          @echo off
+          for %%i in (git.exe) do set "GITBIN=%%~dp$PATH:i"
+          "%GITBIN%..\bin\bash.exe" ci/release/checkout.sh
+          exit /b %ERRORLEVEL%
+      - name: Check Studio with the native MSVC toolchain
+        env:
+          STUDIO_EVENT: ${{ github.event_name }}
+          STUDIO_REF: ${{ github.ref }}
+          STUDIO_QUALIFY: 'true'
+        shell: cmd
+        run: |
+          @echo off
+          echo Runner: %RUNNER_NAME% on %COMPUTERNAME%
+          git rev-parse HEAD || exit /b 1
+          where git cargo rustc cmake python bash clang
+          for %%i in (git.exe) do set "GITBIN=%%~dp$PATH:i"
+          set "VSROOT="
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT (echo MSVC x64 build tools are required & exit /b 1)
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          "%GITBIN%..\bin\bash.exe" ci/native-windows.sh
+          exit /b %ERRORLEVEL%
+      - uses: https://data.forgejo.org/forgejo/upload-artifact@v4
+        with:
+          name: studio-windows-${{ github.event.inputs.candidate }}
+          path: dist/
+          if-no-files-found: error

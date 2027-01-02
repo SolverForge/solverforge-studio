@@ -132,11 +132,11 @@ then `export QMAKE=/usr/bin/qmake6`.
 
 On one commit:
 
-- `make check` passes, Linux CI is green, and the Forgejo Windows build is green.
+- `make check` passes, Linux CI is green on both forges, and GitHub's native Windows build, MSI and installed Windows checks pass. Forgejo Windows is optional.
 - Linux: an installable bundle. Windows: MSI and portable ZIP, signed through a free signing path, with verification documented. Each contains the Qt plugins, renderer assets, fonts, HiGHS, the engine, workers, notices and checksums.
 - Update and rollback are tested on a copied database. A failed migration leaves the user's files untouched.
 
-Every item is proven by building and running the installed software on this computer, and on the Forgejo Windows runner for Windows. Nothing needs outside people, separate accounts or another host.
+Prove each item by building and running the installed software locally on Linux and on GitHub's native Windows runner for Windows. Never wait for the local Windows runner to release.
 
 - A fresh profile opens the sample project. The seeded fault is found even though the benchmark optimum agrees. The fault is corrected, and the source and judge hashes of the trusted side are unchanged.
 - A practitioner project in its own toolchain is inspected, run, tested with another assignment and corrected without the user reading Rust. Both a complete mapping and an honest partial mapping are shown.
